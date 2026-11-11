@@ -31,45 +31,40 @@ void spectral_frames(examples::Builder& b) {
     b.chain(81,"Reroute",80);b.chain(82,"Reroute",81);
     b.chain(84,"Reroute",2);
 }
-void power_mel(examples::Builder& b,std::uint32_t rate) {
-    b.add(25,"AmplitudePhase",examples::transform({{"fft_size",NumericLiteral{std::uint64_t{2048}}},{"first_bin",NumericLiteral{std::uint64_t{1}}},
-        {"sample_rate",NumericLiteral{std::uint64_t(rate)}},{"normalize",false},{"representation",std::string{"power"}},{"real_endpoints",true}}));
-    b.connect(24,25,0,0);b.connect(24,25,1,1);b.derive(25);
-    b.connect(21,25,0,window_size_input);b.connect(80,25,0,target_sample_rate_input);
-    b.connect(22,25,0,window_coefficients_input);
-    b.chain(26,"Mel",25,examples::transform({{"bands",NumericLiteral{std::uint64_t{128}}},{"sample_rate",NumericLiteral{std::uint64_t(rate)}},
-        {"fft_size",NumericLiteral{std::uint64_t{2048}}},{"first_bin",NumericLiteral{std::uint64_t{1}}},{"scale",std::string{"slaney"}},{"norm",std::string{"slaney"}}}));
-    b.connect(21,26,0,window_size_input);b.connect(81,26,0,target_sample_rate_input);
+void onset_history(examples::Builder& b,const examples::BeatStages& stages) {
+    b.chain(stages.db,"PowerToDb",stages.features,examples::transform({{"reference",NumericLiteral{1.f}},
+        {"top_db_enabled",false},{"input_representation",std::string{stages.input_representation}}}));
+    b.chain(stages.onset,"OnsetStrength",stages.db,examples::transform({{"lag",NumericLiteral{std::uint64_t{1}}},{"max_size",NumericLiteral{std::uint64_t{1}}},
+        {"center",false},{"detrend",false},{"aggregate",std::string{"none"}},
+        {"n_fft",NumericLiteral{stages.fft_size}},{"hop_length",NumericLiteral{stages.hop_samples}}}));
+    b.chain(stages.aggregate,"FeatureAggregate",stages.onset,examples::transform({{"method",NumericLiteral{std::uint64_t{2}}}}));
+    b.chain(stages.history,"Window",stages.aggregate,examples::transform({{"size",NumericLiteral{stages.frames}}}));
+    b.chain(stages.stride,"FrameStride",stages.history,examples::transform({{"every_n",NumericLiteral{stages.stride_frames}}}));
 }
-void onset_history(examples::Builder& b,std::size_t frames) {
-    b.chain(29,"PowerToDb",26,examples::transform({{"reference",NumericLiteral{1.f}},{"top_db_enabled",false}}));
-    b.chain(30,"OnsetStrength",29,examples::transform({{"lag",NumericLiteral{std::uint64_t{1}}},{"max_size",NumericLiteral{std::uint64_t{1}}},
-        {"center",false},{"detrend",false},{"aggregate",std::string{"none"}}}));
-    b.chain(3,"FeatureAggregate",30,examples::transform({{"method",NumericLiteral{std::uint64_t{2}}}}));
-    b.chain(27,"Window",3,examples::transform({{"size",NumericLiteral{std::uint64_t(frames)}}}));
-    b.chain(31,"FrameStride",27,examples::transform({{"every_n",NumericLiteral{std::uint64_t{20}}}}));
+void rate_connections(examples::Builder& b,const examples::BeatStages& stages,NodeId target) {
+    b.connect(stages.rate_source,target,stages.rate_port,target_sample_rate_input);
+    b.connect(stages.hop_source,target,0,hop_samples_input);
 }
-void rate_connections(examples::Builder& b,NodeId target) {
-    b.connect(82,target,0,target_sample_rate_input);b.connect(84,target,0,hop_samples_input);
-}
-void tempo(examples::Builder& b,std::uint32_t rate,std::size_t frames) {
-    b.chain(38,"ArrayLength",27);
-    b.chain(34,"AutocorrelationTempogram",31,examples::transform({{"window_length",NumericLiteral{std::uint64_t(frames)}},
+void tempo(examples::Builder& b,const examples::BeatStages& stages) {
+    b.chain(stages.length,"ArrayLength",stages.history);
+    b.chain(stages.acf,"AutocorrelationTempogram",stages.stride,examples::transform({{"window_length",NumericLiteral{stages.frames}},
         {"center",false},{"padding",NumericLiteral{std::uint64_t{0}}},{"frame_index",NumericLiteral{std::uint64_t{0}}},
-        {"sample_rate",NumericLiteral{std::uint64_t(rate)}},{"hop_samples",NumericLiteral{std::uint64_t{512}}}}));
-    b.connect(38,34,0,window_size_input);rate_connections(b,34);
-    b.add(35,"TempoEstimate",examples::transform({{"sample_rate",NumericLiteral{std::uint64_t(rate)}},
-        {"hop_samples",NumericLiteral{std::uint64_t{512}}},{"silence_zero",true}}));
-    auto& node=b.node(35);node.inputs.clear();node.outputs.clear();
-    output(node,0,scalar(b,b.output(34)));b.connect(34,35);rate_connections(b,35);
+        {"sample_rate",NumericLiteral{stages.rate}},{"hop_samples",NumericLiteral{stages.hop_samples}}}));
+    b.connect(stages.length,stages.acf,0,window_size_input);rate_connections(b,stages,stages.acf);
+    b.add(stages.tempo,"TempoEstimate",examples::transform({{"sample_rate",NumericLiteral{stages.rate}},
+        {"hop_samples",NumericLiteral{stages.hop_samples}},{"silence_zero",true}}));
+    auto& node=b.node(stages.tempo);node.inputs.clear();node.outputs.clear();
+    output(node,0,scalar(b,b.output(stages.acf)));b.connect(stages.acf,stages.tempo);rate_connections(b,stages,stages.tempo);
 }
-void tracker(examples::Builder& b,std::uint32_t rate,std::size_t frames) {
-    b.add(4,"DynamicBeatPath",examples::transform({{"sample_rate",NumericLiteral{std::uint64_t(rate)}},
-        {"hop_samples",NumericLiteral{std::uint64_t{512}}},{"tightness",NumericLiteral{100.}},{"trim",true}}));
-    auto& node=b.node(4);node.inputs.clear();node.outputs.clear();
-    output(node,0,series(b,b.output(31),frames,DType::UInt8));
-    output(node,1,series(b,b.output(31),frames));output(node,2,series(b,b.output(31),frames));output(node,3,series(b,b.output(31),frames,DType::Int32));
-    b.connect(31,4);b.connect(35,4,0,1);rate_connections(b,4);
+void tracker(examples::Builder& b,const examples::BeatStages& stages) {
+    b.add(stages.beats,"DynamicBeatPath",examples::transform({{"sample_rate",NumericLiteral{stages.rate}},
+        {"hop_samples",NumericLiteral{stages.hop_samples}},{"tightness",NumericLiteral{100.}},{"trim",true}}));
+    auto& node=b.node(stages.beats);node.inputs.clear();node.outputs.clear();
+    output(node,0,series(b,b.output(stages.stride),stages.frames,DType::UInt8));
+    output(node,1,series(b,b.output(stages.stride),stages.frames));
+    output(node,2,series(b,b.output(stages.stride),stages.frames));
+    output(node,3,series(b,b.output(stages.stride),stages.frames,DType::Int32));
+    b.connect(stages.stride,stages.beats);b.connect(stages.tempo,stages.beats,0,1);rate_connections(b,stages,stages.beats);
 }
 void views(examples::Builder& b) {
     b.chain(10,"VectorLineView",27);b.chain(11,"VectorLineView",4);
@@ -140,10 +135,23 @@ void layout(NumericExampleGraph& graph) {
     graph.scalar_names={{13,{"Tempo, BPM"}}};
 }
 }
+void examples::add_power_mel(Builder& b,const PowerMelStages& stages) {
+    b.add(25,"AmplitudePhase",examples::transform({{"fft_size",NumericLiteral{stages.fft_size}},{"first_bin",NumericLiteral{std::uint64_t{1}}},
+        {"sample_rate",NumericLiteral{stages.rate}},{"normalize",false},{"representation",std::string{"power"}},{"real_endpoints",true}}));
+    b.connect(stages.fft,25,0,0);b.connect(stages.fft,25,1,1);b.derive(25);
+    b.connect(stages.length,25,0,window_size_input);b.connect(stages.rate_source,25,stages.rate_port,target_sample_rate_input);
+    b.connect(stages.coefficients,25,0,window_coefficients_input);
+    b.chain(26,"Mel",25,examples::transform({{"bands",NumericLiteral{std::uint64_t{128}}},{"sample_rate",NumericLiteral{stages.rate}},
+        {"fft_size",NumericLiteral{stages.fft_size}},{"first_bin",NumericLiteral{std::uint64_t{1}}},{"scale",std::string{"slaney"}},{"norm",std::string{"slaney"}}}));
+    b.connect(stages.length,26,0,window_size_input);b.connect(stages.mel_rate_source,26,stages.rate_port,target_sample_rate_input);
+}
+void examples::add_beat_stages(Builder& b,const BeatStages& stages) {
+    onset_history(b,stages);tempo(b,stages);tracker(b,stages);
+}
 NumericExampleGraph numeric_reference_beat_example(std::uint32_t rate) {
     if(rate<8000 || rate>96000)throw std::invalid_argument("Reference beat sample rate invalid");
     const auto frames=std::size_t(rate)*8/512+1;
     examples::Builder b({rate,2048,512,400});b.graph.graph_id="reference-beat";
-    spectral_frames(b);power_mel(b,rate);onset_history(b,frames);tempo(b,rate,frames);tracker(b,rate,frames);views(b);route_controls(b);route_data(b);
+    spectral_frames(b);examples::add_power_mel(b,{.rate=rate});examples::add_beat_stages(b,{.rate=rate,.frames=frames});views(b);route_controls(b);route_data(b);
     NumericExampleGraph graph{"reference-beat","Rhythm analysis: librosa",b.finish()};layout(graph);return graph;
 }

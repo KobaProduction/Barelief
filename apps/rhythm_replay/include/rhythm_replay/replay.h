@@ -4,11 +4,15 @@
 #include <cstdint>
 
 namespace rhythm_replay {
+enum class BeatGraph { Replay, Reference, Compact, MatchedMel };
 struct Options {
     QString input, output_directory;
     std::size_t packet_samples=256;
     unsigned analysis_rate=60;
     bool reference_trace=false;
+    BeatGraph beat_graph=BeatGraph::Replay;
+    std::uint64_t drop_sample=0;
+
 };
 struct Result {
     bool success=false;

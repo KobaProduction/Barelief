@@ -8,7 +8,7 @@
 namespace {
 using namespace domain;
 using namespace signal_contracts;
-constexpr std::uint64_t fft_size=4096,rate=36000;
+constexpr std::uint64_t fft_size=4096,rate=36000,hop=600;
 constexpr std::uint64_t capture_packet_samples=1024;
 constexpr double bin_hz=double(rate)/fft_size;
 constexpr unsigned first_note_midi=48,last_note_midi=95;
@@ -109,9 +109,7 @@ void sources(examples::Builder& b) {
     b.add(14,"AudioSource",EndpointProcessingParameters{{{"source",NumericLiteral{std::int64_t{1}}},{"output_count",NumericLiteral{std::uint64_t{1}}}}});
     selector(b);
 }
-void fourier(examples::Builder& b) {
-    b.chain(4,"RealFourier",1001);
-    b.connect(1000,4,0,window_size_input);
+void amplitude(examples::Builder& b) {
     b.add(5,"AmplitudePhase",examples::transform({{"representation",std::string{"peak_amplitude"}},{"sample_rate",NumericLiteral{rate}},{"real_endpoints",true}}));
     b.connect(4,5);b.connect(4,5,1,1);b.derive(5);
     b.connect(1000,5,0,window_size_input);
@@ -122,50 +120,146 @@ void frontend(examples::Builder& b) {
     converter(b,201,200,true);
     b.chain(202,"PcmResampler",201,examples::transform({{"mode",std::string{"speex_q15"}},{"output_rate",NumericLiteral{rate}},{"quality",NumericLiteral{std::uint64_t{5}}}}));
     b.connect(200,202,1,input_sample_rate_input);
-    b.chain(2,"FrameBuffer",202,examples::transform({{"size",NumericLiteral{fft_size}},{"hop_samples",NumericLiteral{std::uint64_t{600}}}}));
+    b.chain(2,"FrameBuffer",202,examples::transform({{"size",NumericLiteral{fft_size}},{"hop_samples",NumericLiteral{hop}}}));
     converter(b,203,2,false);
     b.chain(1000,"ArrayLength",2);
     b.chain(3,"WindowFunction",1000,examples::transform({{"size",NumericLiteral{fft_size}},{"function",std::string{"hann"}},{"periodic",true}}));
     b.add(1001,"ArrayMultiply");b.connect(203,1001);b.connect(3,1001,0,1);b.derive(1001);
-    fourier(b);
-    examples::add_frequency_step(b,202,1000,1003);
 }
-void compensation(examples::Builder& b) {
+void magnitude_projection(examples::Builder& b) {
+    b.chain(4,"RFFT",1001,examples::transform({{"fft_size",NumericLiteral{fft_size}},{"sample_rate",NumericLiteral{rate}}}));
+    b.connect(202,4,sample_rate_output,target_sample_rate_input);
+    b.chain(5,"SpectrumProjection",4,examples::transform({{"representation",std::string{"peak_amplitude"}},
+        {"fft_size",NumericLiteral{fft_size}},{"sample_rate",NumericLiteral{rate}},{"normalize",true},
+        {"periodic",true},{"window_function",std::string{"hann"}},{"real_endpoints",true}}));
+    b.connect(202,5,sample_rate_output,target_sample_rate_input);
+}
+void compensation(examples::Builder& b,bool include_dc=false) {
     b.chain(1004,"ArrayLength",5);
-    b.chain(1005,"ArrayFill",1004,examples::transform({{"values",NumericArray{{spectrogram_profile::kBillboardGain36k.begin()+1,spectrogram_profile::kBillboardGain36k.end()}}},
-        {"size",NumericLiteral{std::uint64_t{2048}}}}));
+    const auto& gains=spectrogram_profile::kBillboardGain36k;
+    const auto first=gains.begin()+!include_dc;
+    b.chain(1005,"ArrayFill",1004,examples::transform({{"values",NumericArray{{first,gains.end()}}},
+        {"size",NumericLiteral{std::uint64_t(gains.end()-first)}}}));
     b.add(15,"ArrayMultiply",examples::transform({{"frame_input",NumericLiteral{std::uint64_t{1}}}}));
     b.connect(1005,15);b.connect(5,15,0,1);b.derive(15);
 }
-void features(examples::Builder& b) {
+void broadband(examples::Builder& b,std::uint64_t first_bin) {
     b.chain(31,"BroadbandFeatures",15,examples::transform({{"statistic",std::string{"maximum"}},{"boundaries_hz",rhythm_boundaries()},
-        {"first_bin",NumericLiteral{std::uint64_t{1}}},{"bin_hz",NumericLiteral{bin_hz}}}));
+        {"first_bin",NumericLiteral{first_bin}},{"bin_hz",NumericLiteral{bin_hz}}}));
     b.connect(1003,31,0,frequency_step_input);
+}
+void quantize(examples::Builder& b,NodeId input) {
+    b.chain(33,"SpectralQuantize",input,examples::transform({{"bits",NumericLiteral{std::uint64_t{8}}},{"min_value",NumericLiteral{0.}},{"max_value",NumericLiteral{1.}}}));
+}
+void features(examples::Builder& b) {
+    broadband(b,1);
     b.chain(32,"NoteSpectrum",15,examples::transform({{"first_midi",NumericLiteral{std::uint64_t{first_note_midi}}},{"last_midi",NumericLiteral{std::uint64_t{last_note_midi}}},
         {"first_bin",NumericLiteral{std::uint64_t{1}}},{"bin_hz",NumericLiteral{bin_hz}},{"input_representation",std::string{"peak_amplitude"}}}));
     b.connect(1003,32,0,frequency_step_input);
     b.add(35,"ArrayConcat");b.connect(31,35);b.connect(32,35,0,1);b.derive(35);
-    b.chain(33,"SpectralQuantize",35,examples::transform({{"bits",NumericLiteral{std::uint64_t{8}}},{"min_value",NumericLiteral{0.}},{"max_value",NumericLiteral{1.}}}));
+    quantize(b,35);
     b.chain(7,"Spectrogram",33,HistoryProcessingParameters{512});
     b.chain(8,"CompactSpectrogramView",7);
     b.chain(9,"AudioSurfaceView",7);
+}
+void classic_view(examples::Builder& b) {
     b.chain(10,"SpectralQuantize",15,examples::transform({{"bits",NumericLiteral{std::uint64_t{8}}},{"min_value",NumericLiteral{0.}},{"max_value",NumericLiteral{1.}}}));
     b.chain(11,"Spectrogram",10,HistoryProcessingParameters{64});
     b.chain(12,"ClassicSpectrogramView",11);
 }
+examples::Builder compact_windowed_pcm() {
+    examples::Builder b({48000,fft_size,256,512});
+    b.graph.execution_interval={1,rate/hop};
+    sources(b);frontend(b);
+    return b;
 }
-domain::NumericProcessingGraph numeric_compact_spectrogram_graph() {
-    examples::Builder b({48000,4096,256,512});b.graph.execution_interval={1,60};
-    sources(b);frontend(b);compensation(b);features(b);return b.finish();
+examples::Builder compact_pcm_fft() {
+    auto b=compact_windowed_pcm();
+    b.chain(4,"RealFourier",1001);
+    b.connect(1000,4,0,window_size_input);
+    return b;
 }
-NumericExampleGraph numeric_compact_spectrogram_example() {
-    NumericExampleGraph result{"compact-spectrogram","Compact spectrogram: frequencies and notes",numeric_compact_spectrogram_graph(),{8,9,12},
-        {},{{200,{"Loopback","Microphone","Generator"}}}};
+constexpr examples::BeatStages compact_beat{
+    .features=33,.rate_source=202,.hop_source=2100,.rate_port=sample_rate_output,
+    .rate=rate,.fft_size=fft_size,.hop_samples=hop,.frames=8*rate/hop+1,.stride_frames=13,
+    .input_representation="linear_u8_amplitude",
+    .db=2101,.onset=2102,.aggregate=2103,.history=2104,.stride=2105,.length=2106,
+    .acf=2107,.tempo=2108,.beats=2109};
+void add_beat(examples::Builder& b,const examples::BeatStages& stages) {
+    b.add(stages.hop_source,"UInt32Constant",EndpointProcessingParameters{{{"value",NumericLiteral{hop}}}});
+    examples::add_beat_stages(b,stages);
+}
+void beat_views(examples::Builder& b) {
+    b.chain(2110,"VectorLineView",compact_beat.history);
+    b.chain(2111,"ScalarMetricsView",compact_beat.tempo);
+    b.chain(2112,"VectorLineView",compact_beat.beats);
+}
+void compact_layout(NumericExampleGraph& result) {
     rhythm_labels(result);spectrogram_positions(result);
     const auto edges=rhythm_boundaries();const std::vector<double> frequencies(edges.values.begin(),edges.values.end());
     dsp_kernels::BroadbandFeatures layout;
     if(!layout.prepare(2048,bin_hz,frequencies,dsp_kernels::BandStatistic::Maximum,1))throw std::runtime_error("Research frequency layout");
     const auto centers=layout.centers_hz();
     result.compact_layouts.push_back({8,{centers.begin(),centers.end()},first_note_midi});
+}
+void beat_layout(NumericExampleGraph& result) {
+    std::erase_if(result.positions,[](const auto& position){return position.node>=10 && position.node<=12;});
+    const std::array flow{compact_beat.db,compact_beat.onset,compact_beat.aggregate,compact_beat.history,
+        compact_beat.stride,compact_beat.acf,compact_beat.tempo,compact_beat.beats};
+    for(std::size_t i=0;i<flow.size();++i)result.positions.push_back({flow[i],8750.+i*520,-420});
+    result.positions.insert(result.positions.end(),{{2100,11100,-800},{2106,11350,-670},
+        {2110,10500,200},{2111,11950,40},{2112,12600,40}});
+    result.node_names={{2110,"Onset strength history"},{2111,"Tempo, BPM"},{2112,"Beat grid history"}};
+    result.scalar_names={{2111,{"Tempo, BPM"}}};
+}
+}
+examples::Builder examples::make_compact_spectral_frontend(bool include_compact_features) {
+    auto b=compact_pcm_fft();
+    amplitude(b);
+    if(include_compact_features)add_frequency_step(b,202,1000,1003);
+    compensation(b);
+    if(include_compact_features)features(b);
+    return b;
+}
+examples::Builder examples::make_rhythm_magnitude_frontend(bool broadband_only) {
+    auto b=compact_windowed_pcm();
+    magnitude_projection(b);
+    compensation(b,true);
+    if(broadband_only){
+        add_frequency_step(b,202,1000,1003);
+        // The first band starts at 40 Hz, so DC does not enter any band.
+        broadband(b,0);
+        quantize(b,31);
+    }
+    return b;
+}
+void examples::describe_compact_spectrogram(NumericExampleGraph& graph) {
+    compact_layout(graph);
+    std::erase_if(graph.positions,[](const auto& position){return position.node>=10 && position.node<=12;});
+}
+domain::NumericProcessingGraph numeric_compact_spectrogram_graph() {
+    auto b=examples::make_compact_spectral_frontend(true);
+    classic_view(b);
+    return b.finish();
+}
+NumericExampleGraph numeric_compact_spectrogram_example() {
+    NumericExampleGraph result{"compact-spectrogram","Compact spectrogram: frequencies and notes",numeric_compact_spectrogram_graph(),{8,9,12},
+        {},{{200,{"Loopback","Microphone","Generator"}}}};
+    compact_layout(result);
     return result;
+}
+NumericExampleGraph numeric_compact_reference_beat_example() {
+    auto b=examples::make_compact_spectral_frontend(true);b.graph.graph_id="compact-reference-beat";
+    add_beat(b,compact_beat);beat_views(b);
+    NumericExampleGraph result{"compact-reference-beat","Rhythm analysis: compact spectrogram",b.finish(),{8,9},
+        {},{{200,{"Loopback","Microphone","Generator"}}}};
+    compact_layout(result);beat_layout(result);
+    return result;
+}
+domain::NumericProcessingGraph numeric_matched_mel_beat_graph() {
+    auto b=compact_pcm_fft();b.graph.graph_id="matched-mel-beat";
+    examples::add_power_mel(b,{4,1000,3,202,202,sample_rate_output,rate,fft_size});
+    auto stages=compact_beat;stages.features=26;stages.input_representation="power";
+    add_beat(b,stages);
+    return b.finish();
 }

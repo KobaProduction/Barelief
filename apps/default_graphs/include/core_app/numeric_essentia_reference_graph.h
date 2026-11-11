@@ -22,3 +22,9 @@ struct EssentiaFiniteOptions {
 // Native44100 only; no synthetic EOF samples or executor callback reentry.
 NumericExampleGraph numeric_essentia_finite_reference_example(EssentiaFiniteOptions,
     EssentiaReferenceMethod method=EssentiaReferenceMethod::MultiFeature);
+
+enum class EssentiaSpectrum {
+    FullComplex, Full, CompactFloat, CompactUInt8, CompactAubioFlux,
+    FullAubioFlux, BroadbandAubioFlux, FullMagnitudeFlux, BroadbandFlux
+};
+NumericExampleGraph numeric_essentia_spectrum_example(EssentiaSpectrum=EssentiaSpectrum::CompactUInt8);

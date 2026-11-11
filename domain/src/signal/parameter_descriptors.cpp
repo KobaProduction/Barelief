@@ -46,6 +46,7 @@ constexpr ParameterDescriptor frames[]{
         {"size",C::Processing,V::Integer,1,4294967295.,4096,{}},
         {"hop_samples",C::Processing,V::Integer,1,4294967295.,512,{}}};
 constexpr ParameterDescriptor stride[]{{"every_n",C::Processing,V::Integer,1,4294967295.,1,{}},
+    {"offset",C::Processing,V::Integer,0,4294967294.,0,{}},
     {"materialize",C::Processing,V::Boolean,0,1,0,{}}};
 constexpr ParameterDescriptor function[]{{"function",C::Processing,V::WindowFunction,0,0,0,"hann"},{"size",C::Processing,V::Integer,1,4294967295.,4096,{}},{"periodic",C::Processing,V::Boolean,0,1,0,{}},{"precision",C::Processing,V::Integer,0,1,0,{}}};
 constexpr ParameterDescriptor signal[]{
@@ -81,6 +82,7 @@ constexpr ParameterDescriptor spectrum_peak[]{
     {"bin_hz",C::Processing,V::Number,1e-15,4294967295.,1,{}},
     {"first_bin",C::Processing,V::Integer,0,4294967295.,0,{}}};
 constexpr ParameterDescriptor power_to_db[]{
+    {"input_representation",C::Processing,V::String,0,0,0,"power"},
     {"reference_mode",C::Processing,V::String,0,0,0,"value"},
     {"reference",C::Processing,V::Number,-1e300,1e300,1,{}},
     {"amin",C::Processing,V::Number,1e-45,3.4e38,1e-10,{}},

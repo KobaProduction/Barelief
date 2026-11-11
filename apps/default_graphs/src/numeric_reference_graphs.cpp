@@ -5,7 +5,7 @@
 #include <core_app/numeric_essentia_reference_graph.h>
 std::vector<NumericExampleGraph> numeric_library_reference_presets() {
     return {numeric_aubio_reference_example(),numeric_btrack_reference_example(),
-        numeric_madmom_combined_reference_example(),numeric_essentia_combined_reference_example()};
+        numeric_madmom_combined_reference_example(),numeric_essentia_combined_reference_example(),numeric_essentia_spectrum_example()};
 }
 std::vector<NumericExampleGraph> numeric_library_reference_examples() {
     return {numeric_aubio_reference_example(),numeric_btrack_reference_example(),

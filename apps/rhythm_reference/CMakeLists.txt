@@ -11,7 +11,7 @@ target_compile_features(rhythm_reference_graphs PUBLIC cxx_std_20)
 add_executable(rhythm_reference_runner EXCLUDE_FROM_ALL main.cpp export_graphs.cpp value_probe.cpp
     fourier_profile.cpp research_profile.cpp offline_run.cpp wave_input.cpp frontend_capture.cpp)
 target_link_libraries(rhythm_reference_runner PRIVATE rhythm_reference_graphs audio_pipeline
-    desktop_numeric_remote desktop_resampling desktop_fourier_backend desktop_analysis graph_document_adapter Qt6::Core Qt6::Network)
+    desktop_numeric_remote desktop_resampling desktop_fourier_backend desktop_analysis graph_document_adapter rhythm_replay_support Qt6::Core Qt6::Network)
 target_compile_features(rhythm_reference_runner PRIVATE cxx_std_20)
 deploy_desktop_runtime(rhythm_reference_runner)
 if(BUILD_TESTING)

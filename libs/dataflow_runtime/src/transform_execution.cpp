@@ -52,7 +52,7 @@ Status materialize_stride(const PlanNode& node,State& state,const DataFrameView&
 }
 TransformResult frame_stride(const PlanNode& node,State& state,const DataFrameView& current,const FrameLimits& limits,TransformDelivery delivery) noexcept {
     if(current.stamp.discontinuity)state.progress=0;
-    const bool publish=state.progress==0;
+    const bool publish=state.progress==node.stride_offset;
     state.progress=(state.progress+1)%node.frame_hop;
     if(!publish)return {Status::ok,true};
     if(!node.materialize_stride){state.numeric_frames[0]=current;return {Status::ok,false};}

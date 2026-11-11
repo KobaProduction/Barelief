@@ -32,6 +32,7 @@ constexpr ParameterDescriptor fields[]{
     {"pre_average",C::Processing,V::Number,-3.4e38,3.4e38,0,{}},
     {"pre_maximum",C::Processing,V::Number,-3.4e38,3.4e38,0,{}},
     {"reset_each_call",C::Processing,V::Boolean,0,1,0,{}},
+    {"silence_zero",C::Processing,V::Boolean,0,1,0,{}},
     {"silence_threshold",C::Processing,V::Number,-3.4e38,3.4e38,0,{}},
     {"smooth",C::Processing,V::Number,-3.4e38,3.4e38,0,{}},
     {"tightness",C::Processing,V::Number,-3.4e38,3.4e38,0,{}},

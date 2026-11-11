@@ -361,6 +361,8 @@
     <message><source>Emit every N input frames</source><translation>Выдавать каждый N-й входной кадр</translation></message>
     <message><source>Per-band differences</source><translation>Разности по полосам</translation></message>
     <message><source>Rhythm analysis: librosa</source><translation>Анализ ритма: librosa</translation></message>
+    <message><source>Essentia: compact spectrogram</source><translation>Essentia: компактная спектрограмма</translation></message>
+    <message><source>Rhythm analysis: compact spectrogram</source><translation>Ритмический анализ: компактная спектрограмма</translation></message>
     <message><source>PCM block assembly</source><translation>Формирование блоков PCM</translation></message>
     <message><source>Signal window</source><translation>Накопитель сигнала</translation></message>
     <message><source>Window length</source><translation>Длина окна</translation></message>

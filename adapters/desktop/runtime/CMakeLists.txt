@@ -1,5 +1,9 @@
 set(desktop_pipeline_sources ${CMAKE_SOURCE_DIR}/adapters/desktop/platform/pipeline/src)
 set(desktop_runtime_sources ${CMAKE_SOURCE_DIR}/adapters/desktop/runtime/src)
+add_library(desktop_numeric_dsp STATIC ${desktop_runtime_sources}/numeric_dsp_profile.cpp)
+set_target_properties(desktop_numeric_dsp PROPERTIES AUTOMOC OFF)
+target_include_directories(desktop_numeric_dsp PUBLIC ${CMAKE_SOURCE_DIR}/adapters/desktop/include)
+target_link_libraries(desktop_numeric_dsp PUBLIC dataflow_runtime PRIVATE dsp_graph_adapters desktop_resampling)
 add_library(audio_pipeline STATIC ${desktop_runtime_sources}/numeric_engine.cpp ${desktop_pipeline_sources}/audio_source.cpp
     ${desktop_runtime_sources}/numeric_engine_delivery.cpp
     ${desktop_runtime_sources}/numeric_engine_ingress.cpp
@@ -19,8 +23,7 @@ if(UNIX AND NOT APPLE)
     target_link_libraries(audio_pipeline PRIVATE PkgConfig::PULSE)
 endif()
 target_link_libraries(audio_pipeline PRIVATE miniaudio_capture)
-target_link_libraries(audio_pipeline PRIVATE desktop_resampling)
-target_link_libraries(audio_pipeline PRIVATE dsp_graph_adapters)
+target_link_libraries(audio_pipeline PRIVATE desktop_numeric_dsp)
 target_link_libraries(audio_pipeline PUBLIC desktop_source_formats)
 if(WIN32)
     target_sources(audio_pipeline PRIVATE ${desktop_pipeline_sources}/default_device_watcher_windows.cpp)

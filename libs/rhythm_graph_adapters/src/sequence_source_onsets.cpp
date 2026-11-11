@@ -30,7 +30,7 @@ bool SequenceSourceOperation::calculate(std::span<const NumericOperationInput> i
         auto& source=std::get<PreparedPcmRhythmSummary>(kernel_);if(!source.process(inputs[0].contiguous_float32))return false;
         histogram_ready_=source.histogram_descriptors(histogram_);return true;
     }
-    float confidence=0;if(load_element(inputs[1].value,{0,0,0},confidence)!=Status::ok)return false;
+    float confidence=0;if(inputs.size()>1 && load_element(inputs[1].value,{0,0,0},confidence)!=Status::ok)return false;
     auto& source=std::get<PreparedBeatIntervalSummary>(kernel_);if(!source.process(inputs[0].contiguous_float32,confidence))return false;
     histogram_ready_=source.histogram_descriptors(histogram_);return true;
 }

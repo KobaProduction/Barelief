@@ -12,6 +12,7 @@
 #include <pipeline/numeric_engine.h>
 #include <barelief/quick/quick_ui.h>
 #include <barelief/render_preparation_policy.h>
+#include <QMenu>
 #include <QFile>
 #include <QJsonDocument>
 #include "synthetic_capture.h"
@@ -120,9 +121,16 @@ int startup_project(int argc,char** argv) {
     const auto windows=QApplication::topLevelWidgets();
     for(auto* window:windows)if(auto* status=window->findChild<QLabel*>("configurationSaveStatus")){
         const auto actions=window->findChildren<QAction*>();
-        const auto presets=std::count_if(actions.begin(),actions.end(),[](const auto* action){return action->objectName().startsWith("example-");});
-        if(presets!=2 || !window->findChild<QAction*>("example-reference-beat") || !window->findChild<QAction*>("example-compact-spectrogram"))return 1;
-        std::fprintf(stderr,"GUI_PRESETS=reference-beat,compact-spectrogram\n");
+        const auto* research=window->findChild<QMenu*>("rhythmReferencePresetsMenu");
+        const auto research_actions=research?research->actions():QList<QAction*>{};
+        const auto presets=std::count_if(actions.begin(),actions.end(),[&](auto* action){
+            return action->objectName().startsWith("example-") && !research_actions.contains(action);
+        });
+        if(presets!=3 || !window->findChild<QAction*>("example-reference-beat") ||
+            !window->findChild<QAction*>("example-compact-spectrogram") ||
+            !window->findChild<QAction*>("example-compact-reference-beat"))return 1;
+        if(research && !research->findChild<QAction*>("example-essentia-compact-spectrogram"))return 1;
+        std::fprintf(stderr,"GUI_PRESETS=reference-beat,compact-spectrogram,compact-reference-beat\n");
         std::fprintf(stderr,"GUI_STARTUP_STATE=%d %s\n",status->property("saveState").toInt(),qPrintable(status->toolTip()));
         return status->property("saveState").toInt()==2?0:1; // ConfigurationSaveState::Saved.
     }

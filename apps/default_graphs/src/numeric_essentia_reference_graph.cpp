@@ -2,6 +2,7 @@
 #include <core_app/numeric_essentia_reference_graph.h>
 #include "example_builder.h"
 #include <rhythm_graph_adapters/essentia_composition.h>
+#include <rhythm_graph_adapters/descriptor_composition.h>
 #include <rhythm_graph_adapters/tracking_composition.h>
 #include <rhythm_graph_adapters/sequence_source_composition.h>
 #include <rhythm_reference_ports/spectral_window.h>
@@ -148,6 +149,88 @@ void processing(examples::Builder& b,bool multi,bool finite=false) {
     coefficients(b);spectrum(b,10,1024);if(multi)spectrum(b,20,512);
     odf(b,multi);candidates(b,multi);summary(b,multi);views(b,multi,finite);
 }
+constexpr std::uint64_t spectrum_block_frames=480;
+NodeId decode_compact_amplitudes(examples::Builder& b) {
+    constexpr NodeId decoded=39;
+    b.chain(decoded,"Converter",33);
+    auto value=std::get<NumericContract>(b.output(33).view());
+    value.dtype=DType::Float32;value.representation.alignment=alignof(float);
+    auto& node=b.node(decoded);
+    auto& policy=std::get<ConverterProcessingParameters>(node.parameters).policy;
+    policy.precision_loss=PrecisionLoss::AllowDeclared;
+    // round(2^48/255) / 2^48 maps every UInt8 code to the same Float32 as code/255.
+    policy.scaling.mode=ScaleMode::DyadicAffine;policy.scaling.gain={std::uint64_t{1103823438081},-48};
+    if(own_processing_contract(value,b.limits.frame,b.limits.max_owned_metadata_bytes,node.outputs[0].contract)!=Status::ok)
+        throw std::runtime_error("Compact spectrum decoding contract");
+    b.derive(decoded);
+    return decoded;
+}
+NodeId spectrum_input(examples::Builder& b,EssentiaSpectrum spectrum) {
+    if(spectrum==EssentiaSpectrum::Full || spectrum==EssentiaSpectrum::FullComplex){
+        // Real endpoints omit the Nyquist phase. Use the shared bins for both full-spectrum controls.
+        b.chain(37,"ArrayReindex",15,examples::transform({{"indices",indices(2047,0,4096)}}));
+        return 37;
+    }
+    if(spectrum==EssentiaSpectrum::CompactFloat)return 35;
+    return decode_compact_amplitudes(b);
+}
+void spectrum_onset(examples::Builder& b,NodeId magnitude,EssentiaSpectrum spectrum) {
+    const bool complex=spectrum==EssentiaSpectrum::FullComplex;
+    const bool aubio=spectrum==EssentiaSpectrum::CompactAubioFlux ||
+        spectrum==EssentiaSpectrum::FullAubioFlux || spectrum==EssentiaSpectrum::BroadbandAubioFlux;
+    constexpr NodeId id=40;
+    std::vector<ProcessingPort> inputs{{0,PortDirection::Input,b.output(magnitude)}};
+    if(complex){
+        b.chain(38,"ArrayReindex",5,examples::transform({{"indices",indices(2047,0,4096)}}),1);
+        inputs.push_back({1,PortDirection::Input,b.output(38)});
+    }
+    const auto method=aubio?std::uint64_t{7}:std::uint64_t(complex?1:3);
+    const auto parameters=examples::transform({{"method",NumericLiteral{method}},{"sample_rate",NumericLiteral{36000.f}}});
+    const auto kind=aubio?"OnsetDescriptor":"SpectralOnset";
+    ConfiguredProcessingNode node;
+    if(rhythm_graph_adapters::make_descriptor_operation_node(id,kind,inputs,parameters,
+        b.limits.frame,b.limits.max_owned_metadata_bytes,node)!=Status::ok)throw std::runtime_error("Essentia spectrum onset contract");
+    b.graph.nodes.push_back(std::move(node));
+    b.connect(magnitude,id);
+    if(complex)b.connect(38,id,0,1);
+}
+void spectrum_tracking(examples::Builder& b,NodeId magnitude,EssentiaSpectrum spectrum) {
+    using namespace rhythm_graph_adapters;
+    spectrum_onset(b,magnitude,spectrum);
+    b.chain(45,"Window",40,examples::transform({{"size",NumericLiteral{spectrum_block_frames}}}));
+    b.chain(46,"FrameStride",45,examples::transform({{"every_n",NumericLiteral{spectrum_block_frames}},
+        {"offset",NumericLiteral{spectrum_block_frames-1}},{"materialize",true}}));
+    stage(b,50,"PeriodBeatTracker",make_tracking_operation_node,examples::transform({{"frame_rate",NumericLiteral{60.f}},
+        {"upsampling",NumericLiteral{std::uint64_t{1}}},{"minimum_bpm",NumericLiteral{40.f}},
+        {"maximum_bpm",NumericLiteral{208.f}},{"silence_zero",true}}),{{46}});
+    stage(b,61,"BeatIntervalSummary",make_sequence_source_node,{},{{50,1}});
+}
+const char* spectrum_id(EssentiaSpectrum spectrum) {
+    switch(spectrum){
+    case EssentiaSpectrum::FullComplex:return "essentia-matched-complex";
+    case EssentiaSpectrum::Full:return "essentia-matched-spectrum";
+    case EssentiaSpectrum::CompactFloat:return "essentia-compact-float";
+    case EssentiaSpectrum::CompactUInt8:return "essentia-compact-spectrogram";
+    case EssentiaSpectrum::CompactAubioFlux:return "essentia-compact-aubio-flux";
+    case EssentiaSpectrum::FullAubioFlux:return "aubio-flux-full-magnitude";
+    case EssentiaSpectrum::BroadbandAubioFlux:return "aubio-flux-broadband48";
+    case EssentiaSpectrum::FullMagnitudeFlux:return "essentia-flux-full-magnitude";
+    case EssentiaSpectrum::BroadbandFlux:return "essentia-flux-broadband48";
+    }
+    throw std::invalid_argument("Unknown Essentia spectrum");
+}
+void compact_essentia_views(examples::Builder& b) {
+    view(b,102,46);view(b,103,50,1);
+    b.chain(107,"ScalarMetricsView",61);
+}
+void compact_essentia_layout(NumericExampleGraph& example) {
+    examples::describe_compact_spectrogram(example);
+    example.positions.insert(example.positions.end(),{{39,8800,-450},{40,9250,-450},{45,9700,-450},
+        {46,10150,-450},{50,10600,-450},{61,11100,-450},
+        {102,10150,-100},{103,10600,-100},{107,11100,-100}});
+    example.node_names={{102,"Onset strength history"},{103,"Essentia: Degara beats"},{107,"Tempo, BPM"}};
+    example.scalar_names={{107,{"Tempo, BPM"}}};
+}
 void compose(examples::Builder& b,bool multi) {
     source(b);processing(b,multi);
 }
@@ -227,4 +310,32 @@ NumericExampleGraph numeric_essentia_finite_reference_example(EssentiaFiniteOpti
     std::erase_if(result.node_names,[](const auto& name){return name.node==100 || name.node==101;});
     for(auto& name:result.node_names)if(name.node==3)name.label="Essentia complete finite input";
     return result;
+}
+
+namespace {
+bool matched_magnitude_spectrum(EssentiaSpectrum spectrum) {
+    return spectrum==EssentiaSpectrum::FullAubioFlux || spectrum==EssentiaSpectrum::BroadbandAubioFlux ||
+        spectrum==EssentiaSpectrum::FullMagnitudeFlux || spectrum==EssentiaSpectrum::BroadbandFlux;
+}
+NumericExampleGraph matched_magnitude_comparison(EssentiaSpectrum spectrum) {
+    const bool broadband=spectrum==EssentiaSpectrum::BroadbandAubioFlux || spectrum==EssentiaSpectrum::BroadbandFlux;
+    auto b=examples::make_rhythm_magnitude_frontend(broadband);
+    const auto id=spectrum_id(spectrum);
+    b.graph.graph_id=id;
+    spectrum_tracking(b,broadband?decode_compact_amplitudes(b):15,spectrum);
+    return {id,broadband?"Flux: 48 broadband amplitudes":"Flux: full magnitude spectrum",b.finish()};
+}
+}
+NumericExampleGraph numeric_essentia_spectrum_example(EssentiaSpectrum spectrum) {
+    if(matched_magnitude_spectrum(spectrum))return matched_magnitude_comparison(spectrum);
+    const auto complex=spectrum==EssentiaSpectrum::FullComplex;
+    const auto compact=!complex && spectrum!=EssentiaSpectrum::Full;
+    auto b=examples::make_compact_spectral_frontend(compact);
+    const auto id=spectrum_id(spectrum);
+    b.graph.graph_id=id;
+    spectrum_tracking(b,spectrum_input(b,spectrum),spectrum);compact_essentia_views(b);
+    NumericExampleGraph example{id,"Essentia: compact spectrogram",b.finish(),compact?std::vector<NodeId>{8,9}:std::vector<NodeId>{},
+        {},{{200,{"Loopback","Microphone","Generator"}}}};
+    if(compact)compact_essentia_layout(example);
+    return example;
 }

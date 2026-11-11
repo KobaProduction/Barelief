@@ -74,3 +74,6 @@ NumericExampleGraph numeric_reference_beat_example(std::uint32_t sample_rate=480
 std::vector<NumericExampleGraph> numeric_fixture_examples();
 NumericExampleGraph numeric_startup_example();
 NumericExampleGraph numeric_compact_spectrogram_example();
+NumericExampleGraph numeric_compact_reference_beat_example();
+// Offline control using the compact PCM and STFT geometry with Mel features.
+domain::NumericProcessingGraph numeric_matched_mel_beat_graph();

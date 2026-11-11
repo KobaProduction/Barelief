@@ -214,6 +214,42 @@ void refined_candidates_from_production_history() {
     }
     require(warmup && found,"Same eight tone frontend retains the 120 BPM modulation hypothesis");
 }
+QJsonObject beat_replay(const QString& audio,const QString& output,rhythm_replay::BeatGraph graph,unsigned drop) {
+    const auto result=rhythm_replay::run({audio,output,512,60,false,graph,drop});
+    if(!result.success)std::fprintf(stderr,"beat replay error: %s\n",qPrintable(result.error));
+    require(result.success && result.analysis_frames>0,"Beat comparison processes WAV with native packet envelope");
+    require(contents(output+"/tempo.csv").split('\n').size()>2,"Beat comparison reports tempo snapshots");
+    return QJsonDocument::fromJson(contents(output+"/summary.json")).object();
+}
+QByteArray beat_intervals(const QString& output) {
+    QByteArray intervals;
+    unsigned boundaries=0;
+    for(const auto& row:contents(output+"/onsets.csv").split('\n')){
+        if(row.isEmpty() || row.startsWith("frame,"))continue;
+        const auto fields=row.split(',');require(fields.size()==7,"Beat onset CSV columns");
+        require(fields[2].toDouble()>fields[1].toDouble(),"Availability follows the center of the STFT window");
+        require(fields[6]=="4096","Compact and matched Mel carry the complete STFT interval");
+        boundaries+=fields[4]=="1";
+        intervals+=fields.mid(4).join(',')+'\n';
+    }
+    require(boundaries==2,"Initial frame and first complete frame after lost packet mark discontinuity");
+    return intervals;
+}
+void matched_beat_cadence() {
+    using rhythm_replay::BeatGraph;
+    QTemporaryDir temporary;require(temporary.isValid(),"Beat replay fixture");
+    const auto root=temporary.path(),audio=write_audio(root,44100,4*44100+17);
+    const auto compact=root+"/compact",mel=root+"/mel";
+    constexpr unsigned drop=512*160;
+    const auto a=beat_replay(audio,compact,BeatGraph::Compact,drop);
+    const auto b=beat_replay(audio,mel,BeatGraph::MatchedMel,drop);
+    const auto reference=beat_replay(audio,root+"/reference",BeatGraph::Reference,drop);
+    require(a["useful_spectral_history_bytes"].toInt()==49152 && b["useful_spectral_history_bytes"].toInt()==0 &&
+        reference["useful_spectral_history_bytes"].toInt()==0,"Only compact comparison retains spectral history");
+    require(a["trailing_samples_excluded"]==b["trailing_samples_excluded"] &&
+        b["trailing_samples_excluded"]==reference["trailing_samples_excluded"],"All beat graphs use the same complete PCM packets");
+    require(beat_intervals(compact)==beat_intervals(mel),"Matched frontend has identical sample intervals through a gap");
+}
 void refuses_existing_output_and_invalid_input() {
     QTemporaryDir temporary;require(temporary.isValid(),"Protected output fixture");
     const auto audio=write_audio(temporary.path(),48000,1024),out=temporary.path()+"/existing";
@@ -229,6 +265,7 @@ void refuses_existing_output_and_invalid_input() {
 int main(int argc,char** argv) {
     QCoreApplication app(argc,argv);
     try{
+        if(app.arguments().contains("--beat-comparison")){matched_beat_cadence();return 0;}
         if(app.arguments().contains("--tempo-evidence")){refined_candidates_from_production_history();return 0;}
         packet_partition_and_short_tail();maximum_packet_and_cadence_capacity();silence_and_explicit_cadence();float_analyzer_reuses_the_same_frontend();refuses_existing_output_and_invalid_input();return 0;
     }

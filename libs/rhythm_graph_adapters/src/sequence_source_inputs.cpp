@@ -18,7 +18,7 @@ Status validate_input(const NumericOperationInput& input,const domain::ResolvedP
 }
 }
 Status SequenceSourceOperation::preflight(std::span<const NumericOperationInput> inputs,std::span<NumericOperationOutput> outputs) const noexcept {
-    if(inputs.size()!=sequence_source_input_count(plan_.kind) || !output_contracts_match(outputs) || !pcm_stage_buffers_disjoint(inputs,outputs))return Status::invalid_argument;
+    if(inputs.size()!=plan_.inputs || !output_contracts_match(outputs) || !pcm_stage_buffers_disjoint(inputs,outputs))return Status::invalid_argument;
     const auto node=definition_view(descriptor_->node);
     for(std::size_t i=0;i<inputs.size();++i){
         if(inputs[i].port!=i)return Status::invalid_argument;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "tracking_operations.h"
+#include <algorithm>
 namespace rhythm_graph_adapters::detail {
 using namespace rhythm_reference_ports;using namespace dataflow_runtime;using namespace signal_contracts;
 namespace {
@@ -38,9 +39,19 @@ public:
     bool prepare(const TrackingPlan& p){configure_plan(p);if(!kernel_.prepare(p.rows,p.beat))return false;const auto n=kernel_.output_samples(p.rows);mask_.resize(n);times_.resize(n);return true;}
     std::size_t workspace_bytes() const noexcept override {return kernel_.workspace_bytes()+mask_.capacity()+times_.capacity()*sizeof(float);}
 private:
+    bool silence(std::span<NumericOperationOutput> out,std::size_t n) noexcept {
+        auto mask=std::span(mask_).first(n);
+        std::fill(mask.begin(),mask.end(),0);
+        return tracking_mask(out[0],mask) && batch_vector(out[1],{}) && batch_vector(out[2],{}) &&
+            batch_vector(out[3],{}) && batch_vector(out[4],{}) && tracking_unsigned_vector(out[5],{});
+    }
     bool run(std::span<const NumericOperationInput> in,std::span<NumericOperationOutput> out) noexcept override {
-        const auto n=kernel_.output_samples(in[0].contiguous_float32.size());std::size_t count=0;
-        if(!kernel_.process(in[0].contiguous_float32,std::span(mask_).first(n)) || !kernel_.beat_times(times_,count))return false;
+        const auto onset=in[0].contiguous_float32;
+        const auto n=kernel_.output_samples(onset.size());
+        if(tracking_.silence_zero && std::all_of(onset.begin(),onset.end(),[](float value){return value==0.f;}))
+            return silence(out,n);
+        std::size_t count=0;
+        if(!kernel_.process(onset,std::span(mask_).first(n)) || !kernel_.beat_times(times_,count))return false;
         return tracking_mask(out[0],std::span(mask_).first(n)) && batch_vector(out[1],std::span(times_).first(count)) && batch_vector(out[2],kernel_.periods_seconds()) && batch_vector(out[3],kernel_.block_ends_seconds()) && batch_vector(out[4],kernel_.normalized_curve()) && tracking_unsigned_vector(out[5],kernel_.state_path());
     }
     PreparedPeriodBeatTracker kernel_;std::vector<std::uint8_t> mask_;std::vector<float> times_;

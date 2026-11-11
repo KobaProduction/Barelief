@@ -1,4 +1,6 @@
 #include "support.h"
+#include "beat_comparison.h"
+#include <desktop/numeric_dsp_profile.h>
 #include <offline/audio_decoder.h>
 #include <desktop/numeric_source_format.h>
 #include <desktop/numeric_project_document.h>
@@ -85,6 +87,11 @@ void bind_analyzer_history(domain::NumericProcessingGraph& graph,const domain::P
 void validate_options(const Options& options) {
     require(!options.input.isEmpty() && !options.output_directory.isEmpty(),"Replay input and output are required");
     require(options.packet_samples>0 && options.packet_samples<=4096,"Replay packet must have 1..4096 samples");
+    const bool comparison=options.beat_graph!=BeatGraph::Replay;
+    require(comparison || !options.drop_sample,"Packet loss is available for beat comparisons");
+    require(!comparison || (options.packet_samples==512 && options.analysis_rate==60 && !options.reference_trace),
+        "Beat comparisons use 512-sample packets, preset cadence and no reference trace");
+    require(options.drop_sample%512==0,"Drop sample must start on a 512-sample packet boundary");
     require(options.analysis_rate==30 || options.analysis_rate==45 || options.analysis_rate==60,"Replay analysis rate must be 30, 45 or 60 Hz");
 }
 std::size_t maximum_cadence_hop(unsigned sample_rate,unsigned analysis_rate) {
@@ -168,6 +175,7 @@ public:
 };
 class Session {
     const Options& options_;
+    const SpectrumBeatReplay* spectrum_;
     Result result_;
     desktop_analysis::offline::AudioDecoder decoder_;
     NumericRuntimeProfile profile_=replay_profile();
@@ -176,10 +184,34 @@ class Session {
     domain::OwnedProcessingContract source_;
     detail::Observations observations_;
     ReplayCadence cadence_;
+    std::optional<detail::BeatComparison> beat_;
+    bool dropped_=false,gap_=false;
+    std::size_t trailing_samples_=0;
     std::vector<float> buffer_;
     std::size_t source_capacity_=0;
     std::uint64_t sequence_=0;
     QByteArray graph_json_,input_sha_;
+    void bind_source(domain::NodeId id) {
+        const auto contract=plan_->port_contract(id,domain::PortDirection::Output,0);
+        require(contract.has_value(),"Replay source contract missing");
+        require_status(domain::own_processing_contract(*contract,profile_.admission.frame,profile_.admission.max_owned_metadata_bytes,source_),"Cannot own replay source");
+        const auto numeric=std::get<NumericContract>(source_.view());
+        require(numeric.shape.extents[0].minimum<=options_.packet_samples && options_.packet_samples<=numeric.shape.extents[0].maximum,"Replay packet exceeds source contract");
+    }
+    void prepare_beat_graph() {
+        beat_.emplace(options_.beat_graph,result_.source_rate,spectrum_);
+        auto graph=beat_->graph();QString error;
+        if(beat_->source()==13 && !desktop::resolve_numeric_source_format(graph,13,result_.source_rate,1,profile_.admission,&error))
+            throw std::runtime_error(error.toStdString());
+        profile_=desktop::with_numeric_dsp(std::move(profile_));
+        if(spectrum_)profile_=spectrum_->attach_operations(std::move(profile_));
+        require_status(PreparedGraph::prepare_numeric(graph,profile_,plan_,state_),"Cannot prepare beat comparison graph");
+        bind_source(beat_->source());
+        const auto source=std::get<NumericContract>(source_.view());
+        buffer_.resize(std::size_t(source.shape.extents[0].maximum));
+        require(bool(desktop::encode_numeric_graph(graph,graph_json_)),"Cannot serialize beat comparison graph");
+        beat_->open(options_.output_directory);
+    }
     void prepare_graph() {
         auto graph=numeric_rhythm_replay_graph();configure_rate(graph,options_.analysis_rate);QString error;
         declare_file_packets(graph,source_capacity_,profile_.admission.frame,profile_.admission.max_owned_metadata_bytes);
@@ -189,11 +221,7 @@ class Session {
         configure_cadence_fifo(graph,minimum_cadence_fifo(options_.packet_samples,result_.source_rate,options_.analysis_rate));
         require_status(PreparedGraph::prepare_numeric(graph,profile_,plan_,state_),"Cannot prepare replay graph");
         cadence_.prepare(result_.source_rate,options_.analysis_rate,options_.packet_samples,*plan_,*state_);
-        const auto contract=plan_->port_contract(13,domain::PortDirection::Output,0);
-        require(contract.has_value(),"Replay source contract missing");
-        require_status(domain::own_processing_contract(*contract,profile_.admission.frame,profile_.admission.max_owned_metadata_bytes,source_),"Cannot own replay source");
-        const auto numeric=std::get<NumericContract>(source_.view());
-        require(numeric.shape.extents[0].minimum<=options_.packet_samples && options_.packet_samples<=numeric.shape.extents[0].maximum,"Replay packet exceeds source contract");
+        bind_source(13);
         require(bool(desktop::encode_numeric_graph(graph,graph_json_)),"Cannot serialize replay graph");
     }
     void prepare_source_storage() {
@@ -207,14 +235,30 @@ class Session {
         if(!decoder_.open(options_.input,error,dsp_kernels::ChannelPolicy::Mean))throw std::runtime_error(error.toStdString());
         result_.source_rate=decoder_.sample_rate();input_sha_=hash_file(options_.input);
         prepare_source_storage();
-        prepare_graph();observations_.open(options_.output_directory,options_.analysis_rate,options_.reference_trace);
+        if(options_.beat_graph==BeatGraph::Replay){
+            prepare_graph();
+            observations_.open(options_.output_directory,options_.analysis_rate,options_.reference_trace);
+        } else prepare_beat_graph();
         save_bytes(QDir(options_.output_directory).filePath("graph.json"),graph_json_);
     }
     FrameStamp stamp(std::size_t count) {
         FrameStamp stamp;stamp.sequence=sequence_++;stamp.source_sequence=stamp.sequence;stamp.epoch=1;stamp.producer_epoch=1;
         stamp.available=true;stamp.stream_id="file-replay";
         stamp.timestamp_ticks=stamp.sample_begin=std::int64_t(result_.input_samples);stamp.sample_count=count;stamp.has_sample_interval=true;
+        stamp.discontinuity=beat_ && (!result_.input_samples || gap_);
         return stamp;
+    }
+    void process_beat(std::size_t count,const NumericView& view) {
+        if(count!=options_.packet_samples){trailing_samples_=count;return;}
+        if(options_.drop_sample && options_.drop_sample==result_.input_samples){
+            dropped_=gap_=true;return;
+        }
+        beat_->begin_packet(double(result_.input_samples+count)/result_.source_rate);
+        const auto start=monotonic_time(nullptr);
+        const auto status=plan_->process_numeric_ports(beat_->source(),{stamp(count),view},*state_,{},
+            {detail::BeatComparison::receive,nullptr,nullptr,&*beat_});
+        beat_->finish_packet(double(monotonic_time(nullptr)-start)/1000);
+        require_status(status,"Beat comparison ingress");gap_=false;
     }
     void process(std::size_t count) {
         require(result_.input_samples<=std::uint64_t(INT64_MAX)-count,"Replay source timeline exhausted");
@@ -223,12 +267,16 @@ class Session {
         // Storage covers the prepared envelope; actual/sample_count contain
         // only decoded samples, including the short final packet.
         NumericView view{&contract,std::as_bytes(std::span{buffer_}),{&plane,1},{count,1}};
+        if(beat_)process_beat(count,view);
+        else process_replay(count,view);
+        result_.input_samples+=count;
+        if(!beat_)drain_cadence();
+    }
+    void process_replay(std::size_t count,const NumericView& view) {
         observations_.available_at(double(result_.input_samples+count)/result_.source_rate);
         const auto status=plan_->process_numeric_ports(13,{stamp(count),view},*state_,{}, {detail::Observations::receive,nullptr,nullptr,&observations_});
         observations_.check();
         if(status!=Status::ok)throw std::runtime_error("Replay ingress sample "+std::to_string(result_.input_samples)+" count "+std::to_string(count)+" status "+std::to_string(unsigned(status)));
-        result_.input_samples+=count;
-        drain_cadence();
     }
     void emit_cadence(const MixerInputStats& queued) {
         const auto hop=cadence_.hop();
@@ -254,26 +302,46 @@ class Session {
             process(count);
         }
     }
+    QJsonObject finish_observations() {
+        if(!beat_){
+            cadence_.finish(result_.input_samples,cadence_.queue(*plan_,*state_));
+            result_.analysis_frames=observations_.frames();
+            auto summary=observations_.finish();summary["schema"]="rhythm-replay.v1";
+            summary["analysis_rate"]=int(options_.analysis_rate);summary["analyzer_input"]="float32-linear";
+            return summary;
+        }
+        require(!options_.drop_sample || dropped_,"Requested packet loss lies outside complete audio packets");
+        auto summary=beat_->finish(*plan_,*state_,profile_);result_.analysis_frames=beat_->frames();
+        summary["graph_id"]=QString::fromStdString(plan_->numeric_definition()->graph_id);
+        summary["analysis_rate"]=options_.beat_graph==BeatGraph::Reference?result_.source_rate/512.:60.;
+        summary["dropped_at_sample"]=double(options_.drop_sample);
+        summary["trailing_samples_excluded"]=double(trailing_samples_);
+        return summary;
+    }
     void finish() {
-        cadence_.finish(result_.input_samples,cadence_.queue(*plan_,*state_));
-        auto summary=observations_.finish();result_.analysis_frames=observations_.frames();
-        summary["schema"]="rhythm-replay.v1";summary["input"]=QFileInfo(options_.input).absoluteFilePath();
+        auto summary=finish_observations();summary["input"]=QFileInfo(options_.input).absoluteFilePath();
         summary["input_sha256"]=QString::fromLatin1(input_sha_);summary["input_samples"]=double(result_.input_samples);
-        summary["source_rate"]=int(result_.source_rate);summary["analysis_rate"]=int(options_.analysis_rate);
+        summary["source_rate"]=int(result_.source_rate);
         summary["packet_samples"]=double(options_.packet_samples);summary["channel_policy"]="mean";
-        summary["analyzer_input"]="float32-linear";
         summary["graph_sha256"]=QString::fromLatin1(QCryptographicHash::hash(graph_json_,QCryptographicHash::Sha256).toHex());
         summary["labels_supplied_to_analyzer"]=false;
         save_bytes(QDir(options_.output_directory).filePath("summary.json"),QJsonDocument(summary).toJson());
         result_.success=true;
     }
 public:
-    explicit Session(const Options& options):options_(options){}
+    explicit Session(const Options& options,const SpectrumBeatReplay* spectrum=nullptr):options_(options),spectrum_(spectrum){}
     Result run(){prepare();read_stream();finish();return result_;}
 };
 }
-Result run(const Options& options) {
-    try{return Session(options).run();}
+namespace {
+Result run_session(const Options& options,const SpectrumBeatReplay* spectrum) {
+    try{return Session(options,spectrum).run();}
     catch(const std::exception& error){Result result;result.error=QString::fromUtf8(error.what());return result;}
+}
+}
+Result run(const Options& options) {return run_session(options,nullptr);}
+Result run_spectrum_beat(const Options& options,const SpectrumBeatReplay& spectrum) {
+    auto comparison=options;comparison.beat_graph=BeatGraph::Compact;
+    return run_session(comparison,&spectrum);
 }
 }

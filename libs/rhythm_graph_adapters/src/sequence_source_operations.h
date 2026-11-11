@@ -12,6 +12,7 @@ namespace rhythm_graph_adapters::detail {
 enum class SequenceSourceKind {Fusion,Selection,Events,Rate,IntervalSummary,PcmSummary,Activation,Difference,PcmDifference,Trajectory};
 struct SequenceSourceShape {signal_contracts::DType dtype=signal_contracts::DType::Float32;signal_contracts::Rank rank=signal_contracts::Rank::Scalar;std::size_t rows=1,columns=1;bool variable=false;};
 struct SequenceSourcePlan {
+    std::size_t inputs=1;
     SequenceSourceKind kind=SequenceSourceKind::Fusion;
     std::size_t maximum=0,features=1,frames=0,events=0,bins=0,kernel_bytes=0,buffer_bytes=0;
     bool reset_each_call=true;

@@ -12,7 +12,7 @@ struct TrackingPlan {
     std::array<std::size_t,5> counts{};
     std::array<BatchShape,32> shape{};
     float period=1,minimum_time=5,start_silence=0,stop_silence=0,frame_time=512;
-    bool frame=false,control=false;
+    bool frame=false,control=false,silence_zero=false;
     rhythm_reference_ports::BandBeatEmphasisConfig emphasis;
     rhythm_reference_ports::ErbFilterBankConfig erb;
     rhythm_reference_ports::GlobalOnsetRecipeConfig global;

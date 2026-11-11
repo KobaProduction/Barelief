@@ -25,8 +25,11 @@ bool source_geometry(const domain::ResolvedProcessingNode& n,SequenceSourcePlan&
     }else if(input.representation.encoding!=StorageEncoding::Native)return false;
     return p.maximum && p.frames && p.features;
 }
+bool supported_input_count(const SequenceSourcePlan& p) noexcept {
+    return p.inputs==sequence_source_input_count(p.kind) || (p.kind==SequenceSourceKind::IntervalSummary && p.inputs==1);
+}
 bool secondary_geometry(const domain::ResolvedProcessingNode& n,const SequenceSourcePlan& p) noexcept {
-    if(n.inputs.size()!=sequence_source_input_count(p.kind))return false;
+    if(!supported_input_count(p))return false;
     for(std::size_t i=0;i<n.inputs.size();++i)if(n.inputs[i].id!=i)return false;
     if(n.inputs.size()==1)return true;
     NumericContract input;if(!numeric_port(n,true,1,input) || input.dtype!=DType::Float32 || input.channel_order.size()!=1)return false;
@@ -39,6 +42,6 @@ std::size_t sequence_source_input_count(SequenceSourceKind kind) noexcept {
     return kind==SequenceSourceKind::Fusion || kind==SequenceSourceKind::Selection || kind==SequenceSourceKind::Events || kind==SequenceSourceKind::IntervalSummary?2:1;
 }
 bool sequence_source_plan(const domain::ResolvedProcessingNode& n,SequenceSourcePlan& p) noexcept {
-    p={};return identify(n.kind,p.kind) && source_geometry(n,p) && sequence_source_settings(n,p) && secondary_geometry(n,p) && sequence_source_storage(n,p);
+    p={};p.inputs=n.inputs.size();return identify(n.kind,p.kind) && source_geometry(n,p) && sequence_source_settings(n,p) && secondary_geometry(n,p) && sequence_source_storage(n,p);
 }
 }

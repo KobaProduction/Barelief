@@ -4,8 +4,7 @@
 #include <desktop/numeric_project_document.h>
 #include <control/numeric_remote_support.h>
 #include <dataflow_runtime/runtime.h>
-#include <dsp_graph_adapters/profile.h>
-#include <speex_backend.h>
+#include <desktop/numeric_dsp_profile.h>
 #include <QJsonDocument>
 #include <QDebug>
 #include <QJsonArray>
@@ -40,13 +39,11 @@ dataflow_runtime::NumericRuntimeProfile desktop_profile() {
     auto profile=dataflow_runtime::NumericRuntimeProfile{{512,2048,16,32,1024*1024,4*1024*1024,frame_limits},
         {{desktop::NumericFrameBudget::payload_bytes,desktop::NumericFrameBudget::payload_bytes,desktop::NumericFrameBudget::payload_bytes,1024*1024},fixed,desktop::NumericFrameBudget::payload_bytes},
         {32768,8,262144,262144,16*1024*1024},{true,true,true},true};
-    profile.music_enabled=true;profile.shared_silence_bytes=0;
-    profile.experimental_resampling_enabled=true;
-    profile.resampler_backend=&desktop_resampling::speex_backend_factory();
+    profile.shared_silence_bytes=0;
     profile.monotonic_nanoseconds=[](void*) noexcept -> std::uint64_t {
         return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     };
-    return dsp_graph_adapters::with_dsp_operations(std::move(profile));
+    return desktop::with_numeric_dsp(std::move(profile));
 }
 
 }

@@ -58,6 +58,7 @@ bool config_legacy(const domain::ResolvedProcessingNode& n,TrackingPlan& p) noex
     return scalar_parameter(n,"maximum_vote_bpm",1000,p.vote.maximum_bpm);
 }
 bool silence_config(const domain::ResolvedProcessingNode& n,TrackingPlan& p) noexcept {
+    if(p.kind==TrackingKind::PeriodBeat && !batch_bool(n,"silence_zero",false,p.silence_zero))return false;
     std::size_t boundaries=1,seed=0;
     if(!scalar_parameter(n,"threshold_power",1e-6f,p.silence.threshold_power) || !scalar_parameter(n,"noise_trigger_power",1e-10f,p.silence.noise_trigger_power) || !scalar_parameter(n,"noise_gain",1e-10f,p.silence.noise_gain) ||
        !batch_bool(n,"add_noise",true,p.silence.add_noise) || !integer_parameter(n,"silence_boundaries",1,boundaries) || boundaries>1 || !integer_parameter(n,"noise_seed",0,seed) || seed>UINT32_MAX)return false;

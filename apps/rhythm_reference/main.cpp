@@ -4,6 +4,8 @@
 #include "fourier_profile.h"
 #include "research_profile.h"
 #include "offline_run.h"
+#include <core_app/numeric_essentia_reference_graph.h>
+#include <rhythm_replay/spectrum_beat_replay.h>
 #include <pipeline/numeric_engine.h>
 #include <control/numeric_control_server.h>
 #include <control/numeric_remote_support.h>
@@ -35,6 +37,8 @@ pipeline::NumericEngine::ProfileDecorator profile_for(const NumericExampleGraph&
 }
 void options(QCommandLineParser& parser) {
     add_whole_input_options(parser);
+    parser.addOption({"spectrum-beat","Replay the same 36 kHz STFT: complex, full, compact-float, compact-u8, compact-aubio-flux, full-aubio-flux, broadband48-aubio-flux, full-flux or broadband48-flux","mode"});
+    parser.addOption({"drop-sample","Skip one native PCM packet at the specified offset during spectrum replay","sample","0"});
     parser.addHelpOption();parser.addOption({"export","Export fresh loadable research graph projects","directory"});
     parser.addOption({"preset","Library reference stable ID","id","aubio-reference"});
     parser.addOption({"project","Load a versioned graph project instead of a built-in recipe","path"});
@@ -86,6 +90,32 @@ int run(QCoreApplication& app,const QCommandLineParser& parser,const NumericExam
     qInfo()<<"Research graph"<<example.id<<"port"<<server.port()<<"duration_ms"<<settings->duration;
     return app.exec();
 }
+std::optional<EssentiaSpectrum> spectrum_mode(const QString& mode) {
+    if(mode=="complex")return EssentiaSpectrum::FullComplex;
+    if(mode=="full")return EssentiaSpectrum::Full;
+    if(mode=="compact-float")return EssentiaSpectrum::CompactFloat;
+    if(mode=="compact-u8")return EssentiaSpectrum::CompactUInt8;
+    if(mode=="compact-aubio-flux")return EssentiaSpectrum::CompactAubioFlux;
+    if(mode=="full-aubio-flux")return EssentiaSpectrum::FullAubioFlux;
+    if(mode=="broadband48-aubio-flux")return EssentiaSpectrum::BroadbandAubioFlux;
+    if(mode=="full-flux")return EssentiaSpectrum::FullMagnitudeFlux;
+    if(mode=="broadband48-flux")return EssentiaSpectrum::BroadbandFlux;
+    return {};
+}
+int run_spectrum_beat(const QCommandLineParser& parser) {
+    const auto input=spectrum_mode(parser.value("spectrum-beat"));
+    if(!input || !parser.isSet("input") || !parser.isSet("output"))return 2;
+    bool valid_drop=false;const auto drop=parser.value("drop-sample").toULongLong(&valid_drop);
+    if(!valid_drop)return 2;
+    const bool display=*input==EssentiaSpectrum::CompactFloat || *input==EssentiaSpectrum::CompactUInt8 ||
+        *input==EssentiaSpectrum::CompactAubioFlux;
+    const auto history=display?49152u:0u;
+    rhythm_replay::SpectrumBeatReplay replay{numeric_essentia_spectrum_example(*input).graph,
+        attach_research_operations,40,45,46,50,61,1,480,history};
+    const auto result=rhythm_replay::run_spectrum_beat({parser.value("input"),parser.value("output"),512,60,false,rhythm_replay::BeatGraph::Compact,drop},replay);
+    if(!result.success)qCritical().noquote()<<result.error;
+    return result.success?0:2;
+}
 int run_project(QCoreApplication& app,const QCommandLineParser& parser) {
     desktop::NumericProjectDocument document;domain::NumericProcessingGraph graph;
     const auto loaded=desktop::load_numeric_project(parser.value("project"),document,graph);
@@ -94,23 +124,30 @@ int run_project(QCoreApplication& app,const QCommandLineParser& parser) {
     const NumericExampleGraph example{id.c_str(),id.c_str(),std::move(graph)};
     return run(app,parser,example);
 }
+int run_preset(QCoreApplication& app,const QCommandLineParser& parser) {
+    const auto presets=numeric_library_reference_presets();
+    if(parser.isSet("export"))return export_reference_graphs(parser.value("export"),presets)?0:2;
+    const auto selected=parser.value("preset").toStdString();
+    const auto matches=[&](const auto& example){return selected==example.id;};
+    const auto preset=std::find_if(presets.begin(),presets.end(),matches);
+    if(preset!=presets.end())return run(app,parser,*preset);
+    const auto variants=numeric_library_reference_examples();
+    const auto variant=std::find_if(variants.begin(),variants.end(),matches);
+    return variant==variants.end()?2:run(app,parser,*variant);
+}
+int run_requested_mode(QCoreApplication& app,const QCommandLineParser& parser) {
+    if(parser.isSet("spectrum-beat"))return run_spectrum_beat(parser);
+    if(parser.isSet("whole-input"))return run_whole_input(whole_input_arguments(parser));
+    if(parser.isSet("input") || parser.isSet("output") || parser.isSet("packet-samples") || parser.isSet("frontend-diagnostic"))return 2;
+    if(parser.isSet("project"))return run_project(app,parser);
+    return run_preset(app,parser);
+}
 }
 int main(int argc,char** argv) {
     qputenv("QT_FORCE_STDERR_LOGGING","1");
     QCoreApplication app(argc,argv);app.setApplicationName("rhythm_reference_runner");
     QCommandLineParser parser;options(parser);parser.process(app);
     try {
-        if(parser.isSet("whole-input"))return run_whole_input(whole_input_arguments(parser));
-        if(parser.isSet("input") || parser.isSet("output") || parser.isSet("packet-samples") || parser.isSet("frontend-diagnostic"))return 2;
-        if(parser.isSet("project"))return run_project(app,parser);
-        const auto presets=numeric_library_reference_presets();
-        if(parser.isSet("export"))return export_reference_graphs(parser.value("export"),presets)?0:2;
-        const auto selected=parser.value("preset").toStdString();
-        const auto matches=[&](const auto& example){return selected==example.id;};
-        const auto preset=std::find_if(presets.begin(),presets.end(),matches);
-        if(preset!=presets.end())return run(app,parser,*preset);
-        const auto variants=numeric_library_reference_examples();
-        const auto variant=std::find_if(variants.begin(),variants.end(),matches);
-        return variant==variants.end()?2:run(app,parser,*variant);
+        return run_requested_mode(app,parser);
     }catch(const std::exception& error){qCritical()<<error.what();return 2;}
 }

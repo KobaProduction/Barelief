@@ -5,7 +5,7 @@ namespace domain {
 struct PowerToDbParameters {
     double reference=1,amin=1e-10,top_db=80;
     bool top_db_enabled=true;
-    std::string_view reference_mode="value",axes="all";
+    std::string_view reference_mode="value",axes="all",input_representation="power";
 };
 bool power_to_db_parameters(const ResolvedProcessingNode&,PowerToDbParameters&) noexcept;
 signal_contracts::Status power_to_db_output_contract(const ConfiguredProcessingNode&,

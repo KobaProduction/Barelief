@@ -1,2 +1,2 @@
 # Explicit optional GPL/AGPL research composition root.
-include_rules = ['+rhythm_graph_adapters', '+offline/audio_decoder.h']
+include_rules = ['+rhythm_graph_adapters', '+offline/audio_decoder.h', '+rhythm_replay/spectrum_beat_replay.h']

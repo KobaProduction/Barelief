@@ -20,7 +20,14 @@ Status prepare_frame_stride(detail::PlanNode& node,const ResolvedProcessingNode&
     ProcessingParameterView value;
     if(resolve_processing_parameter(source,"materialize",value)!=Status::ok)return Status::invalid_argument;
     const auto* materialize=std::get_if<bool>(&value);if(!materialize)return Status::invalid_argument;
-    node.materialize_stride=*materialize;return prepare_emission_stride(node,source,"every_n");
+    node.materialize_stride=*materialize;
+    const auto status=prepare_emission_stride(node,source,"every_n");
+    if(status!=Status::ok)return status;
+    double offset=0;
+    if(!numeric_parameter(source,"offset",offset) || offset<0 || offset>=node.frame_hop || std::floor(offset)!=offset)
+        return Status::invalid_argument;
+    node.stride_offset=std::size_t(offset);
+    return Status::ok;
 }
 Status prepare_declared_window(detail::PlanNode& node,const ResolvedProcessingNode& source,std::size_t count,const detail::PlanNode* previous) {
     ProcessingParameterView function,periodic;

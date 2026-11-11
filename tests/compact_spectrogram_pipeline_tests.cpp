@@ -1,5 +1,6 @@
 #include <core_app/numeric_default_graph.h>
 #include <dataflow_runtime/runtime.h>
+#include <desktop/numeric_dsp_profile.h>
 #include <domain/graph/node_factory.h>
 #include <desktop/numeric_project_document.h>
 #include <offline/audio_decoder.h>
@@ -36,7 +37,7 @@ const ConfiguredProcessingNode& node(const NumericProcessingGraph& graph,NodeId 
 NumericRuntimeProfile profile() {
     NumericRuntimeProfile p{limits,{{16777216,16777216,16777216,1048576},0,67108864},
         {1048576,8,4194304,4194304,4194304},{true,true,true}};
-    p.music_enabled=p.experimental_resampling_enabled=true;p.resampler_backend=&desktop_resampling::speex_backend_factory();return p;
+    return desktop::with_numeric_dsp(std::move(p));
 }
 float element(const NumericView& v,std::size_t index) {
     if(v.contract->dtype==DType::UInt8){std::uint8_t value=0;check(load_element(v,{0,index,0},value)==Status::ok,"load UInt8 code");return float(value);}
@@ -52,7 +53,27 @@ struct Observation {
     std::uint64_t classical_rows=0;
     std::vector<float> boundaries;
     std::uint64_t rows=0,saturated=0,zero=0;
-    std::int64_t last_ticks=0;
+    std::int64_t last_ticks=0,last_begin=0;
+    std::size_t db_frames=0,onsets=0,beat_grids=0,beat_count=0;
+    float bpm=0;
+    void db(const NumericView& v,const FrameStamp& stamp) {
+        check(v.contract->dtype==DType::Float32 && v.contract->unit==NumericUnit::Decibels && v.actual[0]==96,
+            "one native Float32 dB vector with the compact channel order");
+        check(db_frames<rows && stamp.timestamp_ticks==last_ticks && stamp.sample_begin==last_begin &&
+            stamp.has_sample_interval && stamp.sample_count==4096,"adapter preserves the frame stamp and interval");
+        for(std::size_t i=0;i<96;++i){
+            const float amplitude=recent[db_frames%512][i]/255.f;
+            const float expected=10.f*std::log10(std::max(1e-10f,amplitude*amplitude));
+            check(std::abs(element(v,i)-expected)<1e-5f,"fixed linear UInt8 amplitude decoded to power dB");
+        }
+        ++db_frames;
+    }
+    void beats(const NumericView& v) {
+        check(v.actual[0]==481 && v.contract->dtype==DType::UInt8,"eight seconds of beat decisions at 60 fps");
+        beat_count=0;
+        for(std::size_t i=0;i<v.actual[0];++i)beat_count+=element(v,i)==1;
+        ++beat_grids;
+    }
     void broadband(const NumericView& v) {
         for(std::size_t band=0;band<48;++band) {
             float maximum=0;unsigned bins=0;
@@ -70,7 +91,7 @@ struct Observation {
     }
     void codes(const NumericView& v,const FrameStamp& stamp) {
         check(v.contract->dtype==DType::UInt8 && v.actual[0]==96,"compact code contract");
-        if(rows)check(stamp.timestamp_ticks-last_ticks==600,"exact hop600 timestamps");last_ticks=stamp.timestamp_ticks;
+        if(rows)check(stamp.timestamp_ticks-last_ticks==600,"exact hop600 timestamps");last_ticks=stamp.timestamp_ticks;last_begin=stamp.sample_begin;
         for(unsigned j=0;j<96;++j) {
             const auto expected=unsigned(std::floor(255*std::clamp(double(row[j]),0.,1.)+.5));
             check(element(v,j)==float(expected),"shared UInt8 amplitude scale oracle");recent[rows%512][j]=std::uint8_t(expected);
@@ -96,6 +117,10 @@ struct Observation {
         case 31:self.broadband(v);break;
         case 32:self.notes(v);break;
         case 33:self.codes(v,event.frame.stamp);break;
+        case 2101:self.db(v,event.frame.stamp);break;
+        case 2103:check(std::isfinite(element(v,0)) && element(v,0)>=0,"finite scalar onset");++self.onsets;break;
+        case 2108:self.bpm=element(v,0);break;
+        case 2109:self.beats(v);break;
         default:break;
         }
     }
@@ -172,6 +197,35 @@ void synthetic(Fixture& f) {
         f.feed(std::span(pcm).first(packet%3==0?127:256));
     }
     check(f.observed.rows>512,"ring wrapped");(void)f.history();
+}
+std::array<float,512> rhythm_packet(std::uint64_t begin,bool silence) {
+    std::array<float,512> pcm{};
+    if(silence)return pcm;
+    for(std::size_t i=0;i<pcm.size();++i){
+        const auto sample=begin+i;
+        const auto t=double(sample)/48000.;
+        const auto envelope=std::exp(-double(sample%24000)/288.);
+        for(const double hz:{110.,251.,503.,997.,1999.,4001.,6007.,10007.})
+            pcm[i]+=float(.08*envelope*std::sin(2*std::numbers::pi*hz*t));
+    }
+    return pcm;
+}
+void verify_compact_beat(bool silence) {
+    Fixture rhythm(numeric_compact_reference_beat_example().graph),spectrum;
+    check(rhythm.graph.graph_id=="compact-reference-beat" && rhythm.graph.execution_interval==Ratio{1,60},
+        "standalone compact beat preset and explicit analysis cadence");
+    for(std::size_t packet=0;packet<1125;++packet){
+        const auto pcm=rhythm_packet(rhythm.position,silence);
+        rhythm.feed(pcm);spectrum.feed(pcm);
+        check(rhythm.observed.rows==spectrum.observed.rows,"shared frontend produces the same frame count");
+        const auto row=rhythm.observed.rows;
+        if(row)check(rhythm.observed.recent[(row-1)%512]==spectrum.observed.recent[(row-1)%512] &&
+            rhythm.observed.last_begin==spectrum.observed.last_begin,"shared frontend preserves every code and sample interval");
+    }
+    const auto& seen=rhythm.observed;
+    check(seen.rows==1+(12*36000-4096)/600 && seen.rows==seen.db_frames && seen.rows==seen.onsets,"one onset per complete hop600 spectrum");
+    check(seen.beat_grids==1+(seen.rows-1)/13,"tempo and beat grid share the 13-frame stride");
+    check(silence?(seen.bpm==0 && seen.beat_count==0):(std::abs(seen.bpm-120)<5 && seen.beat_count>=10),"compact rhythm decision");
 }
 QJsonObject spectrogram_view_layout() {
     const auto example=numeric_compact_spectrogram_example();const auto& source=example.compact_layouts.front();
@@ -314,6 +368,9 @@ NumericProcessingGraph configured_graph(int argc,char** argv) {
 int main(int argc,char** argv) {
     QCoreApplication app(argc,argv);
     if(argc==3 && QString::fromLocal8Bit(argv[1])=="--export-project"){persistence(numeric_compact_spectrogram_graph(),QString::fromLocal8Bit(argv[2]));return 0;}
+    if(argc==2 && QString::fromLocal8Bit(argv[1])=="--compact-beat"){
+        verify_compact_beat(false);verify_compact_beat(true);return 0;
+    }
     periodic_window();q15_partition();pcm16_window_silence();Fixture fixture(configured_graph(argc,argv));
     if(argc>=3 && QString::fromLocal8Bit(argv[1])!="--synthetic"){music(fixture,QString::fromLocal8Bit(argv[1]),20,30);export_history(fixture,QString::fromLocal8Bit(argv[2]));}
     else {synthetic(fixture);if(argc==4)export_history(fixture,QString::fromLocal8Bit(argv[3]));else persistence(fixture.graph);}

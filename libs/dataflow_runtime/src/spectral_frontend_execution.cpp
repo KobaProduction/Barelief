@@ -48,6 +48,16 @@ bool read_row(const void* user,std::size_t row,std::span<float> values) noexcept
     }
     return true;
 }
+bool read_linear_u8_power(const void* user,std::size_t row,std::span<float> values) noexcept {
+    const auto& source=*static_cast<const NumericView*>(user);
+    for(std::size_t column=0;column<values.size();++column){
+        std::uint8_t code=0;
+        if(load_element(source,element(source.contract->shape.rank,row,column),code)!=Status::ok)return false;
+        const float amplitude=float(code)/255.f;
+        values[column]=amplitude*amplitude;
+    }
+    return true;
+}
 bool write_row(void* user,std::size_t row,std::span<const float> values) noexcept {
     auto& destination=*static_cast<MutableNumericView*>(user);
     for(std::size_t column=0;column<values.size();++column){
@@ -126,7 +136,8 @@ Status execute_mel(OperationKernelState& kernel,const State& state,const Numeric
 }
 Status execute_db(OperationKernelState& kernel,const NumericView& source,MutableNumericView& destination) noexcept {
     const auto size=matrix_size(source);
-    return kernel.db->process({&source,read_row},size[0],size[1],{&destination,write_row})?Status::ok:Status::invalid_argument;
+    const auto reader=source.contract->dtype==DType::UInt8?read_linear_u8_power:read_row;
+    return kernel.db->process({&source,reader},size[0],size[1],{&destination,write_row})?Status::ok:Status::invalid_argument;
 }
 Status publish(State& state,const DataFrameView& current,MutableNumericView& destination,bool available) noexcept {
     auto stamp=current.stamp;stamp.available=stamp.available && available;
