@@ -186,8 +186,10 @@ live frontend отклоняется при Prepare. Сканер формиру
 
 ## Проверки и встроенный benchmark
 
-`resampling_modes_tests` проверяет шесть режимов, packet partitioning,
-state copy, planar isolation и отсутствие hot allocations.
+`resampling_modes_tests` проверяет шесть режимов, дробление пакетов, копирование
+и сброс состояния, независимость плоскостей, частотную характеристику и отсутствие
+выделений памяти при обработке. Время подготовки и обработки измеряет отдельный
+стенд `resampler_packet_benchmark`.
 `resampler_accuracy_tests` сравнивает Float32 с прямой double свёрткой,
 проверяет DC, passband/phase, остаточные компоненты и stopband при8:1.
 `resampler_runtime_tests` проверяет положительные/отрицательные origin,

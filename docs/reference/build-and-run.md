@@ -39,13 +39,32 @@ cmake --build --preset debug
 Для возврата к GNU ld задайте `-DCMAKE_EXE_LINKER_FLAGS_DEBUG=`.
 Замена линковщика требует повторной проверки собранных программ.
 
+Формат сообщений реестра проверяет `aggregator_wire_tests` в памяти.
+`aggregator_tests` проверяет регистрацию, переподключение и отмену через TCP
+loopback и входит в `release-integration`.
+
+В `tests/` каталог соответствует границе, которую проверяет сценарий.
+
+| Каталог | Что проверяется |
+| --- | --- |
+| `dsp` | Численные операции, независимые эталоны и измерения |
+| `runtime` | Контракты данных, исполнение схемы, доставка кадров, History, хранение |
+| `protocol` | BDSP DATA/CONTROL, реестр, сессии и транспортные адаптеры |
+| `ui` | Модели редактора, Qt-компоненты, рабочая область и GUI-прогоны |
+| `platform` | Захват, публичный CLI, SDK и проверка артефактов |
+| `tooling` | Скрипты сборки, выбор тестов и инструменты качества |
+
+Общие помощники лежат в `tests/support`, входные данные — в `tests/fixtures`.
+Имена CTest обозначают сценарии. Один executable может предоставлять несколько
+отдельных запусков.
+
 Обычные `release`, `debug` и `sdk` CTest presets выбирают короткие
 `quick` unit/component/core/node проверки. Все тесты остаются
 зарегистрированными; более широкие прогоны выбираются явно:
 
 ```powershell
 ctest --preset release-kernel       # численные DSP kernels
-ctest --preset release-node         # контракты и допуск узлов
+ctest --preset release-node         # контракты и допуск узлов без Qt UI
 ctest --preset release-integration  # взаимодействие подсистем, включая UI
 ctest --preset release-ui           # UI primitives и широкие UI-сценарии
 ctest --preset release-audit        # сбор машинных UI evidence
@@ -53,6 +72,26 @@ ctest --preset release-long         # длительные DSP/analysis/componen
 ctest --preset release-all          # все зарегистрированные CTest
 ctest --preset local-push           # quick-проверки локального pre-push
 ctest --preset release-validation   # полный обязательный набор перед релизом
+```
+
+Для `RhythmAnalyzer` выбирайте проверку по изменённой границе.
+`rhythm_kernel_tests` проверяет алгоритм с входными данными в памяти.
+`rhythm_runtime_tests` проверяет допуск входа, недоступность кадров и
+счётчики clipping на малой схеме с историей. Он входит в `quick` и
+`release-node`. `rhythm_preset_integration_tests` проверяет соединения
+готовых схем, подготовку и явную передачу Fs. Он входит в `release-integration`.
+Оба теста схем работают без приложения. Проверки выбора пресета и появления
+данных в связанных видах выполняются отдельными GUI-сценариями.
+
+При изменении захвата запустите `numeric_capture_continuity` для потока
+пакетов или `numeric_capture_resource_admission` для допуска ресурсов.
+При изменении локальной или удалённой History можно запустить соответствующий
+сценарий из одной сборочной цели.
+
+```powershell
+cmake --build --preset release --target numeric_desktop_host_tests
+ctest --preset release-integration -R '^numeric_desktop_host_local_history$'
+ctest --preset release-integration -R '^numeric_desktop_host_remote_history$'
 ```
 
 Локальный `pre-push` запускает `local-push`: только `quick`, с исключением
@@ -74,15 +113,19 @@ portable-профили также проходят полный набор. У�
 Отдельные `release-integration` и `release-long` остаются доступны вручную.
 
 Для полного Debug/SDK прогона используйте `debug-all`/`sdk-all`.
-Все CTest presets запускают до шести тестов одновременно. Измерения
-`performance_tests` и `portable_dsp_cadence_tests` имеют `RUN_SERIAL`: CTest
-дожидается завершения остальных тестов и выполняет каждое измерение отдельно.
-Так же изолированы `numeric_graph_action_tests` (много представлений Qt) и
-`numeric_shutdown_tests` (ограниченный срок запуска и завершения дочернего GUI).
-Отдельно выполняются оба `numeric_application_temporal_fft`-сценария: они
-измеряют отзывчивость обновлений и последовательно меняют много ревизий схемы.
-При шести конкурирующих приложениях эти сценарии превышали прежние сроки;
-их проверки и таймауты сохранены.
+Все CTest presets запускают до шести тестов одновременно. Проверка счётчиков
+`performance_tests`, `portable_dsp_cadence_tests`,
+`numeric_desktop_host_preview_cadence` и `numeric_capture_packet_cadence` имеют
+`RUN_SERIAL`: CTest дожидается завершения остальных тестов и выполняет их отдельно.
+Так же изолированы `numeric_shutdown_enabled`, `numeric_shutdown_disabled`
+и `numeric_shutdown_protected`. Каждый сценарий запускает один дочерний GUI
+с отдельным проектом и проверяет сохранение при завершении.
+Один `numeric_application_temporal_fft` проверяет Apply и доставку матрицы и
+строки одной ревизии. Два значения Fs, оконные функции, координаты и заполнение
+History тишиной проверяет переносимый `temporal_fft_tests`. Сценарий
+`numeric_application_selector_save` проверяет выбор источника и сохранение проекта.
+Замеры времени оконных правок запускаются явно через
+`numeric_application_tests --temporal-fft-diagnostics <48000|44100>`.
 Остальные процессы с тестовой Qt-платформой используют общий CTest-ресурс
 `barelief_qt_gui`: GUI-проверки не конкурируют друг с другом при старте и
 отрисовке. Переносимые/DSP-проверки продолжают выполняться параллельно.

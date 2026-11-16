@@ -1,0 +1,6 @@
+# Essentia evidence records the raw SHA-256 of these inputs.
+tests/dsp/essentia_defined_behavior_probe.py text eol=lf
+tests/dsp/essentia_defined_behavior_repair.py text eol=lf
+tests/dsp/essentia_defined_wrappers.py text eol=lf
+tests/dsp/essentia_global_native_probe.cpp text eol=lf
+tests/dsp/essentia_storage_repro.cpp text eol=lf

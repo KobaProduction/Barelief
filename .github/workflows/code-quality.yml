@@ -35,7 +35,7 @@ jobs:
       - name: Module boundaries
         run: python scripts/vendor/chromium_checkdeps/checkdeps.py --root .
       - name: Boundary regression checks
-        run: python tests/checkdeps_tests.py
+        run: python tests/tooling/checkdeps_tests.py
       - id: qt
         uses: jurplel/install-qt-action@a9c63c7c123f3069cff414e7e482d95dfa9d8125
         with:

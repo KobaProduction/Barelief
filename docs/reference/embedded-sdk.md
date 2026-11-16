@@ -188,7 +188,7 @@ consumer и установленный host component внутри `cmake-build-
 
 Host-тесты `embedded_numeric_persistence_tests`, `embedded_numeric_session_tests`
 и `embedded_nvs_adapter_tests` проверяют программные границы. Harness
-`tests/embedded_sdk_component` компилирует stock components с fake-IDF и принимает
+`tests/platform/embedded_sdk_component` компилирует stock components с fake-IDF и принимает
 `SDK_ROOT` для проверки установленного source tree. Их результаты не заменяют
 Xtensa compilation, firmware link и запуск на плате. Фактические heap/stack,
 timing, UART/WiFi throughput и устойчивость NVS к отключению питания измеряются

@@ -12,7 +12,7 @@ from project_environment import activate
 def main() -> int:
     root = Path(__file__).resolve().parent.parent
     activate(root)
-    sys.path.insert(0, str(root / "tests"))
+    sys.path.insert(0, str(root / "tests" / "tooling"))
     sys.path.insert(0, str(root / "scripts"))
     with tempfile.TemporaryDirectory(prefix="quality-regressions-") as directory:
         environment = {

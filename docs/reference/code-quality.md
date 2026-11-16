@@ -68,9 +68,9 @@ Serena помогает с навигацией/рефакторингом и н
 выбирает основные `quick`-тесты и исключает `integration|audit|native|long`.
 Полный набор обязателен в `Release validation` при продвижении в `release` или при ручном
 запуске этого workflow; его отбор и порядок упаковки защищены регрессиями
-`tests/run_ctest_tests.py` в проверке `quality-tools`.
+`tests/tooling/run_ctest_tests.py` в проверке `quality-tools`.
 Та же проверка запускает регрессии Git-версий и допуска релизных пакетов:
-`tests/git_version_tests.py` и `tests/prepare_release_tests.py`.
+`tests/tooling/git_version_tests.py` и `tests/tooling/prepare_release_tests.py`.
 Python и QML не проверяются линтерами. Python используется только для запуска
 инструментов. Правила include-зависимостей находятся в стандартных файлах DEPS.
 
@@ -247,7 +247,7 @@ meta-object из общей библиотеки.
 
 ```powershell
 python scripts/vendor/chromium_checkdeps/checkdeps.py --root .
-python tests/checkdeps_tests.py
+python tests/tooling/checkdeps_tests.py
 ```
 
 Root DEPS описывает доступные include namespaces. Вложенные DEPS запрещают
@@ -291,7 +291,7 @@ audits and UI transitions. It classifies their actual scenario responsibility;
 it does not exempt their diagnostics or all C++ files by name. Every test header, including builders,
 fixtures and computational oracles, and every other test C++ source use the root
 configuration explicitly: 20 statements and complexity 15. For example,
-`tests/sdk_consumer/main.cpp` remains strict; `tests/fft_size_benchmark.cpp` is an
+`tests/platform/sdk_consumer/main.cpp` remains strict; `tests/dsp/fft_size_benchmark.cpp` is an
 explicitly registered measurement scenario.
 The runner chooses the configuration for the requested source, even when a header
 needs an owning scenario translation unit, and reports the policy on each task.

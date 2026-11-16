@@ -154,8 +154,8 @@ with new artifact directories, preserving all prior evidence:
 
 ```text
 madmom_reference_pipeline_tests.exe NEW_EVIDENCE
-python tests/rhythm_originals/madmom_crf_safe_oracle.py build SOURCE_CACHE NEW_DEFINED_BUILD
-python tests/rhythm_originals/madmom_pipeline_oracle.py NEW_EVIDENCE --source-cache SOURCE_CACHE --defined-crf-root NEW_DEFINED_BUILD
+python tests/dsp/rhythm_originals/madmom_crf_safe_oracle.py build SOURCE_CACHE NEW_DEFINED_BUILD
+python tests/dsp/rhythm_originals/madmom_pipeline_oracle.py NEW_EVIDENCE --source-cache SOURCE_CACHE --defined-crf-root NEW_DEFINED_BUILD
 ```
 
 The Python oracle verifies immutable source hashes and the defined-memory CRF

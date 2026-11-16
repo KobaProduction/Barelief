@@ -65,7 +65,7 @@ storage is bounded and prepared before processing. Batch execution resets
 source histories and does not allocate on the hot path.
 
 The pipeline test exports complete finite/live observations. Independent
-numerical acceptance uses `tests/rhythm_originals/essentia_pipeline_oracle.py`
+numerical acceptance uses `tests/dsp/rhythm_originals/essentia_pipeline_oracle.py`
 against the pinned native implementation. The retired complete PCM, legacy,
 Percival, novelty-FFT, loudness and activity recipes have no graph dispatch or
 alternative execution path.

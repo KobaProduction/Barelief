@@ -165,7 +165,7 @@
           "label": "node"
         },
         "exclude": {
-          "label": "integration|audit|native|long"
+          "label": "^(integration|ui|audit|native|long)$"
         }
       }
     },

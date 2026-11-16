@@ -52,7 +52,7 @@ jobs:
           test -n "$compiler_bin"
           echo "ESP32_TOOLCHAIN_DIR=$(dirname "$compiler_bin")" >> "$GITHUB_ENV"
       - name: Runner unit checks
-        run: python tests/esp32_sdk_runner_tests.py
+        run: python tests/platform/esp32_sdk_runner_tests.py
       - name: Prepare Python, compile and install library
         run: python scripts/build-esp32-sdk.py --prepare-python --tools-cache build-sdk-python --backend ${{ matrix.backend }} --fft-capacity ${{ matrix.fft }}
       - name: Check archive package

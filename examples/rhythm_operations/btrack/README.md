@@ -96,7 +96,7 @@ PCM sample intervals. Synchronous diagnostics borrow their views only for the ca
 primitives and separate tempo/prediction state, including every-hop history
 rounding, no C++ allocation, packet partitioning, producer epoch reset and missing
 providers. Its optional output-prefix argument exports stage traces.
-`tests/rhythm_originals/btrack_pipeline_compare.py` compares those traces with the
+`tests/dsp/rhythm_originals/btrack_pipeline_compare.py` compares those traces with the
 separately compiled pinned original. The fresh 2026-11-08 source-fan-in capture
 passes all eight unchanged native comparison policies, including complete
 intermediate state. Events and periods match exactly; floating values remain
