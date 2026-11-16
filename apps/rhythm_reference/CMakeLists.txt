@@ -1,4 +1,5 @@
 # Explicit optional GPL/AGPL research composition, absent from ALL and SDK.
+find_package(Threads REQUIRED)
 add_library(rhythm_reference_graphs STATIC EXCLUDE_FROM_ALL
     ../default_graphs/src/numeric_aubio_reference_graph.cpp
     ../default_graphs/src/numeric_reference_graphs.cpp
@@ -12,9 +13,9 @@ target_compile_features(rhythm_reference_graphs PUBLIC cxx_std_20)
 add_executable(rhythm_reference_runner EXCLUDE_FROM_ALL main.cpp export_graphs.cpp value_probe.cpp
     fourier_profile.cpp research_profile.cpp offline_run.cpp wave_input.cpp)
 target_sources(rhythm_reference_runner PRIVATE comparison_run.cpp comparison_input.cpp
-    comparison_export.cpp comparison_capture.cpp comparison_config.cpp)
+    comparison_export.cpp comparison_capture.cpp comparison_config.cpp comparison_workers.cpp)
 target_link_libraries(rhythm_reference_runner PRIVATE rhythm_reference_graphs audio_pipeline
-    desktop_numeric_remote desktop_resampling desktop_fourier_backend desktop_analysis graph_document_adapter rhythm_replay_support Qt6::Core Qt6::Network)
+    desktop_numeric_remote desktop_resampling desktop_fourier_backend desktop_analysis graph_document_adapter rhythm_replay_support Qt6::Core Qt6::Network Threads::Threads)
 target_compile_features(rhythm_reference_runner PRIVATE cxx_std_20)
 target_compile_definitions(rhythm_reference_runner PRIVATE BARELIEF_RHYTHM_ADAPTER_VARIANT="integrated")
 if(DEFINED BARELIEF_RHYTHM_SOURCE_ID AND NOT BARELIEF_RHYTHM_SOURCE_ID STREQUAL "")
@@ -47,10 +48,10 @@ if(BUILD_TESTING)
     set_tests_properties(comparison_config_tests PROPERTIES TIMEOUT 60 LABELS "research;comparison;configuration")
     add_executable(comparison_execution_tests EXCLUDE_FROM_ALL
         ${PROJECT_SOURCE_DIR}/tests/runtime/comparison_execution_tests.cpp comparison_run.cpp comparison_capture.cpp
-        comparison_config.cpp comparison_export.cpp comparison_input.cpp research_profile.cpp fourier_profile.cpp wave_input.cpp)
+        comparison_config.cpp comparison_export.cpp comparison_input.cpp comparison_workers.cpp research_profile.cpp fourier_profile.cpp wave_input.cpp)
     target_include_directories(comparison_execution_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(comparison_execution_tests PRIVATE rhythm_reference_graphs desktop_analysis
-        desktop_resampling desktop_fourier_backend graph_document_adapter Qt6::Core)
+        desktop_resampling desktop_fourier_backend graph_document_adapter Qt6::Core Threads::Threads)
     set_target_properties(comparison_execution_tests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
     add_test(NAME comparison_execution_tests COMMAND comparison_execution_tests)
     set_tests_properties(comparison_execution_tests PROPERTIES TIMEOUT 120 LABELS "research;comparison;errors;regression")

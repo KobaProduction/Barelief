@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "comparison_run.h"
 #include "comparison_capture.h"
+#include "comparison_workers.h"
 #include "comparison_export.h"
 #include "comparison_input.h"
 #include "comparison_config.h"
@@ -44,6 +45,8 @@ std::uint32_t discrete(const QCommandLineParser& parser,const char* key,std::uin
 }
 void validate(const ComparisonArguments& args) {
     require(!(args.catalog && args.capacity),"Catalog and capacity modes are mutually exclusive");
+    require(args.tempogram_workers>0 && args.tempogram_workers<=dsp_graph_adapters::TempogramRowExecutor::max_participants,
+        "Comparison threads must be 1..4");
     require(args.catalog || (!args.output.isEmpty() && (args.synthetic!=!args.input.isEmpty())),"Comparison requires exactly one synthetic or WAV input and a fresh output directory");
     require(rhythm_frontend::valid_profile(args.configuration.frontend),"Invalid comparison frontend profile");
     require(args.configuration.packet_samples>0 && args.configuration.packet_samples<=4096,"Comparison packet samples must be 1..4096");
@@ -88,6 +91,13 @@ QJsonObject routing_aliases(const domain::NumericProcessingGraph& graph) {
         {"resolution","public domain dtype/routing lowering of the actual prepared source definition; no execution"}});
     return result;
 }
+QJsonObject worker_resources(const ComparisonWorkerStorage& worker) {
+    QJsonArray stacks;
+    for(const auto bytes:worker.stack_reservations)if(bytes)stacks.append(qint64(bytes));
+    return {{"additional_threads",stacks.size()},{"pool_object_bytes",qint64(worker.object_bytes)},
+            {"per_worker_reserved_stack_bytes",stacks},{"charged_external_bytes",qint64(worker.charged_bytes)},
+            {"stack_high_water_bytes",QJsonValue::Null},{"opaque_platform_thread_bytes",QJsonValue::Null}};
+}
 class Session {
     const full_comparison::Composition& composition_;
     std::shared_ptr<const PreparedGraph> plan_;
@@ -103,6 +113,7 @@ class Session {
     bool ingress_accepted_=false;
     Status first_status_=Status::ok;
     std::size_t retained_budget_=0;
+    ComparisonWorkerStorage worker_storage_;
     quintptr analysis_thread_=reinterpret_cast<quintptr>(QThread::currentThreadId());
     std::set<domain::NodeId> analysis_nodes_,shared_nodes_;
     static void output(void* user,const NumericPortFrameView& event) noexcept {
@@ -125,14 +136,17 @@ class Session {
             event.self_nanoseconds,event.inclusive_nanoseconds,s.timestamp_ticks,
             analysis_nodes_.contains(event.node)?capture_->frames():std::numeric_limits<std::uint64_t>::max()};
     }
-    NumericRuntimeProfile profile(const domain::NumericProcessingGraph& graph) {
-        auto result=offline_research_profile(research_fourier_backend(graph));
+    NumericRuntimeProfile profile(const domain::NumericProcessingGraph& graph,std::size_t workers) {
+        auto executor=make_comparison_tempogram_executor(workers);
+        worker_storage_=executor.storage;
+        auto result=offline_research_profile(research_fourier_backend(graph),std::move(executor.rows));
+        require(numeric_operation_add_bytes(result.resources.retained_working_bytes,worker_storage_.charged_bytes),
+            "Tempogram worker reservation exceeds the external admission range");
         result.monotonic_nanoseconds=capacity_?nullptr:monotonic;result.execution_sample=capacity_?nullptr:measured;result.execution_sample_user=this;
         result.analysis_frame_node=composition_.analysis_frame.node;return result;
     }
     void prepare(const domain::NumericProcessingGraph& graph,const ComparisonArguments& args,std::size_t maximum) {
-        const auto runtime=profile(graph);
-        retained_budget_=runtime.resources.retained_working_bytes;
+        const auto runtime=profile(graph,args.tempogram_workers);
         require(PreparedGraph::prepare_numeric(graph,runtime,plan_,context_)==Status::ok,"FullComparison graph preparation failed");
         const auto source=plan_->port_contract(1,domain::PortDirection::Output,0);
         require(source && std::holds_alternative<NumericContract>(*source),"Missing FullComparison source contract");
@@ -246,7 +260,8 @@ public:
             {"stack_high_water_bytes",QJsonValue::Null},{"stack_high_water_reason","unsupported; admission.stack_bytes is a conservative bound, not a measured high-water mark"},
             {"serialization_peak_bytes",QJsonValue::Null},{"pinned_consumer_peak_bytes",QJsonValue::Null},
             {"transient_coverage","serialization temporaries and pinned consumer peaks are not fully inspected"}};
-        result.insert("external_retained_admission_bytes",qint64(retained_budget_));
+        result.insert("external_retained_admission_bytes",qint64(retained_budget_+worker_storage_.charged_bytes));
+        result.insert("tempogram_executor",worker_resources(worker_storage_));
         result.insert("known_external_vector_reservation_bytes",qint64(reserved_bytes(composition_.configuration.packet_samples)));
         if(admission){const auto& r=admission->resources;result.insert("admission",QJsonObject{{"plan_bytes",qint64(r.plan_bytes)},
             {"payload_bytes",qint64(r.payload_bytes)},{"scratch_bytes",qint64(r.scratch_bytes)},
@@ -354,6 +369,7 @@ void add_comparison_options(QCommandLineParser& parser) {
     parser.addOption({"comparison-catalog","Print the complete typed common-method catalog without processing input"});
     parser.addOption({"comparison-capacity","Measure complete packet CPU capacity with all methods active and per-operation/output collection disabled"});
     parser.addOption({"comparison-config","Strict versioned configuration for common method controls","path"});
+    parser.addOption({"comparison-threads","Windows TempogramSequence row workers including the caller (1..4)","count","1"});
     parser.addOption({"comparison-family","Mark one family selected; every catalog member continues executing","family"});
     parser.addOption({"comparison-variant","Mark one variant selected; every catalog member continues executing","variant"});
     parser.addOption({"comparison-track-id","External corpus track identity","id","changing-eight-tones"});
@@ -368,6 +384,7 @@ ComparisonArguments comparison_arguments(const QCommandLineParser& parser) {
     ComparisonArguments result;result.input=parser.value("input");result.output=parser.value("output");
     result.synthetic=parser.isSet("synthetic");result.catalog=parser.isSet("comparison-catalog");
     result.capacity=parser.isSet("comparison-capacity");
+    result.tempogram_workers=discrete(parser,"comparison-threads",dsp_graph_adapters::TempogramRowExecutor::max_participants);
     result.track_id=parser.value("comparison-track-id");result.family=parser.value("comparison-family");result.variant=parser.value("comparison-variant");
     result.synthetic_seconds=positive(parser,"duration",120000)/1000.;
     bool valid=false;result.maximum_seconds=parser.value("comparison-max-seconds").toDouble(&valid);

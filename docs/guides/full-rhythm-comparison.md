@@ -101,6 +101,14 @@ dependencies and charges each physical stage once. Backend metadata resolves
 the actual PCM RFFT backend ID, radix and dtype plus explicit Speex source/target
 rates; an empty RFFT backend ID selects the built-in prepared RFFT implementation.
 
+On Windows, `--comparison-threads 2` or `--comparison-threads 4` runs
+independent rows of each TempogramSequence on a bounded desktop worker group.
+The number includes the caller. The default is one. The caller still owns the
+shared PCM FFT, the graph schedule, and publication after the row workers join.
+Each participant prepares its own numerical workspace. Artifacts expose the
+selected count and separately charge the pool object and reserved worker stacks
+against the external peak admission budget.
+
 `--comparison-capacity` uses the same prepared graph, Session and ingress path,
 with every method active. It disables output collection and per-operation clocks
 and writes the distinct `rhythm-capacity.v1` artifact `capacity.json`. It records

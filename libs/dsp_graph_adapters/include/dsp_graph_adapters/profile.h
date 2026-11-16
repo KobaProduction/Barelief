@@ -6,5 +6,6 @@ namespace dsp_graph_adapters {
 // resource limits; this helper never silently increases admission budgets.
 // Existing factory is the explicit final fallback; classical models are owned.
 dataflow_runtime::NumericRuntimeProfile with_dsp_operations(
-    dataflow_runtime::NumericRuntimeProfile,std::shared_ptr<const ClassicalModelProvider> models={});
+    dataflow_runtime::NumericRuntimeProfile,std::shared_ptr<const ClassicalModelProvider> models={},
+    std::shared_ptr<const TempogramRowExecutor> tempogram_rows={});
 }

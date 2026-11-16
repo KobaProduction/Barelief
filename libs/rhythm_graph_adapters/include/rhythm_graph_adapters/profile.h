@@ -9,5 +9,6 @@ namespace rhythm_graph_adapters {
 dataflow_runtime::NumericRuntimeProfile with_reference_operations(
     dataflow_runtime::NumericRuntimeProfile,
     std::shared_ptr<const dsp_graph_adapters::ClassicalModelProvider> models={},
-    std::shared_ptr<const dsp_kernels::ResamplerBackendFactory> window_resampler={});
+    std::shared_ptr<const dsp_kernels::ResamplerBackendFactory> window_resampler={},
+    std::shared_ptr<const dsp_graph_adapters::TempogramRowExecutor> tempogram_rows={});
 }

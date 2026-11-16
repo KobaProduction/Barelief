@@ -27,13 +27,13 @@ std::size_t allocations=0;
 void check(bool value,const char* message,std::source_location at=std::source_location::current()) {
     if(!value){std::fprintf(stderr,"FAIL Librosa line%u: %s\n",at.line(),message);std::exit(1);}
 }
-NumericRuntimeProfile profile() {
+NumericRuntimeProfile profile(std::shared_ptr<const dsp_graph_adapters::TempogramRowExecutor> rows={}) {
     constexpr FrameLimits frames{1,4194304,16777216,4194304,4096,16777216};
     NumericRuntimeProfile p{{256,1024,64,128,16777216,67108864,frames},
         {{134217728,268435456,134217728,1048576},0,536870912},
         {4194304,8,16777216,16777216,16777216},{true,true,true}};
     p.music_enabled=true;p.experimental_resampling_enabled=true;p.resampler_backend=&desktop_resampling::speex_backend_factory();
-    return dsp_graph_adapters::with_dsp_operations(std::move(p));
+    return dsp_graph_adapters::with_dsp_operations(std::move(p),{},std::move(rows));
 }
 float read(const NumericView& v,std::size_t row,std::size_t column=0) {
     float result=0;check(load_element(v,{0,row,column},result)==Status::ok,"read Float32");return result;
@@ -53,6 +53,25 @@ struct Seen {
     std::size_t pulses=0,odfs=0,spectra=0,onsets=0,beats=0,backtracks=0,score_rows=0;
     float last_tempo=0,maximum_pulse=0;std::uint64_t epoch=0;
     bool aggregated=true;std::size_t lags=120,diagnostics=0;
+    bool observe_tempograms=false;
+    std::array<std::size_t,16> tempogram_ports{};
+    std::uint64_t tempogram_hash=1469598103934665603ull;
+    void mix(std::uint64_t value) noexcept {tempogram_hash=(tempogram_hash^value)*1099511628211ull;}
+    void tempogram(const NumericPortFrameView& event) {
+        using signal_contracts::NumericView;
+        const auto index=std::size_t(event.identity.node-12009)*8+event.identity.port;
+        check(index<tempogram_ports.size(),"every Tempogram output has its declared port");
+        mix(index);mix(unsigned(event.status));mix(event.frame.stamp.sequence);
+        mix(event.frame.stamp.producer_epoch);mix(std::uint64_t(event.frame.stamp.timestamp_ticks));
+        ++tempogram_ports[index];
+        if(!event.frame.stamp.available)return;
+        const auto& value=std::get<NumericView>(event.frame.payload);
+        mix(value.actual[0]);mix(value.actual[1]);
+        for(std::size_t row=0;row<value.actual[0];++row)
+            for(std::size_t column=0;column<value.actual[1];++column)
+                mix(std::bit_cast<std::uint32_t>(read(value,row,column)));
+        for(const auto axis:value.coordinates.axes)for(const auto byte:axis)mix(std::to_integer<unsigned>(byte));
+    }
     void diagnostic(const NumericPortFrameView& event) {
         const auto& v=std::get<NumericView>(event.frame.payload);
         if(event.identity.port==1)check(v.actual[0]==lags && std::isinf(read(v,0)),"candidate grid includes explicit lag0 infinity");
@@ -97,6 +116,7 @@ struct Seen {
     static void output(void* context,const NumericPortFrameView& event) {
         if(event.direction!=PortDirection::Output)return;
         auto& s=*static_cast<Seen*>(context);const auto id=event.identity.node;
+        if(s.observe_tempograms && (id==12009 || id==12010))s.tempogram(event);
         if(s.auxiliary(event))return;
         if(id<12000 || id>12014){if(id==10007 && event.frame.stamp.available)++s.spectra;return;}
         if(!event.frame.stamp.available)return;
@@ -135,6 +155,7 @@ void diagnose(const NumericProcessingGraph& graph) {
 }
 struct Fixture {
     NumericProcessingGraph graph;NumericContract input;std::shared_ptr<const PreparedGraph> plan;std::unique_ptr<RuntimeContext> context;
+    NumericRuntimeProfile runtime;
     Seen seen;std::uint64_t sequence=0,epoch=1,generation=0;std::int64_t position=0;
     std::array<float,4096> packet{};
     void errors(Status status) const {
@@ -142,10 +163,12 @@ struct Fixture {
         for(const auto& node:graph.nodes)if(const auto s=plan->node_stats(node.id,*context);s && s->errors)
             std::fprintf(stderr,"error node%d %s count%llu\n",int(node.id),node.kind.c_str(),static_cast<unsigned long long>(s->errors));
     }
-    explicit Fixture(rhythm_frontend::Profile p={},librosa_rhythm::Config c=settings(),std::uint32_t source_rate=36000) {
+    explicit Fixture(rhythm_frontend::Profile p={},librosa_rhythm::Config c=settings(),std::uint32_t source_rate=36000,
+                     std::shared_ptr<const dsp_graph_adapters::TempogramRowExecutor> rows={}) {
         seen.frontend=p;seen.aggregated=c.tempo_aggregation!=0;seen.lags=rhythm_frontend::frames_for_seconds(c.tempogram_seconds,p);
         auto b=librosa_rhythm::make(p,c,source_rate);graph=b.finish();input=std::get<NumericContract>(graph.nodes.front().outputs.front().contract.view());
-        const auto status=PreparedGraph::prepare_numeric(graph,profile(),plan,context);
+        runtime=profile(std::move(rows));
+        const auto status=PreparedGraph::prepare_numeric(graph,runtime,plan,context);
         if(status!=Status::ok){std::fprintf(stderr,"prepare status%u\n",unsigned(status));diagnose(graph);}
         check(status==Status::ok,"prepare adapted composition");
     }
@@ -157,6 +180,13 @@ struct Fixture {
         const auto status=plan->process_numeric_ports(1,{stamp,input_view},*context,{}, {Seen::output,nullptr,nullptr,&seen});
         if(!samples.empty() && status!=Status::ok)errors(status);
         check(samples.empty()?status!=Status::ok:status==Status::ok,"empty ingress rejected; nonempty PCM processed");check(allocations==before,"no C++ allocations on hot path");position+=std::int64_t(samples.size());
+    }
+    void apply_same_graph() {
+        std::shared_ptr<const PreparedGraph> next;
+        std::unique_ptr<RuntimeContext> next_state;
+        check(PreparedGraph::prepare_numeric(graph,runtime,next,next_state,plan.get(),context.get())==Status::ok,
+            "prepare identical graph with retained factory and row executor");
+        plan=std::move(next);context=std::move(next_state);
     }
     void healthy() const {
         for(const auto& n:graph.nodes)if(const auto s=plan->node_stats(n.id,*context);s && s->errors){std::fprintf(stderr,"node%d %s errors%llu\n",int(n.id),n.kind.c_str(),static_cast<unsigned long long>(s->errors));check(false,"no node errors");}
@@ -472,6 +502,38 @@ void diagnostic_contracts_and_resources() {
     check(kernel.process({&rows,Matrix::read},3,bpm) && kernel.diagnostic_frames()==3 && kernel.candidate_scores().size()==360,"per-frame diagnostics actual extent");
     check(std::all_of(bpm.begin(),bpm.end(),[](float value){return value==120;}),"per-frame tempo rows remain independent");
 }
+class ReversedTempogramRows final:public dsp_graph_adapters::TempogramRowExecutor {
+public:
+    std::size_t participants() const noexcept override {return 4;}
+    bool execute(void* state,Task task) const noexcept override {
+        ++batches;
+        bool success=true;
+        for(std::size_t i=participants();i;--i)success=task(state,i-1) && success;
+        return success;
+    }
+    mutable std::size_t batches=0;
+};
+void partitioned_tempogram_rows() {
+    auto workers=std::make_shared<ReversedTempogramRows>();
+    Fixture serial,partitioned({},settings(),36000,workers);
+    serial.seen.observe_tempograms=partitioned.seen.observe_tempograms=true;
+    stream(serial,20000,4096);stream(partitioned,20000,4096);
+    const auto before=workers->batches;
+    check(before>0,"row executor ran before clone");
+    serial.context=std::make_unique<RuntimeContext>(*serial.context);
+    partitioned.context=std::make_unique<RuntimeContext>(*partitioned.context);
+    stream(serial,36000,4096);stream(partitioned,36000,4096);
+    const auto after_clone=workers->batches;
+    check(after_clone>before,"cloned operation retains the selected row executor");
+    serial.apply_same_graph();partitioned.apply_same_graph();
+    stream(serial,36000,4096);stream(partitioned,36000,4096);
+    check(workers->batches>after_clone,"identical graph replacement retains the selected row executor");
+    check(serial.seen.tempogram_ports==partitioned.seen.tempogram_ports &&
+          std::all_of(partitioned.seen.tempogram_ports.begin(),partitioned.seen.tempogram_ports.end(),
+              [](auto count){return count>0;}),"same ordered publications on all eight ports of each Tempogram");
+    check(serial.seen.tempogram_hash==partitioned.seen.tempogram_hash,"exact values, coordinates, status and lineage despite reversed row scheduling");
+    serial.healthy();partitioned.healthy();
+}
 void interpolation_and_ratios() {
     using namespace dsp_kernels;const std::array grid{240.f,120.f,60.f},values{.4f,1.f,.3f},factors{.5f,1.f,2.f};float sample=0;
     check(interpolate_tempo_curve(grid,values,180,sample) && std::abs(sample-.7f)<1e-6,"descending tempo-grid interpolation");
@@ -500,6 +562,7 @@ int main(int argc,char** argv){
     if(mode=="all" || mode=="--transition")runtime_tempo_transition();
     if(mode=="all" || mode=="--beat-silence")per_frame_silence();
     if(mode=="all" || mode=="--geometry"){tempo_grid_geometry();tempo_period_geometry();}
+    if(mode=="all" || mode=="--tempogram-rows")partitioned_tempogram_rows();
     if(mode=="all" || mode=="--core"){grouped_lag_detrend();tempo_octaves_and_transition();diagnostic_contracts_and_resources();interpolation_and_ratios();}
     std::puts("librosa adapted selected checks PASS");
 }

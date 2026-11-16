@@ -6,6 +6,7 @@
 #include <dsp_kernels/prepared_storage.h>
 #include <string_view>
 
+namespace dsp_graph_adapters { class TempogramRowExecutor; }
 namespace dsp_graph_adapters::detail {
 using dataflow_runtime::NumericOperationInput;
 using dataflow_runtime::NumericOperationOutput;
@@ -73,8 +74,9 @@ PreparedSequence prepare_onset(const dataflow_runtime::NumericOperationNode&);
 PreparedSequence prepare_tempo(const dataflow_runtime::NumericOperationNode&);
 PreparedSequence prepare_beat_pulse(const dataflow_runtime::NumericOperationNode&);
 PreparedSequence prepare_adapted_histogram(const dataflow_runtime::NumericOperationNode&);
-PreparedSequence prepare_tempogram_sequence(const dataflow_runtime::NumericOperationNode&);
-domain::ProcessingSupport assess_tempogram_sequence(const dataflow_runtime::NumericOperationNodeView&,const dataflow_runtime::NumericOperationProfile&) noexcept;
+PreparedSequence prepare_tempogram_sequence(const dataflow_runtime::NumericOperationNode&,std::shared_ptr<const TempogramRowExecutor>);
+domain::ProcessingSupport assess_tempogram_sequence(const dataflow_runtime::NumericOperationNodeView&,const dataflow_runtime::NumericOperationProfile&,
+    const TempogramRowExecutor*) noexcept;
 PreparedSequence prepare_tempo_ratio(const dataflow_runtime::NumericOperationNode&);
 PreparedSequence prepare_envelope_pulse(const dataflow_runtime::NumericOperationNode&);
 domain::ProcessingSupport assess_adapted_histogram(const dataflow_runtime::NumericOperationNodeView&,const dataflow_runtime::NumericOperationProfile&) noexcept;
@@ -89,7 +91,8 @@ domain::ProcessingSupport assess_beat_pulse(const dataflow_runtime::NumericOpera
 domain::ProcessingSupport assess_histogram(const dataflow_runtime::NumericOperationNodeView&,const dataflow_runtime::NumericOperationProfile&) noexcept;
 domain::ProcessingSupport assess_state(const dataflow_runtime::NumericOperationNodeView&,const dataflow_runtime::NumericOperationProfile&,const ClassicalModel*) noexcept;
 domain::ProcessingSupport assess_model(const dataflow_runtime::NumericOperationNodeView&,const dataflow_runtime::NumericOperationProfile&,const ClassicalModel*) noexcept;
-PreparedSequence prepare_sequence(const dataflow_runtime::NumericOperationNode&,std::shared_ptr<const ClassicalModel> = {});
+PreparedSequence prepare_sequence(const dataflow_runtime::NumericOperationNode&,std::shared_ptr<const ClassicalModel> = {},
+    std::shared_ptr<const TempogramRowExecutor> = {});
 PreparedSequence prepare_spectral_sequence(const dataflow_runtime::NumericOperationNode&);
 domain::ProcessingSupport assess_spectral_sequence(const dataflow_runtime::NumericOperationNodeView&,const dataflow_runtime::NumericOperationProfile&) noexcept;
 }

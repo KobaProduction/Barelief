@@ -7,6 +7,7 @@ struct ComparisonArguments {
     QString input,output,track_id="changing-eight-tones",family,variant;
     full_comparison::Config configuration;
     double synthetic_seconds=15,maximum_seconds=0;
+    std::size_t tempogram_workers=1;
     bool synthetic=false,catalog=false,capacity=false;
 };
 void add_comparison_options(QCommandLineParser&);
