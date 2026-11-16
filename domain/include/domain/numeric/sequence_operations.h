@@ -22,6 +22,9 @@ std::span<const SequenceOperationSpec> sequence_operation_catalogue() noexcept;
 const SequenceOperationSpec* sequence_operation_spec(std::string_view) noexcept;
 bool sequence_operation_kind(std::string_view) noexcept;
 std::size_t sequence_operation_output_count(std::string_view) noexcept;
+// Legacy factories keep their default count; TempoEstimate optionally publishes
+// its complete three-port diagnostic bundle, validated by its runtime adapter.
+bool sequence_operation_output_count_valid(std::string_view,std::size_t) noexcept;
 std::span<const ParameterDescriptor> sequence_operation_parameters(std::string_view) noexcept;
 std::span<const ParameterDescriptor> spectral_sequence_parameters(std::string_view) noexcept;
 // Source-model operations may require explicit output contracts because their

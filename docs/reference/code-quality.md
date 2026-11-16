@@ -20,28 +20,26 @@ GUI-сценарий, но не производительность натив�
 
 ## Инструменты навигации и рефакторинга
 
-Для навигации по символам и рефакторинга сначала используйте подходящие
-встроенные инструменты среды/Codex, если они доступны и работают. Serena MCP
-используется только при отсутствии, недоступности или неисправности этих средств.
-Наличие обычного текстового редактора не доказывает доступность семантических
-операций. Если встроенных средств достаточно, Serena не запускается.
+Serena MCP обязательна для работы агентов с Barelief. Для поиска символов,
+ссылок и семантического рефакторинга используйте её; встроенные средства могут
+дополнять Serena. Обычный текстовый редактор не заменяет семантические операции.
 
-Резервная Serena устанавливается глобально через `uv tool install -p 3.13 serena-agent`
-и подключается для Barelief через `.codex/config.toml` к общему локальному
-HTTP-серверу `serena_barelief` (`http://127.0.0.1:8766/mcp`). Унаследованный
-STDIO-сервер `serena` здесь отключён: отдельный процесс на каждый чат не нужен.
-Подключение `serena_barelief` также отключено по умолчанию. Включайте его только
-для резервного сценария; после завершения остановите ненужный сервер, учитывая
-активные задачи других клиентов общего экземпляра.
-Запуск: `cmake --build --preset release --target serena-mcp` или
-`./scripts/start_serena.ps1` из PowerShell. Скрипт запускает скрытый сервер;
-именованный mutex удерживается до его завершения и запрещает второй экземпляр,
-включая одновременные попытки запуска. Резервный сервер запускается явно только
-при необходимости; обычная сборка приложения от него не зависит. После изменения
-MCP-настроек проверьте доступность инструментов в текущем чате: запись конфигурации
-сама по себе не подтверждает подключение. При сбое после переноса проекта сначала
-проверьте рабочий путь чата. Клиенты получают отдельные сессии через
-`initial_instructions` и активируют проект `Barelief`, используя общий индекс.
+Serena устанавливается глобально через `uv tool install -p 3.13 serena-agent`.
+Все агенты подключаются к одному Streamable HTTP-серверу `serena_barelief`
+(`http://127.0.0.1:8766/mcp`); подключение в `.codex/config.toml` включено.
+Один проект — один экземпляр Serena и один общий C++ language server.
+Отдельные STDIO-серверы и индексаторы для чатов и агентов запрещены.
+При входе проверьте сервер; при отсутствии запустите
+`./scripts/start_serena.ps1` или `cmake --build --preset release --target serena-mcp`.
+Скрипт запускает скрытый сервер; именованный mutex до завершения процесса
+запрещает второй экземпляр, включая одновременные попытки запуска.
+Обычная сборка приложения от сервера не зависит. Передавайте агентам URL
+и абсолютный путь активного checkout. Клиенты открывают отдельные MCP-сессии,
+читают `initial_instructions` и проверяют активный проект. Не переключайте
+общий сервер на другой checkout и не останавливайте без согласования клиентов.
+После изменения MCP-настроек проверяйте доступность инструментов в чате:
+запись конфигурации и работающий процесс сами по себе не подтверждают подключение.
+При сбое после переноса проекта сначала проверьте рабочий путь чата.
 Настройки проекта
 и кэш находятся локально в `.serena/`. Для C++ нужна актуальная compilation
 database в корне проекта: после configure обновляйте её из
@@ -66,6 +64,13 @@ Serena помогает с навигацией/рефакторингом и н
 и `PYTHONUNBUFFERED=1`, чтобы stderr не нарушал UTF-8 транспорт Codex.
 
 Через pre-commit запускаются clang-tidy, Clazy и Chromium checkdeps.
+На стадии `pre-push` также запускается `ctest-quick`: preset `local-push`
+выбирает основные `quick`-тесты и исключает `integration|audit|native|long`.
+Полный набор обязателен в `Release validation` при продвижении в `release` или при ручном
+запуске этого workflow; его отбор и порядок упаковки защищены регрессиями
+`tests/tooling/run_ctest_tests.py` в проверке `quality-tools`.
+Та же проверка запускает регрессии Git-версий и допуска релизных пакетов:
+`tests/tooling/git_version_tests.py` и `tests/tooling/prepare_release_tests.py`.
 Python и QML не проверяются линтерами. Python используется только для запуска
 инструментов. Правила include-зависимостей находятся в стандартных файлах DEPS.
 
@@ -91,6 +96,10 @@ python -m venv .agent-workspace/quality-venv
 `cmake-build-dev/compile_commands.json`; clang-tidy
 использует оттуда include paths и defines. Generated Qt headers должны быть
 созданы сборкой. Сам pre-push не собирает приложение.
+Для `ctest-quick` дополнительно подготовьте актуальный Release:
+`cmake --preset release`, затем `cmake --build --preset release`.
+`scripts/run_ctest.py` берёт CTest из `cmake-build-release/CMakeCache.txt`
+или PATH; локальные пути инструментов в репозиторий не записываются.
 
 Для C++ headers без собственной записи launcher выбирает доказанный C++ owning
 контекст; произвольная соседняя C-команда больше не используется. Hook явно
@@ -238,7 +247,7 @@ meta-object из общей библиотеки.
 
 ```powershell
 python scripts/vendor/chromium_checkdeps/checkdeps.py --root .
-python tests/checkdeps_tests.py
+python tests/tooling/checkdeps_tests.py
 ```
 
 Root DEPS описывает доступные include namespaces. Вложенные DEPS запрещают
@@ -282,7 +291,7 @@ audits and UI transitions. It classifies their actual scenario responsibility;
 it does not exempt their diagnostics or all C++ files by name. Every test header, including builders,
 fixtures and computational oracles, and every other test C++ source use the root
 configuration explicitly: 20 statements and complexity 15. For example,
-`tests/sdk_consumer/main.cpp` remains strict; `tests/fft_size_benchmark.cpp` is an
+`tests/platform/sdk_consumer/main.cpp` remains strict; `tests/dsp/fft_size_benchmark.cpp` is an
 explicitly registered measurement scenario.
 The runner chooses the configuration for the requested source, even when a header
 needs an owning scenario translation unit, and reports the policy on each task.
@@ -321,6 +330,50 @@ meta-hook for changes to quality tooling.
 
 
 ## Proven compilation profiles
+
+### Настройка основного checkout
+
+Машинные пути хранятся в корневом `.env.local` (шаблон — `.env.example`).
+Его читают CMake, clang-tidy, Clazy и runner проверок инструментов. Относительные
+пути считаются от корня checkout; `${NAME}` ссылается на ранее заданную переменную
+или окружение процесса. Окружение процесса имеет приоритет. Настройка не выполняет
+shell-команды и не меняет глобальные переменные Windows.
+
+Задайте `QT_ROOT`, `CC`, `CXX`, `CMAKE_EXE`, `NINJA_EXE`, `CLAZY_STANDALONE`,
+`IDF_PATH`, `IDF_TOOLS_PATH`, `IDF_PYTHON_ENV_PATH`, `ESP32_TOOLCHAIN_DIR`,
+`ESP_CLANG_TIDY`, `ESP_DSP_SOURCE_DIR`, `GMF_FFT_SOURCE_DIR`, `BDSP_SOURCE_DIR`.
+ESP-IDF должен соответствовать принятому v6.1; версии компиляторов берутся из
+его `tools/tools.json`. Установка недостающих официальных инструментов выполняется
+явно через `python "$IDF_PATH/tools/idf_tools.py" install esp-clang xtensa-esp-elf
+esp32ulp-elf esp-rom-elfs`. Конфигурация проекта сама их не устанавливает.
+GMF проверяется по `examples/gmf_fft_benchmark/vendor.lock.json`; ESP-DSP использует
+тот же pin, что и `adapters/esp_idf/library/CMakeLists.txt`.
+
+После задания путей выполните из основного checkout:
+
+```powershell
+cmake --preset dev -DBUILD_QUALITY_HEADER_AUDIT=ON -DBARELIEF_RHYTHM_REFERENCE_GUI=ON
+cmake --build --preset dev --target quality-contexts quality_public_headers quality_fourier_headers
+```
+
+Desktop-сборка с `BUILD_TESTING=ON` создаёт все зарегистрированные CTest exe,
+включая reference-pipeline тесты. Эти длительные сценарии не входят в `local-push`;
+`rhythm_reference_runner` по-прежнему собирается только явно.
+Research GUI включён в Dev для реальных команд компиляции его исходников;
+Release сохраняет отдельный выбор этого профиля.
+
+`cmake/quality-profiles.json` регистрирует SDK, ESP32/ESP32-S3 benchmark variants
+и host-профиль GMF. Цель `quality-contexts` создаёт настоящие compile databases
+в `cmake-build-dev/quality-contexts`, использует отдельный build-local sdkconfig
+для каждой конфигурации и обновляет `.agent-workspace/quality-contexts.json`
+только после успешной подготовки всех профилей. После изменения toolchain или
+CMake/options этих профилей повторите эту цель. Hook использует готовые базы;
+не копируйте базы команд из другого checkout.
+
+Публичные standalone-заголовки и C-совместимые конфигурационные заголовки FFT
+получают реальные C++ consumer targets `quality_public_headers` и
+`quality_fourier_headers`. Проверки не заимствуют случайную C++-команду для
+заголовка, фактически включённого только из C-файла.
 
 clang-tidy no longer borrows an arbitrary nearby compilation command. Each selected
 source must have a real entry in a configured compilation database. Self-contained

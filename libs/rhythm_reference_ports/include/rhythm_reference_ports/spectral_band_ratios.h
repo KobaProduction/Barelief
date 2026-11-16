@@ -2,10 +2,12 @@
 #pragma once
 #include <dsp_kernels/mel_filter_bank.h>
 #include <dsp_kernels/spectral_descriptors.h>
+#include <array>
 #include <span>
 #include <vector>
 
 namespace rhythm_reference_ports {
+inline constexpr std::array<float,7> default_single_beat_borders{0,200,400,800,1600,3200,22000};
 // Source EnergyBandRatio over adjacent explicit borders. Both endpoints are
 // included after normalized-frequency nearest-bin rounding, so adjacent bands
 // can overlap by one bin. Borders above Nyquist yield clipped/empty support.
@@ -20,7 +22,9 @@ public:
     // Checked owned dynamic cold-peak bound, excluding instance and allocator overhead.
     static bool storage_bytes(std::size_t bins,float rate,std::span<const float> borders,std::size_t& bytes) noexcept;
     std::size_t workspace_bytes() const noexcept {return projection_.workspace_bytes();}
-    bool prepare(std::size_t bins,float sample_rate,std::span<const float> borders_hz);
+    // false accepts already-computed exact Float32 magnitude squared; source
+    // default true retains its original per-bin square and accumulation order.
+    bool prepare(std::size_t bins,float sample_rate,std::span<const float> borders_hz,bool square_magnitude=true);
     bool process(std::span<const float> magnitude,std::span<float> output) noexcept {return projection_.process(magnitude,output);}
 private:
     dsp_kernels::MelFilterBank projection_;

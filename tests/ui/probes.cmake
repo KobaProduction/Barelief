@@ -1,0 +1,35 @@
+# Opt-in native graph capture; deliberately not registered as an offscreen CTest.
+# The same harness can be injected into the pre-QML checkout for A/B evidence.
+if(BUILD_GUI AND NOT BUILD_DSP_ONLY AND NOT BUILD_PORTABLE_SDK)
+add_executable(compact_spectrogram_tests ui/compact_spectrogram_tests.cpp)
+target_link_libraries(compact_spectrogram_tests PRIVATE barelief desktop_numeric_defaults desktop_gui_composition)
+deploy_desktop_runtime(compact_spectrogram_tests)
+add_test(NAME compact_spectrogram_tests COMMAND compact_spectrogram_tests)
+get_filename_component(compact_test_platform_path "${Qt6_DIR}/../../../plugins/platforms" ABSOLUTE)
+set_tests_properties(compact_spectrogram_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORM_PLUGIN_PATH=${compact_test_platform_path};QT_FORCE_STDERR_LOGGING=1" TIMEOUT 20)
+add_executable(telemetry_probe ui/telemetry_probe.cpp)
+target_link_libraries(telemetry_probe PRIVATE runtime_performance)
+add_executable(graph_visual_compare ui/graph_visual_compare.cpp)
+target_link_libraries(graph_visual_compare PRIVATE desktop_gui_composition Qt6::Test)
+target_compile_definitions(graph_visual_compare PRIVATE NUMERIC_QML)
+# Opt-in native throughput/trace benchmark; never run as an offscreen CTest.
+add_executable(graph_performance_compare ui/graph_performance_compare.cpp)
+target_link_libraries(graph_performance_compare PRIVATE desktop_gui_composition)
+if(WIN32)
+    target_link_libraries(graph_performance_compare PRIVATE ole32)
+endif()
+target_compile_definitions(graph_performance_compare PRIVATE NUMERIC_QML)
+deploy_desktop_runtime(graph_performance_compare)
+# Separate-process native Quick host A/B; opt-in, no offscreen performance claim.
+add_executable(render_topology_probe ui/render_topology_probe.cpp)
+target_link_libraries(render_topology_probe PRIVATE barelief dsp_kernels)
+deploy_desktop_runtime(render_topology_probe)
+# Opt-in native preview clock evidence; functional CTest does not claim120Hz.
+add_executable(numeric_preview_cadence_probe ui/numeric_preview_cadence_probe.cpp)
+target_link_libraries(numeric_preview_cadence_probe PRIVATE desktop_numeric_routing desktop_numeric_defaults Qt6::Widgets)
+deploy_desktop_runtime(numeric_preview_cadence_probe)
+# Opt-in bounded full-application startup/delivery/render tracing.
+add_executable(application_startup_trace ui/application_startup_trace.cpp)
+target_link_libraries(application_startup_trace PRIVATE desktop_gui_composition)
+deploy_desktop_runtime(application_startup_trace)
+endif()

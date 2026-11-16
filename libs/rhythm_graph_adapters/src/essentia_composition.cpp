@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include <rhythm_graph_adapters/essentia_composition.h>
+#include "composition_support.h"
 #include "essentia_operations.h"
 namespace rhythm_graph_adapters {
 namespace {
@@ -15,6 +16,7 @@ Status append(domain::ConfiguredProcessingNode& n,domain::PortId id,const detail
     const FrameLimits& limits,std::size_t metadata) {
     static constexpr std::uint32_t mono=0;
     NumericContract c;c.dtype=shape.type;c.channel_order={&mono,1};c.semantic=Semantic::Numeric;c.unit=NumericUnit::Values;
+    c.clock=n.kind=="EssentiaSharedFeatures"?std::get<NumericContract>(n.inputs[0].contract.view()).clock:ClockContract{};
     if(shape.type==DType::Float64)c.unit=NumericUnit::Seconds;
     c.representation.alignment=shape.type==DType::UInt64 || shape.type==DType::Float64?8:4;
     c.shape={shape.rank,{shape.rank==Rank::Scalar?Axis::None:Axis::Declared,shape.rank==Rank::Matrix?Axis::Component:Axis::None},
@@ -37,7 +39,7 @@ signal_contracts::Status make_essentia_operation_node(domain::NodeId id,std::str
     domain::ConfiguredProcessingNode n;n.id=id;n.kind=kind;n.parameters=std::move(parameters);
     if(append_inputs(n,inputs,limits)!=Status::ok)return Status::invalid_argument;
     detail::EssentiaPlan plan;
-    if(!detail::essentia_operation_plan(detail::definition_view(n),plan))return Status::invalid_argument;
+    if(!detail::essentia_operation_plan(detail::composition_view(n),plan))return Status::invalid_argument;
     const auto status=append_outputs(n,plan,limits,metadata);if(status!=Status::ok)return status;
     output=std::move(n);return Status::ok;
 }

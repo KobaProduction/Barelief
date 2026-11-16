@@ -4,6 +4,7 @@
 // Copyright (c) 2012-2018 Department of Computational Perception, JKU, and OFAI.
 // Full notice: packaging/licenses/madmom.txt.
 #include <dsp_kernels/activation_peak_matrix.h>
+#include <dsp_kernels/prepared_storage.h>
 #include <algorithm>
 #include <cstdint>
 #include <utility>
@@ -47,5 +48,18 @@ bool PreparedActivationPeakMatrix::process(FloatMatrixSource source,std::size_t 
         return a.frame<b.frame || (a.frame==b.frame && a.channel<b.channel);
     });
     count_=count;return true;
+}
+bool PreparedActivationPeakMatrix::storage_bytes(std::size_t frames,std::size_t channels,
+    ActivationPeakConfig c,std::span<const float> smoothing,std::size_t& output) noexcept {
+    if(!frames || !channels || frames>std::size_t(PTRDIFF_MAX)/channels)return false;
+    c.smoothing_crop=SameConvolutionCrop::Input;std::size_t bytes=0;
+    if(!PreparedActivationPeaks::storage_bytes(frames,c,smoothing,bytes) ||
+       !prepared_storage::add_array(bytes,channels,sizeof(float)) || !prepared_storage::add_array(bytes,frames,sizeof(float)+sizeof(std::uint8_t)) ||
+       !prepared_storage::add_array(bytes,frames*channels,sizeof(ActivationPeakPosition)))return false;
+    output=bytes;return true;
+}
+std::size_t PreparedActivationPeakMatrix::workspace_bytes() const noexcept {
+    return peaks_.workspace_bytes()+(row_.capacity()+column_.capacity())*sizeof(float)+
+        mask_.capacity()+positions_.capacity()*sizeof(ActivationPeakPosition);
 }
 }

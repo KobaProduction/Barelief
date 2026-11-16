@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
 #include <dataflow_runtime/runtime.h>
+inline constexpr std::size_t research_local_control_envelope_bytes=8*1024*1024;
 
 dataflow_runtime::NumericRuntimeProfile attach_research_operations(dataflow_runtime::NumericRuntimeProfile);
 

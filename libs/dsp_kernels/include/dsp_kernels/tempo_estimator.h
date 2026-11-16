@@ -20,22 +20,37 @@ struct TempoEstimatorConfig {
 // lag zero (+infinity BPM). That value is not a confirmed musical tempo.
 class PreparedTempoEstimator {
 public:
-    static bool storage_bytes(std::size_t frames,std::size_t lags,TempoEstimatorConfig,std::size_t&) noexcept;
+    static bool storage_bytes(std::size_t frames,std::size_t lags,TempoEstimatorConfig,std::size_t&,bool diagnostics=false) noexcept;
     std::size_t workspace_bytes() const noexcept;
-    bool prepare(std::size_t maximum_frames,std::size_t lags,TempoEstimatorConfig={});
+    bool prepare(std::size_t maximum_frames,std::size_t lags,TempoEstimatorConfig={},bool diagnostics=false);
     bool process(FloatMatrixSource,std::size_t frames,std::span<float> bpm,
                  std::span<const float> log_prior={},FloatMatrixReductionPort={}) noexcept;
+    // Raw candidates and exact scoring inputs, including lag0 +Inf BPM and
+    // masked/impossible -Inf scores. No probability/confidence interpretation.
+    // Empty after a failed process or when diagnostics were not prepared.
+    std::span<const float> candidate_bpm() const noexcept {return diagnostic_frames_?std::span<const float>(candidates_):std::span<const float>{};}
+    std::span<const float> candidate_scores() const noexcept {return std::span<const float>(scores_).first(diagnostic_frames_*lags_);}
+    std::span<const float> candidate_values() const noexcept {return std::span<const float>(values_).first(diagnostic_frames_*lags_);}
+    std::size_t diagnostic_frames() const noexcept {return diagnostic_frames_;}
 private:
+    void allocate(std::size_t,std::size_t,TempoEstimatorConfig);
+    bool select_aggregate(FloatMatrixSource,std::size_t,std::span<const float>,FloatMatrixReductionPort) noexcept;
+    bool select_frames(FloatMatrixSource,std::size_t,std::span<const float>) noexcept;
     bool read(FloatMatrixSource,std::size_t) noexcept;
     bool aggregate(FloatMatrixSource,std::size_t) noexcept;
     bool reduce(FloatMatrixSource,std::size_t,FloatMatrixReductionPort) noexcept;
     bool mean(FloatMatrixSource,std::size_t) noexcept;
     bool median(FloatMatrixSource,std::size_t) noexcept;
     std::size_t tempo_cutoff() const noexcept;
-    bool select(std::span<const float> prior,float& bpm) const noexcept;
+    bool select(std::span<const float> prior,float& bpm,std::size_t row) noexcept;
+    float score(std::span<const float> prior,std::size_t lag,std::size_t cutoff) const noexcept;
+    bool select_row(std::span<const float> prior,std::size_t row) noexcept;
+    bool prepare_diagnostics(std::size_t frames);
+    void record_values(std::size_t row) noexcept;
     TempoEstimatorConfig config_;
-    std::size_t maximum_frames_=0,lags_=0;
+    std::size_t maximum_frames_=0,lags_=0,diagnostic_frames_=0;
     std::vector<float> row_,aggregate_,correction_,column_,result_;
+    std::vector<float> candidates_,scores_,values_;
 };
 // Source-port primitives for tempogram_ratio/metrogram. Coordinates may be
 // monotonic increasing or decreasing; non-finite coordinates (ACF lag zero)

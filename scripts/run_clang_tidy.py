@@ -8,6 +8,7 @@ import shutil
 import sys
 
 from quality_execution import CommandTask, run_jobs
+from project_environment import activate
 from quality_compile_context import exact_header_filter, contexts_for, embedded_target, include_roots, is_fragment, load_contexts, materialize
 from quality_scope import partition_scope, select_scope
 
@@ -70,12 +71,19 @@ def selected_files(args: argparse.Namespace, root: Path) -> tuple[str, ...]:
 
 
 SCENARIO_DRIVERS = frozenset({
-    "tests/application_startup_trace.cpp", "tests/block_ui_native_probe.cpp",
-    "tests/fft_size_benchmark.cpp", "tests/graph_performance_compare.cpp",
-    "tests/graph_visual_compare.cpp", "tests/numeric_loopback_probe.cpp",
-    "tests/numeric_preview_cadence_probe.cpp", "tests/render_topology_probe.cpp",
-    "tests/resampler_quality_benchmark.cpp", "tests/ui_audit_application.cpp",
-    "tests/ui_audit_graphs.cpp", "tests/ui_audit_workspace.cpp", "tests/ui_transition_audit.cpp",
+    "tests/dsp/fft_size_benchmark.cpp",
+    "tests/dsp/resampler_quality_benchmark.cpp",
+    "tests/platform/numeric_loopback_probe.cpp",
+    "tests/ui/application_startup_trace.cpp",
+    "tests/ui/block_ui_native_probe.cpp",
+    "tests/ui/graph_performance_compare.cpp",
+    "tests/ui/graph_visual_compare.cpp",
+    "tests/ui/numeric_preview_cadence_probe.cpp",
+    "tests/ui/render_topology_probe.cpp",
+    "tests/ui/ui_audit_application.cpp",
+    "tests/ui/ui_audit_graphs.cpp",
+    "tests/ui/ui_audit_workspace.cpp",
+    "tests/ui/ui_transition_audit.cpp",
 })
 
 
@@ -146,6 +154,7 @@ def run(args: argparse.Namespace) -> int:
 
 def main() -> None:
     try:
+        activate(Path(__file__).resolve().parent.parent)
         result = run(arguments())
     except (OSError, ValueError) as error:
         print("clang-tidy gate: " + str(error), file=sys.stderr)

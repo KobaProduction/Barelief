@@ -49,7 +49,7 @@ class FrameBufferExecution {
     Status shift_timestamp(std::size_t offset,FrameStamp& stamp) noexcept {
         if(!source.contract->clock.sample_rate)return Status::ok;
         std::int64_t delta=0;
-        if(!sample_offset_ticks(std::int64_t(offset)+1-std::int64_t(state.pcm.size()),source.contract->clock,delta))return Status::overflow;
+        if(!sample_offset_ticks(std::int64_t(offset)+1-std::int64_t(output.actual[0]),source.contract->clock,delta))return Status::overflow;
         if((delta>0 && stamp.timestamp_ticks>INT64_MAX-delta) || (delta<0 && stamp.timestamp_ticks<INT64_MIN-delta))return Status::overflow;
         stamp.timestamp_ticks+=delta;return Status::ok;
     }

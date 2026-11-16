@@ -38,7 +38,9 @@ class WindowExecution {
     }
     Status publish() noexcept {
         auto stamp=current.stamp;
-        if(stamp.has_sample_interval){
+        // A scalar feature can carry the PCM interval in which it was
+        // observed. Its feature rows are not samples of that interval.
+        if(stamp.has_sample_interval && source.contract->shape.rank!=Rank::Scalar){
             if(stamp.sample_begin>INT64_MAX-std::int64_t(columns))return Status::overflow;
             const auto end=stamp.sample_begin+std::int64_t(columns);
             if(end<INT64_MIN+std::int64_t(count))return Status::overflow;

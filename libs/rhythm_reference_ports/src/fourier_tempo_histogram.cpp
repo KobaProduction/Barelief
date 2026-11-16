@@ -3,6 +3,7 @@
 // Copyright (C) 2006-2021 Music Technology Group, Universitat Pompeu Fabra.
 // Float32 decomposition Copyright (C) 2026 Koba Production. See ../AGPL-COPYING.
 #include <rhythm_reference_ports/fourier_tempo_histogram.h>
+#include <dsp_kernels/prepared_storage.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -14,7 +15,7 @@ bool PreparedFourierTempoHistogram::prepare_stages(std::size_t frames,std::size_
     const auto& p=config_.path;
     FourierTempoCandidateConfig candidates{p.frequency_step,p.minimum_bpm,p.maximum_bpm,config_.maximum_peaks};
     WeightedTempoHistogramConfig ranking{p.minimum_bpm,p.maximum_bpm,p.tolerance_percent,config_.weight_by_magnitude};
-    PhaseTempoPulseConfig pulse{p.frame_rate,p.frequency_step,p.hop};
+    TempoPhaseReconstructionConfig pulse{p.frame_rate,p.frequency_step,p.hop};
     return per_frame_.prepare(bins,candidates) && ranking_.prepare(frames*config_.maximum_peaks,frames,ranking) &&
         path_.prepare(frames,p) && pulse_.prepare(frames,bins,window,pulse);
 }
@@ -91,10 +92,11 @@ bool PreparedFourierTempoHistogram::finish(dsp_kernels::FloatMatrixSource phases
     result_bpm_=path_.mean_bpm();visible_frames_=frames;return true;
 }
 bool PreparedFourierTempoHistogram::process(dsp_kernels::FloatMatrixSource magnitude,dsp_kernels::FloatMatrixSource phase,std::size_t frames) noexcept {
-    clear_outputs();
+    reset();
     if(!maximum_frames_ || frames>maximum_frames_ || (frames && !magnitude.read))return false;
-    if(!collect(magnitude,frames) || !finish(phase,frames)){clear_outputs();return false;}
-    return true;
+    if(collect(magnitude,frames) && finish(phase,frames))return true;
+    reset();
+    return false;
 }
 std::span<const InterpolatedPeak> PreparedFourierTempoHistogram::candidates() const noexcept {
     return visible_frames_?ranking_.candidates():std::span<const InterpolatedPeak>{};
@@ -115,5 +117,25 @@ std::span<const float> PreparedFourierTempoHistogram::pulse() const noexcept {
 }
 std::span<const InterpolatedPeak> PreparedFourierTempoHistogram::ticks() const noexcept {
     return visible_frames_?pulse_.ticks():std::span<const InterpolatedPeak>{};
+}
+
+bool PreparedFourierTempoHistogram::storage_bytes(std::size_t frames,std::size_t bins,std::span<const float> window,FourierTempoHistogramConfig c,std::size_t& out) noexcept {
+    return std::all_of(window.begin(),window.end(),[](float v){return std::isfinite(v);}) && storage_bytes(frames,bins,window.size(),c,out);
+}
+bool PreparedFourierTempoHistogram::storage_bytes(std::size_t frames,std::size_t bins,std::size_t window,FourierTempoHistogramConfig c,std::size_t& out) noexcept {
+    if(!frames || frames==SIZE_MAX || !c.maximum_peaks || frames>SIZE_MAX/c.maximum_peaks || frames>std::size_t(PTRDIFF_MAX))return false;
+    auto& p=c.path;p.minimum_bpm=std::floor(p.minimum_bpm);p.maximum_bpm=std::ceil(p.maximum_bpm);
+    const auto peaks=frames*c.maximum_peaks;std::size_t bytes=0,nested=0,tempo=0;
+    if(!PreparedFourierTempoCandidates::storage_bytes(bins,{p.frequency_step,p.minimum_bpm,p.maximum_bpm,c.maximum_peaks},bytes) ||
+       !PreparedWeightedTempoHistogram::storage_bytes(peaks,frames,{p.minimum_bpm,p.maximum_bpm,p.tolerance_percent,c.weight_by_magnitude},nested) || !dsp_kernels::prepared_storage::add_bytes(bytes,nested) ||
+       !PreparedFrameTempoPath::storage_bytes(frames,p,nested) || !dsp_kernels::prepared_storage::add_bytes(bytes,nested) ||
+       !PreparedTempoPhaseReconstruction::storage_bytes(frames,bins,window,{p.frame_rate,p.frequency_step,p.hop},nested) || !dsp_kernels::prepared_storage::add_bytes(bytes,nested))return false;
+    if(!dsp_kernels::prepared_storage::mul_bytes(frames,std::size_t(p.maximum_bpm)+1,tempo) || !dsp_kernels::prepared_storage::add_array(bytes,bins,sizeof(float)) ||
+       !dsp_kernels::prepared_storage::add_array(bytes,tempo,sizeof(float)) || !dsp_kernels::prepared_storage::add_array(bytes,frames+1,sizeof(std::size_t)) || !dsp_kernels::prepared_storage::add_array(bytes,peaks,2*sizeof(InterpolatedPeak)))return false;
+    out=bytes;return true;
+}
+std::size_t PreparedFourierTempoHistogram::workspace_bytes() const noexcept {
+    return per_frame_.workspace_bytes()+ranking_.workspace_bytes()+path_.workspace_bytes()+pulse_.workspace_bytes()+
+        (magnitude_.capacity()+tempogram_.capacity())*sizeof(float)+peak_offsets_.capacity()*sizeof(std::size_t)+(raw_peaks_.capacity()+observations_.capacity())*sizeof(InterpolatedPeak);
 }
 }

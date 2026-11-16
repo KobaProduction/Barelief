@@ -1,0 +1,8 @@
+# This explicit research benchmark links the portable rhythm reference ports.
+# The permission is local to its composition root, outside production firmware.
+specific_include_rules = {
+    r'^main\.cpp$': [
+        '+rhythm_reference_ports/period_beat_tracker.h',
+        '+rhythm_reference_ports/beat_interval_summary.h',
+    ],
+}

@@ -18,8 +18,12 @@ struct SpectralNoveltyConfig {
     std::size_t lag=1,frequency_maximum=3,temporal_maximum=3,alignment_radius=1;
     std::ptrdiff_t temporal_origin=0;
     float epsilon=2.220446049250313e-16f;
+    // Explicit phase-gradient correction. Legacy circular-shift recipes use
+    // zero; an unshifted FFT uses pi to reproduce that convention.
+    float phase_step=0;
     bool supplied_differences=false,positive_alignment=false;
 };
+ComplexFluxConfig spectral_phase_mask_parameters(SpectralNoveltyConfig) noexcept;
 bool spectral_novelty_uses_phase(SpectralNoveltyMethod) noexcept;
 bool spectral_novelty_uses_overlap_lag(SpectralNoveltyMethod) noexcept;
 // Source madmom spectral onset functions, decomposed over shared descriptors,
@@ -64,6 +68,9 @@ public:
                        std::size_t frame,std::span<float> output) noexcept;
     bool process(FloatMatrixSource features,FloatMatrixSource phase,std::size_t frames,FloatMatrixDestination) noexcept;
 private:
+    bool prepare_phase_mask(std::span<const FilterBandSupport>);
+    bool prepare_difference();
+    bool relative_descriptor(FloatMatrixSource,std::size_t,float&) noexcept;
     bool configure(std::size_t,std::size_t,std::size_t,SpectralNoveltyConfig,std::span<const FilterBandSupport>);
     bool prepare_operation(std::span<const FilterBandSupport>);
     bool read(FloatMatrixSource,std::size_t,std::span<float>) noexcept;

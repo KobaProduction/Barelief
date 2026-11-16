@@ -66,13 +66,22 @@ bool onset_descriptor_recipe(OnsetRecipe method,OnsetDescriptorRecipe& output) n
     if(!histogram_recipe(method,result) && !spectral_recipe(method,result.spectral))return false;
     output=result;return true;
 }
-bool onset_decision_parameters(OnsetRecipe method,std::uint32_t hop,float rate,OnsetDecisionConfig& output) noexcept {
+bool onset_decision_parameters(float delay_hops,float minimum_interval_seconds,
+    std::uint32_t hop,float rate,OnsetDecisionConfig& output) noexcept {
     if(!hop || !std::isfinite(rate) || rate<=0)return false;
-    OnsetDescriptorRecipe descriptor;if(!onset_descriptor_recipe(method,descriptor))return false;
-    const auto recipe=onset_recipe_parameters(method);
-    const float delay=recipe.delay_hops*float(hop),interval=std::round(recipe.minimum_interval_s*rate);
-    if(!std::isfinite(delay) || delay>=float(UINT64_MAX) || !std::isfinite(interval) || interval>=float(UINT64_MAX))return false;
+    const float delay=delay_hops*float(hop),interval=std::round(minimum_interval_seconds*rate);
+    if(!std::isfinite(delay) || delay<0 || delay>=float(UINT64_MAX) ||
+       !std::isfinite(interval) || interval<0 || interval>=float(UINT64_MAX))return false;
     output={hop,std::uint64_t(interval),std::uint64_t(delay)};return true;
+}
+bool onset_decision_parameters(const OnsetRecipeParameters& recipe,std::uint32_t hop,float rate,
+    OnsetDecisionConfig& output) noexcept {
+    return onset_decision_parameters(recipe.delay_hops,recipe.minimum_interval_s,hop,rate,output);
+}
+bool onset_decision_parameters(OnsetRecipe method,std::uint32_t hop,float rate,OnsetDecisionConfig& output) noexcept {
+    OnsetDescriptorRecipe descriptor;
+    if(!onset_descriptor_recipe(method,descriptor))return false;
+    return onset_decision_parameters(onset_recipe_parameters(method),hop,rate,output);
 }
 bool predictive_onset_parameters(PredictiveOnsetMethod method,std::size_t fft,PredictiveOnsetParameters& output) noexcept {
     PredictiveOnsetParameters result;

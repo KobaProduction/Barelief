@@ -6,8 +6,9 @@
 нужно читать в issue.
 
 Приложение запускается со схемой `basic-signal`, в которой генератор подаёт сигнал через Window
-на линейный график. В меню примеров доступны `reference-beat`,
-`compact-spectrogram` и [compact-reference-beat](#compact-reference-beat).
+на линейный график. В меню примеров доступны `reference-beat` и
+`compact-spectrogram`. Для [compact-reference-beat](#compact-reference-beat)
+используйте `rhythm_replay --graph compact-reference-beat`.
 Таблица ниже перечисляет отдельные офлайн-рецепты из
 `numeric_fixture_examples()`. Прежний fixture `startup` сохраняет
 спектральный тракт и базовый RhythmAnalyzer.
@@ -254,10 +255,10 @@ Re/Im отдельно, чтобы фаза численного шума раз
 
 ### Эталонные схемы в локальном GUI
 
-Явная настройка CMake `BARELIEF_RHYTHM_REFERENCE_GUI=ON` добавляет в меню
-пресетов раздел «Эталонные алгоритмы ритма» с четырьмя потоковыми схемами:
-Aubio, BTrack, madmom и Essentia. Они применяются через тот же исполнитель
-графов, что и остальные пресеты. Графики выходов открываются из узлов схемы.
+Пресет librosa находится в разделе «Эталонные алгоритмы ритма». В локальном
+клиенте с `BARELIEF_RHYTHM_REFERENCE_GUI=ON` в этот же раздел добавляются Aubio,
+BTrack, madmom и Essentia. Все схемы применяются через общий исполнитель графов.
+Графики выходов открываются из узлов схемы.
 
 В madmom одна цепочка PCM → SuperFlux → снимок ODF питает три ветки Fixed,
 Local и CRF. Каждая ветка сохраняет свою оценку темпа и способ поиска долей.
@@ -266,7 +267,7 @@ Local и CRF. Каждая ветка сохраняет свою оценку �
 в согласование кандидатов MultiFeature. Для MultiFeature используются и его
 дополнительные признаки.
 
-`rhythm_reference_runner --export <directory>` сохраняет те же четыре схемы.
+`rhythm_reference_runner --export <directory>` сохраняет те же пять схем в общем формате проекта.
 Отдельные варианты для сравнения с эталонами и полновходные WAV-режимы доступны
 через `rhythm_reference_runner`.
 

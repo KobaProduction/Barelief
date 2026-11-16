@@ -27,6 +27,7 @@ target_link_libraries(desktop_gui_composition PUBLIC core_app_components desktop
     PRIVATE desktop_analysis desktop_resampling)
 option(BARELIEF_RHYTHM_REFERENCE_GUI "Enable the local GPL/AGPL rhythm research profile" OFF)
 if(BARELIEF_RHYTHM_REFERENCE_GUI)
+    target_sources(desktop_gui_composition PRIVATE src/full_comparison_gui.cpp src/full_comparison_gui.h)
     target_sources(desktop_gui_composition PRIVATE src/research_gui_engine.cpp
         ../rhythm_reference/research_profile.cpp)
     target_include_directories(desktop_gui_composition PRIVATE ../rhythm_reference)

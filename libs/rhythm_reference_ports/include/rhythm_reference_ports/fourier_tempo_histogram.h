@@ -3,7 +3,7 @@
 #include <rhythm_reference_ports/fourier_tempo_candidates.h>
 #include <rhythm_reference_ports/weighted_tempo_histogram.h>
 #include <rhythm_reference_ports/frame_tempo_path.h>
-#include <rhythm_reference_ports/phase_tempo_pulse.h>
+#include <rhythm_reference_ports/tempo_phase_reconstruction.h>
 #include <span>
 #include <vector>
 
@@ -59,7 +59,7 @@ private:
     PreparedFourierTempoCandidates per_frame_;
     PreparedWeightedTempoHistogram ranking_;
     PreparedFrameTempoPath path_;
-    PreparedPhaseTempoPulse pulse_;
+    PreparedTempoPhaseReconstruction pulse_;
     std::size_t maximum_frames_=0,tempo_bins_=0,visible_frames_=0,input_frames_=0;
     std::size_t peak_count_=0,observation_count_=0;
     float result_bpm_=0;

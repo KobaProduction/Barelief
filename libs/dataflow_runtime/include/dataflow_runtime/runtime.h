@@ -18,6 +18,26 @@ struct NodeStats {
     float maximum_before_clamp=0;
 };
 struct MixerInputStats {domain::PortId port=0;std::size_t depth=0,capacity=0;std::uint64_t dropped_samples=0,underrun_samples=0;};
+// Optional synchronous observer at the existing operation boundary. Inclusive
+// times nest and must never be summed. The caller owns bounded sample storage.
+struct NumericExecutionSample {
+    domain::NodeId node=-1;
+    signal_contracts::FrameStamp stamp;
+    std::uint64_t self_nanoseconds=0,inclusive_nanoseconds=0;
+    bool analysis_frame=false;
+};
+// Cold serialized inspection. Identity is borrowed for the callback and can be
+// used only to deduplicate physical allocations; never serialize its address.
+// Covers explicit runtime buffers, not opaque kernel/backend allocations.
+struct NumericBufferAllocation {
+    domain::NodeId node=-1;
+    domain::PortId port=0;
+    std::string_view role;
+    const void* storage_identity=nullptr;
+    std::size_t bytes=0;
+    bool owned=true;
+};
+using NumericBufferAllocationCallback=void (*)(void*,const NumericBufferAllocation&);
 struct NumericRuntimeProfile {
     domain::ProcessingAdmissionLimits admission;
     domain::ProcessingResourceProfile resources;
@@ -44,6 +64,9 @@ struct NumericRuntimeProfile {
     std::optional<std::size_t> shared_silence_bytes;
     // Additional named providers owned by explicit desktop compositions.
     std::vector<std::shared_ptr<const dsp_kernels::FourierBackendFactory>> additional_fourier_backends;
+    void (*execution_sample)(void*,const NumericExecutionSample&) noexcept=nullptr;
+    void* execution_sample_user=nullptr;
+    domain::NodeId analysis_frame_node=-1;
 };
 struct NumericPortFrameView {
     std::string_view graph_id;
@@ -104,6 +127,11 @@ public:
     Status process_numeric_owned_ports(domain::NodeId,const signal_contracts::OwnedDataFrame&,RuntimeContext&,
         DeliveryStamp,NumericRuntimeCallbacks={},std::optional<std::uint64_t> history_ordinal={},std::shared_ptr<const void> retention_owner={},std::optional<std::uint64_t> history_filled_count={}) const noexcept;
     Status process_clock(domain::NodeId,const signal_contracts::FrameStamp&,RuntimeContext&,DeliveryStamp,NumericRuntimeCallbacks={}) const noexcept;
+    // Local clock fallback: a known-clock numeric source emits typed silence;
+    // unknown clocks or explicit axes remain unavailable. A vector without an
+    // explicit/regular axis uses event.sample_count when has_sample_interval.
+    // Local processing advances continuity, not the provider sequence/epoch
+    // watermark. The next actual provider packet is validated independently.
     Status advance_unavailable_source(domain::NodeId,const signal_contracts::FrameStamp&,RuntimeContext&,DeliveryStamp,NumericRuntimeCallbacks={},domain::PortId=0) const noexcept;
     std::optional<signal_contracts::DataContract> port_contract(domain::NodeId,domain::PortDirection,std::uint16_t) const noexcept;
     // Serialized full snapshot: local History always exposes capacity rows, with
@@ -119,6 +147,7 @@ public:
     void rebase_local_producers(RuntimeContext&,std::uint64_t previous_epoch,std::uint64_t next_epoch,std::uint64_t generation) const noexcept;
     std::vector<domain::NodeId> reset_nodes() const;
     std::optional<NodeStats> node_stats(domain::NodeId,const RuntimeContext&) const noexcept;
+    void inspect_numeric_buffers(const RuntimeContext&,NumericBufferAllocationCallback,void*) const;
     std::optional<MixerInputStats> mixer_input_stats(domain::NodeId,domain::PortId,const RuntimeContext&) const noexcept;
 private:
     struct Impl;PreparedGraph();std::unique_ptr<Impl> impl_;

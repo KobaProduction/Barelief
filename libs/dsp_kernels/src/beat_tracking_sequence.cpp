@@ -20,13 +20,20 @@ bool PreparedBeatTrackingSequence::prepare(std::size_t maximum,BeatTrackingSeque
     if(next.workspace_bytes()>bound)return false;
     *this=std::move(next);return true;
 }
+namespace {
+bool prepare_tracking_windows(std::vector<float>& activation,std::vector<float>& histogram,std::size_t smoothing,std::size_t width) {
+    activation.resize(smoothing);histogram.resize(width);
+    return symmetric_hamming_window(activation) && symmetric_hamming_window(histogram);
+}
+}
+
 bool PreparedBeatTrackingSequence::configure(std::size_t maximum,BeatTrackingSequenceConfig c) {
     std::size_t smoothing=0,ahead=0;IntervalHistogramConfig limits;
     if(!maximum || !truncated_frame_count(c.activation_smoothing_seconds,c.histogram.frame_rate,smoothing) ||
         !interval_histogram_parameters(c.histogram.frame_rate,c.histogram.minimum_bpm,c.histogram.maximum_bpm,c.histogram.history_seconds,limits))return false;
     if(c.variable_tempo && !truncated_frame_count(c.look_ahead_seconds,c.histogram.frame_rate,ahead))return false;
-    config_=c;maximum_frames_=maximum;activation_kernel_.resize(smoothing);histogram_kernel_.resize(c.histogram_smoothing);
-    if(!symmetric_hamming_window(activation_kernel_) || !symmetric_hamming_window(histogram_kernel_))return false;
+    config_=c;maximum_frames_=maximum;
+    if(!prepare_tracking_windows(activation_kernel_,histogram_kernel_,smoothing,c.histogram_smoothing))return false;
     const auto effective=std::max(maximum,smoothing);
     if(!prepare_search(effective,ahead,limits))return false;
     activations_.resize(effective);events_.resize(effective+1);return true;
@@ -61,7 +68,7 @@ bool PreparedBeatTrackingSequence::publish(std::span<const std::size_t> position
     count_=positions.size();ready_=true;return true;
 }
 std::span<const std::size_t> PreparedBeatTrackingSequence::positions() const noexcept {
-    if(!ready_)return {};
+    if(!ready_ || !count_)return {};
     return config_.variable_tempo?local_.positions():global_.positions();
 }
 bool PreparedBeatTrackingSequence::process(std::span<const float> input,IntervalEstimationPort estimator) noexcept {
@@ -79,9 +86,12 @@ bool PreparedBeatTrackingSequence::search(std::span<const float> smooth,Interval
         if(!local_.process(smooth,estimator))return false;
         return publish(local_.positions());
     }
-    std::size_t interval=0;
-    if(!estimator.estimate(estimator.context,smooth,interval) || !global_.process(smooth,interval))return false;
-    return publish(global_.positions());
+    std::size_t interval=0;IntervalHistogramConfig limits;
+    if(!estimator.estimate(estimator.context,smooth,interval) || !interval ||
+        !interval_histogram_parameters(config_.histogram.frame_rate,config_.histogram.minimum_bpm,config_.histogram.maximum_bpm,config_.histogram.history_seconds,limits) ||
+        interval>limits.maximum_interval)return false;
+    if(interval>smooth.size()){ready_=true;return true;}
+    return global_.process(smooth,interval) && publish(global_.positions());
 }
 }
 

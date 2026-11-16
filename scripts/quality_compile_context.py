@@ -209,8 +209,8 @@ def owns_header(context: CompileContext, header: Path, root: Path) -> bool:
 
 
 FRAGMENT_HEADERS = frozenset({
-    "tests/numeric_dsp_stage_oracle.h",
-    "tests/aligned_numerical_acceptance.h",
+    "tests/support/numeric_dsp_stage_oracle.h",
+    "tests/support/aligned_numerical_acceptance.h",
     "examples/esp32_fft_benchmark/main/correctness.h",
     "examples/esp32_fft_benchmark/main/memory_checks.h",
     "examples/esp32_resampler_benchmark/main/legacy_double_fir.h",

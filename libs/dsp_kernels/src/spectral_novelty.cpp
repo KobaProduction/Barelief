@@ -7,6 +7,9 @@
 #include <cmath>
 #include <utility>
 namespace dsp_kernels {
+ComplexFluxConfig spectral_phase_mask_parameters(SpectralNoveltyConfig c) noexcept {
+    return {c.lag,c.frequency_maximum,c.temporal_maximum,c.temporal_origin,c.phase_step,false};
+}
 bool spectral_novelty_uses_phase(SpectralNoveltyMethod m) noexcept {
     return m==SpectralNoveltyMethod::PhaseMaskedDifference || m==SpectralNoveltyMethod::PhaseDeviation ||
         m==SpectralNoveltyMethod::WeightedPhaseDeviation || m==SpectralNoveltyMethod::NormalizedWeightedPhaseDeviation ||
@@ -52,7 +55,7 @@ bool PreparedSpectralNovelty::prepare(std::size_t frames,std::size_t features,st
 bool PreparedSpectralNovelty::configure(std::size_t frames,std::size_t features,std::size_t bins,
                                         SpectralNoveltyConfig c,std::span<const FilterBandSupport> supports) {
     if(!frames || !features || !bins || !c.lag || unsigned(c.method)>unsigned(SpectralNoveltyMethod::AlignedDifference) ||
-        !std::isfinite(c.epsilon) || c.epsilon<=0)return false;
+        !std::isfinite(c.epsilon) || c.epsilon<=0 || !std::isfinite(c.phase_step))return false;
     const bool shaped=spectral_novelty_uses_phase(c.method) && c.method!=SpectralNoveltyMethod::PhaseMaskedDifference &&
         c.method!=SpectralNoveltyMethod::PhaseDeviation;
     if(shaped && features!=bins)return false;
@@ -61,19 +64,25 @@ bool PreparedSpectralNovelty::configure(std::size_t frames,std::size_t features,
     unit_magnitude_.assign(bins,1.f);ones_.assign(features,1.f);result_.resize(output_features());
     return prepare_operation(supports);
 }
+bool PreparedSpectralNovelty::prepare_phase_mask(std::span<const FilterBandSupport> supports) {
+    return phase_mask_.prepare(maximum_frames_,features_,phase_bins_,supports,spectral_phase_mask_parameters(config_));
+}
+bool PreparedSpectralNovelty::prepare_difference() {
+    OnsetStrengthConfig difference;
+    difference.center=false;difference.aggregate=OnsetAggregate::Sum;
+    difference.max_size=config_.method==SpectralNoveltyMethod::MaximumDifference?std::max(std::size_t{1},config_.frequency_maximum):1;
+    return difference_.prepare(features_,maximum_frames_,difference);
+}
+bool PreparedSpectralNovelty::relative_descriptor(FloatMatrixSource source,std::size_t frame,float& output) noexcept {
+    if(frame<config_.lag){output=0;return true;}
+    if(!read(source,frame,current_) || !read(source,frame-config_.lag,previous_))return false;
+    return descriptor_.process_values(current_,output,previous_);
+}
 bool PreparedSpectralNovelty::prepare_operation(std::span<const FilterBandSupport> supports) {
     const auto method=config_.method;
-    if(method==SpectralNoveltyMethod::PhaseMaskedDifference){
-        ComplexFluxConfig mask;mask.lag=config_.lag;mask.frequency_maximum=config_.frequency_maximum;
-        mask.temporal_maximum=config_.temporal_maximum;mask.temporal_origin=config_.temporal_origin;mask.compensated_sum=false;
-        return phase_mask_.prepare(maximum_frames_,features_,phase_bins_,supports,mask);
-    }
+    if(method==SpectralNoveltyMethod::PhaseMaskedDifference)return prepare_phase_mask(supports);
     if(method==SpectralNoveltyMethod::AlignedDifference)return alignment_.prepare(features_,config_.alignment_radius,config_.positive_alignment);
-    if(method==SpectralNoveltyMethod::SquaredDifference || method==SpectralNoveltyMethod::PositiveDifference || method==SpectralNoveltyMethod::MaximumDifference){
-        OnsetStrengthConfig difference;difference.center=false;difference.aggregate=OnsetAggregate::Sum;
-        difference.max_size=method==SpectralNoveltyMethod::MaximumDifference?std::max(std::size_t{1},config_.frequency_maximum):1;
-        return difference_.prepare(features_,maximum_frames_,difference);
-    }
+    if(method==SpectralNoveltyMethod::SquaredDifference || method==SpectralNoveltyMethod::PositiveDifference || method==SpectralNoveltyMethod::MaximumDifference)return prepare_difference();
     const auto count=method==SpectralNoveltyMethod::PhaseDeviation?phase_bins_:features_;
     return descriptor_.prepare(count,descriptor_recipe(config_));
 }
@@ -108,11 +117,7 @@ bool PreparedSpectralNovelty::scalar(FloatMatrixSource source,FloatMatrixSource 
     if(spectral_novelty_uses_phase(method))return phase_descriptor(source,phase,frame,output);
     if(method==SpectralNoveltyMethod::SquaredDifference || method==SpectralNoveltyMethod::PositiveDifference || method==SpectralNoveltyMethod::MaximumDifference)
         return difference(source,frame,output);
-    if(method==SpectralNoveltyMethod::ModifiedKullbackLeibler){
-        if(frame<config_.lag){output=0;return true;}
-        if(!read(source,frame,current_) || !read(source,frame-config_.lag,previous_))return false;
-        return descriptor_.process_values(current_,output,previous_);
-    }
+    if(method==SpectralNoveltyMethod::ModifiedKullbackLeibler)return relative_descriptor(source,frame,output);
     return read(source,frame,current_) && descriptor_.process_values(current_,output);
 }
 bool PreparedSpectralNovelty::aligned(FloatMatrixSource source,std::size_t frame,std::span<float> output) noexcept {
@@ -123,7 +128,8 @@ bool PreparedSpectralNovelty::process_frame(FloatMatrixSource source,FloatMatrix
                                             std::size_t frame,std::span<float> output) noexcept {
     if(!maximum_frames_ || frames>maximum_frames_ || frame>=frames || frame!=next_frame_ || output.size()!=output_features())return false;
     const bool ok=config_.method==SpectralNoveltyMethod::AlignedDifference?aligned(source,frame,output):scalar(source,phase,frames,frame,output[0]);
-    if(ok)++next_frame_;return ok;
+    if (ok) { ++next_frame_; }
+    return ok;
 }
 bool PreparedSpectralNovelty::process(FloatMatrixSource source,FloatMatrixSource phase,std::size_t frames,FloatMatrixDestination output) noexcept {
     reset();

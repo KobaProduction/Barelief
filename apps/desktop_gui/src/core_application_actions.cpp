@@ -5,6 +5,7 @@
 #include <core_app/numeric_default_graph.h>
 #ifdef BARELIEF_RHYTHM_REFERENCE_GUI
 #include <core_app/numeric_reference_graphs.h>
+#include "full_comparison_gui.h"
 #endif
 #include <core_app/resampler_comparison_dialog.h>
 #include <core_app/music_analysis_dialog.h>
@@ -61,22 +62,42 @@ void CoreApplication::_bind_editor_actions(StartupState& state) {
     connect(editor,&SchemeEditorWidget::numeric_draft_changed,this,[this]{_ctx.editor_draft_modified=true;_save_configuration(false);});
     _bind_incremental_saves();
 }
+namespace {
+void hide_replaced_example_actions(QMenu* menu) {
+    for(const auto* id:{"defaultPipeline","generatorLoopbackPreset","useTestSource"})
+        if(auto* action=menu->findChild<QAction*>(id))action->setVisible(false);
+}
+QMenu* rhythm_reference_menu(QMenu* menu,QAction* anchor) {
+    auto* reference=new QMenu(ui::text("Rhythm references"),menu);
+    reference->setObjectName("rhythmReferencePresetsMenu");
+    ui::bind(reference,"title","Rhythm references");
+    menu->insertMenu(anchor,reference);
+    return reference;
+}
+}
+
 void CoreApplication::_populate_example_menu(SchemeEditorWidget* editor) {
     auto* menu=_main_window->findChild<QMenu*>("pipelinePresetsMenu");if(!menu)return;
-    for(const auto* id:{"defaultPipeline","generatorLoopbackPreset","useTestSource"})if(auto* old=menu->findChild<QAction*>(id))old->setVisible(false);
+    hide_replaced_example_actions(menu);
     auto* anchor=menu->findChild<QAction*>("loadActivePipeline");
-    for(auto example:numeric_example_graphs())_add_example_action(menu,anchor,editor,std::move(example));
+    _add_example_action(menu,anchor,editor,numeric_compact_spectrogram_example());
+    auto* reference=rhythm_reference_menu(menu,anchor);
 #ifdef BARELIEF_RHYTHM_REFERENCE_GUI
     if(_remote_host.isEmpty()){
-        auto* reference=new QMenu(ui::text("Rhythm references"),menu);
-        reference->setObjectName("rhythmReferencePresetsMenu");
-        ui::bind(reference,"title","Rhythm references");
-        menu->insertMenu(anchor,reference);
+        _populate_research_menu(menu,anchor,editor);
         for(auto example:numeric_library_reference_presets())
             _add_example_action(reference,nullptr,editor,std::move(example));
+        return;
     }
 #endif
+    _add_example_action(reference,nullptr,editor,numeric_reference_beat_example());
 }
+
+#ifdef BARELIEF_RHYTHM_REFERENCE_GUI
+void CoreApplication::_populate_research_menu(QMenu* menu,QAction* anchor,SchemeEditorWidget* editor) {
+    add_full_comparison_action(menu,anchor,*_presenter,_main_window,[this,editor](auto example){_load_example(editor,std::move(example));});
+}
+#endif
 void CoreApplication::_add_example_action(QMenu* menu,QAction* anchor,SchemeEditorWidget* editor,NumericExampleGraph example) {
     auto* action=new QAction(ui::text(example.title_key),menu);menu->insertAction(anchor,action);
     ui::bind(action,"text",example.title_key);action->setObjectName(QStringLiteral("example-")+QString::fromLatin1(example.id));

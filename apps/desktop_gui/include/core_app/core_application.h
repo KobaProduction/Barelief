@@ -123,6 +123,7 @@ class CoreApplication final : public QApplication,public QAbstractNativeEventFil
     void _load_default_graph();
     bool _apply_frequency_profile(const core_app::FrequencyProfileTarget&,const dsp_kernels::FrequencyProfile&,QString&);
     void _populate_example_menu(SchemeEditorWidget*);
+    void _populate_research_menu(QMenu*,QAction*,SchemeEditorWidget*);
     void _add_example_action(QMenu*,QAction*,SchemeEditorWidget*,NumericExampleGraph);
     bool _request_display_mode(QScreen*,double);
     void _bind_display_rate_provider(SettingsWidget*);

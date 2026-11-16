@@ -68,6 +68,10 @@ bool PreparedFrameSilencePolicy::process(std::span<float> frame,std::size_t lead
     }
     return observe(power<config_.threshold_power);
 }
+bool PreparedFrameSilencePolicy::observe_power(float power) noexcept {
+    if(ones_.empty() || finished_ || !std::isfinite(power) || power<0)return false;
+    return observe(power<config_.threshold_power);
+}
 bool PreparedFrameSilencePolicy::finish() noexcept {
     if(ones_.empty() || finished_)return false;
     if(config_.boundaries==SilenceBoundaryRecipe::Streaming){

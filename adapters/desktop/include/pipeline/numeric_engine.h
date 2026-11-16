@@ -19,7 +19,11 @@ bool resolve_native_capture_graph(domain::NumericProcessingGraph&,
 class NumericEngine final : public QObject, public EnginePort {
 public:
     using ProfileDecorator=std::function<dataflow_runtime::NumericRuntimeProfile(dataflow_runtime::NumericRuntimeProfile)>;
-    explicit NumericEngine(AudioSourceFactory = {}, QObject* parent=nullptr,ProfileDecorator = {});
+    // Local cold reply projection only. Active remote peers retain their own
+    // registered envelopes. Trusted composition may select4..16MiB; the extra
+    // four-buffer reservation is charged to the selected process profile.
+    explicit NumericEngine(AudioSourceFactory = {}, QObject* parent=nullptr,ProfileDecorator = {},
+        std::size_t local_control_envelope_bytes=4*1024*1024);
     ~NumericEngine() override;
     struct AdapterHandlers {
         std::function<bool(const QJsonObject&,QString*)> validate_graph;

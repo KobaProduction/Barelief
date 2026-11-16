@@ -8,7 +8,7 @@ namespace dsp_graph_adapters::detail {
 using namespace dsp_kernels;
 using namespace signal_contracts;
 namespace {
-bool peak_config(const domain::ResolvedProcessingNode& n,OnsetPeakConfig& c) noexcept {
+bool peak_config(const dataflow_runtime::NumericOperationNodeView& n,OnsetPeakConfig& c) noexcept {
     std::size_t selection=0;
     if(!integer(n,"pre_max",1,c.pre_max) || !integer(n,"post_max",1,c.post_max) ||
        !integer(n,"pre_average",1,c.pre_average) || !integer(n,"post_average",1,c.post_average) ||
@@ -16,7 +16,7 @@ bool peak_config(const domain::ResolvedProcessingNode& n,OnsetPeakConfig& c) noe
        !integer(n,"selection",0,selection) || selection>2)return false;
     c.selection=PeakSelection(selection);return true;
 }
-bool detection_config(const domain::ResolvedProcessingNode& n,OnsetDetectionSequenceConfig& c) noexcept {
+bool detection_config(const dataflow_runtime::NumericOperationNodeView& n,OnsetDetectionSequenceConfig& c) noexcept {
     bool custom=false;std::size_t units=0;
     if(!number(n,"sample_rate",44100,c.sample_rate) || !integer(n,"hop_samples",512,c.hop_samples) ||
        !flag(n,"sparse",true,c.sparse) || !flag(n,"backtrack",false,c.backtrack) ||
@@ -25,7 +25,7 @@ bool detection_config(const domain::ResolvedProcessingNode& n,OnsetDetectionSequ
     if(custom){OnsetPeakConfig p;if(!peak_config(n,p))return false;c.peaks=p;}
     return true;
 }
-bool strength_config(const domain::ResolvedProcessingNode& n,OnsetStrengthSequenceConfig& c) noexcept {
+bool strength_config(const dataflow_runtime::NumericOperationNodeView& n,OnsetStrengthSequenceConfig& c) noexcept {
     std::size_t aggregate=0;
     if(!integer(n,"lag",1,c.strength.lag) || !integer(n,"max_size",1,c.strength.max_size) ||
        !integer(n,"n_fft",2048,c.strength.n_fft) || !integer(n,"hop_samples",512,c.strength.hop_length) ||
@@ -33,7 +33,7 @@ bool strength_config(const domain::ResolvedProcessingNode& n,OnsetStrengthSequen
        !flag(n,"aggregate_features",true,c.aggregate_features) || !integer(n,"aggregate",0,aggregate) || aggregate>2)return false;
     c.strength.aggregate=OnsetAggregate(aggregate);return true;
 }
-bool grouping(const domain::ResolvedProcessingNode& n,std::size_t features,std::size_t& groups,std::size_t& indices) noexcept {
+bool grouping(const dataflow_runtime::NumericOperationNodeView& n,std::size_t features,std::size_t& groups,std::size_t& indices) noexcept {
     const auto offsets=array(n,"group_offsets"),values=array(n,"group_indices");groups=0;indices=values.size();
     if(offsets.empty())return values.empty();
     if(offsets.size()<2 || offsets[0]!=0 || offsets.back()!=float(values.size()))return false;
@@ -42,14 +42,14 @@ bool grouping(const domain::ResolvedProcessingNode& n,std::size_t features,std::
     for(float i:values)if(!std::isfinite(i) || i<0 || i>=float(features) || i!=std::floor(i))return false;
     groups=offsets.size()-1;return true;
 }
-bool optional_reference(const domain::ResolvedProcessingNode& n,Rank rank,std::size_t a,std::size_t b) noexcept {
+bool optional_reference(const dataflow_runtime::NumericOperationNodeView& n,Rank rank,std::size_t a,std::size_t b) noexcept {
     if(!contract(n,domain::PortDirection::Input,1))return true;
     std::size_t x=0,y=0;return input_geometry(n,1,rank,x,y) && x==a && y==b;
 }
 class Strength final:public SequenceOperation {
 public:
     std::unique_ptr<dataflow_runtime::PreparedNumericOperation> clone() const override {return std::make_unique<Strength>(*this);}
-    bool prepare(const domain::ResolvedProcessingNode& n) {
+    bool prepare(const dataflow_runtime::NumericOperationNodeView& n) {
         std::size_t a=0,b=0,groups=0,indices=0;OnsetStrengthSequenceConfig c;
         if(!input_geometry(n,0,Rank::Matrix,a,b) || !strength_config(n,c) || !grouping(n,b,groups,indices))return false;
         const auto offsets=array(n,"group_offsets"),values=array(n,"group_indices");
@@ -75,7 +75,7 @@ private:
 class Detection final:public SequenceOperation {
 public:
     std::unique_ptr<dataflow_runtime::PreparedNumericOperation> clone() const override {return std::make_unique<Detection>(*this);}
-    bool prepare(const domain::ResolvedProcessingNode& n) {
+    bool prepare(const dataflow_runtime::NumericOperationNodeView& n) {
         std::size_t a=0,b=0;OnsetDetectionSequenceConfig c;
         if(!input_geometry(n,0,Rank::Vector,a,b) || !detection_config(n,c))return false;
         std::size_t energy=a;if(const auto e=contract(n,domain::PortDirection::Input,1))energy=std::size_t(e->shape.extents[0].maximum);
@@ -98,7 +98,7 @@ private:
 class Backtrack final:public SequenceOperation {
 public:
     std::unique_ptr<dataflow_runtime::PreparedNumericOperation> clone() const override {return std::make_unique<Backtrack>(*this);}
-    bool prepare(const domain::ResolvedProcessingNode& n) {
+    bool prepare(const dataflow_runtime::NumericOperationNodeView& n) {
         const auto events=contract(n,domain::PortDirection::Input,0);std::size_t a=0,b=0;
         if(!events || !input_geometry(n,1,Rank::Vector,a,b) || !kernel_.prepare(a))return false;
         source_.resize(std::size_t(events->shape.extents[0].maximum));result_.resize(source_.size());return true;
@@ -119,7 +119,7 @@ private:
     PreparedOnsetBacktracker kernel_;
     std::vector<std::size_t> source_,result_;
 };
-domain::ProcessingSupport strength_support(const domain::ResolvedProcessingNode& n,const dataflow_runtime::NumericRuntimeProfile& p) noexcept {
+domain::ProcessingSupport strength_support(const dataflow_runtime::NumericOperationNodeView& n,const dataflow_runtime::NumericOperationProfile& p) noexcept {
     std::size_t a=0,b=0,groups=0,indices=0,bytes=0;OnsetStrengthSequenceConfig c;domain::ProcessingSupport s;
     if(!input_geometry(n,0,Rank::Matrix,a,b) || !optional_reference(n,Rank::Matrix,a,b) || !strength_config(n,c) ||
        !grouping(n,b,groups,indices) || !PreparedOnsetStrengthSequence::storage_bytes(b,a,c,groups,indices,bytes) ||
@@ -127,7 +127,7 @@ domain::ProcessingSupport strength_support(const domain::ResolvedProcessingNode&
        !output_geometry(n,0,Rank::Matrix,c.strength.center?a:std::max(a,c.strength.lag),c.aggregate_features?(groups?groups:1):b))return {};
     descriptor_resources(n,p,sizeof(Strength),bytes,s);return s;
 }
-domain::ProcessingSupport detection_support(const domain::ResolvedProcessingNode& n,const dataflow_runtime::NumericRuntimeProfile& p) noexcept {
+domain::ProcessingSupport detection_support(const dataflow_runtime::NumericOperationNodeView& n,const dataflow_runtime::NumericOperationProfile& p) noexcept {
     std::size_t a=0,b=0,energy=0,bytes=0;OnsetDetectionSequenceConfig c;domain::ProcessingSupport s;
     if(!input_geometry(n,0,Rank::Vector,a,b) || !detection_config(n,c))return {};
     energy=a;if(contract(n,domain::PortDirection::Input,1) && !input_geometry(n,1,Rank::Vector,energy,b))return {};
@@ -135,9 +135,9 @@ domain::ProcessingSupport detection_support(const domain::ResolvedProcessingNode
     if(!PreparedOnsetDetectionSequence::storage_bytes(a,c,energy,bytes) || !output_geometry(n,0,Rank::Vector,a,1,dtype))return {};
     descriptor_resources(n,p,sizeof(Detection),bytes,s);return s;
 }
-domain::ProcessingSupport backtrack_support(const domain::ResolvedProcessingNode& n,const dataflow_runtime::NumericRuntimeProfile& p) noexcept {
+domain::ProcessingSupport backtrack_support(const dataflow_runtime::NumericOperationNodeView& n,const dataflow_runtime::NumericOperationProfile& p) noexcept {
     const auto events=contract(n,domain::PortDirection::Input,0);std::size_t a=0,b=0,bytes=0;domain::ProcessingSupport s;
-    if(!events || events->dtype!=DType::UInt64 || events->shape.rank!=Rank::Vector || events->channel_order.size()!=1 ||
+    if(!events || events->dtype!=DType::UInt64 || events->shape.rank!=Rank::Vector || events->plane_count!=1 ||
        events->shape.extents[0].maximum>SIZE_MAX || !input_geometry(n,1,Rank::Vector,a,b) ||
        !PreparedOnsetBacktracker::storage_bytes(a,bytes))return {};
     const auto count=std::size_t(events->shape.extents[0].maximum);
@@ -145,14 +145,14 @@ domain::ProcessingSupport backtrack_support(const domain::ResolvedProcessingNode
     descriptor_resources(n,p,sizeof(Backtrack),bytes,s);return s;
 }
 }
-PreparedSequence prepare_onset(const domain::ConfiguredProcessingNode& node) {
+PreparedSequence prepare_onset(const dataflow_runtime::NumericOperationNode& node) {
     const auto n=definition(node);
     if(n.kind=="OnsetStrengthSequence"){auto v=std::make_unique<Strength>();return v->prepare(n)?std::move(v):nullptr;}
     if(n.kind=="OnsetDetection"){auto v=std::make_unique<Detection>();return v->prepare(n)?std::move(v):nullptr;}
     if(n.kind=="OnsetBacktrack"){auto v=std::make_unique<Backtrack>();return v->prepare(n)?std::move(v):nullptr;}
     return {};
 }
-domain::ProcessingSupport assess_onset(const domain::ResolvedProcessingNode& n,const dataflow_runtime::NumericRuntimeProfile& p) noexcept {
+domain::ProcessingSupport assess_onset(const dataflow_runtime::NumericOperationNodeView& n,const dataflow_runtime::NumericOperationProfile& p) noexcept {
     if(n.kind=="OnsetStrengthSequence")return strength_support(n,p);
     if(n.kind=="OnsetDetection")return detection_support(n,p);
     if(n.kind=="OnsetBacktrack")return backtrack_support(n,p);

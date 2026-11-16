@@ -67,6 +67,7 @@ signals:
     void immediate_apply_requested();
     void persistence_topology_changed();
 private:
+    domain::ProcessingAdmissionLimits processing_limits() const;
     int compute_connection_visual_state(QtNodes::ConnectionId) const;
     bool connection_endpoints_available(QtNodes::ConnectionId) const;
     bool connection_would_cycle(QtNodes::ConnectionId) const;
@@ -83,6 +84,7 @@ private:
     void restore_configuration_connections(const domain::NumericProcessingGraph&,const domain::NumericProcessingGraph&);
     bool resolve_adapter_graph(QtNodes::NodeId,const QJsonObject&,domain::NumericProcessingGraph&);
     bool load_draft_node(const domain::ConfiguredProcessingNode&,const QJsonObject&,QString*);
+    bool load_draft_candidate(const domain::NumericProcessingGraph&,const QJsonObject&,QString*);
     bool load_draft_edges(const domain::NumericProcessingGraph&,QString*);
     bool load_draft_bindings(const domain::NumericProcessingGraph&,QString*);
     void install_draft_graph(const domain::NumericProcessingGraph&,const NumericEditorGraphModel&);
@@ -110,6 +112,7 @@ private:
     bool resolve_native_sources(domain::NumericProcessingGraph&,QString* error,const QJsonObject* imported_adapters=nullptr) const;
     bool resolve_native_source(domain::NumericProcessingGraph&,domain::NodeId,const QJsonObject&,QString*) const;
     bool validate_export_nodes(const domain::NumericProcessingGraph&,QString*) const;
+    bool resolve_export_graph(domain::NumericProcessingGraph&,QString*) const;
     QString capture_adapter_error(const AudioNodeModel&,const QJsonObject&) const;
     void commit_adapter_edit(QtNodes::NodeId,const QJsonObject&,const QJsonObject&,const domain::NumericProcessingGraph&,const domain::NumericProcessingGraph&);
     bool propagate_clock(domain::NumericProcessingGraph&,domain::NodeId) const;

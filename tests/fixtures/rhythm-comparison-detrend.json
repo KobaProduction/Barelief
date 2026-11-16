@@ -1,0 +1,24 @@
+{
+  "schema": "rhythm-comparison-config.v1",
+  "librosa": {
+    "history_seconds": 12,
+    "tempogram_seconds": 8,
+    "mel_bands": 24,
+    "lag": 2,
+    "frequency_maximum": 3,
+    "onset_center": true,
+    "detrend": true,
+    "acf_evidence": "auto",
+    "onset_aggregation": 1,
+    "selected_group": 1,
+    "groups": [[0, 1, 2, 3, 4, 5, 6, 7], [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]],
+    "tempo_aggregation": 0,
+    "start_bpm": 120,
+    "tempo_spread": 1,
+    "maximum_bpm": 320,
+    "tightness": 100,
+    "trim": false,
+    "ratio_factors": [0.5, 1, 2],
+    "peak_settings": {"delta": 0.05, "wait": 1, "normalize": true, "selection": 0}
+  }
+}

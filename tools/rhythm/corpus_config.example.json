@@ -1,0 +1,23 @@
+{
+  "schema": "rhythm-corpus-config.v1",
+  "gmd_clock_reference": {
+    "kind": "gmd_midi_clock_grid.v1",
+    "phase_origin": "midi_tick_zero",
+    "midi_tick0_audio_s": 0.0,
+    "beat_unit": "metronome_click",
+    "alignment_basis": "publisher_aligned_midi_audio",
+    "alignment_tolerance_s": 0.002,
+    "review_basis": "GMD v1.0.0 documented click-aligned performances; per-file tick-zero tempo/time-signature validated; tick-zero click phase is an explicit assumption, not inferred from notes"
+  },
+  "protocols": [
+    {"root_id": "gmd", "path": "corpus-protocol-v1.json"},
+    {"root_id": "gmd", "path": "corpus-long-development-extension-v1.json"}
+  ],
+  "datasets": [
+    {"adapter": "gmd", "root_id": "gmd", "path": "gmd-development-v1"},
+    {"adapter": "gmd", "root_id": "gmd", "path": "gmd-long-development-v1"},
+    {"adapter": "gmd", "root_id": "gmd", "path": "gmd-regression-138", "info_path": "groove/info.csv"},
+    {"adapter": "gmd", "root_id": "gmd", "path": "gmd-regression-87", "info_path": "groove/info.csv"},
+    {"adapter": "musicnet", "root_id": "musicnet", "path": "."}
+  ]
+}

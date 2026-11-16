@@ -149,7 +149,7 @@ PreparedSpectrumProjection и PreparedSpectrumPower сохраняют преж�
 
 ## Воспроизводимая независимая проверка
 
-После сборки `rfft_tests` запустите `tests/spectral_projection_scipy_tests.py`
+После сборки `rfft_tests` запустите `tests/dsp/spectral_projection_scipy_tests.py`
 в Python с NumPy/SciPy, задав `--binary` и собственный `--output`.
 Экспорт C++ содержит точные Float32-сигнал, окно, оконный PCM и проекции.
 Оракул использует независимый FFT NumPy и SciPy periodogram с

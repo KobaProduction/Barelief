@@ -213,6 +213,7 @@ void beat_layout(NumericExampleGraph& result) {
     result.scalar_names={{2111,{"Tempo, BPM"}}};
 }
 }
+domain::NumericArray examples::compact_band_boundaries() {return rhythm_boundaries();}
 examples::Builder examples::make_compact_spectral_frontend(bool include_compact_features) {
     auto b=compact_pcm_fft();
     amplitude(b);

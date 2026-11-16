@@ -31,7 +31,7 @@ bool support(std::size_t bins,float nyquist,float low,float high,dsp_kernels::Fi
     const auto end=last>=float(bins)?bins:std::min(bins,std::size_t(last)+std::size_t(inclusive));
     result={begin,end>begin?end-begin:0};return true;
 }
-bool prepare_projection(dsp_kernels::MelFilterBank& projection,std::size_t bins,float rate,std::span<const float> borders,bool inclusive=true) {
+bool prepare_projection(dsp_kernels::MelFilterBank& projection,std::size_t bins,float rate,std::span<const float> borders,bool inclusive=true,bool square=true) {
     const auto bands=borders.size()-1;
     std::vector<float> weights(bands*bins,0.f);std::vector<double> centers(bands);
     std::vector<dsp_kernels::FilterBandSupport> supports(bands);
@@ -40,15 +40,15 @@ bool prepare_projection(dsp_kernels::MelFilterBank& projection,std::size_t bins,
         std::fill_n(weights.begin()+std::ptrdiff_t(i*bins+supports[i].first),supports[i].count,1.f);
         centers[i]=double(borders[i])*.5+double(borders[i+1])*.5;
     }
-    return projection.prepare_matrix(bins,bands,weights,centers,{false,true},supports);
+    return projection.prepare_matrix(bins,bands,weights,centers,{false,square},supports);
 }
 }
-bool PreparedFrequencyBandEnergy::prepare(std::size_t bins,float rate,std::span<const float> borders) {
+bool PreparedFrequencyBandEnergy::prepare(std::size_t bins,float rate,std::span<const float> borders,bool square) {
     if(bins<2 || borders.size()<2 || !valid(bins,rate,borders) ||
        std::adjacent_find(borders.begin(),borders.end())!=borders.end())return false;
     std::size_t bound=0;if(!storage_bytes(bins,rate,borders,bound))return false;
     dsp_kernels::MelFilterBank next;
-    if(!prepare_projection(next,bins,rate,borders,false) || next.workspace_bytes()>bound)return false;
+    if(!prepare_projection(next,bins,rate,borders,false,square) || next.workspace_bytes()>bound)return false;
     projection_=std::move(next);return true;
 }
 bool PreparedSpectralBandRatios::configure(std::size_t bins,float rate,std::span<const float> borders) {

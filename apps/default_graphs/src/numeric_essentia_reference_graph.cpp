@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include <core_app/numeric_essentia_reference_graph.h>
 #include "example_builder.h"
+#include "essentia_graph_parts.h"
+#include <rhythm_graph_adapters/essentia_ports.h>
+#include <domain/numeric/array_processing_ports.h>
 #include <rhythm_graph_adapters/essentia_composition.h>
 #include <rhythm_graph_adapters/descriptor_composition.h>
 #include <rhythm_graph_adapters/tracking_composition.h>
@@ -8,23 +11,25 @@
 #include <rhythm_reference_ports/spectral_window.h>
 #include <dsp_kernels/temporal_window.h>
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <stdexcept>
 
 namespace {
-using namespace domain;using namespace signal_contracts;
-struct Link {NodeId source;PortId port=0;};
+using namespace domain;using namespace signal_contracts;using namespace rhythm_graph_adapters;
+template<class T> constexpr PortId port(T value) noexcept {return static_cast<PortId>(value);}
+struct Link {NodeId source;PortId output=port(ArrayOutput::Values),input=port(ArrayInput::Values);};
 using Maker=Status (*)(NodeId,std::string_view,std::span<const OwnedProcessingContract>,
     TransformProcessingParameters,const FrameLimits&,std::size_t,ConfiguredProcessingNode&);
 void stage(examples::Builder& b,NodeId id,std::string_view kind,Maker make,
     TransformProcessingParameters parameters,std::initializer_list<Link> links) {
     std::vector<OwnedProcessingContract> inputs;
-    for(const auto& link:links)inputs.push_back(b.output(link.source,link.port));
+    for(const auto& link:links)inputs.push_back(b.output(link.source,link.output));
     ConfiguredProcessingNode node;
-    if(make(id,kind,inputs,std::move(parameters),b.limits.frame,b.limits.max_owned_metadata_bytes,node)!=Status::ok)
-        throw std::runtime_error("Essentia stage: "+std::string(kind));
-    b.graph.nodes.push_back(std::move(node));PortId input=0;
-    for(const auto& link:links)b.connect(link.source,id,link.port,input++);
+    const auto status=make(id,kind,inputs,std::move(parameters),b.limits.frame,b.limits.max_owned_metadata_bytes,node);
+    if(status!=Status::ok)throw std::runtime_error("Essentia stage: "+std::string(kind)+" id="+std::to_string(id)+" status="+std::to_string(unsigned(status)));
+    b.graph.nodes.push_back(std::move(node));
+    for(const auto& link:links)b.connect(link.source,id,link.output,link.input);
 }
 NumericArray indices(std::size_t count,std::size_t shift=0,std::size_t modulus=2048) {
     NumericArray result;result.values.reserve(count);
@@ -66,88 +71,74 @@ void coefficients(examples::Builder& b) {
 }
 void fourier(examples::Builder& b,NodeId first) {
     b.chain(first+3,"RealFourier",first+2,examples::transform({{"fft_size",NumericLiteral{std::uint64_t{2048}}},
-        {"backend_id",std::string{"kiss_fft130_float32"}},{"include_endpoints",true}}));
+        {"backend_id",std::string{"kiss_fft130_float32"}}}));
 }
 void polar(examples::Builder& b,NodeId first) {
-    b.chain(first+4,"ArrayReindex",first+3,examples::transform({{"indices",indices(1025)}}));
-    b.chain(first+5,"ArrayReindex",first+3,examples::transform({{"indices",indices(1025)}}),1);
-    b.add(first+6,"AmplitudePhase",examples::transform({{"fft_size",NumericLiteral{std::uint64_t{2048}}},
-        {"first_bin",NumericLiteral{std::uint64_t{0}}},{"sample_rate",NumericLiteral{std::uint64_t{44100}}},
-        {"positive_half",true},{"normalize",false},
-        {"real_endpoints",false},{"representation",std::string{"magnitude"}},
+    b.add(first+6,"ComplexPolar",examples::transform({{"fft_size",NumericLiteral{std::uint64_t{2048}}},
+        {"first_bin",NumericLiteral{std::uint64_t{0}}},{"positive_half",true},{"real_endpoints",false},
         {"magnitude_norm",std::string{"squared_norm"}},{"zero_phase",std::string{"atan2"}}}));
-    b.connect(first+4,first+6);b.connect(first+5,first+6,0,1);b.derive(first+6);
+    b.connect(first+3,first+6);b.connect(first+3,first+6,port(FourierOutput::Imaginary),port(FourierInput::Imaginary));b.derive(first+6);
 }
 void spectrum(examples::Builder& b,NodeId first,std::uint64_t hop) {
-    b.chain(first,"TemporalFrameSequence",3,examples::transform({{"window_length",NumericLiteral{std::uint64_t{2048}}},
+    b.chain(first,"TemporalFrameSequence",b.graph.graph_id.starts_with("essentia-finite")?5:3,examples::transform({{"window_length",NumericLiteral{std::uint64_t{2048}}},
         {"hop",NumericLiteral{hop}},{"center",false},{"tail",NumericLiteral{std::uint64_t{1}}}}));
     if(first==10){
         b.chain(18,"ArrayLength",10,examples::transform({{"axis",NumericLiteral{std::uint64_t{1}}}}));
         b.connect(18,4);b.derive(4);
     }
     b.add(first+1,"ArrayMultiply");b.connect(first,first+1);b.connect(4,first+1,0,1);b.derive(first+1);
-    b.chain(first+2,"ArrayReindex",first+1,examples::transform({{"indices",indices(2048,1024)}}));
+    b.chain(first+2,"IndexExtract",first+1,examples::transform({{"mode",NumericLiteral{std::uint64_t{1}}},{"indices",indices(2048,1024)}}));
     fourier(b,first);polar(b,first);
 }
-void odf(examples::Builder& b,bool multi) {
+void odf(examples::Builder& b,bool multi,std::size_t frames) {
     using namespace rhythm_graph_adapters;
     stage(b,40,"EssentiaOnsetRows",make_essentia_operation_node,
-        examples::transform({{"method",NumericLiteral{std::uint64_t{1}}},{"frame_rate",NumericLiteral{44100.f/1024.f}}}),{{16},{16,1}});
+        examples::transform({{"method",NumericLiteral{std::uint64_t{1}}},{"frame_rate",NumericLiteral{44100.f/1024.f}}}),{{16,port(PolarOutput::Magnitude),port(SpectralRowsInput::Magnitude)},{16,port(PolarOutput::Phase),port(SpectralRowsInput::Phase)}});
     if(!multi)return;
     stage(b,41,"EssentiaOnsetRows",make_essentia_operation_node,
         examples::transform({{"method",NumericLiteral{std::uint64_t{5}}},{"frame_rate",NumericLiteral{44100.f/1024.f}}}),{{16}});
+    const auto mel=essentia_graph::mel_input(b,16);
     stage(b,42,"EssentiaOnsetRows",make_essentia_operation_node,
-        examples::transform({{"method",NumericLiteral{std::uint64_t{4}}},{"frame_rate",NumericLiteral{44100.f/1024.f}}}),{{16}});
-    stage(b,43,"EssentiaNoveltyRows",make_essentia_operation_node,{},{{26},{26,1}});
+        examples::transform({{"method",NumericLiteral{std::uint64_t{4}}},{"frame_rate",NumericLiteral{44100.f/1024.f}}}),{{mel}});
+    stage(b,43,"EssentiaNoveltyRows",make_essentia_operation_node,{},{{26,port(PolarOutput::Magnitude),port(SpectralRowsInput::Magnitude)},{26,port(PolarOutput::Phase),port(SpectralRowsInput::Phase)}});
     stage(b,44,"EssentiaErbRows",make_essentia_operation_node,{},{{43}});
-    stage(b,45,"BandBeatEmphasis",make_tracking_operation_node,
-        examples::transform({{"frame_rate",NumericLiteral{44100.f/512.f}},{"bands",NumericLiteral{std::uint64_t{40}}}}),{{44}});
+    essentia_graph::band_emphasis(b,44,frames);
     stage(b,46,"EssentiaInformationRows",make_essentia_operation_node,
         examples::transform({{"frame_rate",NumericLiteral{44100.f/512.f}}}),{{26}});
 }
 void candidates(examples::Builder& b,bool multi) {
     if(multi)stage(b,47,"EssentiaCandidateInputs",rhythm_graph_adapters::make_essentia_operation_node,
-        {},{{40},{41},{42},{45},{46}});
+        {},{{40,port(OnsetRowsOutput::Curve),port(CandidateCurve::Complex)},
+            {41,port(OnsetRowsOutput::Curve),port(CandidateCurve::Rms)},{42,port(OnsetRowsOutput::Curve),port(CandidateCurve::MelFlux)},
+            {45,port(ArrayOutput::Values),port(CandidateCurve::Emphasis)},{46,port(OnsetRowsOutput::Curve),port(CandidateCurve::Information)}});
+    constexpr std::array curves{CandidateCurve::Complex,CandidateCurve::Rms,CandidateCurve::MelFlux,CandidateCurve::Emphasis,CandidateCurve::Information};
     for(std::size_t i=0;i<(multi?5u:1u);++i)
-        stage(b,NodeId(50+i),"PeriodBeatTracker",rhythm_graph_adapters::make_tracking_operation_node,
-            examples::transform({{"frame_rate",NumericLiteral{44100.f/(i<3?1024.f:512.f)}},
-                {"upsampling",NumericLiteral{std::uint64_t(i<3?2:1)}},
-                {"minimum_bpm",NumericLiteral{40.f}},{"maximum_bpm",NumericLiteral{208.f}}}),{{multi?47:40,PortId(multi?i:0)}});
+        essentia_graph::candidate(b,multi?47:40,multi?port(curves[i]):port(OnsetRowsOutput::Curve),NodeId(50+i),44100.f/(i<3?1024.f:512.f),i<3?2:1);
 }
 void degara_summary(examples::Builder& b,NodeId id) {
     b.add(59,"Number",EndpointProcessingParameters{{{"value",NumericLiteral{0.f}}}});
-    stage(b,id,"BeatIntervalSummary",rhythm_graph_adapters::make_sequence_source_node,{},{{50,1},{59}});
+    stage(b,id,"BeatIntervalSummary",rhythm_graph_adapters::make_sequence_source_node,{},{{50,port(RenewalOutput::Times),port(SummaryInput::Ticks)},{59,port(ArrayOutput::Values),port(SummaryInput::Confidence)}});
 }
 void summary(examples::Builder& b,bool multi) {
     using namespace rhythm_graph_adapters;
     if(multi){
         stage(b,60,"EssentiaAgreement",make_essentia_operation_node,
-            examples::transform({{"minimum_time",NumericLiteral{5.f}}}),{{50,1},{51,1},{52,1},{53,1},{54,1}});
-        stage(b,61,"BeatIntervalSummary",make_sequence_source_node,{},{{60},{60,1}});
+            examples::transform({{"minimum_time",NumericLiteral{5.f}}}),{{50,port(RenewalOutput::Times),port(CandidateCurve::Complex)},
+                {51,port(RenewalOutput::Times),port(CandidateCurve::Rms)},{52,port(RenewalOutput::Times),port(CandidateCurve::MelFlux)},
+                {53,port(RenewalOutput::Times),port(CandidateCurve::Emphasis)},{54,port(RenewalOutput::Times),port(CandidateCurve::Information)}});
+        stage(b,61,"BeatIntervalSummary",make_sequence_source_node,{},{{60,port(AgreementOutput::Ticks),port(SummaryInput::Ticks)},{60,port(AgreementOutput::Confidence),port(SummaryInput::Confidence)}});
     }else degara_summary(b,61);
 }
-void view(examples::Builder& b,NodeId id,NodeId from,PortId port=0,bool matrix=false) {
-    b.chain(id,matrix?"MatrixImageView":"VectorLineView",from,{},port);
-}
-void primary_views(examples::Builder& b,bool finite=false) {
-    if(!finite){
-        b.chain(6,"Window",3,examples::transform({{"size",NumericLiteral{std::uint64_t{4096}}}}));
-        b.chain(7,"MatrixRow",16,examples::transform({{"row",NumericLiteral{std::uint64_t{343}}}}));
-        view(b,100,6);view(b,101,7);
-    }
-    view(b,102,40);view(b,103,50,1);
-    view(b,104,50,2);view(b,105,61,2);view(b,106,61,3);
+void result_views(examples::Builder& b,bool multi) {
+    if(multi)b.chain(114,"VectorLineView",60);
+    else b.chain(103,"VectorLineView",50,{},static_cast<PortId>(rhythm_graph_adapters::RenewalOutput::Times));
     b.chain(107,"ScalarMetricsView",61);b.connect(61,107,1,1);
 }
-void multi_views(examples::Builder& b) {
-    view(b,110,41);view(b,111,42);view(b,112,45);view(b,113,46);
-    view(b,114,60);view(b,115,60,3);view(b,116,60,4,true);view(b,117,44,0,true);
-    for(std::size_t i=1;i<5;++i)view(b,NodeId(120+i),NodeId(50+i),1);
-}
-void views(examples::Builder& b,bool multi,bool finite=false) {primary_views(b,finite);if(multi)multi_views(b);}
-void processing(examples::Builder& b,bool multi,bool finite=false) {
+void processing(examples::Builder& b,bool multi,std::size_t samples=352800) {
     coefficients(b);spectrum(b,10,1024);if(multi)spectrum(b,20,512);
-    odf(b,multi);candidates(b,multi);summary(b,multi);views(b,multi,finite);
+    dsp_kernels::TemporalWindowConfig window;window.length=2048;window.hop=512;window.center=false;window.tail=dsp_kernels::TemporalTail::CoverEnd;
+    std::size_t frames=0;if(!dsp_kernels::PreparedTemporalWindow::frame_count(window,samples,frames))throw std::invalid_argument("Essentia source frames");
+    odf(b,multi,frames);candidates(b,multi);summary(b,multi);result_views(b,multi);
 }
 constexpr std::uint64_t spectrum_block_frames=480;
 NodeId decode_compact_amplitudes(examples::Builder& b) {
@@ -168,7 +159,7 @@ NodeId decode_compact_amplitudes(examples::Builder& b) {
 NodeId spectrum_input(examples::Builder& b,EssentiaSpectrum spectrum) {
     if(spectrum==EssentiaSpectrum::Full || spectrum==EssentiaSpectrum::FullComplex){
         // Real endpoints omit the Nyquist phase. Use the shared bins for both full-spectrum controls.
-        b.chain(37,"ArrayReindex",15,examples::transform({{"indices",indices(2047,0,4096)}}));
+        b.chain(37,"IndexExtract",15,examples::transform({{"mode",NumericLiteral{std::uint64_t{1}}},{"indices",indices(2047,0,4096)}}));
         return 37;
     }
     if(spectrum==EssentiaSpectrum::CompactFloat)return 35;
@@ -181,7 +172,7 @@ void spectrum_onset(examples::Builder& b,NodeId magnitude,EssentiaSpectrum spect
     constexpr NodeId id=40;
     std::vector<ProcessingPort> inputs{{0,PortDirection::Input,b.output(magnitude)}};
     if(complex){
-        b.chain(38,"ArrayReindex",5,examples::transform({{"indices",indices(2047,0,4096)}}),1);
+        b.chain(38,"IndexExtract",5,examples::transform({{"mode",NumericLiteral{std::uint64_t{1}}},{"indices",indices(2047,0,4096)}}),1);
         inputs.push_back({1,PortDirection::Input,b.output(38)});
     }
     const auto method=aubio?std::uint64_t{7}:std::uint64_t(complex?1:3);
@@ -200,10 +191,8 @@ void spectrum_tracking(examples::Builder& b,NodeId magnitude,EssentiaSpectrum sp
     b.chain(45,"Window",40,examples::transform({{"size",NumericLiteral{spectrum_block_frames}}}));
     b.chain(46,"FrameStride",45,examples::transform({{"every_n",NumericLiteral{spectrum_block_frames}},
         {"offset",NumericLiteral{spectrum_block_frames-1}},{"materialize",true}}));
-    stage(b,50,"PeriodBeatTracker",make_tracking_operation_node,examples::transform({{"frame_rate",NumericLiteral{60.f}},
-        {"upsampling",NumericLiteral{std::uint64_t{1}}},{"minimum_bpm",NumericLiteral{40.f}},
-        {"maximum_bpm",NumericLiteral{208.f}},{"silence_zero",true}}),{{46}});
-    stage(b,61,"BeatIntervalSummary",make_sequence_source_node,{},{{50,1}});
+    essentia_graph::candidate(b,46,0,50,60.f,1);
+    stage(b,61,"BeatIntervalSummary",make_sequence_source_node,{},{{50,port(RenewalOutput::Times)}});
 }
 const char* spectrum_id(EssentiaSpectrum spectrum) {
     switch(spectrum){
@@ -220,7 +209,8 @@ const char* spectrum_id(EssentiaSpectrum spectrum) {
     throw std::invalid_argument("Unknown Essentia spectrum");
 }
 void compact_essentia_views(examples::Builder& b) {
-    view(b,102,46);view(b,103,50,1);
+    b.chain(102,"VectorLineView",46);
+    b.chain(103,"VectorLineView",50,{},port(RenewalOutput::Times));
     b.chain(107,"ScalarMetricsView",61);
 }
 void compact_essentia_layout(NumericExampleGraph& example) {
@@ -255,26 +245,18 @@ void finite_limits(examples::Builder& b,EssentiaFiniteOptions options) {
     b.limits.frame.max_elements=std::max({std::size_t{2097152},options.maximum_native_pcm_samples,rows*2048});
     b.limits.frame.max_payload_bytes=b.limits.frame.max_elements*sizeof(float);
 }
-void describe(NumericExampleGraph& g) {
-    g.node_names={{3,"Essentia complete 8 s session"},{4,"Essentia normalized symmetric Hann"},
-        {100,"Essentia PCM session tail"},{101,"Essentia last raw magnitude"},{102,"Essentia complex ODF"},
-        {103,"Essentia complex candidate seconds"},{104,"Essentia period seconds"},{105,"Essentia beat intervals seconds"},
-        {106,"Essentia BPM observations"},{107,"Essentia BPM and confidence"},{110,"Essentia RMS ODF"},
-        {111,"Essentia Mel flux ODF"},{112,"Essentia beat emphasis ODF"},{113,"Essentia information gain ODF"},
-        {114,"Essentia selected beat seconds"},{115,"Essentia agreement scores"},{116,"Essentia pairwise agreement"},
-        {117,"Essentia ERB distance rows"},{121,"Essentia RMS candidate seconds"},{122,"Essentia Mel candidate seconds"},
-        {123,"Essentia emphasis candidate seconds"},{124,"Essentia information candidate seconds"}};
+void describe(NumericExampleGraph& g,bool multi,bool finite=false) {
+    g.node_names={{3,finite?"Essentia complete finite input":"Essentia analysis session"},
+        {4,"Essentia normalized symmetric Hann"},
+        {multi?114:103,multi?"Essentia: MultiFeature beats":"Essentia: Degara beats"},
+        {107,multi?"Essentia: MultiFeature BPM and confidence":"Essentia: Degara BPM and confidence"}};
     g.scalar_names={{107,{"Tempo, BPM","Confidence"}}};
     for(std::size_t i=0;i<g.graph.nodes.size();++i)
         g.positions.push_back({g.graph.nodes[i].id,double(i%7)*480,double(i/7)*440});
 }
 void describe_combined(NumericExampleGraph& g) {
-    describe(g);
-    for(auto& name:g.node_names){
-        if(name.node==103)name.label="Essentia: Degara beats";
-        if(name.node==114)name.label="Essentia: MultiFeature beats";
-        if(name.node==107)name.label="Essentia: MultiFeature BPM and confidence";
-    }
+    describe(g,true);
+    g.node_names.push_back({103,"Essentia: Degara beats"});
     g.node_names.push_back({108,"Essentia: Degara BPM and confidence"});
     g.scalar_names.push_back({108,{"Tempo, BPM","Confidence"}});
 }
@@ -286,12 +268,13 @@ NumericExampleGraph numeric_essentia_reference_example(EssentiaReferenceMethod m
     const char* id=multi?"essentia-reference-multifeature":"essentia-reference-degara";
     auto b=live_graph(id,multi);
     NumericExampleGraph result{id,multi?"Essentia: RhythmExtractor2013 MultiFeature":"Essentia: RhythmExtractor2013 Degara",b.finish()};
-    describe(result);return result;
+    describe(result,multi);return result;
 }
 NumericExampleGraph numeric_essentia_combined_reference_example() {
     constexpr auto id="essentia-reference";
     auto b=live_graph(id,true);
     degara_summary(b,62);
+    b.chain(103,"VectorLineView",50,{},static_cast<PortId>(rhythm_graph_adapters::RenewalOutput::Times));
     b.chain(108,"ScalarMetricsView",62);
     b.connect(62,108,1,1);
     NumericExampleGraph result{id,"Essentia: Degara and MultiFeature",b.finish()};
@@ -304,11 +287,11 @@ NumericExampleGraph numeric_essentia_finite_reference_example(EssentiaFiniteOpti
     const bool multi=method==EssentiaReferenceMethod::MultiFeature;
     examples::Builder b({44100,2048,512,512});finite_limits(b,options);
     const char* id=multi?"essentia-finite-multifeature":"essentia-finite-degara";b.graph.graph_id=id;
-    finite_source(b,options.maximum_native_pcm_samples);processing(b,multi,true);
+    finite_source(b,options.maximum_native_pcm_samples);
+    b.chain(5,"IndexExtract",3,examples::transform({{"mode",NumericLiteral{std::uint64_t{1}}},{"indices",NumericArray{}},{"length",NumericLiteral{std::uint64_t(options.input_samples)}}}));
+    processing(b,multi,options.input_samples);
     NumericExampleGraph result{id,multi?"Essentia: complete MultiFeature input":"Essentia: complete Degara input",b.finish()};
-    describe(result);
-    std::erase_if(result.node_names,[](const auto& name){return name.node==100 || name.node==101;});
-    for(auto& name:result.node_names)if(name.node==3)name.label="Essentia complete finite input";
+    describe(result,multi,true);
     return result;
 }
 

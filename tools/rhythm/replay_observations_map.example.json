@@ -1,0 +1,58 @@
+{
+  "schema": "rhythm-csv-map.v1",
+  "measurement": {
+    "schema": "rhythm-measurements.v1",
+    "run_id": "replace-with-recorded-run-identity",
+    "track_id": "replace-with-manifest-track-identity",
+    "configuration_id": "replace-with-recorded-graph-hash",
+    "profile": {
+      "id": "legacy-replay-declared-profile",
+      "sample_rate_hz": 32768,
+      "fft_size": 4096,
+      "hop_samples": 546,
+      "window": "replace-with-actual-window",
+      "resampler": "replace-with-actual-resampler",
+      "hop_semantics": "legacy rational 546/547, not constant-hop common profile"
+    },
+    "processed_extents": [{"epoch": 0, "start_s": 0, "end_s": 1, "intended_end_s": 1}],
+    "streams": [{
+      "family": "recorded-detector", "variant": "compact-float-channel0",
+      "declared_status": "supported", "tempo_supported": false,
+      "event_policy": {"onsets": "incremental", "beats": "unsupported"}, "frames": []
+    }],
+    "timings": null,
+    "prepared_buffers": null
+  },
+  "tables": [
+    {
+      "path": "observations.csv", "kind": "frame", "where": {"stream": "compact_float", "channel": "0"},
+      "fields": {
+        "family": {"constant": "recorded-detector"}, "variant": {"constant": "compact-float-channel0"},
+        "epoch": {"constant": 0, "type": "int"}, "sequence": {"column": "frame", "type": "int"},
+        "t_obs_s": {"column": "t_obs", "type": "float"},
+        "t_available_s": {"column": "available_source_time", "type": "float"},
+        "status": {"constant": "available"}, "bpm": {"constant": null},
+        "onsets": {"constant": [], "type": "json"}
+      }
+    },
+    {
+      "path": "events.csv", "kind": "onset", "where": {"stream": "compact_float", "channel": "0"},
+      "fields": {
+        "family": {"constant": "recorded-detector"}, "variant": {"constant": "compact-float-channel0"},
+        "epoch": {"constant": 0, "type": "int"}, "sequence": {"column": "frame", "type": "int"},
+        "event_id": {"row_index": true, "prefix": "recorded-row-"},
+        "t_event_s": {"column": "t_obs", "type": "float"},
+        "t_available_s": {"column": "t_ready", "type": "float"}
+      }
+    },
+    {
+      "path": "observations.csv", "kind": "timing", "where": {"stream": "compact_float", "channel": "0"},
+      "fields": {
+        "family": {"constant": "recorded-detector"}, "variant": {"constant": "compact-float-channel0"},
+        "epoch": {"constant": 0, "type": "int"}, "sequence": {"column": "frame", "type": "int"},
+        "stage_id": {"constant": "recorded-detector-self"}, "scope": {"constant": "family"},
+        "kind": {"constant": "self"}, "cost_us": {"column": "process_us", "type": "float"}
+      }
+    }
+  ]
+}

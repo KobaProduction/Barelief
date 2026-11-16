@@ -7,6 +7,7 @@
 #include <dsp_kernels/tempo_estimator.h>
 #include <dsp_kernels/order_statistics.h>
 #include <dsp_kernels/sequence_statistics.h>
+#include <dsp_kernels/tempogram.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -29,14 +30,21 @@ bool valid_prior(std::span<const float> values) noexcept {
     return std::all_of(values.begin(),values.end(),[](float x){return !std::isnan(x) && x!=std::numeric_limits<float>::infinity();});
 }
 }
-bool PreparedTempoEstimator::prepare(std::size_t frames,std::size_t lags,TempoEstimatorConfig config) {
-    std::size_t required=0;if(!storage_bytes(frames,lags,config,required))return false;
-    if(!frames || !lags || !valid(config))return false;
-    PreparedTempoEstimator next;next.config_=config;next.maximum_frames_=frames;next.lags_=lags;
-    next.row_.resize(lags);next.aggregate_.resize(lags);next.correction_.resize(lags);
-    next.column_.resize(frames);next.result_.resize(frames);
+bool PreparedTempoEstimator::prepare(std::size_t frames,std::size_t lags,TempoEstimatorConfig config,bool diagnostics) {
+    std::size_t required=0;if(!storage_bytes(frames,lags,config,required,diagnostics))return false;
+    PreparedTempoEstimator next;next.allocate(frames,lags,config);
+    if(diagnostics && !next.prepare_diagnostics(frames))return false;
     if(next.workspace_bytes()>required)return false;
     *this=std::move(next);return true;
+}
+void PreparedTempoEstimator::allocate(std::size_t frames,std::size_t lags,TempoEstimatorConfig config) {
+    config_=config;maximum_frames_=frames;lags_=lags;
+    row_.resize(lags);aggregate_.resize(lags);correction_.resize(lags);column_.resize(frames);result_.resize(frames);
+}
+bool PreparedTempoEstimator::prepare_diagnostics(std::size_t frames) {
+    const auto rows=config_.aggregate==TempoAggregation::None?frames:1;
+    candidates_.resize(lags_);scores_.resize(rows*lags_);values_.resize(rows*lags_);
+    return autocorrelation_tempo_frequencies(config_.frame_rate,candidates_);
 }
 bool PreparedTempoEstimator::read(FloatMatrixSource source,std::size_t frame) noexcept {
     return source.read && source.read(source.context,frame,row_) &&
@@ -69,48 +77,100 @@ std::size_t PreparedTempoEstimator::tempo_cutoff() const noexcept {
     // Original np.argmax(False,...,False) returns zero, disabling the prefix mask.
     return 0;
 }
-bool PreparedTempoEstimator::select(std::span<const float> prior,float& bpm) const noexcept {
+bool PreparedTempoEstimator::select(std::span<const float> prior,float& bpm,std::size_t row) noexcept {
     const auto cutoff=tempo_cutoff();
     float best=-std::numeric_limits<float>::infinity();std::size_t selected=0;
     for(std::size_t lag=0;lag<lags_;++lag){
-        const float tempo=lag?60.f*config_.frame_rate/float(lag):std::numeric_limits<float>::infinity();
-        const float distance=(std::log2(tempo)-std::log2(config_.start_bpm))/config_.std_bpm;
-        const float preference=lag<cutoff?-std::numeric_limits<float>::infinity():prior.empty()?-.5f*distance*distance:prior[lag];
-        const float score=std::log1p(1e6f*row_[lag])+preference;
-        if(std::isnan(score))return false;
-        if(score>best){best=score;selected=lag;}
+        const float value=score(prior,lag,cutoff);
+        if(std::isnan(value))return false;
+        if(!scores_.empty())scores_[row*lags_+lag]=value;
+        if(value>best){best=value;selected=lag;}
     }
     bpm=selected?60.f*config_.frame_rate/float(selected):std::numeric_limits<float>::infinity();return true;
+}
+float PreparedTempoEstimator::score(std::span<const float> prior,std::size_t lag,std::size_t cutoff) const noexcept {
+    const float tempo=lag?60.f*config_.frame_rate/float(lag):std::numeric_limits<float>::infinity();
+    const float distance=(std::log2(tempo)-std::log2(config_.start_bpm))/config_.std_bpm;
+    const float preference=lag<cutoff?-std::numeric_limits<float>::infinity():prior.empty()?-.5f*distance*distance:prior[lag];
+    return std::log1p(1e6f*row_[lag])+preference;
+}
+bool PreparedTempoEstimator::select_row(std::span<const float> prior,std::size_t row) noexcept {
+    if(!select(prior,result_[row],row))return false;
+    record_values(row);return true;
+}
+void PreparedTempoEstimator::record_values(std::size_t row) noexcept {
+    if(!values_.empty())std::copy(row_.begin(),row_.end(),values_.begin()+row*lags_);
 }
 bool PreparedTempoEstimator::reduce(FloatMatrixSource source,std::size_t frames,FloatMatrixReductionPort reduction) noexcept {
     if(!reduction.reduce)return aggregate(source,frames);
     return reduction.reduce(reduction.context,source,frames,lags_,aggregate_) &&
         std::all_of(aggregate_.begin(),aggregate_.end(),[](float x){return std::isfinite(x);});
 }
+bool PreparedTempoEstimator::select_aggregate(FloatMatrixSource source,std::size_t frames,std::span<const float> prior,FloatMatrixReductionPort reduction) noexcept {
+    if(!reduce(source,frames,reduction))return false;
+    std::copy(aggregate_.begin(),aggregate_.end(),row_.begin());
+    return select_row(prior,0);
+}
+bool PreparedTempoEstimator::select_frames(FloatMatrixSource source,std::size_t frames,std::span<const float> prior) noexcept {
+    for(std::size_t i=0;i<frames;++i)if(!read(source,i) || !select_row(prior,i))return false;
+    return true;
+}
 bool PreparedTempoEstimator::process(FloatMatrixSource source,std::size_t frames,std::span<float> output,std::span<const float> prior,FloatMatrixReductionPort reduction) noexcept {
+    diagnostic_frames_=0;
     if(!maximum_frames_ || !frames || frames>maximum_frames_ || (!prior.empty() && prior.size()!=lags_))return false;
     const bool aggregated=config_.aggregate!=TempoAggregation::None || reduction.reduce;
     const auto count=aggregated?1:frames;
     if(output.size()!=count || !valid_prior(prior))return false;
-    if(aggregated){
-        if(!reduce(source,frames,reduction))return false;
-        std::copy(aggregate_.begin(),aggregate_.end(),row_.begin());if(!select(prior,result_[0]))return false;
-    }else for(std::size_t i=0;i<frames;++i)if(!read(source,i) || !select(prior,result_[i]))return false;
+    const bool selected=aggregated?select_aggregate(source,frames,prior,reduction):select_frames(source,frames,prior);
+    if(!selected)return false;
+    if(!candidates_.empty())diagnostic_frames_=count;
     std::copy_n(result_.begin(),count,output.begin());return true;
 }
-bool interpolate_tempo_curve(std::span<const float> grid,std::span<const float> values,float query,float& result,float fill) noexcept {
-    if(grid.size()!=values.size() || std::isnan(query) || !std::isfinite(fill))return false;
-    std::size_t previous=grid.size();result=fill;
+namespace {
+bool tempo_curve_brackets(std::span<const float> grid,std::size_t previous,std::size_t i,float query) noexcept {
+    return previous<grid.size() && query>std::min(grid[i],grid[previous]) && query<std::max(grid[i],grid[previous]);
+}
+bool interpolate_tempo_segment(std::span<const float> grid,std::span<const float> values,std::size_t previous,std::size_t i,float query,float& result) noexcept {
+    const float t=(query-grid[previous])/(grid[i]-grid[previous]);
+    result=values[previous]+t*(values[i]-values[previous]);
+    return std::isfinite(result);
+}
+bool sample_tempo_curve(std::span<const float> grid,std::span<const float> values,float query,float& result) noexcept {
+    std::size_t previous=grid.size();
     for(std::size_t i=0;i<grid.size();++i){
         if(!std::isfinite(grid[i]))continue;
         if(!std::isfinite(values[i]))return false;
         if(query==grid[i]){result=values[i];return true;}
-        if(previous<grid.size() && query>std::min(grid[i],grid[previous]) && query<std::max(grid[i],grid[previous])){
-            const float t=(query-grid[previous])/(grid[i]-grid[previous]);result=values[previous]+t*(values[i]-values[previous]);return std::isfinite(result);
-        }
+        if(tempo_curve_brackets(grid,previous,i,query))return interpolate_tempo_segment(grid,values,previous,i,query,result);
         previous=i;
     }
     return true;
+}
+bool metrical_row(std::span<const float> grid,std::span<const float> values,float factor,std::span<float> output) noexcept {
+    for(std::size_t j=0;j<values.size();++j){
+        if(!std::isfinite(grid[j])){output[j]=0;continue;}
+        float sample=0;
+        if(!interpolate_tempo_curve(grid,values,grid[j]*factor,sample))return false;
+        output[j]=sample*values[j];
+    }
+    return true;
+}
+bool metrical_row(const PreparedCurveInterpolation& curve,float factor,std::span<float> output) noexcept {
+    const auto grid=curve.coordinates(),values=curve.values();
+    for(std::size_t j=0;j<values.size();++j){
+        float sample=0;
+        if(!curve.sample(grid[j]*factor,sample))return false;
+        const float value=sample*values[j];
+        if(!std::isfinite(value))return false;
+        output[j]=value;
+    }
+    return true;
+}
+}
+bool interpolate_tempo_curve(std::span<const float> grid,std::span<const float> values,float query,float& result,float fill) noexcept {
+    if(grid.size()!=values.size() || std::isnan(query) || !std::isfinite(fill))return false;
+    result=fill;
+    return sample_tempo_curve(grid,values,query,result);
 }
 bool tempogram_ratios(std::span<const float> grid,std::span<const float> values,float bpm,std::span<const float> factors,std::span<float> output,float fill) noexcept {
     if(!std::isfinite(fill) || grid.size()!=values.size() || output.size()!=factors.size())return false;
@@ -123,11 +183,8 @@ bool tempogram_ratios(std::span<const float> grid,std::span<const float> values,
 }
 bool metrical_tempogram(std::span<const float> grid,std::span<const float> values,std::span<const float> factors,std::span<float> output) noexcept {
     if(grid.size()!=values.size() || (values.size() && factors.size()>SIZE_MAX/values.size()) || output.size()!=values.size()*factors.size())return false;
-    for(std::size_t i=0;i<factors.size();++i)for(std::size_t j=0;j<values.size();++j){
-        if(!std::isfinite(grid[j])){output[i*values.size()+j]=0;continue;}
-        float sample=0;if(!interpolate_tempo_curve(grid,values,grid[j]*factors[i],sample))return false;
-        output[i*values.size()+j]=sample*values[j];
-    }
+    for(std::size_t i=0;i<factors.size();++i)
+        if(!metrical_row(grid,values,factors[i],output.subspan(i*values.size(),values.size())))return false;
     return true;
 }
 bool tempogram_ratios(const PreparedCurveInterpolation& curve,float bpm,std::span<const float> factors,std::span<float> output,float fill) noexcept {
@@ -148,13 +205,10 @@ bool metrical_tempogram(const PreparedCurveInterpolation& curve,std::span<const 
     return true;
 }
 bool metrical_tempogram(const PreparedCurveInterpolation& curve,std::span<const float> factors,std::span<float> output) noexcept {
-    const auto grid=curve.coordinates(),values=curve.values();
+    const auto values=curve.values();
     if(values.empty() || factors.size()>SIZE_MAX/values.size() || output.size()!=values.size()*factors.size())return false;
-    for(std::size_t i=0;i<factors.size();++i)for(std::size_t j=0;j<values.size();++j){
-        float sample=0;if(!curve.sample(grid[j]*factors[i],sample))return false;
-        const float value=sample*values[j];if(!std::isfinite(value))return false;
-        output[i*values.size()+j]=value;
-    }
+    for(std::size_t i=0;i<factors.size();++i)
+        if(!metrical_row(curve,factors[i],output.subspan(i*values.size(),values.size())))return false;
     return true;
 }
 
@@ -162,13 +216,17 @@ bool metrical_tempogram(const PreparedCurveInterpolation& curve,std::span<const 
 
 
 namespace dsp_kernels {
-bool PreparedTempoEstimator::storage_bytes(std::size_t frames,std::size_t lags,TempoEstimatorConfig c,std::size_t& out) noexcept {
+bool PreparedTempoEstimator::storage_bytes(std::size_t frames,std::size_t lags,TempoEstimatorConfig c,std::size_t& out,bool diagnostics) noexcept {
     std::size_t bytes=0;
     if(!frames || !lags || !valid(c) || !prepared_storage::add_array(bytes,lags,3*sizeof(float)) ||
        !prepared_storage::add_array(bytes,frames,2*sizeof(float)))return false;
+    std::size_t values=0;
+    if(diagnostics && (!prepared_storage::mul_bytes(c.aggregate==TempoAggregation::None?frames:1,lags,values) ||
+        !prepared_storage::add_array(bytes,values,2*sizeof(float)) || !prepared_storage::add_array(bytes,lags,sizeof(float))))return false;
     out=bytes;return true;
 }
 std::size_t PreparedTempoEstimator::workspace_bytes() const noexcept {
-    return (row_.capacity()+aggregate_.capacity()+correction_.capacity()+column_.capacity()+result_.capacity())*sizeof(float);
+    return (row_.capacity()+aggregate_.capacity()+correction_.capacity()+column_.capacity()+result_.capacity()+
+        candidates_.capacity()+scores_.capacity()+values_.capacity())*sizeof(float);
 }
 }

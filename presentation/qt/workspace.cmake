@@ -45,3 +45,6 @@ if(BUILD_QUALITY_HEADER_AUDIT)
     target_link_libraries(quality_qt_headers PRIVATE core_app_components)
     target_compile_features(quality_qt_headers PRIVATE cxx_std_23)
 endif()
+target_sources(core_app_components PRIVATE src/rhythm_comparison_view.cpp
+    src/rhythm_comparison_value.cpp src/rhythm_comparison_plot.cpp
+    src/rhythm_comparison_plot.h include/core_app/rhythm_comparison_view.h)

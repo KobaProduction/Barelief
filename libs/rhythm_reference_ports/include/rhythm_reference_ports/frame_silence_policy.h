@@ -33,6 +33,9 @@ public:
     void reset() noexcept;
     void reseed(std::uint32_t seed) noexcept {generator_.seed(seed);}
     bool process(std::span<float> frame,std::size_t leading_zeros,std::size_t acquired) noexcept;
+    // Shared-front-end adaptation: observe explicitly measured unwindowed PCM
+    // mean power without changing PCM or requesting another Fourier transform.
+    bool observe_power(float mean_power) noexcept;
     bool finish() noexcept;
     SilenceFrameBounds bounds() const noexcept {return bounds_;}
 private:

@@ -7,6 +7,7 @@
 #include "clock_mix_execution.h"
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include <numeric>
 
 namespace dataflow_runtime {
@@ -188,11 +189,11 @@ Status unavailable_stamp(const NumericContract& contract,const State& source,Por
 Status prepare_zero_view(const NumericContract& contract,NumericBuffer& buffer,
                          std::array<std::size_t,2> actual,const FrameStamp& stamp,
                          const FrameLimits& limits,DataFrameView& frame) noexcept {
-    MutableNumericView zero{&contract,buffer.storage(),buffer.planes,actual,{},{}};
     if(stamp.available && !buffer.silence){
+        MutableNumericView zero{&contract,buffer.storage(),buffer.planes,actual,{},{}};
         const auto status=fill_silence(zero,limits);if(status!=Status::ok)return status;
     }
-    auto value=zero.view();
+    NumericView value{&contract,std::as_const(buffer).storage(),buffer.planes,actual,{},{}};
     if(!stamp.available)value.storage={};
     value.semantic_silence=stamp.available;
     frame={stamp,value};

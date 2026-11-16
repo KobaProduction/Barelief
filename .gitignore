@@ -1,5 +1,15 @@
 cmake-*-*
 /CMakeUserPresets.json
+/.env.local
+/.tools/
+/build/
+/dist/
+/packages/
+/linux-configure.log
+/linux-build.log
+/linux-package.log
+/linux-test.log
+/aqtinstall.log
 
 # Independent local build trees used for architecture validation.
 /build-editor/

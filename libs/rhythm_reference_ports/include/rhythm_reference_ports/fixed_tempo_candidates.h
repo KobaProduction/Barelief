@@ -14,7 +14,7 @@ struct FixedTempoCandidateConfig {
     float sample_rate=44100,minimum_bpm=30,maximum_bpm=560,tolerance_percent=3;
     std::size_t hop_samples=512;
 };
-enum class FixedTempoCandidateStatus {Unprocessed,Ready,NoPeaks,NoTatum,ThresholdExhausted,Failed};
+enum class FixedTempoCandidateStatus {Unprocessed,Ready,NoPeaks,NoTatum,ThresholdExhausted,Failed,InsufficientContext};
 // Source NoveltyCurveFixedBpmEstimator: whole-curve unbiased ACF, causal mean,
 // tatum-derived threshold, repeated histogram/merge of inter-peak BPMs.
 // Input length is fixed at cold preparation; offline file recipes prepare for

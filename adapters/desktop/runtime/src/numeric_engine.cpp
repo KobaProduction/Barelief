@@ -1,4 +1,5 @@
 #include <desktop/numeric_source_format.h>
+#include <desktop/numeric_graph_budget.h>
 #include "numeric_engine_ingress.h"
 #include <pipeline/numeric_engine.h>
 #include <desktop/numeric_project_document.h>
@@ -24,6 +25,7 @@
 #include <QPointer>
 #include <limits>
 #include <cmath>
+#include <stdexcept>
 
 namespace pipeline {
 namespace {
@@ -36,7 +38,7 @@ dataflow_runtime::NumericRuntimeProfile desktop_profile() {
     constexpr std::size_t fixed=2*DeliveryArena::slot_count*(DeliveryArena::payload_bytes+DeliveryArena::metadata_bytes)
         +HistorySnapshotArena::slot_count*(HistorySnapshotArena::payload_bytes+HistorySnapshotArena::metadata_bytes)
         +(384+48)*1024*1024+remote_numeric::ControlTransportReservationBytes;
-    auto profile=dataflow_runtime::NumericRuntimeProfile{{512,2048,16,32,1024*1024,4*1024*1024,frame_limits},
+    auto profile=dataflow_runtime::NumericRuntimeProfile{{desktop::NumericGraphBudget::nodes,desktop::NumericGraphBudget::edges,16,32,1024*1024,4*1024*1024,frame_limits},
         {{desktop::NumericFrameBudget::payload_bytes,desktop::NumericFrameBudget::payload_bytes,desktop::NumericFrameBudget::payload_bytes,1024*1024},fixed,desktop::NumericFrameBudget::payload_bytes},
         {32768,8,262144,262144,16*1024*1024},{true,true,true},true};
     profile.shared_silence_bytes=0;
@@ -44,6 +46,18 @@ dataflow_runtime::NumericRuntimeProfile desktop_profile() {
         return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     };
     return desktop::with_numeric_dsp(std::move(profile));
+}
+dataflow_runtime::NumericRuntimeProfile selected_profile(NumericEngine::ProfileDecorator decorate,std::size_t envelope) {
+    constexpr auto ordinary=remote_numeric::DesktopControlEnvelopeBytes;
+    if(envelope<ordinary || envelope>16*1024*1024)throw std::invalid_argument("Local CONTROL envelope must be4..16MiB");
+    auto profile=decorate?decorate(desktop_profile()):desktop_profile();
+    // Conservative cold ownership for graph/capability projection and the two
+    // codec workspaces; ordinary transport reservations remain unchanged.
+    const auto extra=4*(envelope-ordinary);
+    if(extra>SIZE_MAX-profile.resources.retained_working_bytes)throw std::invalid_argument("Local CONTROL reservation overflow");
+    profile.resources.retained_working_bytes+=extra;
+    if(profile.resources.retained_working_bytes>profile.resources.max_peak_bytes)throw std::invalid_argument("Local CONTROL reservation exceeds process budget");
+    return profile;
 }
 
 }
@@ -94,6 +108,7 @@ bool resolve_native_capture_graph(domain::NumericProcessingGraph& graph,
 
 struct NumericEngine::Impl final : application::NumericGraphPreparationPort,application::GraphRuntimePort,application::ControlClock {
     NumericEngine& owner;
+    const std::size_t local_control_envelope_bytes;
     const dataflow_runtime::NumericRuntimeProfile profile;
     ExecutionBoundary execution;
     std::mutex& mutex;
@@ -143,8 +158,8 @@ struct NumericEngine::Impl final : application::NumericGraphPreparationPort,appl
     std::function<void(EngineReply)> reply_handler;
     QString network_error;
     std::uint64_t snapshot_generation=0,reply_generation=0;
-    Impl(NumericEngine& target,AudioSourceFactory source,NumericEngine::ProfileDecorator decorate):owner(target),
-        profile(decorate?decorate(desktop_profile()):desktop_profile()),execution(target,profile),
+    Impl(NumericEngine& target,AudioSourceFactory source,NumericEngine::ProfileDecorator decorate,std::size_t envelope):owner(target),local_control_envelope_bytes(envelope),
+        profile(selected_profile(std::move(decorate),envelope)),execution(target,profile),
         mutex(execution.mutex),state(execution.state),executor(execution.executor),delivery(execution),ingress(execution,delivery,std::move(source)) {
         ingress.snapshot_changed=[this]{if(snapshot_handler)snapshot_handler(owner.snapshot());};
         initialize_control_service();
@@ -216,11 +231,18 @@ struct NumericEngine::Impl final : application::NumericGraphPreparationPort,appl
         domain::NumericProcessingGraph graph,executable;
         if(!domain::resolve_numeric_parameter_bindings(requested,profile.admission,graph,executable))return Status::incompatible_contract;
         if(!graph_nodes_supported(graph)||!native_capture_formats_supported(graph))return Status::incompatible_contract;
-        remote_numeric::CapabilitySnapshot candidate_capabilities;
-        if(candidate_capabilities.assign(graph,caps)!=Status::ok ||
-           !control::numeric::reply_envelope_fits(graph,remote_numeric::control_limits(profile.admission.frame),candidate_capabilities.value))return Status::exhausted;
-        if(!retained_replies_fit(graph))return Status::exhausted;
+        if(!local_reply_fits(graph))return Status::exhausted;
+        if(!retained_replies_fit(graph)){qWarning("Numeric retained peer reply refused");return Status::exhausted;}
         return prepare_platform_graph(graph,limits,out);
+    }
+    bool local_reply_fits(const domain::NumericProcessingGraph& graph) const {
+        remote_numeric::CapabilitySnapshot candidate;
+        const auto status=candidate.assign(graph,caps,local_control_envelope_bytes);
+        if(status!=Status::ok){qWarning("Numeric capability projection failed: status=%d",int(status));return false;}
+        const auto limits=remote_numeric::control_limits(profile.admission.frame,local_control_envelope_bytes);
+        const auto envelope=control::numeric::reply_envelope_fits(graph,limits,candidate.value);
+        if(!envelope)qWarning("Numeric reply envelope refused: status=%d bound=%zu",int(envelope.status),local_control_envelope_bytes);
+        return bool(envelope);
     }
     bool graph_nodes_supported(const domain::NumericProcessingGraph& graph) const {
         for(const auto& node:graph.nodes) {
@@ -442,7 +464,7 @@ struct NumericEngine::Impl final : application::NumericGraphPreparationPort,appl
     static std::pair<int,QString> processing_rate_role(std::string_view kind) {
         if(kind=="Window")return {4,QStringLiteral("window_outputs")};
         if(kind=="Mixer")return {3,QStringLiteral("mixer_outputs")};
-        if(kind=="StereoFFT" || kind=="Mel" || kind=="PcmResampler")return {2,QStringLiteral("transform_outputs")};
+        if(kind=="Mel" || kind=="PcmResampler")return {2,QStringLiteral("transform_outputs")};
         if(kind=="AudioSource" || kind=="TestSignal" || kind=="SignalGenerator" || kind=="NetworkInput")
             return {1,QStringLiteral("source_outputs")};
         return {};
@@ -545,7 +567,7 @@ struct NumericEngine::Impl final : application::NumericGraphPreparationPort,appl
     }
 };
 
-NumericEngine::NumericEngine(AudioSourceFactory source,QObject* parent,ProfileDecorator decorate):QObject(parent),impl_(std::make_unique<Impl>(*this,std::move(source),std::move(decorate))){}
+NumericEngine::NumericEngine(AudioSourceFactory source,QObject* parent,ProfileDecorator decorate,std::size_t envelope):QObject(parent),impl_(std::make_unique<Impl>(*this,std::move(source),std::move(decorate),envelope)){}
 NumericEngine::~NumericEngine()=default;
 void NumericEngine::set_adapter_handlers(std::unique_ptr<QObject> owner,AdapterHandlers handlers) {
     adapter_handlers_={};

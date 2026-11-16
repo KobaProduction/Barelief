@@ -19,6 +19,7 @@ void CoreApplication::_load_example(SchemeEditorWidget* editor,NumericExampleGra
     if(model)example.graph.graph_id=model->numeric_graph().graph_id;
     QString error;
     if(!editor->load_numeric_draft(example.graph,&error)) {
+        _presenter->report_graph_rejection(error);
         _main_window->statusBar()->showMessage(error,10000);
         return;
     }

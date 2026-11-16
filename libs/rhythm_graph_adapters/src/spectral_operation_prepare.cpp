@@ -4,7 +4,7 @@
 
 namespace rhythm_graph_adapters::detail {
 using namespace rhythm_reference_ports;
-std::unique_ptr<AdapterOperation> prepare_spectral_operation(const domain::ConfiguredProcessingNode& node) {
+std::unique_ptr<AdapterOperation> prepare_spectral_operation(const dataflow_runtime::NumericOperationNode& node) {
     if(!spectral_operation_kind(node.kind))return {};
     auto operation=std::make_unique<SpectralOperation>();if(!operation->prepare(node))return {};
     return operation;
@@ -13,13 +13,13 @@ bool SpectralOperation::prepare_kernel() {
     switch(plan_.kind){
     case SpectralOperationKind::Polar:return kernel_.emplace<PreparedPolarNovelty>().prepare(plan_.bins,plan_.polar);
     case SpectralOperationKind::Histogram:return kernel_.emplace<PreparedHistogramOnset>().prepare(plan_.bins,plan_.histogram);
-    case SpectralOperationKind::Whitening:return kernel_.emplace<PreparedSpectralWhitening>().prepare(plan_.bins,plan_.magnitude.whitening);
+    case SpectralOperationKind::Whitening:return kernel_.emplace<PreparedSpectralWhitening>().prepare(plan_.bins,plan_.whitening);
     case SpectralOperationKind::Magnitude:return kernel_.emplace<PreparedOnsetMagnitude>().prepare(plan_.bins,plan_.magnitude);
     case SpectralOperationKind::Rms:kernel_.emplace<PreparedSpectralRmsFlux>();return true;
     }
     return false;
 }
-bool SpectralOperation::prepare(const domain::ConfiguredProcessingNode& node) {
+bool SpectralOperation::prepare(const dataflow_runtime::NumericOperationNode& node) {
     const auto view=definition_view(node);
     if(!plan_spectral_operation(view,plan_) || !spectral_output_contracts(view,plan_) || !prepare_kernel())return false;
     if(plan_.output_buffer_bytes)values_.resize(plan_.bins);

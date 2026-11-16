@@ -132,7 +132,11 @@ QString native_source_failure(const desktop::NumericSourceFormatDiagnostic& diag
     case E::MissingSource:return ui::text("Node %1: source is missing").arg(diagnostic.node);
     case E::InvalidContract:return ui::text("Node %1: invalid native source contract").arg(diagnostic.node);
     case E::ConnectedOutputUnavailable:return ui::text("Node %1: connected output %2 is unavailable in the native format").arg(diagnostic.node).arg(diagnostic.port.value_or(0));
-    case E::IncompatibleRoute:return ui::text("Node %1: native source format is incompatible with the route").arg(diagnostic.node);
+    case E::IncompatibleRoute:
+        if(diagnostic.route && diagnostic.route->node>=0)
+            return ui::text("Source %1: native format is incompatible with input %2 on node %3")
+                .arg(diagnostic.node).arg(diagnostic.route->port).arg(diagnostic.route->node);
+        return ui::text("Node %1: native source format is incompatible with the route").arg(diagnostic.node);
     }
     return ui::text("Unsupported node settings");
 }
@@ -170,16 +174,16 @@ bool NumericEditorGraphModel::resolve_native_sources(domain::NumericProcessingGr
 }
 
 namespace {
-bool resolve_export_configuration(domain::NumericProcessingGraph& graph,QString* error) {
+bool resolve_export_configuration(domain::NumericProcessingGraph& graph,const domain::ProcessingAdmissionLimits& limits,QString* error) {
     domain::NumericProcessingGraph resolved;
-    if(!domain::resolve_configuration_bindings(graph,numeric_editor::limits(),resolved)){
+    if(!domain::resolve_configuration_bindings(graph,limits,resolved)){
         if(error)*error=ui::text("Invalid configuration connection");return false;
     }
     graph=std::move(resolved);return true;
 }
-bool resolve_export_parameters(domain::NumericProcessingGraph& graph,QString* error) {
+bool resolve_export_parameters(domain::NumericProcessingGraph& graph,const domain::ProcessingAdmissionLimits& limits,QString* error) {
     domain::NumericProcessingGraph resolved,executable;
-    if(!domain::resolve_numeric_parameter_bindings(graph,numeric_editor::limits(),resolved,executable)){
+    if(!domain::resolve_numeric_parameter_bindings(graph,limits,resolved,executable)){
         if(error)*error=ui::text("Unsupported node settings");return false;
     }
     graph=std::move(resolved);return true;
@@ -221,13 +225,18 @@ bool NumericEditorGraphModel::validate_export_node_diagnostics(const domain::Num
     }
     return true;
 }
+bool NumericEditorGraphModel::resolve_export_graph(domain::NumericProcessingGraph& graph,QString* error) const {
+    const auto limits=processing_limits();
+    return resolve_export_configuration(graph,limits,error) && resolve_native_sources(graph,error) &&
+        resolve_export_parameters(graph,limits,error) && resolve_export_configuration(graph,limits,error) && validate_export_nodes(graph,error);
+}
 bool NumericEditorGraphModel::export_numeric_graph(domain::NumericProcessingGraph& out,QString* error,bool resolve_native) const {
     auto* self=const_cast<NumericEditorGraphModel*>(this);
     for(auto id:allNodeIds())if(auto* node=self->delegateModel<AudioNodeModel>(id);!node || !node->numeric_node()){
         if(error)*error=ui::text("Unsupported numeric draft version");return false;
     }
     auto graph=numeric_graph();
-    if(resolve_native && (!resolve_export_configuration(graph,error) || !resolve_native_sources(graph,error) || !resolve_export_parameters(graph,error) || !resolve_export_configuration(graph,error) || !validate_export_nodes(graph,error)))return false;
+    if(resolve_native && !resolve_export_graph(graph,error))return false;
     if(!domain::valid_execution_interval(graph.execution_interval))return false;
     out=std::move(graph);return true;
 }
@@ -236,7 +245,7 @@ bool NumericEditorGraphModel::prepare_numeric_import(const domain::NumericProces
     QJsonObject checked;
     if(!decode_import_adapters(requested,node_adapters,checked,error))return false;
     auto graph=requested;
-    for(auto& node:graph.nodes)if(domain::attach_numeric_parameter_ports(node,numeric_editor::limits())!=signal_contracts::Status::ok)return false;
+    for(auto& node:graph.nodes)if(domain::attach_numeric_parameter_ports(node,processing_limits())!=signal_contracts::Status::ok)return false;
     // The imported document owns adapter selection. Even an empty map means
     // OS default, never a prior document's node with the same numeric ID.
     if(!resolve_native_sources(graph,error,&checked))return false;
@@ -244,15 +253,16 @@ bool NumericEditorGraphModel::prepare_numeric_import(const domain::NumericProces
 }
 namespace {
 bool draft_failure(QString* error,const char* key){if(error)*error=ui::text(key);return false;}
-bool draft_header_valid(const domain::NumericProcessingGraph& graph,QString* error){
+bool draft_header_valid(const domain::NumericProcessingGraph& graph,const domain::ProcessingAdmissionLimits& limits,QString* error){
     if(domain::processing_versions_supported(graph.versions)!=signal_contracts::Status::ok)return draft_failure(error,"Unsupported numeric draft version");
     if(!domain::valid_execution_interval(graph.execution_interval))return draft_failure(error,"Invalid execution interval");
-    if(graph.nodes.size()>numeric_editor::limits().max_nodes || graph.edges.size()>numeric_editor::limits().max_edges)return draft_failure(error,"Draft exceeds editor limits");
+    if(graph.nodes.size()>limits.max_nodes || graph.edges.size()>limits.max_edges)return draft_failure(error,"Draft exceeds editor limits");
     return true;
 }
 }
 bool NumericEditorGraphModel::load_draft_node(const domain::ConfiguredProcessingNode& node,const QJsonObject& adapters,QString* error){
-    if(node.id<0 || std::uint64_t(node.id)>=std::numeric_limits<QtNodes::NodeId>::max() || nodeExists(QtNodes::NodeId(node.id)) || !dataModelRegistry()->create(QString::fromStdString(node.kind)))return draft_failure(error,"Draft contains unsupported nodes");
+    if(node.id<0 || std::uint64_t(node.id)>=std::numeric_limits<QtNodes::NodeId>::max() || nodeExists(QtNodes::NodeId(node.id)) ||
+       !dataModelRegistry()->registeredModelCreators().contains(QString::fromStdString(node.kind)))return draft_failure(error,"Draft contains unsupported nodes");
     const QJsonObject json{{"id",node.id},{"internal-data",QJsonObject{{"model-name",QString::fromStdString(node.kind)}}}};
     loadNode(json);auto* model=delegateModel<AudioNodeModel>(QtNodes::NodeId(node.id));
     if(!model)return draft_failure(error,"Draft contains unsupported nodes");
@@ -282,12 +292,16 @@ bool NumericEditorGraphModel::load_draft_bindings(const domain::NumericProcessin
     return true;
 }
 void NumericEditorGraphModel::install_draft_graph(const domain::NumericProcessingGraph& graph,const NumericEditorGraphModel& candidate){
-    QScopedValueRollback<bool> structural(_allow_connection_clock_adaptation,false);
-    for(auto id:allNodeIds())deleteNode(id);
-    _graph_id=graph.graph_id;_versions=graph.versions;_execution_interval=graph.execution_interval;
-    install_draft_nodes(graph,candidate);
-    install_draft_edges(graph);
-    refresh_bound_parameters();
+    {
+        QScopedValueRollback<bool> structural(_allow_connection_clock_adaptation,false);
+        QScopedValueRollback<bool> transaction(_atomic_edit_in_progress,true);
+        for(auto id:allNodeIds())deleteNode(id);
+        _graph_id=graph.graph_id;_versions=graph.versions;_execution_interval=graph.execution_interval;
+        install_draft_nodes(graph,candidate);
+        install_draft_edges(graph);
+        refresh_bound_parameters();
+    }
+    if(!_atomic_edit_in_progress)emit atomic_edit_finished();
 }
 void NumericEditorGraphModel::install_draft_nodes(const domain::NumericProcessingGraph& graph,const NumericEditorGraphModel& candidate) {
     for(const auto& node:graph.nodes){
@@ -302,11 +316,18 @@ void NumericEditorGraphModel::install_draft_edges(const domain::NumericProcessin
     for(const auto& edge:graph.edges){const auto id=connection_id(edge);_edge_policies[edge_key(id)]=edge.conversion;addConnection(id);}
     for(const auto& binding:graph.configuration_bindings)DataFlowGraphModel::addConnection(configuration_connection(binding));
 }
+bool NumericEditorGraphModel::load_draft_candidate(const domain::NumericProcessingGraph& graph,
+                                                   const QJsonObject& node_adapters,QString* error) {
+    if(!draft_header_valid(graph,processing_limits(),error))return false;
+    _allow_connection_clock_adaptation=false;
+    for(const auto& node:graph.nodes)if(!load_draft_node(node,node_adapters,error))return false;
+    return load_draft_edges(graph,error) && load_draft_bindings(graph,error);
+}
+
 bool NumericEditorGraphModel::set_numeric_graph(const domain::NumericProcessingGraph& requested,QString* error,const QJsonObject& node_adapters){
     domain::NumericProcessingGraph graph;
-    if(!prepare_numeric_import(requested,node_adapters,graph,error) || !draft_header_valid(graph,error))return false;
-    NumericEditorGraphModel candidate(dataModelRegistry());candidate.set_node_validator(_node_validator);candidate.set_admission_limits(_admission_limits);candidate._allow_connection_clock_adaptation=false;
-    for(const auto& node:graph.nodes)if(!candidate.load_draft_node(node,node_adapters,error))return false;
-    if(!candidate.load_draft_edges(graph,error) || !candidate.load_draft_bindings(graph,error))return false;
+    if(!prepare_numeric_import(requested,node_adapters,graph,error))return false;
+    NumericEditorGraphModel candidate(dataModelRegistry());candidate.set_node_validator(_node_validator);candidate.set_admission_limits(_admission_limits);
+    if(!candidate.load_draft_candidate(graph,node_adapters,error))return false;
     install_draft_graph(graph,candidate);return true;
 }

@@ -52,8 +52,11 @@ class GuiPresenter final : public QObject {
     void update_subscription();
     void set_numeric_endpoints(std::vector<pipeline::EndpointIdentity>);
     void set_editor_numeric_endpoints(std::vector<pipeline::EndpointIdentity>);
+    // Independent observer demand is merged with graph and editor views.
+    void set_observer_numeric_endpoints(QObject* owner,std::vector<pipeline::EndpointIdentity>);
     void set_visible_views(quint32 mask);
     void set_numeric_preview_cadence_hz(int hz);
+    void report_graph_rejection(const QString& error);
     QString local_device_id() const {
         return _local_device_id;
     }
@@ -166,6 +169,7 @@ class GuiPresenter final : public QObject {
     QString _file_protection_warning;
     std::vector<pipeline::EndpointIdentity> _numeric_endpoints;
     std::vector<pipeline::EndpointIdentity> _editor_numeric_endpoints;
+    std::map<QObject*,std::vector<pipeline::EndpointIdentity>> _observer_numeric_endpoints;
     quint64 _binding_generation=0;
     std::optional<quint64> _accepted_service_epoch;
     QString visible_saved_warning() const;

@@ -66,10 +66,19 @@ bool IngressAcceptance::belongs_to_lane(std::size_t branch) const noexcept {
     return nodes[branch].parent!=source_index || nodes[branch].parent_port==ingress_port;
 }
 void IngressAcceptance::reset_descendant(std::size_t index) noexcept {
-    // History retains rows. A Fourier join retains a pending opposite plane;
-    // accept_fourier fences the new interval/epoch before publishing a pair.
-    if(nodes[index].operation==ProcessingOperation::History || paired_processing(nodes[index].operation))states[index].pending_discontinuity=true;
-    else clear_node_state(nodes[index],states[index]);
+    // A source boundary invalidates retained rows. Compatible graph edits use
+    // the separate preparation continuity path and preserve their histories.
+    // Fourier joins fence a retained opposite plane by interval and epoch.
+    if(paired_processing(nodes[index].operation))states[index].pending_discontinuity=true;
+    else {
+        clear_node_state(nodes[index],states[index]);
+        if(nodes[index].operation==ProcessingOperation::History)stamp_state(states[index],empty_history_stamp(input.stamp));
+    }
+}
+bool IngressAcceptance::history_source(std::size_t branch) const noexcept {
+    if(nodes[branch].operation!=ProcessingOperation::History)return false;
+    while(nodes[branch].parent!=absent && nodes[branch].parent!=source_index)branch=nodes[branch].parent;
+    return nodes[branch].parent==source_index && nodes[branch].parent_port==ingress_port;
 }
 void IngressAcceptance::retire_epoch(std::uint64_t epoch) noexcept {
     if(input.stamp.producer_epoch==epoch)return;
@@ -77,10 +86,22 @@ void IngressAcceptance::retire_epoch(std::uint64_t epoch) noexcept {
     source_state.retired_next=(source_state.retired_next+1)%source_state.retired.size();
     source_state.retired_count=std::min(source_state.retired_count+1,source_state.retired.size());
 }
+bool IngressAcceptance::reset_history_on_gap() const noexcept {
+    return source_node.node.kind==domain::NodeKind::AudioSource &&
+        history_input && history_input->shape.rank==Rank::Vector &&
+        history_input->shape.axes[0]==Axis::Sample && input.stamp.has_sample_interval;
+}
 void IngressAcceptance::reset_descendants(const FrameStamp& old) noexcept {
-    if(input.stamp.producer_epoch==old.producer_epoch && input.stamp.generation==old.generation && !input.stamp.discontinuity)return;
-    for(std::size_t index=0;index<nodes.size();++index)
-        if(nodes[index].clock==source_index && belongs_to_lane(index))reset_descendant(index);
+    const bool new_session=input.stamp.producer_epoch!=old.producer_epoch || input.stamp.generation!=old.generation;
+    if(!new_session && !input.stamp.discontinuity)return;
+    const bool reset_history=new_session || reset_history_on_gap();
+    // A network delivery gap resets in-flight transforms. Completed remote
+    // history still belongs to the same provider until its session changes.
+    for(std::size_t index=0;index<nodes.size();++index){
+        if(!((nodes[index].clock==source_index && belongs_to_lane(index)) || history_source(index)))continue;
+        if(!reset_history && nodes[index].operation==ProcessingOperation::History)states[index].pending_discontinuity=true;
+        else reset_descendant(index);
+    }
     retire_epoch(old.producer_epoch);
 }
 Status IngressAcceptance::retain_external_history() noexcept {
@@ -100,14 +121,36 @@ Status IngressAcceptance::retain_history() noexcept {
     }
     return Status::ok;
 }
+std::optional<FrameStamp> IngressAcceptance::last_local_stamp() const noexcept {
+    const auto& frame=source_state.numeric_frames[ingress_port];
+    if(!std::visit([](const auto& value){return value.contract!=nullptr;},frame.payload))return {};
+    auto stamp=frame.stamp;stamp.stream_id={};return stamp;
+}
+void IngressAcceptance::initialize_history_lineage() noexcept {
+    for(std::size_t index=0;index<nodes.size();++index)
+        if(history_source(index) && !states[index].numeric_marker && !states[index].progress)stamp_state(states[index],empty_history_stamp(input.stamp));
+}
+
+Status IngressAcceptance::establish_session() noexcept {
+    const auto local=last_local_stamp();
+    if(local)detect_packet_gap(*local);
+    else if(source_state.source_markers[ingress_port])detect_packet_gap(source_state.source_stamps[ingress_port]);
+    if(source_state.source_markers[ingress_port])return resume_session();
+    if(local)reset_descendants(*local);
+    initialize_history_lineage();
+    return Status::ok;
+}
+
+Status IngressAcceptance::resume_session() noexcept {
+    const auto& old=source_state.source_stamps[ingress_port];
+    {const auto status=validate_history_progress(old);if(status!=Status::ok)return status;}
+    {const auto status=validate_marker(old);if(status!=Status::ok)return status;}
+    reset_descendants(old);return Status::ok;
+}
+
 Status IngressAcceptance::accept() noexcept {
     {const auto status=validate_input();if(status!=Status::ok)return status;}
-    if(source_state.source_markers[ingress_port]){
-        const auto& old=source_state.source_stamps[ingress_port];detect_packet_gap(old);
-        {const auto status=validate_history_progress(old);if(status!=Status::ok)return status;}
-        {const auto status=validate_marker(old);if(status!=Status::ok)return status;}
-        reset_descendants(old);
-    }
+    {const auto status=establish_session();if(status!=Status::ok)return status;}
     return retain_history();
 }
 }

@@ -40,7 +40,7 @@ try {
     Invoke-Checked cmake @('--build', '--preset', 'sdk', '--parallel', '3')
     Invoke-Checked ctest @('--preset', 'sdk', '--no-tests=error')
     Invoke-Checked cmake @('--install', $taskBuild, '--prefix', $taskPrefix)
-    Invoke-Checked cmake (@('-S', (Join-Path $taskRoot 'tests/sdk_consumer'), '-B', $taskConsumer,
+    Invoke-Checked cmake (@('-S', (Join-Path $taskRoot 'tests/platform/sdk_consumer'), '-B', $taskConsumer,
         '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', "-DCMAKE_PREFIX_PATH=$taskPrefix") + $taskCompilerOptions)
     Invoke-Checked cmake @('--build', $taskConsumer, '--parallel', '2')
     Invoke-Checked (Join-Path $taskConsumer 'sdk_consumer.exe') @()
@@ -49,7 +49,7 @@ try {
     # It checks manifests/adapter contracts, never replaces an ESP-IDF cross-build.
     $taskComponentBuild = Join-Path $taskBuild 'installed-component'
     $taskBdspSources = if ($BdspSourceDirectory) { $BdspSourceDirectory } else { Join-Path $taskBuild '_deps/bdsp-src' }
-    Invoke-Checked cmake (@('-S', (Join-Path $taskRoot 'tests/embedded_sdk_component'), '-B', $taskComponentBuild,
+    Invoke-Checked cmake (@('-S', (Join-Path $taskRoot 'tests/platform/embedded_sdk_component'), '-B', $taskComponentBuild,
         '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
         "-DSDK_ROOT=$(Join-Path $taskPrefix 'share/PortableDSP/embedded')", "-DBDSP_SOURCE_DIR=$taskBdspSources") + $taskCompilerOptions)
     Invoke-Checked cmake @('--build', $taskComponentBuild, '--parallel', '3')

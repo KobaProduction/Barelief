@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-#include <rhythm_reference_ports/legacy_rhythm_recipe.h>
+#include <rhythm_reference_ports/comb_period_phase.h>
+#include <rhythm_reference_ports/period_phase_ticks.h>
+#include <rhythm_reference_ports/band_tempo_features.h>
+#include <rhythm_reference_ports/frame_silence_policy.h>
+#include <rhythm_reference_ports/lag_observation_pool.h>
+#include <rhythm_reference_ports/tick_sequence_refinement.h>
 #include <dsp_kernels/prepared_storage.h>
 #include <algorithm>
 #include <cmath>
@@ -60,39 +65,4 @@ bool PreparedTickSequenceRefinement::storage_bytes(std::size_t n,TickSequenceRef
     b=0;return n && positive(c.frame_rate) && std::isfinite(c.minimum_interval_seconds) && c.minimum_interval_seconds>=0 && std::isfinite(c.last_beat_interval_seconds) && c.last_beat_interval_seconds>=0 && floats(b,n,2);
 }
 std::size_t PreparedTickSequenceRefinement::workspace_bytes() const noexcept {return owned(ticks_,intervals_);}
-namespace {
-bool legacy_frames(LegacyRhythmRecipeLimits l,LegacyRhythmRecipeConfig c,std::size_t& frames,std::size_t& b,const dsp_kernels::FourierBackendFactory* factory) noexcept {
-    if(!l.maximum_pcm_samples || l.maximum_pcm_samples>INT_MAX || !l.maximum_ticks || !l.maximum_pool_values || c.audio_frame<2 || c.audio_frame>INT_MAX || !c.audio_hop || c.audio_hop>INT_MAX || !c.evaluation_hop || !positive(c.sample_rate) || (!c.use_onset && !c.use_bands))return false;
-    dsp_kernels::TemporalWindowConfig w;w.length=c.audio_frame;w.hop=c.audio_hop;w.function=dsp_kernels::WindowFunction::Rectangular;w.odd_center_ceil=true;w.tail=dsp_kernels::TemporalTail::CenterCoverEnd;
-    std::size_t part=0;if(!dsp_kernels::PreparedTemporalWindow::frame_count(w,l.maximum_pcm_samples,frames) || !frames || !dsp_kernels::PreparedTemporalWindow::storage_bytes(w,{},b))return false;
-    w.center=false;w.tail=dsp_kernels::TemporalTail::Drop;
-    return dsp_kernels::PreparedFourierTempogram::storage_bytes(w,{},c.audio_frame,true,part,factory) && add_bytes(b,part) && floats(b,c.audio_frame,2) && floats(b,c.audio_frame/2+1,4) && floats(b,11);
-}
-bool legacy_features(LegacyRhythmRecipeConfig c,std::size_t& b) noexcept {
-    std::size_t part=0;const auto bins=c.audio_frame/2+1;
-    if(c.use_onset){
-        if(!PreparedSpectralOnset::storage_bytes(bins,{SpectralOnsetMethod::Hfc,c.sample_rate},part) || !add_bytes(b,part) || !PreparedSpectralOnset::storage_bytes(bins,{SpectralOnsetMethod::Complex,c.sample_rate},part) || !add_bytes(b,part))return false;
-        if(!dsp_kernels::PreparedRecursiveFilter::storage_bytes(2,1,{},part) || !add_bytes(b,part))return false;
-    }
-    if(!c.use_bands)return true;
-    constexpr float borders[]{40,413.16f,974.51f,1818.94f,3089.19f,5000,7874.4f,12198.29f,17181.13f};
-    return PreparedFrequencyBandEnergy::storage_bytes(bins,44100,borders,part) && add_bytes(b,part) && PreparedBandTempoFeatures::storage_bytes(default_tempo_band_gains,512,part) && add_bytes(b,part) && floats(b,8);
-}
-}
-bool PreparedLegacyRhythmRecipe::storage_bytes(LegacyRhythmRecipeLimits l,LegacyRhythmRecipeConfig c,std::span<const float> hints,std::size_t& b,const dsp_kernels::FourierBackendFactory* factory) noexcept {
-    if(unsigned(c.window_precision)>unsigned(dsp_kernels::NumericalPrecision::DesktopReference))return false;
-    b=0;std::size_t frames=0,part=0;if(!legacy_frames(l,c,frames,b,factory) || !legacy_features(c,b))return false;
-    const auto features=std::size_t(c.use_onset)*3+std::size_t(c.use_bands)*8;
-    CombPeriodPhaseConfig period{c.period_window,c.audio_hop,c.sample_rate,c.minimum_bpm,c.maximum_bpm};
-    if(!PreparedFrameSilencePolicy::storage_bytes(c.audio_frame,c.silence,part) || !add_bytes(b,part) || !PreparedFeaturePeriodTracker::storage_bytes(features,c.evaluation_hop,period,hints,part,factory) || !add_bytes(b,part))return false;
-    PeriodPhaseTickConfig tick{c.evaluation_hop,c.audio_hop,c.sample_rate,float(c.period_window)};
-    if(!PreparedPeriodPhaseTicks::storage_bytes(features,l.maximum_pool_values,l.maximum_ticks,tick,part) || !add_bytes(b,part) || !PreparedLagObservationPool::storage_bytes(std::max(std::size_t{1},frames/c.evaluation_hop),l.maximum_pool_values,l.maximum_pool_values,part) || !add_bytes(b,part))return false;
-    TickSequenceRefinementConfig refinement{c.sample_rate/float(c.audio_hop),c.minimum_interval_seconds,c.last_beat_interval_seconds};
-    LagTempoVoteConfig vote{c.sample_rate,std::max(float(c.maximum_bpm),60.f*c.sample_rate/float(c.audio_hop)),c.audio_hop};
-    return PreparedTickSequenceRefinement::storage_bytes(l.maximum_ticks,refinement,part) && add_bytes(b,part) && PreparedLagTempoVote::storage_bytes(l.maximum_pool_values,vote,part) && add_bytes(b,part) && floats(b,l.maximum_ticks);
-}
-std::size_t PreparedLegacyRhythmRecipe::workspace_bytes() const noexcept {
-    return owned(frame_,complex_,magnitude_,phase_,features_,band_power_,candidates_)+framing_.workspace_bytes()+spectrum_.workspace_bytes()+derivative_.storage_bytes()+silence_.workspace_bytes()+
-        hfc_.workspace_bytes()+complex_onset_.workspace_bytes()+bands_.workspace_bytes()+scaled_bands_.workspace_bytes()+periods_.workspace_bytes()+ticks_.workspace_bytes()+pool_.workspace_bytes()+refinement_.workspace_bytes()+vote_.workspace_bytes();
-}
 } // namespace rhythm_reference_ports

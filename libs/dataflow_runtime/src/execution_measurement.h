@@ -12,6 +12,8 @@ class ExecutionMeasurement {
     std::uint64_t& children;
     const double deadline;
     const std::uint64_t extra;
+    const domain::NodeId node;
+    const signal_contracts::FrameStamp stamp;
     void record(std::uint64_t self) noexcept {
         stats.self_nanoseconds+=self;stats.max_self_nanoseconds=std::max(stats.max_self_nanoseconds,self);
         if(self>deadline)++stats.deadline_misses;
@@ -20,12 +22,14 @@ class ExecutionMeasurement {
         ++stats.self_histogram[bin];
     }
 public:
-    ExecutionMeasurement(NodeStats& counters,const NumericRuntimeProfile& runtime,Ratio interval,std::uint64_t& child_time,std::uint64_t prior) noexcept
-        :stats(counters),profile(runtime),started(measurement_now(profile)),children(child_time),deadline(1e9*double(interval.numerator)/double(interval.denominator)),extra(prior){}
+    ExecutionMeasurement(NodeStats& counters,const NumericRuntimeProfile& runtime,Ratio interval,std::uint64_t& child_time,std::uint64_t prior,
+                         domain::NodeId identity,const signal_contracts::FrameStamp& source) noexcept
+        :stats(counters),profile(runtime),started(measurement_now(profile)),children(child_time),deadline(1e9*double(interval.numerator)/double(interval.denominator)),extra(prior),node(identity),stamp(source){}
     ~ExecutionMeasurement(){
         if(!profile.monotonic_nanoseconds)return;
         const auto end=measurement_now(profile);const auto elapsed=end>=started?end-started:0;
-        record((elapsed>=children?elapsed-children:0)+extra);
+        const auto self=(elapsed>=children?elapsed-children:0)+extra;record(self);
+        if(profile.execution_sample)profile.execution_sample(profile.execution_sample_user,{node,stamp,self,elapsed,false});
     }
 };
 }

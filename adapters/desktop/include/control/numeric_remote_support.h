@@ -17,11 +17,13 @@ inline constexpr std::size_t ControlStorageBudgetBytes=17*1024*1024;
 // Four bounded session allocations plus their conservative in-flight/OS byte
 // ceilings are reserved by the local desktop runtime, separately from replay.
 inline constexpr std::size_t ControlTransportReservationBytes=ControlMaximumPeers*(ControlPeerBudgetBytes+ControlStorageBudgetBytes);
-inline nc::Limits control_limits(signal_contracts::FrameLimits frame=::desktop::numeric_profile::frame_limits) {
+inline constexpr std::size_t DesktopControlEnvelopeBytes=4*1024*1024;
+inline nc::Limits control_limits(signal_contracts::FrameLimits frame=::desktop::numeric_profile::frame_limits,
+    std::size_t envelope_bytes=DesktopControlEnvelopeBytes) {
     auto l=nc::desktop_limits();l.nodes=512;l.edges=2048;l.ports=8192;l.parameters=16384;l.records=65536;l.capability_rows=512;l.frame=frame;
     // A profile is at most 1 MiB. A capability reply may repeat it in its
     // applied graph and capability combination, plus a maximal diagnostic.
-    l.wire_bytes=l.arena_bytes=l.total_text_bytes=4*1024*1024;l.string_bytes=1024*1024;return l;
+    l.wire_bytes=l.arena_bytes=l.total_text_bytes=envelope_bytes;l.string_bytes=1024*1024;return l;
 }
 inline control::numeric::SessionConfig desktop_session_config() {
     control::numeric::SessionConfig config;config.codec_limits=control_limits();
@@ -80,9 +82,9 @@ struct CapabilitySnapshot {
             {r.plan_bytes,r.payload_bytes,r.scratch_bytes,r.stack_bytes,r.plan_bytes+r.payload_bytes+r.scratch_bytes+r.stack_bytes}});
         return Status::ok;
     }
-    Status assign_rows(const domain::NumericProcessingGraph& g,const application::NumericProcessingCapabilities& profile) {
+    Status assign_rows(const domain::NumericProcessingGraph& g,const application::NumericProcessingCapabilities& profile,std::size_t envelope_bytes) {
         if(g.nodes.empty())return Status::ok;
-        if(!graph.assign(g,control_limits(profile.runtime.admission.frame)))return Status::invalid_argument;
+        if(!graph.assign(g,control_limits(profile.runtime.admission.frame,envelope_bytes)))return Status::invalid_argument;
         rows.reserve(g.nodes.size());
         for(std::size_t i=0;i<g.nodes.size();++i) {
             const auto status=append_row(g.nodes[i],i,profile);
@@ -90,13 +92,14 @@ struct CapabilitySnapshot {
         }
         return Status::ok;
     }
-    Status assign(const domain::NumericProcessingGraph& g,const application::ProcessingCapabilities& profile) {
+    Status assign(const domain::NumericProcessingGraph& g,const application::ProcessingCapabilities& profile,
+        std::size_t envelope_bytes=DesktopControlEnvelopeBytes) {
         if(!profile.numeric)return Status::invalid_argument;
         const auto& p=*profile.numeric;
         const auto& maximum=p.runtime.resources;
         value.maximum={maximum.maximum.plan_bytes,maximum.maximum.payload_bytes,maximum.maximum.scratch_bytes,
             maximum.maximum.stack_bytes,maximum.max_peak_bytes};
-        const auto status=assign_rows(g,p);
+        const auto status=assign_rows(g,p,envelope_bytes);
         if(status!=Status::ok)return status;
         value.rows=rows;return Status::ok;
     }

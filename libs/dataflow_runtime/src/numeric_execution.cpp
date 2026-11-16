@@ -210,11 +210,14 @@ class NodeRun {
         return frame.stamp.available?Status::ok:downstream_status==Status::ok?Status::unavailable:downstream_status;
     }
     void emit(PortId port) noexcept {
+        const bool measured=profile.execution_sample && n.node.id==profile.analysis_frame_node && port==0;
+        const auto began=measured?now():0;
         auto& frame=state.numeric_frames[port];++state.stats.produced;selector_storage(frame,port);
         if(auto* numeric=std::get_if<NumericView>(&frame.payload))numeric->contract=&std::get<NumericContract>(n.numeric_outputs[port]);
         stamp_state(state,frame.stamp);
         if(callbacks.output || callbacks.sink_input)port_delivery.output(endpoint(n,PortDirection::Output,port,frame,frame_status(port,frame)),n.internal_conversion);
         deliver_scalar_views(port,frame);deliver_mixers(port,frame);deliver_children(port,frame);
+        if(measured)profile.execution_sample(profile.execution_sample_user,{n.node.id,frame.stamp,0,now()-began,true});
     }
     bool sequence_marker() noexcept {
             if(n.node.kind!=NodeKind::PcmResampler || marker_sequenced)return true;
@@ -275,7 +278,7 @@ class NodeRun {
         return {};
     }
     std::optional<Status> process_paired() noexcept {
-            status=accept_fourier(n,state,selector_lane,current,limits);
+            status=accept_paired_operation(n,state,selector_lane,current,limits);
             if(status==Status::would_block)return Status::ok;
             if(status!=Status::ok)return reject(status,status==Status::unavailable);
 
@@ -333,6 +336,7 @@ auto& out=state.numeric_frames[p];out=current;
                 }    }
     std::optional<Status> process_routing() noexcept {
         bool open=runtime.graph.nodes[n.configured].enabled;std::uint16_t selected=0;
+        if(n.operation==ProcessingOperation::Source){route_output(ingress_port,open,selected);return {};}
         if(n.operation!=ProcessingOperation::Source){const auto& parameters=std::get<RouteProcessingParameters>(runtime.graph.nodes[n.configured].parameters);open=open && parameters.open;selected=parameters.selected;}
         for(std::size_t port=0;port<state.numeric_frames.size();++port)route_output(port,open,selected);
         return {};
@@ -344,7 +348,7 @@ auto& out=state.numeric_frames[p];out=current;
             if(producer!=absent)origin=ConversionHistoryOrigin{runtime.nodes[producer].node.id,runtime.states[producer].row_ordinal,runtime.states[producer].progress};
         }
         const auto converted=execute_conversion(n,state,current,limits,origin);
-        if(converted.status!=Status::ok){if(converted.reject)return reject(converted.status);result=downstream_status=converted.status;}
+        if(converted.status!=Status::ok){if(converted.reject)return reject(converted.status);++state.stats.errors;result=downstream_status=converted.status;}
         return {};
     }
     std::optional<Status> process_music() noexcept {
@@ -503,7 +507,15 @@ std::optional<Status> publish_wled_ready() noexcept {
                 (current.stamp.available && !state.numeric_stamp.available))state.pending_discontinuity=true;
         }
     }
+    void history_continuity() noexcept {
+        if(n.operation!=ProcessingOperation::History)return;
+        const auto& prior=state.numeric_stamp;
+        const bool session=state.numeric_marker && (current.stamp.producer_epoch!=prior.producer_epoch || current.stamp.generation!=prior.generation);
+        const bool selection=n.clock!=absent && runtime.nodes[n.clock].operation==ProcessingOperation::InputSelector && incoming.stamp.discontinuity;
+        if(session || selection)clear_node_state(n,state);
+    }
     void kernel_continuity() noexcept {
+        history_continuity();
         // Do not assemble a window from samples spanning a selector switch,
         // source restart or unavailable interval. Retained History stays intact.
         if((n.node.kind==NodeKind::Window || n.node.kind==NodeKind::FrameBuffer || n.node.kind==NodeKind::FrameStride) && (current.stamp.discontinuity || !current.stamp.available ||
@@ -649,6 +661,7 @@ const auto& source=std::get<NumericView>(current.payload);const auto producer=hi
     }
     void initialize_markers() noexcept {
         marker_stamp=current.stamp;
+        if(n.operation==ProcessingOperation::Source){initialize_marker(ingress_port);return;}
         if(n.node.kind==NodeKind::PcmResampler && !convert_rate_ticks(current.stamp.timestamp_ticks,std::get<NumericContract>(n.numeric_input).clock.sample_rate,std::get<NumericContract>(n.numeric_outputs[0]).clock.sample_rate,marker_stamp.timestamp_ticks)){
             marker_stamp.timestamp_ticks=0;marker_stamp.available=false;downstream_status=Status::overflow;result=Status::overflow;
         }
@@ -739,7 +752,7 @@ public:
     Status process() noexcept {
         // Auxiliary factors cannot change or invalidate an identity bypass.
         if(n.operation==ProcessingOperation::ArrayProduct && !n.node.enabled && selector_lane!=n.product_frame_input)return Status::ok;
-        ExecutionMeasurement measurement{state.stats,profile,runtime.graph.execution_interval,child_time,state.pending_self_nanoseconds};
+        ExecutionMeasurement measurement{state.stats,profile,runtime.graph.execution_interval,child_time,state.pending_self_nanoseconds,n.node.id,incoming.stamp};
         state.pending_self_nanoseconds=0;state.stats.node=n.node.id;++state.stats.calls;
         prepare_current();
         return dispatch_prepared();

@@ -5,6 +5,7 @@
 // Float32 decomposition Copyright (C) 2026 Koba Production. See ../AGPL-COPYING.
 #include <rhythm_reference_ports/fixed_tempo_candidates.h>
 #include <dsp_kernels/order_statistics.h>
+#include <dsp_kernels/prepared_storage.h>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -157,5 +158,30 @@ bool PreparedFixedTempoCandidates::process(std::span<const float> novelty) noexc
     if(!correlation_.process(novelty,correlation_values_) || !average_.process(correlation_values_,smoothed_) ||
        !initial_.process(smoothed_) || !estimate()){invalidate();return false;}
     ready_=true;return true;
+}
+namespace {
+InterpolatedPeakConfig fixed_tempo_peak_config(std::size_t frames,float lag) noexcept {
+    InterpolatedPeakConfig peak;peak.range=float(frames-1);peak.maximum=peak.range;
+    peak.minimum=lag;peak.threshold=0;peak.maximum_peaks=frames;return peak;
+}
+}
+bool PreparedFixedTempoCandidates::storage_bytes(std::size_t frames,FixedTempoCandidateConfig c,std::size_t& out,const dsp_kernels::FourierBackendFactory* factory) noexcept {
+    using namespace dsp_kernels;
+    if(frames<3 || !valid(c))return false;
+    const float lag=std::round(60.f*c.sample_rate/c.maximum_bpm/float(c.hop_samples));
+    if(!std::isfinite(lag) || lag<1 || lag>=float(frames-1))return false;
+    SpectralAutocorrelationConfig acf;acf.normalization=CorrelationNormalization::Unbiased;
+    auto peak=fixed_tempo_peak_config(frames,lag);
+    std::size_t bytes=0,nested=0;
+    if(!PreparedSpectralAutocorrelation::storage_bytes(frames,acf,bytes,factory) || !PreparedCausalAverage::storage_bytes(std::size_t(lag),nested) || !prepared_storage::add_bytes(bytes,nested) ||
+       !PreparedInterpolatedPeaks::storage_bytes(frames,peak,nested) || !prepared_storage::add_bytes(bytes,nested))return false;
+    peak.range=peak.maximum=float(frames);
+    if(!PreparedInterpolatedPeaks::storage_bytes(frames,peak,nested) || !prepared_storage::add_bytes(bytes,nested) ||
+       !PreparedTempoDistributionPeaks::storage_bytes(nested) || !prepared_storage::add_bytes(bytes,nested) || !prepared_storage::add_array(bytes,frames,3*sizeof(float)+sizeof(InterpolatedPeak)))return false;
+    out=bytes;return true;
+}
+std::size_t PreparedFixedTempoCandidates::workspace_bytes() const noexcept {
+    return correlation_.workspace_bytes()+average_.workspace_bytes()+initial_.workspace_bytes()+iteration_.workspace_bytes()+distribution_.workspace_bytes()+
+        (correlation_values_.capacity()+smoothed_.capacity()+scratch_.capacity())*sizeof(float)+selected_.capacity()*sizeof(InterpolatedPeak);
 }
 }

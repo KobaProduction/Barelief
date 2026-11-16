@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.30)
-file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION.txt" BARELIEF_VERSION LIMIT_COUNT 1)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION.txt")
+include(cmake/ProjectEnvironment.cmake)
+include(cmake/GitVersion.cmake)
 project(Barelief VERSION ${BARELIEF_VERSION} DESCRIPTION "Barelief | Signal Processing & Visualization" LANGUAGES C CXX)
 include(cmake/serena.cmake)
 option(BUILD_DSP_ONLY "Build the portable computation library without Qt" OFF)
@@ -21,6 +21,12 @@ if(WIN32)
     add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 include(CTest)
+if(BUILD_TESTING)
+    add_test(NAME git_version_contract COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/tooling/git_version_tests.py")
+    set_tests_properties(git_version_contract PROPERTIES LABELS "integration;toolchain;version" TIMEOUT 90)
+    add_test(NAME git_version_cmake_contract COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/tooling/git_version_cmake_tests.py" "${CMAKE_COMMAND}" "${CMAKE_MAKE_PROGRAM}")
+    set_tests_properties(git_version_cmake_contract PROPERTIES LABELS "integration;version" TIMEOUT 90)
+endif()
 
 set(CMAKE_CXX_STANDARD 23)
 
@@ -35,6 +41,10 @@ FetchContent_Declare(BDSP
     GIT_TAG 2c68056dfaeffba2f34fc64eee9bc9e331e83c7c)
 FetchContent_MakeAvailable(BDSP)
 include(cmake/esp32_sdk.cmake)
+add_custom_target(quality-contexts
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/prepare_quality_profiles.py"
+        --source "${CMAKE_SOURCE_DIR}" --build-root "${CMAKE_SOURCE_DIR}/cmake-build-dev/quality-contexts"
+    USES_TERMINAL VERBATIM)
 add_subdirectory(libs/signal_contracts)
 add_subdirectory(libs/wled_protocol)
 add_subdirectory(libs/bdsp_protocol)

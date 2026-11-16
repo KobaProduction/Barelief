@@ -2,10 +2,12 @@
 #include "research_profile.h"
 #include <rhythm_graph_adapters/profile.h>
 #include <sinc_backend.h>
+#include <speex_backend.h>
 #include <algorithm>
 
 namespace {
 constexpr std::size_t research_elements=4194304,research_payload=16777216;
+constexpr signal_contracts::FrameLimits research_frames{8,4194304,16777216,1048576,4096,65536};
 }
 
 dataflow_runtime::NumericRuntimeProfile attach_research_operations(dataflow_runtime::NumericRuntimeProfile profile) {
@@ -18,18 +20,24 @@ dataflow_runtime::NumericRuntimeProfile attach_research_operations(dataflow_runt
 
 dataflow_runtime::NumericRuntimeProfile research_profile(dataflow_runtime::NumericRuntimeProfile profile,
     std::shared_ptr<const dsp_kernels::FourierBackendFactory> fourier) {
-    profile.admission.frame.max_elements=research_elements;profile.admission.frame.max_payload_bytes=research_payload;
+    profile.admission.frame=research_frames;
+    profile.admission.max_nodes=512;profile.admission.max_edges=4096;
+    profile.admission.max_ports_per_node=128;profile.admission.max_parameters_per_node=128;
+    profile.admission.max_owned_metadata_bytes=std::max(std::size_t{4194304},profile.admission.max_owned_metadata_bytes);
+    profile.resources.maximum.plan_bytes=33554432;
     profile.resources.maximum.payload_bytes=536870912;
     profile.resources.maximum.scratch_bytes=536870912;
     profile.resources.max_peak_bytes=2147483648ULL;
+    profile.resources.retained_working_bytes=std::max(std::size_t{335544320},profile.resources.retained_working_bytes);
+    profile.shared_silence_bytes=research_payload;
+    profile.resampler_backend=&desktop_resampling::speex_backend_factory();
     profile.fourier_backend=std::move(fourier);
     return attach_research_operations(std::move(profile));
 }
 
 dataflow_runtime::NumericRuntimeProfile offline_research_profile(
     std::shared_ptr<const dsp_kernels::FourierBackendFactory> fourier) {
-    constexpr signal_contracts::FrameLimits frames{8,4194304,16777216,65536,4096,65536};
-    dataflow_runtime::NumericRuntimeProfile profile{{512,2048,16,32,1048576,4194304,frames},
+    dataflow_runtime::NumericRuntimeProfile profile{{512,2048,16,32,1048576,4194304,research_frames},
         // Input/collector, bounded captures and serialization/decoder ownership
         // are charged against the same process peak before graph preparation.
         {{33554432,536870912,536870912,1048576},335544320,2147483648ULL},

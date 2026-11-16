@@ -10,6 +10,11 @@
 #include "core/performance.h"
 
 namespace {
+void append_unique_endpoints(std::vector<pipeline::EndpointIdentity>& destination,
+    const std::vector<pipeline::EndpointIdentity>& source) {
+    for(const auto& endpoint:source)
+        if(std::find(destination.begin(),destination.end(),endpoint)==destination.end())destination.push_back(endpoint);
+}
 QString engine_diagnostic_text(const pipeline::EngineDiagnostic& value) {
     const auto parameter=value.parameter.toUtf8();
     domain::ProcessingDiagnostic diagnostic{value.error,value.node,value.port,value.edge,value.reason,
@@ -198,12 +203,17 @@ QJsonObject GuiPresenter::graph_document_with_adapters(QJsonObject document) con
     document["nodes"]=nodes;
     return document;
 }
+void GuiPresenter::report_graph_rejection(const QString& error) {
+    const auto reason=error.isEmpty()?ui::text("Unsupported node settings"):error;
+    set_apply_status(ui::text("Not applied: ")+reason);
+    emit graph_apply_finished(++_logical_request,false,reason);
+}
 quint64 GuiPresenter::apply_pipeline_graph(const QJsonObject&) {
     domain::NumericProcessingGraph graph;QString error;
     auto* model=dynamic_cast<NumericEditorGraphModel*>(_state.data_flow_graph.get());
-    if(!model || !model->export_numeric_graph(graph,&error)){set_apply_status(ui::text("Not applied: ")+error);return 0;}
+    if(!model || !model->export_numeric_graph(graph,&error)){report_graph_rejection(error);return 0;}
     QByteArray bytes;const auto encoded=desktop::encode_numeric_graph(graph,bytes);
-    if(!encoded){set_apply_status(encoded.error);return 0;}
+    if(!encoded){report_graph_rejection(encoded.error);return 0;}
     PendingGraph pending;pending.document=graph_document_with_adapters(QJsonDocument::fromJson(bytes).object());return submit_graph(std::move(pending));
 }
 quint64 GuiPresenter::set_node_parameters(int,const QJsonObject&) {
@@ -220,8 +230,17 @@ void GuiPresenter::restart_wled_audio_reactive_server(){start_wled_audio_reactiv
 void GuiPresenter::set_visible_views(quint32 mask){_visible_views=mask;}
 void GuiPresenter::update_subscription() {
     auto endpoints=_numeric_endpoints;
-    for(const auto& endpoint:_editor_numeric_endpoints)if(std::find(endpoints.begin(),endpoints.end(),endpoint)==endpoints.end())endpoints.push_back(endpoint);
+    append_unique_endpoints(endpoints,_editor_numeric_endpoints);
+    for(const auto& [owner,observed]:_observer_numeric_endpoints)append_unique_endpoints(endpoints,observed);
     QString error;if(!_client->subscribe_numeric_frames(std::move(endpoints),&error)){_saved_graph_warning=error;emit saved_graph_warning_changed(error);}
+}
+
+void GuiPresenter::set_observer_numeric_endpoints(QObject* owner,std::vector<pipeline::EndpointIdentity> endpoints) {
+    if(!owner)return;
+    auto [found,inserted]=_observer_numeric_endpoints.try_emplace(owner);
+    found->second=std::move(endpoints);
+    if(inserted)connect(owner,&QObject::destroyed,this,[this,owner]{_observer_numeric_endpoints.erase(owner);update_subscription();});
+    update_subscription();
 }
 void GuiPresenter::set_editor_numeric_endpoints(std::vector<pipeline::EndpointIdentity> endpoints) {
     _editor_numeric_endpoints=std::move(endpoints);update_subscription();

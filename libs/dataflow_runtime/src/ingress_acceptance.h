@@ -21,13 +21,22 @@ class IngressAcceptance {
     Status validate_filled_progress(const NumericView&,std::uint64_t) const noexcept;
     Status validate_growing_progress(const NumericView&,std::uint64_t) const noexcept;
     bool belongs_to_lane(std::size_t) const noexcept;
+    bool history_source(std::size_t) const noexcept;
     void reset_descendant(std::size_t) noexcept;
     void retire_epoch(std::uint64_t) noexcept;
     void detect_packet_gap(const FrameStamp&) noexcept;
     Status validate_history_progress(const FrameStamp&) const noexcept;
     Status validate_marker(const FrameStamp&) const noexcept;
+    bool reset_history_on_gap() const noexcept;
     void reset_descendants(const FrameStamp&) noexcept;
     Status retain_external_history() noexcept;
+std::optional<FrameStamp> last_local_stamp() const noexcept;
+void initialize_history_lineage() noexcept;
+
+    Status establish_session() noexcept;
+
+Status resume_session() noexcept;
+
     Status retain_history() noexcept;
 public:
     const NumericContract* history_input=nullptr;

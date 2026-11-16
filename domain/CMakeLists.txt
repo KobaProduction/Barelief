@@ -1,13 +1,15 @@
 add_library(domain_model STATIC src/graph_definition.cpp
+    src/graph/window_parameters.cpp
     src/graph/processing_parameters.cpp src/graph/parameter_registry.cpp src/numeric/contract_snapshot.cpp
     src/numeric/parameter_descriptors.cpp src/signal/parameter_descriptors.cpp
     src/music/parameter_descriptors.cpp src/graph/routing_parameter_descriptors.cpp
     src/graph/adapter_parameter_descriptors.cpp src/graph/view_parameter_descriptors.cpp)
 add_library(domain_numeric STATIC src/numeric/array_generator_contract.cpp
     src/numeric/array_concat_contract.cpp src/numeric/array_product_contract.cpp
-    src/numeric/matrix_contracts.cpp src/numeric/temporal_operation_contracts.cpp
+    src/numeric/array_extraction.cpp
+    src/numeric/matrix_contracts.cpp
     src/numeric/interval_operation_contracts.cpp src/numeric/common_operation_contracts.cpp
-    src/numeric/sequence_operation_contracts.cpp src/numeric/spectral_sequence_parameters.cpp src/numeric/reference_operation_contracts.cpp)
+    src/numeric/sequence_operation_contracts.cpp src/numeric/temporal_operation_contracts.cpp src/numeric/spectral_sequence_parameters.cpp src/numeric/reference_operation_contracts.cpp)
 add_library(domain_signal STATIC src/signal/fourier_contracts.cpp
     src/signal/window_coefficients.cpp
     src/signal/parameter_contracts.cpp src/signal/mel_contract.cpp src/signal/power_to_db_contract.cpp)
@@ -28,7 +30,9 @@ foreach(module IN ITEMS domain_model domain_numeric domain_signal domain_music g
         $<INSTALL_INTERFACE:include>)
     target_compile_features(${module} PUBLIC cxx_std_20)
 endforeach()
-target_link_libraries(domain_model PUBLIC signal_contracts)
+# The parameter registry calls numeric catalogs; declare the existing static
+# link component centrally so every consumer gets CMake archive rescanning.
+target_link_libraries(domain_model PUBLIC signal_contracts PRIVATE domain_numeric)
 target_link_libraries(domain_numeric PUBLIC domain_model)
 target_link_libraries(domain_signal PUBLIC domain_model PRIVATE window_math)
 target_link_libraries(domain_music PUBLIC domain_model domain_signal)

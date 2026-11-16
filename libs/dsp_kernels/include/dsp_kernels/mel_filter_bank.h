@@ -51,6 +51,7 @@ public:
     bool process(std::span<const float>,std::span<float>) const noexcept;
     double center_hz(std::size_t band) const noexcept {return band<centers_.size()?centers_[band]:0;}
     std::span<const float> weights() const noexcept {return weights_;}
+    std::span<const FilterBandSupport> supports() const noexcept {return supports_;}
     std::span<const double> centers_hz() const noexcept {return centers_;}
     std::size_t workspace_bytes() const noexcept {return (boundaries_.capacity()+centers_.capacity())*sizeof(double)+(weights_.capacity()+staging_.capacity())*sizeof(float)+supports_.capacity()*sizeof(FilterBandSupport);}
     // Legacy total includes sizeof(MelFilterBank); nested dynamic-only users
@@ -61,6 +62,8 @@ public:
     static bool matrix_storage_bytes(std::size_t bins,std::size_t bands,std::size_t&) noexcept;
     static bool band_count(FrequencyGridView,const MelFilterBankConfig&,std::size_t&) noexcept;
 private:
+    std::vector<std::size_t> binned_corners(std::span<const double>) const;
+    void assign_matrix(std::span<const float>,std::span<const double>,FilterProjectionOptions,std::span<const FilterBandSupport>);
     void allocate_storage(std::size_t,const MelFilterBankConfig&);
     bool build_filters(std::span<const double>);
     bool build_binned_filters(std::span<const double>);

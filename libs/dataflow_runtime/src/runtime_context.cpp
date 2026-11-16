@@ -26,6 +26,12 @@ RuntimeContext &RuntimeContext::operator=(const RuntimeContext &c) {
 RuntimeContext::RuntimeContext(RuntimeContext &&) noexcept = default;
 RuntimeContext &RuntimeContext::operator=(RuntimeContext &&) noexcept = default;
 namespace {
+void clear_ingress_state(const PlanNode& node,State& state) noexcept {
+    const auto stamp=empty_history_stamp(state.numeric_stamp);
+    clear_node_state(node,state);
+    if(node.operation==ProcessingOperation::History)state.numeric_stamp=stamp;
+}
+
 class HistoryQuery {
     std::span<const PlanNode> nodes;
     std::span<const State> states;
@@ -74,9 +80,14 @@ class HistoryQuery {
     }
     FrameStamp prepared_stamp(const NumericContract& contract,const State& state) const noexcept {
         auto stamp=states[requested].numeric_stamp;
-        const bool empty=nodes[at].operation==ProcessingOperation::History && !state.numeric_marker && state.progress==0 && !contract.clock.domain.empty() && contract.clock.tick_seconds.numerator>0 && contract.clock.tick_seconds.denominator>0;
-        stamp.available=empty || (states[requested].numeric_marker && stamp.available);
-        if(empty){stamp.sequence=stamp.source_sequence=0;stamp.timestamp_ticks=0;stamp.discontinuity=true;}
+        const bool empty=nodes[at].operation==ProcessingOperation::History && !state.numeric_marker && state.progress==0;
+        if(empty){
+            // No row exists yet. The reset history owns validated session
+            // lineage; a downstream route may still describe the old session.
+            const bool known=!contract.clock.domain.empty() && contract.clock.tick_seconds.numerator>0 && contract.clock.tick_seconds.denominator>0;
+            stamp=empty_history_stamp(state.numeric_stamp,known);
+        }
+        else stamp.available=states[requested].numeric_marker && stamp.available;
         return stamp;
     }
     void prepared_coordinates(NumericView& view,const NumericBuffer& buffer,const State& state) const noexcept {
@@ -91,7 +102,9 @@ class HistoryQuery {
         const auto& buffer=state.numeric_outputs[port];const auto& contract=std::get<NumericContract>(node.numeric_outputs[port]);const auto stamp=prepared_stamp(contract,state);
         NumericView view{&contract,buffer.storage(),buffer.planes,{state.frames,buffer.actual[1]},{buffer.actual[0],state.oldest,{}},{}};
         prepared_coordinates(view,buffer,state);select_filled_history(node,state,view);
-        if(!stamp.available)view.storage={};output={stamp,view};return stamp.available?Status::ok:Status::unavailable;
+        if (!stamp.available) { view.storage = {}; }
+        output = {stamp, view};
+        return stamp.available ? Status::ok : Status::unavailable;
     }
 public:
     HistoryQuery(std::span<const PlanNode> plan,std::span<const State> context,std::size_t node,PortId requested_port) noexcept:nodes(plan),states(context),requested(node),at(node),port(requested_port),mask_port(port){}
@@ -106,6 +119,11 @@ const RoutingAlias* history_alias(std::span<const RoutingAlias> aliases,NodeId i
     for(const auto& alias:aliases)
         if(alias.node==id && alias.kind==NodeKind::Reroute)return &alias;
     return nullptr;
+}
+bool history_descendant(std::span<const PlanNode> nodes,std::size_t at,std::size_t source) noexcept {
+    if(nodes[at].operation!=ProcessingOperation::History)return false;
+    while(nodes[at].parent!=absent && at!=source)at=nodes[at].parent;
+    return at==source;
 }
 }
 Status PreparedGraph::history(NodeId id,std::uint16_t port,const RuntimeContext& context,DataFrameView& output,std::uint64_t* filled,std::uint64_t* ordinal) const noexcept {
@@ -122,7 +140,10 @@ Status PreparedGraph::history(NodeId id,std::uint16_t port,const RuntimeContext&
 std::vector<NodeId> PreparedGraph::clear_ingress(NodeId id,RuntimeContext& context) const {
     std::vector<NodeId> changed;if(!context.impl_ || context.impl_->plan!=this)return changed;
     const auto root=index(impl_->nodes,id);if(root==absent || impl_->nodes[root].operation!=ProcessingOperation::Source)return changed;
-    for(std::size_t i=0;i<impl_->nodes.size();++i)if(impl_->nodes[i].clock==root){clear_node_state(impl_->nodes[i],context.impl_->states[i]);changed.push_back(impl_->nodes[i].node.id);}
+    for(std::size_t i=0;i<impl_->nodes.size();++i)if(impl_->nodes[i].clock==root || history_descendant(impl_->nodes,i,root)){
+        clear_ingress_state(impl_->nodes[i],context.impl_->states[i]);
+        changed.push_back(impl_->nodes[i].node.id);
+    }
     return changed;
 }
 void PreparedGraph::reset_history(NodeId id,RuntimeContext& context) const noexcept {
