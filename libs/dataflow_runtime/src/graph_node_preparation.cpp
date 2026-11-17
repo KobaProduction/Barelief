@@ -195,11 +195,15 @@ Status NumericPreparation::initialize_node(NodeFrame& frame){
         n.configured=frame.configured;n.node.id=cn.id;n.operation=resolved.operation;n.node.enabled=cn.enabled;
         n.internal_conversion=std::none_of(original.nodes.begin(),original.nodes.end(),[&](const auto& node){return node.id==cn.id;});
         if(auto kind=node_kind(cn.kind))n.node.kind=*kind;
+        else if(n.operation==ProcessingOperation::NumericExtension)n.node.kind=NodeKind::ExternalNumericExtension;
     return initialize_node_input(frame);
 }
 Status NumericPreparation::initialize_node_input(NodeFrame& frame){
     const auto& cn=frame.cn;const auto& resolved=frame.resolved;auto& n=frame.n;
-        if(!cn.inputs.empty())n.numeric_input=(resolved.operation==ProcessingOperation::InputSelector || resolved.operation==ProcessingOperation::Mixer || resolved.operation==ProcessingOperation::ArrayProduct || resolved.operation==ProcessingOperation::ChannelComparison || is_scalar_view(n.node.kind)?&cn.inputs.front():numeric_port(cn.inputs,0))->contract.view();
+        if(!cn.inputs.empty())n.numeric_input=(resolved.operation==ProcessingOperation::InputSelector || resolved.operation==ProcessingOperation::Mixer ||
+            resolved.operation==ProcessingOperation::ArrayProduct || resolved.operation==ProcessingOperation::ChannelComparison ||
+            n.node.kind==NodeKind::ExternalNumericExtension || is_scalar_view(n.node.kind)?
+            &cn.inputs.front():numeric_port(cn.inputs,0))->contract.view();
         if(resolved.operation==ProcessingOperation::ArrayProduct){OwnedProcessingContract output;if(array_product_output_contract(cn,output,&n.product_frame_input,&n.product_trigger_input)!=Status::ok)return Status::invalid_argument;n.numeric_input=cn.inputs[n.product_frame_input].contract.view();}
     return Status::ok;
 }

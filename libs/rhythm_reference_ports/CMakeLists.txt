@@ -12,6 +12,8 @@ add_library(rhythm_reference_ports STATIC
     src/onset_decision.cpp src/onset_recipes.cpp src/context_beat_sequence.cpp src/reference_window.cpp
     src/activation_peak_sequence.cpp src/spectral_difference_sequence.cpp
      src/onset_descriptor.cpp
+    src/hop_spectrum.cpp src/pcm_onset_sequence.cpp
+    src/pcm_onset_storage.cpp src/prepared_state_continuity.cpp src/source_median.cpp src/aubio_peak_picker.cpp
 
       src/predictive_reference_frontend.cpp
     )
@@ -21,6 +23,11 @@ target_compile_features(rhythm_reference_ports PUBLIC cxx_std_20)
 target_link_libraries(rhythm_reference_ports PUBLIC dsp_kernels rhythm_reference_storage)
 target_sources(rhythm_reference_ports PRIVATE src/onset_magnitude.cpp)
 set_property(TARGET rhythm_reference_ports PROPERTY SPDX_LICENSE_IDENTIFIER "GPL-3.0-or-later")
+add_library(rhythm_reference_peaks STATIC src/interpolated_peaks.cpp)
+target_include_directories(rhythm_reference_peaks PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+target_compile_features(rhythm_reference_peaks PUBLIC cxx_std_20)
+target_link_libraries(rhythm_reference_peaks PRIVATE dsp_kernels)
+set_property(TARGET rhythm_reference_peaks PROPERTY SPDX_LICENSE_IDENTIFIER "AGPL-3.0-or-later")
 add_library(rhythm_probabilistic_reference STATIC
     src/fixed_tempo_candidates.cpp
     src/novelty_band_reduction.cpp
@@ -30,7 +37,7 @@ add_library(rhythm_probabilistic_reference STATIC
     src/adapted_band_emphasis.cpp
     src/beat_agreement.cpp src/period_path.cpp src/renewal_beat_decoder.cpp
     src/global_onset.cpp src/erb_filter_bank.cpp src/polar_novelty.cpp
-    src/causal_average.cpp src/interpolated_peaks.cpp
+    src/causal_average.cpp
     src/pulse_train_analysis.cpp src/lag_tempo_consensus.cpp
     src/beat_interval_histogram.cpp src/tempo_change_sections.cpp src/harmonic_tempo.cpp
     src/novelty_weights.cpp  src/tempo_distribution_peaks.cpp
@@ -55,7 +62,7 @@ add_library(rhythm_probabilistic_reference STATIC
 target_include_directories(rhythm_probabilistic_reference PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 target_compile_features(rhythm_probabilistic_reference PUBLIC cxx_std_20)
-target_link_libraries(rhythm_probabilistic_reference PUBLIC dsp_kernels rhythm_reference_storage)
+target_link_libraries(rhythm_probabilistic_reference PUBLIC dsp_kernels rhythm_reference_storage rhythm_reference_peaks)
 set_property(TARGET rhythm_probabilistic_reference PROPERTY SPDX_LICENSE_IDENTIFIER "AGPL-3.0-or-later")
 target_sources(rhythm_probabilistic_reference PRIVATE
     src/adapted_essentia_features.cpp src/adapted_essentia_recipes.cpp

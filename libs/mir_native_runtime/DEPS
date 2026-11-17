@@ -1,0 +1,4 @@
+include_rules = [
+    '+mir_native_runtime', '+mir_reference_ports', '+dataflow_runtime', '+signal_contracts',
+    '-rhythm_reference_ports', '-rhythm_graph_adapters', '-adapters', '-desktop', '-ui', '-Qt',
+]

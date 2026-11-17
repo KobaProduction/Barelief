@@ -608,7 +608,7 @@ std::uint64_t NumericEngine::register_control_reply_check(std::function<bool(con
 void NumericEngine::unregister_control_reply_check(std::uint64_t token){impl_->control_reply_checks.erase(token);}
 application::ProcessingCapabilities NumericEngine::capabilities() const {return impl_->caps;}
 domain::ProcessingDiagnostic NumericEngine::validate_numeric_node(const domain::ConfiguredProcessingNode& node) const {
-    // The immutable profile and pure capability query do not access execution state.
+    // Capability and cold descriptor checks do not access execution state.
     // Callers retain the engine lifetime; DSP can continue on its worker concurrently.
     domain::ResolvedProcessingNode resolved;
     const auto diagnostic=domain::resolve_processing_node(node,impl_->profile.admission,resolved);
@@ -616,7 +616,13 @@ domain::ProcessingDiagnostic NumericEngine::validate_numeric_node(const domain::
     const auto capabilities=impl_->device_capabilities();
     if(!capabilities.query || !capabilities.query(capabilities.context,resolved,impl_->profile.resources).supported)
         return {domain::ProcessingError::UnsupportedCombination,node.id};
-    return {};
+    if(!domain::external_numeric_extension_kind(node.kind))return {};
+    try {
+        const auto status=dataflow_runtime::PreparedGraph::validate_numeric_extension(resolved,impl_->profile);
+        if(status==Status::ok)return {};
+        if(status!=Status::exhausted)return {domain::ProcessingError::UnsupportedCombination,node.id};
+    }catch(const std::bad_alloc&){}
+    return {domain::ProcessingError::ResourceLimit,node.id};
 }
 
 Status NumericEngine::feed_numeric(domain::NodeId node,const DataFrameView& frame) {

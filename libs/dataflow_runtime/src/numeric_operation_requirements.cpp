@@ -37,6 +37,10 @@ bool meaning_rule(const domain::ResolvedProcessingNode& node,const NumericOperat
     NumericContract value,source;if(!metadata_contract(node,rule.direction,rule.port,value))return false;
     if(!rule.quantities.empty() && std::ranges::find(rule.quantities,value.quantity)==rule.quantities.end())return false;
     if(!rule.units.empty() && std::ranges::find(rule.units,value.unit)==rule.units.end())return false;
+    if(rule.excluded_unit && value.unit==*rule.excluded_unit)return false;
+    if(rule.same_contract_as_input &&
+       (!metadata_contract(node,domain::PortDirection::Input,*rule.same_contract_as_input,source) ||
+        !same_physical_contract(value,source)))return false;
     return !rule.same_unit_as_input || (metadata_contract(node,domain::PortDirection::Input,*rule.same_unit_as_input,source) && source.unit==value.unit);
 }
 bool axis_match(const domain::ResolvedProcessingNode& node,const NumericOperationAxisMatch& rule) noexcept {

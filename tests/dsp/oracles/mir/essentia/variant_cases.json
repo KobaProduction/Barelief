@@ -1,0 +1,1361 @@
+{
+  "format": "mir-equivalence-cases-v1",
+  "cohort": "variant_cases",
+  "driver": "registered_driver.py",
+  "cases": [
+    {
+      "id": "contour-mono-guess-disabled",
+      "kind": "mir.essentia.pitch_contours_mono_melody",
+      "method": "PitchContoursMonoMelody",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "pinned-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/contour-mono-guess-disabled/original.json",
+        "sha256": "b3f181c6f9e3cdde9a30185151321debd853ee525af0fe4435d3e153331d576e"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/contour-mono-guess-disabled/case.json",
+        "sha256": "2684544e0c8867030a4e2816233d79ff53da4d5991605d9c637b7c50d16d86dc"
+      },
+      "source_build": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/attested-build.json",
+        "sha256": "83cf14cb0bf353f9494f83c3ab07172a3e737e017a2e8935e6bdb3aff9aaf0f9"
+      },
+      "source_binary": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/essentia-original.exe",
+        "sha256": "45b0ab6c76db12b3d6fa29cff2e124fabb5277fc2d710cc20be66b1ac5df0408"
+      },
+      "expected_fields": [
+        "pitch",
+        "pitchConfidence"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Primary and removed octave contour overlap; weaker tail tests optional unvoiced fallback."
+    },
+    {
+      "id": "contour-predominant-vibrato-disabled",
+      "kind": "mir.essentia.pitch_contours_melody",
+      "method": "PitchContoursMelody",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "pinned-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/contour-predominant-vibrato-disabled/original.json",
+        "sha256": "e7b367d8aa35ee5fb52035f4f50cc992a2300a955382b94c385134d6bb896336"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/contour-predominant-vibrato-disabled/case.json",
+        "sha256": "d78bdac7234501d011fe22890f1ed131a6374d0578ae20c3aa41d260f0ec8da8"
+      },
+      "source_build": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/attested-build.json",
+        "sha256": "83cf14cb0bf353f9494f83c3ab07172a3e737e017a2e8935e6bdb3aff9aaf0f9"
+      },
+      "source_binary": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/essentia-original.exe",
+        "sha256": "45b0ab6c76db12b3d6fa29cff2e124fabb5277fc2d710cc20be66b1ac5df0408"
+      },
+      "expected_fields": [
+        "pitch",
+        "pitchConfidence"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Weak bounded 6 Hz contour reaches the voicing/vibrato decision after salience rejection."
+    },
+    {
+      "id": "contour-mono-guess-enabled",
+      "kind": "mir.essentia.pitch_contours_mono_melody",
+      "method": "PitchContoursMonoMelody",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "pinned-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/contour-mono-guess-enabled/original.json",
+        "sha256": "7a95a2b8123a89bfedd4360905c5032a46a4925579f74534cf609ad0424693d2"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/contour-mono-guess-enabled/case.json",
+        "sha256": "27fb8f6f4fb404d046ee5e007d5b9b8695c859efdcc1d4daf521002f4b7f16cd"
+      },
+      "source_build": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/attested-build.json",
+        "sha256": "83cf14cb0bf353f9494f83c3ab07172a3e737e017a2e8935e6bdb3aff9aaf0f9"
+      },
+      "source_binary": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/essentia-original.exe",
+        "sha256": "45b0ab6c76db12b3d6fa29cff2e124fabb5277fc2d710cc20be66b1ac5df0408"
+      },
+      "expected_fields": [
+        "pitch",
+        "pitchConfidence"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Primary and removed octave contour overlap; weaker tail tests optional unvoiced fallback."
+    },
+    {
+      "id": "contour-predominant-vibrato-enabled",
+      "kind": "mir.essentia.pitch_contours_melody",
+      "method": "PitchContoursMelody",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "pinned-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/contour-predominant-vibrato-enabled/original.json",
+        "sha256": "f49eaf85348a730270ebed03669a8b20be7ee8ddbd4d8b2e154c4dbfd4d5db95"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/contour-predominant-vibrato-enabled/case.json",
+        "sha256": "8b713e71bb562a468311ce71742bf8729295602ecdf958ed2edf19bd15d87083"
+      },
+      "source_build": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/attested-build.json",
+        "sha256": "83cf14cb0bf353f9494f83c3ab07172a3e737e017a2e8935e6bdb3aff9aaf0f9"
+      },
+      "source_binary": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/essentia-original.exe",
+        "sha256": "45b0ab6c76db12b3d6fa29cff2e124fabb5277fc2d710cc20be66b1ac5df0408"
+      },
+      "expected_fields": [
+        "pitch",
+        "pitchConfidence"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Weak bounded 6 Hz contour reaches the voicing/vibrato decision after salience rejection."
+    },
+    {
+      "id": "contour-predominant-voicing-strict",
+      "kind": "mir.essentia.pitch_contours_melody",
+      "method": "PitchContoursMelody",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "pinned-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/contour-predominant-voicing-strict/original.json",
+        "sha256": "a9c4ab88cb375f6343027a46021fc33f0b35e326fb9c12866bcdff437bac31b1"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/contour-predominant-voicing-strict/case.json",
+        "sha256": "b6a2b8b26fa9121b6371b0548cca288b85d59ff12aa3487803ce362a0aa656a6"
+      },
+      "source_build": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/attested-build.json",
+        "sha256": "83cf14cb0bf353f9494f83c3ab07172a3e737e017a2e8935e6bdb3aff9aaf0f9"
+      },
+      "source_binary": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/essentia-original.exe",
+        "sha256": "45b0ab6c76db12b3d6fa29cff2e124fabb5277fc2d710cc20be66b1ac5df0408"
+      },
+      "expected_fields": [
+        "pitch",
+        "pitchConfidence"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Identical contour rows isolate salience voicing threshold."
+    },
+    {
+      "id": "contour-predominant-voicing-permissive",
+      "kind": "mir.essentia.pitch_contours_melody",
+      "method": "PitchContoursMelody",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "pinned-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/contour-predominant-voicing-permissive/original.json",
+        "sha256": "126e54da7c51f65a2077c678414122d3987b1d2c5d8775fe1c90422c27fba482"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/contour-predominant-voicing-permissive/case.json",
+        "sha256": "fae645808a5c0ca8a006fba6d99ab0e814b7e46a3ebd0ec8992f92d8a6b559d4"
+      },
+      "source_build": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/attested-build.json",
+        "sha256": "83cf14cb0bf353f9494f83c3ab07172a3e737e017a2e8935e6bdb3aff9aaf0f9"
+      },
+      "source_binary": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/essentia-original.exe",
+        "sha256": "45b0ab6c76db12b3d6fa29cff2e124fabb5277fc2d710cc20be66b1ac5df0408"
+      },
+      "expected_fields": [
+        "pitch",
+        "pitchConfidence"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Identical contour rows isolate salience voicing threshold."
+    },
+    {
+      "id": "contour-multi-polyphonic-32k",
+      "kind": "mir.essentia.pitch_contours_multi_melody",
+      "method": "PitchContoursMultiMelody",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "pinned-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/contour-multi-polyphonic-32k/original.json",
+        "sha256": "9a2ff27cb19556a543e1e52eaffe98f23c64b5a687f2fc601324fbccdbed07eb"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/contour-multi-polyphonic-32k/case.json",
+        "sha256": "7e2d9e5282a320086e32a2874579a8866dbc2a7ea8c23cbdb7714337d99d92c6"
+      },
+      "source_build": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/attested-build.json",
+        "sha256": "83cf14cb0bf353f9494f83c3ab07172a3e737e017a2e8935e6bdb3aff9aaf0f9"
+      },
+      "source_binary": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/essentia-original.exe",
+        "sha256": "45b0ab6c76db12b3d6fa29cff2e124fabb5277fc2d710cc20be66b1ac5df0408"
+      },
+      "expected_fields": [
+        "pitch"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Overlapping rows include a removable octave pair and independently retained simultaneous estimates."
+    },
+    {
+      "id": "contour-multi-guess-compatibility",
+      "kind": "mir.essentia.pitch_contours_multi_melody",
+      "method": "PitchContoursMultiMelody",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "pinned-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/contour-multi-guess-compatibility/original.json",
+        "sha256": "f1ff8144b2706a3e56e3c98103f6a1e2c69af1dabc6b28c02b5b4cd8affa0681"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/contour-multi-guess-compatibility/case.json",
+        "sha256": "e1ea415fbb41db356effa816992391ae01070153c1d7dd2012919a22b826c4b1"
+      },
+      "source_build": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/attested-build.json",
+        "sha256": "83cf14cb0bf353f9494f83c3ab07172a3e737e017a2e8935e6bdb3aff9aaf0f9"
+      },
+      "source_binary": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/essentia-original.exe",
+        "sha256": "45b0ab6c76db12b3d6fa29cff2e124fabb5277fc2d710cc20be66b1ac5df0408"
+      },
+      "expected_fields": [
+        "pitch"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Source accepts guessUnvoiced but active compute never uses ignored contours for final multi-selection."
+    },
+    {
+      "id": "melodia-mono-no-guess-32k",
+      "kind": "mir.essentia.pitch_melodia",
+      "method": "PitchMelodia",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/melodia-mono-no-guess-32k/original.json",
+        "sha256": "c1463c19d8eb7a6243fce0841fb122c245d5790a809f1e5f0567b8f376809e05"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/melodia-mono-no-guess-32k/case.json",
+        "sha256": "3a36234c1ba0fd7664213c0b9866b42cf40cab1bd3ed27d9451360f77b2c4285"
+      },
+      "source_build": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-klapuri/build.json",
+        "sha256": "3022cf54ef899e70e3778f12cd90825f0a44e8bd7d7969eefdef0d7c6d03b74c"
+      },
+      "source_binary": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-klapuri/essentia-klapuri-reference.exe",
+        "sha256": "9f8140f5e3d57457d75b61c6a6617916709f1602a1c66c5bf2c04c9fcbaaf185"
+      },
+      "expected_fields": [
+        "pitch",
+        "pitchConfidence"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Full PCM reaches matching contour handling at 32 kHz/1024/160; quiet tails exercise voicing."
+    },
+    {
+      "id": "melodia-predominant-no-guess-32k",
+      "kind": "mir.essentia.predominant_pitch_melodia",
+      "method": "PredominantPitchMelodia",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/melodia-predominant-no-guess-32k/original.json",
+        "sha256": "624a66b3662ac384c9485c19dcd9d0b059f21846b2eacf94751964aa2a963615"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/melodia-predominant-no-guess-32k/case.json",
+        "sha256": "2bc6327845519e1f56d2b0e0d39a00aa21e35eac168c4b0b6aaac241f5529b88"
+      },
+      "source_build": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-klapuri/build.json",
+        "sha256": "3022cf54ef899e70e3778f12cd90825f0a44e8bd7d7969eefdef0d7c6d03b74c"
+      },
+      "source_binary": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-klapuri/essentia-klapuri-reference.exe",
+        "sha256": "9f8140f5e3d57457d75b61c6a6617916709f1602a1c66c5bf2c04c9fcbaaf185"
+      },
+      "expected_fields": [
+        "pitch",
+        "pitchConfidence"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Full PCM reaches matching contour handling at 32 kHz/1024/160; quiet tails exercise voicing."
+    },
+    {
+      "id": "melodia-mono-guess-32k",
+      "kind": "mir.essentia.pitch_melodia",
+      "method": "PitchMelodia",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/melodia-mono-guess-32k/original.json",
+        "sha256": "e3775c077a4f1a4c9c120f1a22c6d8f5308bbf3e54c6dc757521bbcf91c7258e"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/melodia-mono-guess-32k/case.json",
+        "sha256": "2948330d6f7352d4c07d16aaae4d13151310f24d6cf69fe6a88eca0fb20ac772"
+      },
+      "source_build": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-klapuri/build.json",
+        "sha256": "3022cf54ef899e70e3778f12cd90825f0a44e8bd7d7969eefdef0d7c6d03b74c"
+      },
+      "source_binary": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-klapuri/essentia-klapuri-reference.exe",
+        "sha256": "9f8140f5e3d57457d75b61c6a6617916709f1602a1c66c5bf2c04c9fcbaaf185"
+      },
+      "expected_fields": [
+        "pitch",
+        "pitchConfidence"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Full PCM reaches matching contour handling at 32 kHz/1024/160; quiet tails exercise voicing."
+    },
+    {
+      "id": "melodia-predominant-guess-32k",
+      "kind": "mir.essentia.predominant_pitch_melodia",
+      "method": "PredominantPitchMelodia",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/melodia-predominant-guess-32k/original.json",
+        "sha256": "daccc818139b9de593ca3f9dd5806e0bec3a54fdaf8b06ea2ef5e2db38041b2c"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/melodia-predominant-guess-32k/case.json",
+        "sha256": "b46d919e54f978699996aaa9f4e15aa799c8422c12a34e535a2c36e890519818"
+      },
+      "source_build": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-klapuri/build.json",
+        "sha256": "3022cf54ef899e70e3778f12cd90825f0a44e8bd7d7969eefdef0d7c6d03b74c"
+      },
+      "source_binary": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-klapuri/essentia-klapuri-reference.exe",
+        "sha256": "9f8140f5e3d57457d75b61c6a6617916709f1602a1c66c5bf2c04c9fcbaaf185"
+      },
+      "expected_fields": [
+        "pitch",
+        "pitchConfidence"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Full PCM reaches matching contour handling at 32 kHz/1024/160; quiet tails exercise voicing."
+    },
+    {
+      "id": "melodia-multi-polyphonic-32k",
+      "kind": "mir.essentia.multi_pitch_melodia",
+      "method": "MultiPitchMelodia",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/melodia-multi-polyphonic-32k/original.json",
+        "sha256": "e7f9189e4f2049632e7a60140b4843603ce283fe02f369a1a3893420df9d6b29"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/melodia-multi-polyphonic-32k/case.json",
+        "sha256": "81f705b9019535b955e72d03f1367396c8a3750dbb0aa73fd9460743d3e1c1a6"
+      },
+      "source_build": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-klapuri/build.json",
+        "sha256": "3022cf54ef899e70e3778f12cd90825f0a44e8bd7d7969eefdef0d7c6d03b74c"
+      },
+      "source_binary": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-klapuri/essentia-klapuri-reference.exe",
+        "sha256": "9f8140f5e3d57457d75b61c6a6617916709f1602a1c66c5bf2c04c9fcbaaf185"
+      },
+      "expected_fields": [
+        "pitch"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Full multi-pitch PCM and alternate sample/frame/hop clock with simultaneous voices."
+    },
+    {
+      "id": "klapuri-active-32k-1024",
+      "kind": "mir.essentia.multi_pitch_klapuri",
+      "method": "MultiPitchKlapuri",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/klapuri-active-32k-1024/original.json",
+        "sha256": "3f4c722a4180d515d5d0aaf4094ad457d057839154704e9ad391ac8c06987eae"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/klapuri-active-32k-1024/case.json",
+        "sha256": "9672a0280ccda086e13f2b47e4751e8c1bf4b7b2c4ca06dce19ffc6cb504d982"
+      },
+      "source_build": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-klapuri/build.json",
+        "sha256": "3022cf54ef899e70e3778f12cd90825f0a44e8bd7d7969eefdef0d7c6d03b74c"
+      },
+      "source_binary": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-klapuri/essentia-klapuri-reference.exe",
+        "sha256": "9f8140f5e3d57457d75b61c6a6617916709f1602a1c66c5bf2c04c9fcbaaf185"
+      },
+      "expected_fields": [
+        "pitch"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Alternative public FFT/cent geometry; positive harmonic bounds are strictly below Nyquist."
+    },
+    {
+      "id": "pyin-probability-fast-32k-1536",
+      "kind": "mir.essentia.pitch_yin_probabilities",
+      "method": "PitchYinProbabilities",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/pyin-probability-fast-32k-1536/original.json",
+        "sha256": "c15008b5c1368582d52ee11a4a5652390649b19697ea2b4cf513279b7c5e4803"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/pyin-probability-fast-32k-1536/case.json",
+        "sha256": "0545109acae7147204fa8137b78f8d5b28125ebf653c9ebf39439a5642abba5f"
+      },
+      "source_build": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/build.json",
+        "sha256": "3f959ac25220a9c729332452027188ed6d49284a9d88e2ca286f01b0f546c585"
+      },
+      "source_binary": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/essentia-corrected-reference.exe",
+        "sha256": "2fa038fbacd7db4ca698c1c2b3d0bce2db8640b2565168a035e6963f71b7aeac"
+      },
+      "expected_fields": [
+        "pitch",
+        "probabilities",
+        "RMS"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Even non-power-of-two frame triggers physically different corrected difference geometry with exact MIDI candidates."
+    },
+    {
+      "id": "pyin-full-fast-32k-1536",
+      "kind": "mir.essentia.pitch_yin_probabilistic",
+      "method": "PitchYinProbabilistic",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/pyin-full-fast-32k-1536/original.json",
+        "sha256": "9d54cdc86513fba18dff9f3618f9b173f3f097b95e96308f4c03acb426e177a1"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/pyin-full-fast-32k-1536/case.json",
+        "sha256": "e8cd71af2d6e63d419407ccbcb4e10dc31be5a4ab6306156a1f2fa34c06014b2"
+      },
+      "source_build": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/build.json",
+        "sha256": "3f959ac25220a9c729332452027188ed6d49284a9d88e2ca286f01b0f546c585"
+      },
+      "source_binary": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/essentia-corrected-reference.exe",
+        "sha256": "2fa038fbacd7db4ca698c1c2b3d0bce2db8640b2565168a035e6963f71b7aeac"
+      },
+      "expected_fields": [
+        "pitch",
+        "voicedProbabilities"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Source default HMM receives a 32 kHz/1536/192 outer scheduler and preserves source clock forwarding rules."
+    },
+    {
+      "id": "pyin-probability-precise-32k-1536",
+      "kind": "mir.essentia.pitch_yin_probabilities",
+      "method": "PitchYinProbabilities",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/pyin-probability-precise-32k-1536/original.json",
+        "sha256": "17cfe7b16dd791005216f3a4885c547f88b84a62070907040f80ea53d6b7566f"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/pyin-probability-precise-32k-1536/case.json",
+        "sha256": "7332fd92ade13daeb2871dc47c41646e62d8083458aa17e6002bf26b0e141b86"
+      },
+      "source_build": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/build.json",
+        "sha256": "3f959ac25220a9c729332452027188ed6d49284a9d88e2ca286f01b0f546c585"
+      },
+      "source_binary": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/essentia-corrected-reference.exe",
+        "sha256": "2fa038fbacd7db4ca698c1c2b3d0bce2db8640b2565168a035e6963f71b7aeac"
+      },
+      "expected_fields": [
+        "pitch",
+        "probabilities",
+        "RMS"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Even non-power-of-two frame triggers physically different corrected difference geometry with exact MIDI candidates."
+    },
+    {
+      "id": "pyin-full-precise-32k-1536",
+      "kind": "mir.essentia.pitch_yin_probabilistic",
+      "method": "PitchYinProbabilistic",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/pyin-full-precise-32k-1536/original.json",
+        "sha256": "e7df0290db0d46d6a0202056acf4ab3c27fb8e51edfc1ee9fe924f749b217f75"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/pyin-full-precise-32k-1536/case.json",
+        "sha256": "90ea94a30f165eac9f4da74ae56b145c11140fe22e051c80ea4457cd565a618c"
+      },
+      "source_build": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/build.json",
+        "sha256": "3f959ac25220a9c729332452027188ed6d49284a9d88e2ca286f01b0f546c585"
+      },
+      "source_binary": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/essentia-corrected-reference.exe",
+        "sha256": "2fa038fbacd7db4ca698c1c2b3d0bce2db8640b2565168a035e6963f71b7aeac"
+      },
+      "expected_fields": [
+        "pitch",
+        "voicedProbabilities"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Source default HMM receives a 32 kHz/1536/192 outer scheduler and preserves source clock forwarding rules."
+    },
+    {
+      "id": "hpcp-single-band",
+      "kind": "mir.essentia.hpcp",
+      "method": "HPCP",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "pinned-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/hpcp-single-band/original.json",
+        "sha256": "4dd9d18475acdbbab535ff99ea057180b3b66d5433b3a1457db5266609733736"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/hpcp-single-band/case.json",
+        "sha256": "86595366852f77fb87673e8741c35cc3bf12cc86b23458377a26cfc4173f227e"
+      },
+      "source_build": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/attested-build.json",
+        "sha256": "83cf14cb0bf353f9494f83c3ab07172a3e737e017a2e8935e6bdb3aff9aaf0f9"
+      },
+      "source_binary": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/essentia-original.exe",
+        "sha256": "45b0ab6c76db12b3d6fa29cff2e124fabb5277fc2d710cc20be66b1ac5df0408"
+      },
+      "expected_fields": [
+        "hpcp"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Structurally distinct spectral accumulation or postprocessing."
+    },
+    {
+      "id": "hpcp-nonlinear-peak-shift",
+      "kind": "mir.essentia.hpcp",
+      "method": "HPCP",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "pinned-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/hpcp-nonlinear-peak-shift/original.json",
+        "sha256": "b01af6cf52a031b635b7fd49096bd55e6057b0dbbe418de50381ba09d52c7925"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/hpcp-nonlinear-peak-shift/case.json",
+        "sha256": "2bf846cd4a0579ee85640e7bcc1211484a5d1c53b0c475548508b878ce9742c2"
+      },
+      "source_build": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/attested-build.json",
+        "sha256": "83cf14cb0bf353f9494f83c3ab07172a3e737e017a2e8935e6bdb3aff9aaf0f9"
+      },
+      "source_binary": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/essentia-original.exe",
+        "sha256": "45b0ab6c76db12b3d6fa29cff2e124fabb5277fc2d710cc20be66b1ac5df0408"
+      },
+      "expected_fields": [
+        "hpcp"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Structurally distinct spectral accumulation or postprocessing."
+    },
+    {
+      "id": "hpcp-harmonic-contribution",
+      "kind": "mir.essentia.hpcp",
+      "method": "HPCP",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "pinned-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/hpcp-harmonic-contribution/original.json",
+        "sha256": "639b9f14659d7487ab620b5672c07ef43aae7ad6d1ea0c38e3037df9f33638e3"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/hpcp-harmonic-contribution/case.json",
+        "sha256": "5a6673775f7495a58c12933d10c7b74df3a26e78a9f94d9f72717be42ec62dd3"
+      },
+      "source_build": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/attested-build.json",
+        "sha256": "83cf14cb0bf353f9494f83c3ab07172a3e737e017a2e8935e6bdb3aff9aaf0f9"
+      },
+      "source_binary": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/essentia-original.exe",
+        "sha256": "45b0ab6c76db12b3d6fa29cff2e124fabb5277fc2d710cc20be66b1ac5df0408"
+      },
+      "expected_fields": [
+        "hpcp"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Structurally distinct spectral accumulation or postprocessing."
+    },
+    {
+      "id": "key-monophonic",
+      "kind": "mir.essentia.key",
+      "method": "Key",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "pinned-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/key-monophonic/original.json",
+        "sha256": "614a6545a15eb624d8d57ad7bda9b485fa3468f5dea568b427df63dea3f08358"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/key-monophonic/case.json",
+        "sha256": "6d1ed56065414fe3c1dde1ee26975430427ec2e792626a25069e0cc3ef36deb0"
+      },
+      "source_build": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/attested-build.json",
+        "sha256": "83cf14cb0bf353f9494f83c3ab07172a3e737e017a2e8935e6bdb3aff9aaf0f9"
+      },
+      "source_binary": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/essentia-original.exe",
+        "sha256": "45b0ab6c76db12b3d6fa29cff2e124fabb5277fc2d710cc20be66b1ac5df0408"
+      },
+      "expected_fields": [
+        "key",
+        "scale",
+        "strength",
+        "firstToSecondRelativeStrength"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Distinct key profile construction/candidate family."
+    },
+    {
+      "id": "key-all-triads",
+      "kind": "mir.essentia.key",
+      "method": "Key",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "pinned-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/key-all-triads/original.json",
+        "sha256": "05fc658fa3dff0965c6a2f05bc3c915fe72ce95460fd9646bcbc079d0137c3ab"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/key-all-triads/case.json",
+        "sha256": "2e487f9496fc1a213dc9c7c6898c716d3d7f5f6877706d2fa37572f0a46cdb89"
+      },
+      "source_build": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/attested-build.json",
+        "sha256": "83cf14cb0bf353f9494f83c3ab07172a3e737e017a2e8935e6bdb3aff9aaf0f9"
+      },
+      "source_binary": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/essentia-original.exe",
+        "sha256": "45b0ab6c76db12b3d6fa29cff2e124fabb5277fc2d710cc20be66b1ac5df0408"
+      },
+      "expected_fields": [
+        "key",
+        "scale",
+        "strength",
+        "firstToSecondRelativeStrength"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Distinct key profile construction/candidate family."
+    },
+    {
+      "id": "key-majmin",
+      "kind": "mir.essentia.key",
+      "method": "Key",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "pinned-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/key-majmin/original.json",
+        "sha256": "fbe371e717eef76e98513320bf914dad435f56556f66b551a0f628918bb702a0"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/key-majmin/case.json",
+        "sha256": "0884904a6fa70e944ceb30faae32514452ac0e246e066c9809c21802f2852f80"
+      },
+      "source_build": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/attested-build.json",
+        "sha256": "83cf14cb0bf353f9494f83c3ab07172a3e737e017a2e8935e6bdb3aff9aaf0f9"
+      },
+      "source_binary": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/essentia-original.exe",
+        "sha256": "45b0ab6c76db12b3d6fa29cff2e124fabb5277fc2d710cc20be66b1ac5df0408"
+      },
+      "expected_fields": [
+        "key",
+        "scale",
+        "strength",
+        "firstToSecondRelativeStrength"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Distinct key profile construction/candidate family."
+    },
+    {
+      "id": "iir-ordered-state-reset",
+      "kind": "mir.essentia.iir",
+      "method": "IIR",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "pinned-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/iir-ordered-state-reset/original.json",
+        "sha256": "4064b8f26c4fb4a05360d4b5f6f55d2e295f550c4467fa2fe63f6e56924350bb"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/iir-ordered-state-reset/case.json",
+        "sha256": "960e8123403ff862b9679e1886ffd4eb5e76dca8a40a82c7a63e6e9684a8dc19"
+      },
+      "source_build": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/attested-build.json",
+        "sha256": "83cf14cb0bf353f9494f83c3ab07172a3e737e017a2e8935e6bdb3aff9aaf0f9"
+      },
+      "source_binary": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/essentia-original.exe",
+        "sha256": "45b0ab6c76db12b3d6fa29cff2e124fabb5277fc2d710cc20be66b1ac5df0408"
+      },
+      "expected_fields": [
+        "signal"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Direct repeated compute, actual reset and recreate following a nonempty state; transport EOF remains empty."
+    },
+    {
+      "id": "framebuffer-ordered-state-reset",
+      "kind": "mir.essentia.frame_buffer",
+      "method": "FrameBuffer",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "pinned-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/framebuffer-ordered-state-reset/original.json",
+        "sha256": "643bd3e1412f4acea08d2ba1f4f71733bf705e28d2f3b14461141496a8b310d7"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/framebuffer-ordered-state-reset/case.json",
+        "sha256": "cf56164ab614b8b58a7e99fc7cb88c982353ab3d112c1422e8329ed35e5677ad"
+      },
+      "source_build": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/attested-build.json",
+        "sha256": "83cf14cb0bf353f9494f83c3ab07172a3e737e017a2e8935e6bdb3aff9aaf0f9"
+      },
+      "source_binary": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/essentia-original.exe",
+        "sha256": "45b0ab6c76db12b3d6fa29cff2e124fabb5277fc2d710cc20be66b1ac5df0408"
+      },
+      "expected_fields": [
+        "frame"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Direct repeated compute, actual reset and recreate following a nonempty state; transport EOF remains empty."
+    },
+    {
+      "id": "full-melodia-predominant-vibrato-admitted-false",
+      "kind": "mir.essentia.predominant_pitch_melodia",
+      "method": "PredominantPitchMelodia",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-melodia-flag-activation-v2/captures/full-melodia-predominant-vibrato-admitted-false/original.json",
+        "sha256": "f36c8c59aaf2c1986e549546894573aaf47c3684f7229101182640205c31105c"
+      },
+      "request": {
+        "path": "mir-ce-melodia-flag-activation-v2/captures/full-melodia-predominant-vibrato-admitted-false/case.json",
+        "sha256": "fd2c57f55592bb23986b19e7ff1b445db75b4596c22caffc1a485c6d6f8e06d3"
+      },
+      "source_build": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-klapuri/build.json",
+        "sha256": "3022cf54ef899e70e3778f12cd90825f0a44e8bd7d7969eefdef0d7c6d03b74c"
+      },
+      "source_binary": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-klapuri/essentia-klapuri-reference.exe",
+        "sha256": "9f8140f5e3d57457d75b61c6a6617916709f1602a1c66c5bf2c04c9fcbaaf185"
+      },
+      "expected_fields": [
+        "pitch",
+        "pitchConfidence"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        },
+        {
+          "path": "mir-ce-melodia-flag-activation-v2/capture.py",
+          "sha256": "b6738ae69cc62a65059c72dd2c510ff173ab542b2a5560793edb59082c6454b7"
+        }
+      ],
+      "scope": "Full PCM: permissive finite contour admission and isolated branch candidate with active flag pair."
+    },
+    {
+      "id": "full-melodia-predominant-vibrato-admitted-true",
+      "kind": "mir.essentia.predominant_pitch_melodia",
+      "method": "PredominantPitchMelodia",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-melodia-flag-activation-v2/captures/full-melodia-predominant-vibrato-admitted-true/original.json",
+        "sha256": "49640840e77f078ba05d1d0c649544353e90d243a05712b972de3bf3e8b9767e"
+      },
+      "request": {
+        "path": "mir-ce-melodia-flag-activation-v2/captures/full-melodia-predominant-vibrato-admitted-true/case.json",
+        "sha256": "73ff174783eebe362429a203d396f5e8f4c1823d83d7d9b3434b6558534a75a5"
+      },
+      "source_build": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-klapuri/build.json",
+        "sha256": "3022cf54ef899e70e3778f12cd90825f0a44e8bd7d7969eefdef0d7c6d03b74c"
+      },
+      "source_binary": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-klapuri/essentia-klapuri-reference.exe",
+        "sha256": "9f8140f5e3d57457d75b61c6a6617916709f1602a1c66c5bf2c04c9fcbaaf185"
+      },
+      "expected_fields": [
+        "pitch",
+        "pitchConfidence"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        },
+        {
+          "path": "mir-ce-melodia-flag-activation-v2/capture.py",
+          "sha256": "b6738ae69cc62a65059c72dd2c510ff173ab542b2a5560793edb59082c6454b7"
+        }
+      ],
+      "scope": "Full PCM: permissive finite contour admission and isolated branch candidate with active flag pair."
+    },
+    {
+      "id": "full-melodia-mono-guess-octave-fundamentals",
+      "kind": "mir.essentia.pitch_melodia",
+      "method": "PitchMelodia",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-melodia-mono-fundamental-only-v3/full-melodia-mono-guess-octave-fundamentals/original.json",
+        "sha256": "1a2b28b71b3fb17bb081a4e21f286debe159f947dbe092161811710ef5ff6509"
+      },
+      "request": {
+        "path": "mir-ce-melodia-mono-fundamental-only-v3/full-melodia-mono-guess-octave-fundamentals/case.json",
+        "sha256": "23080bda6c5391279a18e4b54903ea160b5ff604b7379f4b2bce7478b4c9b953"
+      },
+      "source_build": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-klapuri/build.json",
+        "sha256": "3022cf54ef899e70e3778f12cd90825f0a44e8bd7d7969eefdef0d7c6d03b74c"
+      },
+      "source_binary": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-klapuri/essentia-klapuri-reference.exe",
+        "sha256": "9f8140f5e3d57457d75b61c6a6617916709f1602a1c66c5bf2c04c9fcbaaf185"
+      },
+      "expected_fields": [
+        "pitch",
+        "pitchConfidence"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        },
+        {
+          "path": "mir-ce-melodia-mono-fundamental-only-v3/capture.py",
+          "sha256": "cfa7ec1e2e13c190b0e5a268aa66416fc247b043bd89b1467432dc1fcadf8420"
+        }
+      ],
+      "scope": "Two overlapping physical octaves, with one source salience harmonic so they can seed distinct contours. A finite negative confidence at positive Hz witnesses the full guessUnvoiced branch."
+    },
+    {
+      "id": "key-weichai-fifth-equals-size",
+      "kind": "mir.essentia.key",
+      "method": "Key",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-key-weichai-reference-v1/captures/key-weichai-fifth-equals-size/original.json",
+        "sha256": "70816ff0073e10ee7095b7e86510c0aaac91af7fdf59f2ce829a5b6c137c9e38"
+      },
+      "request": {
+        "path": "mir-essentia-key-weichai-reference-v1/captures/key-weichai-fifth-equals-size/case.json",
+        "sha256": "dcdce9e90f1ee3f310cddb2c1bed4f94c263b66a8edbc465219c0e9f50e28295"
+      },
+      "source_build": {
+        "path": "mir-essentia-key-weichai-reference-v1/build/build.json",
+        "sha256": "583cd9c37c49e2b538dcf35df429d4c44b59cf6936d051e13e90a2728cfa27bc"
+      },
+      "source_binary": {
+        "path": "mir-essentia-key-weichai-reference-v1/build/essentia-key-corrected-reference.exe",
+        "sha256": "e49257245d71aa569ee186c8730d7fc4ecdc7bf3b7898cca82a2956db9030df5"
+      },
+      "expected_fields": [
+        "key",
+        "scale",
+        "strength",
+        "firstToSecondRelativeStrength"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        },
+        {
+          "path": "mir-essentia-key-weichai-reference-v1/capture.py",
+          "sha256": "597311fc2d8e1ec28dc047fbd3f5a10a286474f8f459369d011e32d16751405e"
+        }
+      ],
+      "scope": "Exact Wei Chai label plus continuous correlation fields on finite 12-bin PCP."
+    },
+    {
+      "id": "key-weichai-sixth-equals-size",
+      "kind": "mir.essentia.key",
+      "method": "Key",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-key-weichai-reference-v1/captures/key-weichai-sixth-equals-size/original.json",
+        "sha256": "509c9f35387ca1f180fdacfcfae1d1bc60d9498961f966d9ffea4d59b618d779"
+      },
+      "request": {
+        "path": "mir-essentia-key-weichai-reference-v1/captures/key-weichai-sixth-equals-size/case.json",
+        "sha256": "49c71dc18bfa43bf92ccff0276bc9cca6cb8fc1b24c30225001a3c95b4f64d78"
+      },
+      "source_build": {
+        "path": "mir-essentia-key-weichai-reference-v1/build/build.json",
+        "sha256": "583cd9c37c49e2b538dcf35df429d4c44b59cf6936d051e13e90a2728cfa27bc"
+      },
+      "source_binary": {
+        "path": "mir-essentia-key-weichai-reference-v1/build/essentia-key-corrected-reference.exe",
+        "sha256": "e49257245d71aa569ee186c8730d7fc4ecdc7bf3b7898cca82a2956db9030df5"
+      },
+      "expected_fields": [
+        "key",
+        "scale",
+        "strength",
+        "firstToSecondRelativeStrength"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        },
+        {
+          "path": "mir-essentia-key-weichai-reference-v1/capture.py",
+          "sha256": "597311fc2d8e1ec28dc047fbd3f5a10a286474f8f459369d011e32d16751405e"
+        }
+      ],
+      "scope": "Exact Wei Chai label plus continuous correlation fields on finite 12-bin PCP."
+    },
+    {
+      "id": "key-weichai-rotated-defined",
+      "kind": "mir.essentia.key",
+      "method": "Key",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "pinned-source",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-key-weichai-reference-v1/captures/key-weichai-rotated-defined/original.json",
+        "sha256": "60694fbc9768ab0506d78d1ed02ed191c47d535a4377333964c2e74f0de9a110"
+      },
+      "request": {
+        "path": "mir-essentia-key-weichai-reference-v1/captures/key-weichai-rotated-defined/case.json",
+        "sha256": "c55a2225eea50be7df1c493750b19b885feecfe21154bd566abed652cf4c38ba"
+      },
+      "source_build": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/attested-build.json",
+        "sha256": "83cf14cb0bf353f9494f83c3ab07172a3e737e017a2e8935e6bdb3aff9aaf0f9"
+      },
+      "source_binary": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/essentia-original.exe",
+        "sha256": "45b0ab6c76db12b3d6fa29cff2e124fabb5277fc2d710cc20be66b1ac5df0408"
+      },
+      "expected_fields": [
+        "key",
+        "scale",
+        "strength",
+        "firstToSecondRelativeStrength"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        },
+        {
+          "path": "mir-essentia-key-weichai-reference-v1/capture.py",
+          "sha256": "597311fc2d8e1ec28dc047fbd3f5a10a286474f8f459369d011e32d16751405e"
+        }
+      ],
+      "scope": "Exact Wei Chai label plus continuous correlation fields on finite 12-bin PCP."
+    }
+  ],
+  "excluded": [
+    {
+      "id": "key-weichai",
+      "kind": "mir.essentia.key",
+      "method": "Key",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "withdrawn-source-ub",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures/key-weichai/original.json",
+        "sha256": "b59cf1736c2c66111439d8863da8ac1f5b641864e7e602ffbb84b3326a2cfc4a"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures/key-weichai/case.json",
+        "sha256": "1a6e410e9a9922318f15a65e429b7d2824bd2814b3cda70258edd1b494306c20"
+      },
+      "source_build": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/attested-build.json",
+        "sha256": "83cf14cb0bf353f9494f83c3ab07172a3e737e017a2e8935e6bdb3aff9aaf0f9"
+      },
+      "source_binary": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/essentia-original.exe",
+        "sha256": "45b0ab6c76db12b3d6fa29cff2e124fabb5277fc2d710cc20be66b1ac5df0408"
+      },
+      "expected_fields": [
+        "key",
+        "scale",
+        "strength",
+        "firstToSecondRelativeStrength"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        }
+      ],
+      "scope": "Distinct key profile construction/candidate family.",
+      "reason": "WeiChai original accessed PCP[N]"
+    }
+  ]
+}

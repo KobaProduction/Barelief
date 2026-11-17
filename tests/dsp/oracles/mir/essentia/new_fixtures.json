@@ -1,0 +1,1313 @@
+{
+  "format": "mir-essentia-defined-input-v1",
+  "cases": [
+    {
+      "name": "cartesian-quadrants",
+      "method": "CartesianToPolar",
+      "inputs": {
+        "complex": {
+          "kind": "complexvector",
+          "values": [
+            [
+              3,
+              4
+            ],
+            [
+              -3,
+              4
+            ],
+            [
+              -3,
+              -4
+            ],
+            [
+              3,
+              -4
+            ],
+            [
+              0,
+              0
+            ]
+          ]
+        }
+      },
+      "outputs": [
+        "magnitude",
+        "phase"
+      ],
+      "parameters": {}
+    },
+    {
+      "name": "magnitude-quadrants",
+      "method": "Magnitude",
+      "inputs": {
+        "complex": {
+          "kind": "complexvector",
+          "values": [
+            [
+              3,
+              4
+            ],
+            [
+              -3,
+              4
+            ],
+            [
+              -3,
+              -4
+            ],
+            [
+              3,
+              -4
+            ],
+            [
+              0,
+              0
+            ]
+          ]
+        }
+      },
+      "outputs": [
+        "magnitude"
+      ],
+      "parameters": {}
+    },
+    {
+      "name": "buffer-zero-padding",
+      "method": "FrameBuffer",
+      "inputs": {
+        "frame": {
+          "kind": "vector",
+          "values": [
+            0.75,
+            -0.5,
+            0.125,
+            1
+          ]
+        }
+      },
+      "outputs": [
+        "frame"
+      ],
+      "parameters": {
+        "bufferSize": [
+          "int",
+          6
+        ],
+        "zeroPadding": [
+          "bool",
+          true
+        ]
+      }
+    },
+    {
+      "name": "buffer-wait-full",
+      "method": "FrameBuffer",
+      "inputs": {
+        "frame": {
+          "kind": "vector",
+          "values": [
+            0.75,
+            -0.5,
+            0.125,
+            1
+          ]
+        }
+      },
+      "outputs": [
+        "frame"
+      ],
+      "parameters": {
+        "bufferSize": [
+          "int",
+          6
+        ],
+        "zeroPadding": [
+          "bool",
+          false
+        ]
+      }
+    },
+    {
+      "name": "cut-centered",
+      "method": "FrameCutter",
+      "inputs": {
+        "signal": {
+          "kind": "vector",
+          "values": [
+            0.75,
+            -0.5,
+            0.125,
+            1,
+            -0.25,
+            0.375,
+            -0.625,
+            0.25,
+            0,
+            0.5,
+            0.125,
+            -0.25
+          ]
+        }
+      },
+      "outputs": [
+        "frame"
+      ],
+      "parameters": {
+        "frameSize": [
+          "int",
+          6
+        ],
+        "hopSize": [
+          "int",
+          3
+        ],
+        "startFromZero": [
+          "bool",
+          false
+        ]
+      }
+    },
+    {
+      "name": "cut-start-zero",
+      "method": "FrameCutter",
+      "inputs": {
+        "signal": {
+          "kind": "vector",
+          "values": [
+            0.75,
+            -0.5,
+            0.125,
+            1,
+            -0.25,
+            0.375,
+            -0.625,
+            0.25,
+            0,
+            0.5,
+            0.125,
+            -0.25
+          ]
+        }
+      },
+      "outputs": [
+        "frame"
+      ],
+      "parameters": {
+        "frameSize": [
+          "int",
+          6
+        ],
+        "hopSize": [
+          "int",
+          3
+        ],
+        "startFromZero": [
+          "bool",
+          true
+        ],
+        "lastFrameToEndOfFile": [
+          "bool",
+          true
+        ]
+      }
+    },
+    {
+      "name": "cut-noise-bypass",
+      "method": "FrameCutter.native_noise",
+      "inputs": {
+        "signal": {
+          "kind": "vector",
+          "values": [
+            0.75,
+            -0.5,
+            0.125,
+            1,
+            -0.25,
+            0.375,
+            -0.625,
+            0.25,
+            0,
+            0.5,
+            0.125,
+            -0.25
+          ]
+        }
+      },
+      "outputs": [
+        "frame"
+      ],
+      "parameters": {
+        "frameSize": [
+          "int",
+          6
+        ],
+        "hopSize": [
+          "int",
+          3
+        ],
+        "startFromZero": [
+          "bool",
+          true
+        ]
+      },
+      "defined_domain": "Non-silent first frame. Match standard upstream FrameCutter only on its shared geometric path; stochastic silent branch requires a separate invariant.",
+      "source_method": "FrameCutter"
+    },
+    {
+      "name": "iir-feedback",
+      "method": "IIR",
+      "inputs": {
+        "signal": {
+          "kind": "vector",
+          "values": [
+            0.75,
+            -0.5,
+            0.125,
+            1,
+            -0.25,
+            0.375,
+            -0.625,
+            0.25,
+            0,
+            0.5,
+            0.125,
+            -0.25
+          ]
+        }
+      },
+      "outputs": [
+        "signal"
+      ],
+      "parameters": {
+        "numerator": [
+          "realvector",
+          [
+            0.25,
+            0.125
+          ]
+        ],
+        "denominator": [
+          "realvector",
+          [
+            1,
+            -0.5
+          ]
+        ]
+      }
+    },
+    {
+      "name": "low-pass-nondefault-clock",
+      "method": "LowPass",
+      "inputs": {
+        "signal": {
+          "kind": "vector",
+          "values": [
+            0.75,
+            -0.5,
+            0.125,
+            1,
+            -0.25,
+            0.375,
+            -0.625,
+            0.25,
+            0,
+            0.5,
+            0.125,
+            -0.25
+          ]
+        }
+      },
+      "outputs": [
+        "signal"
+      ],
+      "parameters": {
+        "sampleRate": [
+          "real",
+          16000
+        ],
+        "cutoffFrequency": [
+          "real",
+          400
+        ]
+      }
+    },
+    {
+      "name": "moving-average-three",
+      "method": "MovingAverage",
+      "inputs": {
+        "signal": {
+          "kind": "vector",
+          "values": [
+            0.75,
+            -0.5,
+            0.125,
+            1,
+            -0.25,
+            0.375,
+            -0.625,
+            0.25,
+            0,
+            0.5,
+            0.125,
+            -0.25
+          ]
+        }
+      },
+      "outputs": [
+        "signal"
+      ],
+      "parameters": {
+        "size": [
+          "int",
+          3
+        ]
+      }
+    },
+    {
+      "name": "noise-adder-seed-zero",
+      "method": "NoiseAdder",
+      "inputs": {
+        "signal": {
+          "kind": "vector",
+          "values": [
+            0.75,
+            -0.5,
+            0.125,
+            1,
+            -0.25,
+            0.375,
+            -0.625,
+            0.25,
+            0,
+            0.5,
+            0.125,
+            -0.25
+          ]
+        }
+      },
+      "outputs": [
+        "signal"
+      ],
+      "parameters": {
+        "fixSeed": [
+          "bool",
+          true
+        ],
+        "level": [
+          "real",
+          -20
+        ]
+      },
+      "defined_domain": "Explicit fixed-seed generation; bind the sealed original compiler profile and compare per-sample values."
+    },
+    {
+      "name": "peak-plateau-position-true",
+      "method": "PeakDetection",
+      "inputs": {
+        "array": {
+          "kind": "vector",
+          "values": [
+            0.25,
+            1,
+            1,
+            0,
+            0.75,
+            0.125,
+            0.75,
+            0.25,
+            0
+          ]
+        }
+      },
+      "outputs": [
+        "positions",
+        "amplitudes"
+      ],
+      "parameters": {
+        "range": [
+          "real",
+          8
+        ],
+        "maxPosition": [
+          "real",
+          8
+        ],
+        "threshold": [
+          "real",
+          0.3
+        ],
+        "orderBy": [
+          "string",
+          "position"
+        ],
+        "interpolate": [
+          "bool",
+          true
+        ],
+        "minPeakDistance": [
+          "real",
+          1.5
+        ]
+      }
+    },
+    {
+      "name": "peak-plateau-amplitude-true",
+      "method": "PeakDetection",
+      "inputs": {
+        "array": {
+          "kind": "vector",
+          "values": [
+            0.25,
+            1,
+            1,
+            0,
+            0.75,
+            0.125,
+            0.75,
+            0.25,
+            0
+          ]
+        }
+      },
+      "outputs": [
+        "positions",
+        "amplitudes"
+      ],
+      "parameters": {
+        "range": [
+          "real",
+          8
+        ],
+        "maxPosition": [
+          "real",
+          8
+        ],
+        "threshold": [
+          "real",
+          0.3
+        ],
+        "orderBy": [
+          "string",
+          "amplitude"
+        ],
+        "interpolate": [
+          "bool",
+          true
+        ],
+        "minPeakDistance": [
+          "real",
+          1.5
+        ]
+      }
+    },
+    {
+      "name": "peak-plateau-position-false",
+      "method": "PeakDetection",
+      "inputs": {
+        "array": {
+          "kind": "vector",
+          "values": [
+            0.25,
+            1,
+            1,
+            0,
+            0.75,
+            0.125,
+            0.75,
+            0.25,
+            0
+          ]
+        }
+      },
+      "outputs": [
+        "positions",
+        "amplitudes"
+      ],
+      "parameters": {
+        "range": [
+          "real",
+          8
+        ],
+        "maxPosition": [
+          "real",
+          8
+        ],
+        "threshold": [
+          "real",
+          0.3
+        ],
+        "orderBy": [
+          "string",
+          "position"
+        ],
+        "interpolate": [
+          "bool",
+          false
+        ],
+        "minPeakDistance": [
+          "real",
+          1.5
+        ]
+      }
+    },
+    {
+      "name": "peak-plateau-amplitude-false",
+      "method": "PeakDetection",
+      "inputs": {
+        "array": {
+          "kind": "vector",
+          "values": [
+            0.25,
+            1,
+            1,
+            0,
+            0.75,
+            0.125,
+            0.75,
+            0.25,
+            0
+          ]
+        }
+      },
+      "outputs": [
+        "positions",
+        "amplitudes"
+      ],
+      "parameters": {
+        "range": [
+          "real",
+          8
+        ],
+        "maxPosition": [
+          "real",
+          8
+        ],
+        "threshold": [
+          "real",
+          0.3
+        ],
+        "orderBy": [
+          "string",
+          "amplitude"
+        ],
+        "interpolate": [
+          "bool",
+          false
+        ],
+        "minPeakDistance": [
+          "real",
+          1.5
+        ]
+      }
+    },
+    {
+      "name": "rms-balanced",
+      "method": "RMS",
+      "inputs": {
+        "array": {
+          "kind": "vector",
+          "values": [
+            1,
+            -1,
+            0.5,
+            -0.5,
+            0.25,
+            -0.25,
+            0,
+            0.125
+          ]
+        }
+      },
+      "outputs": [
+        "rms"
+      ],
+      "parameters": {}
+    },
+    {
+      "name": "whitening-finite-spectrum",
+      "method": "SpectralWhitening",
+      "inputs": {
+        "spectrum": {
+          "kind": "vector",
+          "values": [
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            1,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.5,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.25,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125,
+            0.125
+          ]
+        },
+        "frequencies": {
+          "kind": "vector",
+          "values": [
+            500,
+            1375,
+            3500
+          ]
+        },
+        "magnitudes": {
+          "kind": "vector",
+          "values": [
+            1,
+            0.5,
+            0.25
+          ]
+        }
+      },
+      "outputs": [
+        "magnitudes"
+      ],
+      "parameters": {
+        "sampleRate": [
+          "real",
+          16000
+        ],
+        "maxFrequency": [
+          "real",
+          3000
+        ]
+      },
+      "defined_domain": "65 nonnegative bins including DC and Nyquist at 8 kHz. 3 positive paired peaks and more than two envelope interpolation points."
+    },
+    {
+      "name": "spectrum-even",
+      "method": "Spectrum",
+      "inputs": {
+        "frame": {
+          "kind": "vector",
+          "values": [
+            1,
+            0.125,
+            0,
+            -0.25,
+            0.5,
+            0.125,
+            0,
+            0
+          ]
+        }
+      },
+      "outputs": [
+        "spectrum"
+      ],
+      "parameters": {
+        "size": [
+          "int",
+          8
+        ]
+      }
+    },
+    {
+      "name": "viterbi-two-states-three-frames",
+      "method": "Viterbi",
+      "inputs": {
+        "observationProbabilities": {
+          "kind": "matrix",
+          "values": [
+            [
+              0.75,
+              0.25
+            ],
+            [
+              0.4,
+              0.6
+            ],
+            [
+              0.125,
+              0.875
+            ]
+          ]
+        },
+        "initialization": {
+          "kind": "vector",
+          "values": [
+            0.5,
+            0.5
+          ]
+        },
+        "fromIndex": {
+          "kind": "intvector",
+          "values": [
+            0,
+            0,
+            1,
+            1
+          ]
+        },
+        "toIndex": {
+          "kind": "intvector",
+          "values": [
+            0,
+            1,
+            0,
+            1
+          ]
+        },
+        "transitionProbabilities": {
+          "kind": "vector",
+          "values": [
+            0.625,
+            0.375,
+            0.375,
+            0.625
+          ]
+        }
+      },
+      "outputs": [
+        "path"
+      ],
+      "parameters": {},
+      "defined_domain": "All four in-range transitions, exactly two probabilities on each frame, nonzero mass."
+    },
+    {
+      "name": "window-hamming",
+      "method": "Windowing",
+      "inputs": {
+        "frame": {
+          "kind": "vector",
+          "values": [
+            0.75,
+            -0.5,
+            0.125,
+            1,
+            -0.25,
+            0.375,
+            -0.625
+          ]
+        }
+      },
+      "outputs": [
+        "frame"
+      ],
+      "parameters": {
+        "size": [
+          "int",
+          7
+        ],
+        "type": [
+          "string",
+          "hamming"
+        ],
+        "normalized": [
+          "bool",
+          true
+        ],
+        "zeroPadding": [
+          "int",
+          3
+        ],
+        "zeroPhase": [
+          "bool",
+          true
+        ],
+        "symmetric": [
+          "bool",
+          true
+        ]
+      }
+    },
+    {
+      "name": "window-hann",
+      "method": "Windowing",
+      "inputs": {
+        "frame": {
+          "kind": "vector",
+          "values": [
+            0.75,
+            -0.5,
+            0.125,
+            1,
+            -0.25,
+            0.375,
+            -0.625
+          ]
+        }
+      },
+      "outputs": [
+        "frame"
+      ],
+      "parameters": {
+        "size": [
+          "int",
+          7
+        ],
+        "type": [
+          "string",
+          "hann"
+        ],
+        "normalized": [
+          "bool",
+          true
+        ],
+        "zeroPadding": [
+          "int",
+          3
+        ],
+        "zeroPhase": [
+          "bool",
+          true
+        ],
+        "symmetric": [
+          "bool",
+          true
+        ]
+      }
+    },
+    {
+      "name": "window-hannnsgcq",
+      "method": "Windowing",
+      "inputs": {
+        "frame": {
+          "kind": "vector",
+          "values": [
+            0.75,
+            -0.5,
+            0.125,
+            1,
+            -0.25,
+            0.375,
+            -0.625
+          ]
+        }
+      },
+      "outputs": [
+        "frame"
+      ],
+      "parameters": {
+        "size": [
+          "int",
+          7
+        ],
+        "type": [
+          "string",
+          "hannnsgcq"
+        ],
+        "normalized": [
+          "bool",
+          true
+        ],
+        "zeroPadding": [
+          "int",
+          3
+        ],
+        "zeroPhase": [
+          "bool",
+          true
+        ],
+        "symmetric": [
+          "bool",
+          true
+        ]
+      }
+    },
+    {
+      "name": "window-triangular",
+      "method": "Windowing",
+      "inputs": {
+        "frame": {
+          "kind": "vector",
+          "values": [
+            0.75,
+            -0.5,
+            0.125,
+            1,
+            -0.25,
+            0.375,
+            -0.625
+          ]
+        }
+      },
+      "outputs": [
+        "frame"
+      ],
+      "parameters": {
+        "size": [
+          "int",
+          7
+        ],
+        "type": [
+          "string",
+          "triangular"
+        ],
+        "normalized": [
+          "bool",
+          true
+        ],
+        "zeroPadding": [
+          "int",
+          3
+        ],
+        "zeroPhase": [
+          "bool",
+          true
+        ],
+        "symmetric": [
+          "bool",
+          true
+        ]
+      }
+    },
+    {
+      "name": "window-square",
+      "method": "Windowing",
+      "inputs": {
+        "frame": {
+          "kind": "vector",
+          "values": [
+            0.75,
+            -0.5,
+            0.125,
+            1,
+            -0.25,
+            0.375,
+            -0.625
+          ]
+        }
+      },
+      "outputs": [
+        "frame"
+      ],
+      "parameters": {
+        "size": [
+          "int",
+          7
+        ],
+        "type": [
+          "string",
+          "square"
+        ],
+        "normalized": [
+          "bool",
+          true
+        ],
+        "zeroPadding": [
+          "int",
+          3
+        ],
+        "zeroPhase": [
+          "bool",
+          true
+        ],
+        "symmetric": [
+          "bool",
+          true
+        ]
+      }
+    },
+    {
+      "name": "window-blackmanharris62",
+      "method": "Windowing",
+      "inputs": {
+        "frame": {
+          "kind": "vector",
+          "values": [
+            0.75,
+            -0.5,
+            0.125,
+            1,
+            -0.25,
+            0.375,
+            -0.625
+          ]
+        }
+      },
+      "outputs": [
+        "frame"
+      ],
+      "parameters": {
+        "size": [
+          "int",
+          7
+        ],
+        "type": [
+          "string",
+          "blackmanharris62"
+        ],
+        "normalized": [
+          "bool",
+          true
+        ],
+        "zeroPadding": [
+          "int",
+          3
+        ],
+        "zeroPhase": [
+          "bool",
+          true
+        ],
+        "symmetric": [
+          "bool",
+          true
+        ]
+      }
+    },
+    {
+      "name": "window-blackmanharris70",
+      "method": "Windowing",
+      "inputs": {
+        "frame": {
+          "kind": "vector",
+          "values": [
+            0.75,
+            -0.5,
+            0.125,
+            1,
+            -0.25,
+            0.375,
+            -0.625
+          ]
+        }
+      },
+      "outputs": [
+        "frame"
+      ],
+      "parameters": {
+        "size": [
+          "int",
+          7
+        ],
+        "type": [
+          "string",
+          "blackmanharris70"
+        ],
+        "normalized": [
+          "bool",
+          true
+        ],
+        "zeroPadding": [
+          "int",
+          3
+        ],
+        "zeroPhase": [
+          "bool",
+          true
+        ],
+        "symmetric": [
+          "bool",
+          true
+        ]
+      }
+    },
+    {
+      "name": "window-blackmanharris74",
+      "method": "Windowing",
+      "inputs": {
+        "frame": {
+          "kind": "vector",
+          "values": [
+            0.75,
+            -0.5,
+            0.125,
+            1,
+            -0.25,
+            0.375,
+            -0.625
+          ]
+        }
+      },
+      "outputs": [
+        "frame"
+      ],
+      "parameters": {
+        "size": [
+          "int",
+          7
+        ],
+        "type": [
+          "string",
+          "blackmanharris74"
+        ],
+        "normalized": [
+          "bool",
+          true
+        ],
+        "zeroPadding": [
+          "int",
+          3
+        ],
+        "zeroPhase": [
+          "bool",
+          true
+        ],
+        "symmetric": [
+          "bool",
+          true
+        ]
+      }
+    },
+    {
+      "name": "window-blackmanharris92",
+      "method": "Windowing",
+      "inputs": {
+        "frame": {
+          "kind": "vector",
+          "values": [
+            0.75,
+            -0.5,
+            0.125,
+            1,
+            -0.25,
+            0.375,
+            -0.625
+          ]
+        }
+      },
+      "outputs": [
+        "frame"
+      ],
+      "parameters": {
+        "size": [
+          "int",
+          7
+        ],
+        "type": [
+          "string",
+          "blackmanharris92"
+        ],
+        "normalized": [
+          "bool",
+          true
+        ],
+        "zeroPadding": [
+          "int",
+          3
+        ],
+        "zeroPhase": [
+          "bool",
+          true
+        ],
+        "symmetric": [
+          "bool",
+          true
+        ]
+      }
+    },
+    {
+      "name": "window-hann-periodic-splitpad",
+      "method": "Windowing",
+      "inputs": {
+        "frame": {
+          "kind": "vector",
+          "values": [
+            0.75,
+            -0.5,
+            0.125,
+            1,
+            -0.25,
+            0.375,
+            -0.625
+          ]
+        }
+      },
+      "outputs": [
+        "frame"
+      ],
+      "parameters": {
+        "size": [
+          "int",
+          7
+        ],
+        "type": [
+          "string",
+          "hann"
+        ],
+        "normalized": [
+          "bool",
+          false
+        ],
+        "zeroPadding": [
+          "int",
+          3
+        ],
+        "zeroPhase": [
+          "bool",
+          false
+        ],
+        "splitPadding": [
+          "bool",
+          true
+        ],
+        "symmetric": [
+          "bool",
+          false
+        ]
+      }
+    },
+    {
+      "name": "klapuri-empty-source-defined",
+      "method": "MultiPitchKlapuri",
+      "inputs": {
+        "signal": {
+          "kind": "vector",
+          "values": []
+        }
+      },
+      "outputs": [
+        "pitch"
+      ],
+      "parameters": {},
+      "defined_domain": "Upstream immediately clears pitch and returns for empty PCM. Candidate-bearing input always reaches the DC float-to-int conversion and is deliberately excluded."
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+{
+  "format": "mir-equivalence-cases-v1",
+  "cohort": "graph_stages",
+  "driver": "graph_stage_driver.py",
+  "cases": [
+    {
+      "id": "aubio-peakpicker-default",
+      "kind": "mir.aubio.peakpicker",
+      "observer": "mir_stage_graph_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "same-input-prepared-graph",
+      "expected_fields": [
+        "position",
+        "thresholded"
+      ],
+      "original": {
+        "path": "mir-f-classical-public-gap-v1/cases/aubio-peakpicker-default/original-proof.json",
+        "sha256": "e78bad8b4cb6a334da27a98dc467b42f509b0a62d86fedaac20f1e94bdbf6768"
+      },
+      "original_pin_sha256": "34b0abcb6a119d52253100005f8b5b86fbcd7bbe702293937fad205cb137c4fb",
+      "upstream": {
+        "manifest": "classical/stage_registered_cases.json",
+        "id": "aubio-peakpicker-default"
+      }
+    },
+    {
+      "id": "aubio-peakpicker-threshold-038",
+      "kind": "mir.aubio.peakpicker",
+      "observer": "mir_stage_graph_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "same-input-prepared-graph",
+      "expected_fields": [
+        "position",
+        "thresholded"
+      ],
+      "original": {
+        "path": "mir-f-classical-public-gap-v1/cases/aubio-peakpicker-threshold-038/original-proof.json",
+        "sha256": "cfaaa961caa2807e587425efe653a603b230212176ed437caafa84614706a9b5"
+      },
+      "original_pin_sha256": "34b0abcb6a119d52253100005f8b5b86fbcd7bbe702293937fad205cb137c4fb",
+      "upstream": {
+        "manifest": "classical/stage_registered_cases.json",
+        "id": "aubio-peakpicker-threshold-038"
+      }
+    },
+    {
+      "id": "silvet-compressor-default",
+      "kind": "mir.silvet.compressor",
+      "source_pin": "830d348f8571749745040af1325409932fd25cb1",
+      "observer": "mir_stage_graph_observer.exe",
+      "mode": "same-input-prepared-graph",
+      "expected_fields": [
+        "gain",
+        "samples"
+      ],
+      "original": {
+        "path": "mir-e-stage-parity-v1/original-captures/silvet-compressor-default/original.stdout.json",
+        "sha256": "2f25bf65c5e23a9e8d4689ef904151a630748b0e953ca609f55c06597fb76291"
+      },
+      "upstream": {
+        "manifest": "silvet/stage_registered_cases.json",
+        "id": "silvet-compressor-default"
+      }
+    }
+  ]
+}

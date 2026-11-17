@@ -1,0 +1,347 @@
+{
+  "format": "mir-classical-source-semantics-v5",
+  "not_acceptance": true,
+  "pre_output_policy_sha256": "2bf7ef3983b02de51395e708d2ef31b5d46f894898e2bda3ce054fd9576c8dbf",
+  "families": {
+    "aubio": {
+      "revision": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "dtype": "Float32",
+      "fft": "pinned local Ooura fft8g Float32",
+      "methods": {
+        "tss": [
+          "threshold",
+          "alpha",
+          "beta",
+          "N",
+          "hop"
+        ],
+        "awhitening": [
+          "floor",
+          "relax_time",
+          "N",
+          "hop",
+          "Fs"
+        ],
+        "specdesc": [
+          "energy",
+          "hfc",
+          "complex",
+          "phase",
+          "wphase",
+          "kl",
+          "mkl",
+          "specdiff",
+          "specflux",
+          "centroid",
+          "spread",
+          "skewness",
+          "kurtosis",
+          "slope",
+          "decrease",
+          "rolloff"
+        ],
+        "pitch": [
+          "schmitt",
+          "fcomb",
+          "mcomb",
+          "yin",
+          "yinfast",
+          "yinfft",
+          "specacf"
+        ],
+        "notes": [
+          "default"
+        ]
+      },
+      "aliases": {
+        "specdesc.default": "hfc",
+        "specdesc.old_default": "hfc",
+        "specdesc.complexdomain": "complex",
+        "onset.default": "hfc",
+        "pitch.default": "yinfft",
+        "pitch.unit.cent": "midi (source unimplemented cents quirk)",
+        "pitch.units.freq": [
+          "freq",
+          "hertz",
+          "Hertz",
+          "Hz",
+          "f0",
+          "default"
+        ],
+        "onset.old_default": "HFC descriptor with legacy preset threshold.3/minioi20ms/compression0; not an independent descriptor"
+      },
+      "lifecycle": {
+        "onset.reset": "source clocks only",
+        "onset.restart": "explicit all-state reconstruction",
+        "pitch.reconstruct": "explicit no-allocation adapter resets method history/frontend, keeps controls; original has no reset",
+        "tss.reconstruct": "explicit adapter; no original reset",
+        "EOF": "no source flush; caller supplies complete hops; no synthesized tail"
+      },
+      "source_quirks": [
+        "TSS default alpha3/beta4 despite opposite source prose",
+        "mcomb computes C-weighted filtered samples but phasevocoder consumes original ibuf; dead filtered result eliminated",
+        "yinfft peak_pos intentionally retains source branch behavior",
+        "schmitt S16 conversion follows source cast; one extra zero sentinel prevents last-bin overread",
+        "C99 __STRICT_ANSI__ aubio_priv.h399-405 redirects floorf to floor; FLOOR takes Double source expression before flooring",
+        "generic pitch/specacf confidence callback points to tolerance (.85), while generic tolerance getter returns1 and setter ignores specacf"
+      ],
+      "admission_differences": [
+        "Typed C++ extents validated before source pointer calls",
+        "Yin N<2 source zero-leaf cannot process; explicit guard",
+        "Schmitt undefined Float\u2192S16 conversion rejected only outside truncated double(sample)*32768 range (-32769,32768); no clamping or normalized-domain restriction"
+      ],
+      "safety_deltas": [
+        "Schmitt one extra zero sentinel replaces original possible last-bin overread",
+        "Yin N<2 rejected because source zero-length leaf cannot process",
+        "YinFFT frequency above last25100Hz weighting row clamps to last constant row; source table overread beyond working domain",
+        "moving threshold only pads otherwise out-of-bounds tiny-spectrum accesses with0; source-valid geometry arithmetic unchanged",
+        "Schmitt independently reached source S16 cast is preflighted before kernel/history mutation; nextafter(-1,-2) retained because truncation is representable; NaN and +1 return failure atomically"
+      ],
+      "onset_statistic_variants": {
+        "methods": [
+          "centroid",
+          "spread",
+          "skewness",
+          "kurtosis",
+          "slope",
+          "decrease",
+          "rolloff"
+        ],
+        "production": "same full source onset stages and static callbacks into exact existing statistic math",
+        "defaults": "source unknown-preset fallback threshold .3, Double4.3*hop\u2192UInt32 delay, minimum50ms, silence-70, no compression/whitening; descriptor accepted by original constructor"
+      },
+      "source_precision": {
+        "route": "A4 prepare_source/process_source only in B native cold/Graph/notes production paths",
+        "picker": "Double source coefficient/state filter",
+        "clocks": "UInt32 source arithmetic and separate get_last transport; constructor/reset underflow preserved",
+        "controls": "source IEEE/max/minbin/setter semantics, source UInt32 enable==1; public get_awhitening remains Float32"
+      }
+    },
+    "gist": {
+      "revision": "d6a921b3cd3a642123767a7c27699ac160fe8fd1",
+      "dtypes": [
+        "Float32",
+        "Float64"
+      ],
+      "backend": "original default KISS Float32 for BOTH public T templates; full N complex FFT then N/2 magnitudes, no Nyquist",
+      "methods": {
+        "onset": [
+          "energyDifference",
+          "spectralDifference",
+          "spectralDifferenceHWR",
+          "complexSpectralDifference",
+          "highFrequencyContent"
+        ],
+        "frequency": [
+          "spectralCentroid",
+          "spectralFlatness",
+          "spectralCrest",
+          "spectralRolloff",
+          "spectralKurtosis"
+        ],
+        "pitch": [
+          "Yin"
+        ],
+        "frontend": [
+          "WindowFunctions",
+          "CoreTimeDomainFeatures",
+          "Pipeline"
+        ]
+      },
+      "windows": [
+        "HanningWindow",
+        "HammingWindow",
+        "BlackmanWindow",
+        "TukeyWindow",
+        "RectangularWindow"
+      ],
+      "lifecycle": {
+        "frame": "caller supplies exact N samples, no hop/centering/padding",
+        "setAudioFrameSize": "resets all onset histories, preserves Yin history (source)",
+        "setSamplingFrequency": "source rescales minPeriod using Float32 intermediate",
+        "reconstruct": "explicit adapter resets analytical history; no original reset",
+        "EOF": "no flush"
+      },
+      "quirks": [
+        "rolloff/kurtosis use integer std::accumulate seed0",
+        "complex ODF consumes all N real+imaginary values",
+        "Yin candidate minPeriod local30 ignores configured minPeriod",
+        "Yin silence may produce +Inf; IEEE class retained",
+        "flatness adds1 to every magnitude"
+      ],
+      "provider_lifetime": "Reusable Pipeline explicitly borrows lvalue provider through all resize calls; const factory rvalues rejected at compile time. Cold production Processor retains shared_ptr owner before Pipeline. Positive resize test; no UB/crash probes."
+    },
+    "libxtract": {
+      "revision": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "dtype": "Float64",
+      "methods": [
+        "peak_spectrum",
+        "harmonic_spectrum",
+        "flatness",
+        "flatness_db",
+        "tonality",
+        "noisiness",
+        "spectral_centroid",
+        "spread",
+        "rolloff",
+        "spectral_slope",
+        "spectral_entropy",
+        "spectral_inharmonicity",
+        "tristimulus_1",
+        "tristimulus_2",
+        "tristimulus_3",
+        "smoothness",
+        "hps",
+        "f0",
+        "failsafe_f0",
+        "wavelet_f0",
+        "mcleod_f0"
+      ],
+      "statuses": {
+        "SUCCESS": 0,
+        "MALLOC_FAILED": 1,
+        "BAD_STATE": 4,
+        "NO_RESULT": 6,
+        "ARGUMENT_ERROR": 8
+      },
+      "dependencies": {
+        "spread": [
+          "spectral_variance"
+        ],
+        "failsafe_f0": [
+          "f0",
+          "spectrum(magnitude/noDC/noNorm)",
+          "peak_spectrum",
+          "lowest_value"
+        ],
+        "mcleod_f0": [
+          "nsdf",
+          "key maxima",
+          "parabolic interpolation"
+        ],
+        "wavelet_f0": [
+          "dywapitchtrack (MIT) instance state"
+        ]
+      },
+      "lifecycle": {
+        "spectrum": "explicit per-instance init/free; BAD_STATE until matching initialization",
+        "wavelet": "per-instance zero initial state; initialize_wavelet source init resets tracking",
+        "N": "source caller-defined array count; spectral functions use native amps+freqs packing",
+        "EOF": "no flush"
+      },
+      "implementation_delta": [
+        "local C scratch translated into vector-owned reusable workspaces; bad_alloc returns native MALLOC_FAILED",
+        "wavelet original thread-local/process state replaced by explicit per-stream state (authorized lifecycle adapter)",
+        "Spectrum initialization remains explicit; no hidden upstream dependency"
+      ]
+    },
+    "rubber_band": {
+      "revision": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "methods": [
+        "PercussiveAudioCurve",
+        "BinClassifier"
+      ],
+      "dtypes": {
+        "curve": [
+          "Float32",
+          "Float64"
+        ],
+        "classifier": [
+          "Float64(source default)",
+          "Float32(explicit PROCESS_SAMPLE_TYPE variant)"
+        ]
+      },
+      "parameters": {
+        "curve": [
+          "sampleRate",
+          "fftSize",
+          "increment(ignored by source)"
+        ],
+        "classifier": [
+          "binCount",
+          "horizontalFilterLength",
+          "horizontalFilterLag",
+          "verticalFilterLength",
+          "harmonicThreshold",
+          "percussiveThreshold"
+        ]
+      },
+      "lifecycle": {
+        "curve.reset": "zero Double previous-magnitude array",
+        "curve.setSampleRate": "retains magnitude history, recomputes16kHz perceived bin cutoff",
+        "curve.setFftSize": "zero resized history",
+        "classifier.reset": "zero lag queue, reset horizontal filters; vertical resets every frame",
+        "EOF": "no flush/no synthesized lookahead; lag returns source causal rows"
+      },
+      "quirks": [
+        "curve Float32 divides magnitude by Double previous state then rounds toFloat32",
+        "classifier uses lower median for even populations, startup population excludes padding",
+        "moving median replaces NaN input with zero",
+        "classification enum harmonic0/percussive1/residual2; strict threshold ratios with process_t epsilon1e-7"
+      ],
+      "safety_deltas": [
+        "curve cutoff multiplication widened Int64 to avoid signed overflow",
+        "negative geometry rejected; zero bins with zero filters admitted; nonempty bins require positive filter lengths",
+        "sampleRate0 cutoff maps to0 to avoid original undefined integer conversion/division path"
+      ]
+    }
+  },
+  "cold_bindings": {
+    "location": "bindings",
+    "implemented_kind_count": 77,
+    "count_by_family": {
+      "aubio": 50,
+      "gist": 2,
+      "libxtract": 21,
+      "rubber_band": 4
+    },
+    "constructors": "N/Fs/hop required where original requires them; only source setter/default controls defaulted",
+    "source_controls": "native public APIs stay separate from frozen cold session settings; LibXtract argv is an actual Float64 input vector",
+    "EOF": "no source frame synthesis or flush; all B empty stream EOF closes without kernel call",
+    "reset": "native reset delegated only onset(clocks), whitening, Rubber; source APIs without reset require explicit recreation",
+    "precision": "Gist separate float32/float64 kinds; Rubber separate process_t variants; LibXtract Float64 statusInt32; aubioFloat32",
+    "constructor_details": {
+      "PCM": "required native unsigned frame_size/hop_size/sample_rate, accepts nonnegative Int32 or UInt32 literal, original signed admission guards retained",
+      "TSS": "requires only frame_size/hop_size, zero valid, no unrelated Fs requirement",
+      "specdesc": "requires only frame_size",
+      "whitening": "requires frame_size/hop_size/sample_rate; exact A4 source-native IEEE/MAX/min-bin route",
+      "Gist": "frame_size/sample_rate required; five source window enum values; defaults only native Hanning/maxFrequency1500",
+      "Rubber": "all native constructor parameters required; no invented threshold/filter defaults",
+      "LibXtract": "argv raw Float64 input; optional explicit spectrum_size and initialize_wavelet lifecycle, no hidden initialization; non-PCM functions do not allocate PCM workspace"
+    },
+    "onset_outputs": {
+      "onset": "Float32 fractional hop offset, continuous budget plus exact presence mask",
+      "descriptor": "Float32",
+      "thresholded": "Float32",
+      "last_sample": "UInt32 exact original get_last",
+      "last_seconds": "Float32 source getter",
+      "last_milliseconds": "Float32 source getter"
+    }
+  },
+  "open_gates": [
+    "Independent B5 source/Graph/source-safety/proof review; B4 local acceptance does not transfer automatically",
+    "Apply/review isolated AGPL private-helper forwarding proposal against accepted shared2af in integrated G tree; no live A edits",
+    "Global common runner/export composition and required final integrated full suite/checkdeps by G; no commits/push"
+  ],
+  "validation": {
+    "status": "AUTHOR_ONLY_NOT_INDEPENDENT_ACCEPTANCE",
+    "cold": "77 real Registry/Session kinds plus typed Float64 lowbits/AnyIEEE/UInt32 and source geometry/lifecycle checks",
+    "prepared": "49 exact registered kinds x32 changing frames, full cold outputs, pure actual resource bound, bitexact continued clone/state copy, reset/EOF and allocation trap",
+    "source_captures": "38 source DLL full-onset getter/reset/control observations plus12 explicit source-build PROCESS_SAMPLE_TYPE=float classifier cases; policy frozen first; immutable-native proof follows snapshot binding",
+    "quality": "B4 unchanged successful files retained; affected B5 strict20/15 and applicable test checks, failures repaired with scoped reruns only",
+    "fullsuite": "not run here; G once after integrated fan-in"
+  },
+  "prepared_graph": {
+    "location": "graph",
+    "kind_count": 49,
+    "kinds": "all aubio cold kinds except notes.default",
+    "capability": "explicit source stage/whole-onset/whole-pitch processing through common NumericOperationFactory/MIR routing",
+    "hot": "no allocation, I/O, cold Session calls, cloning, borrowed-provider retention or source lifetime recreation; explicit reset control uses only the declared noalloc reset/history-clear adapter",
+    "state": "cold clone; compatible noalloc deep copy; same explicit settings/contracts/profile; mcomb uses accepted A4 frontend state compatibility",
+    "reset": "onset native clocks only; whitening native reset; pitch/TSS/descriptor/picker explicit analytical reconstruction adapter",
+    "outputs": "all declared TSS4 polar fields, whitening2 polar fields, onset6 outputs including exact UInt32 getter",
+    "cold_only_kind_count": 28,
+    "cold_only": "notes.default, Gist2, LibXtract21, Rubber4 remain full cold Native Registry/Session operations; no Graph/prepared PASS claimed for them",
+    "MIT_boundary": "optional AGPL Graph composition links generic AGPL helper; ordinary MIT runtime/SDK does not implicitly link optional families/helper"
+  }
+}

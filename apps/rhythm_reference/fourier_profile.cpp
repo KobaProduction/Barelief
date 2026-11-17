@@ -2,6 +2,7 @@
 #include "fourier_profile.h"
 #include <kiss_backend.h>
 #include <ooura_backend.h>
+#include <pffft_backend.h>
 #include <stdexcept>
 
 namespace {
@@ -17,7 +18,8 @@ std::string_view requested_backend(const domain::ConfiguredProcessingNode& node)
     return *id;
 }
 const dsp_kernels::FourierBackendFactory* named_backend(std::string_view id) {
-    for(const auto* factory:{&desktop_fourier::kiss_backend_factory(),&desktop_fourier::ooura_backend_factory()})
+    for(const auto* factory:{&desktop_fourier::kiss_backend_factory(),&desktop_fourier::ooura_backend_factory(),
+                             &desktop_fourier::pffft_backend_factory()})
         if(id==factory->id())return factory;
     throw std::invalid_argument("Unknown research Fourier backend_id");
 }

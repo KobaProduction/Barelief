@@ -1,0 +1,23 @@
+# Explicit optional local-source closure; no installed Essentia/Python dependency.
+if(NOT DEFINED MIR_ESSENTIA_SOURCE_ROOT)
+    set(MIR_ESSENTIA_SOURCE_ROOT "${PROJECT_SOURCE_DIR}")
+endif()
+set(mir_essentia_manifest "${MIR_ESSENTIA_SOURCE_ROOT}/libs/mir_reference_ports/src/essentia/source_manifest.json")
+file(READ "${mir_essentia_manifest}" mir_essentia_manifest_json)
+string(JSON mir_essentia_count LENGTH "${mir_essentia_manifest_json}" build_inputs cpp)
+math(EXPR mir_essentia_last "${mir_essentia_count}-1")
+set(mir_essentia_sources)
+foreach(index RANGE 0 ${mir_essentia_last})
+    string(JSON source GET "${mir_essentia_manifest_json}" build_inputs cpp ${index})
+    if(NOT source MATCHES "^libs/mir_reference_ports/src/essentia/[a-z_0-9/]+[.]cpp$")
+        message(FATAL_ERROR "Unexpected native Essentia source path: ${source}")
+    endif()
+    list(APPEND mir_essentia_sources "${MIR_ESSENTIA_SOURCE_ROOT}/${source}")
+endforeach()
+add_library(mir_essentia_reference_ports STATIC ${mir_essentia_sources})
+target_compile_features(mir_essentia_reference_ports PUBLIC cxx_std_20)
+target_include_directories(mir_essentia_reference_ports PUBLIC "$<BUILD_INTERFACE:${MIR_ESSENTIA_SOURCE_ROOT}/libs/mir_reference_ports/include>"
+    PRIVATE "${MIR_ESSENTIA_SOURCE_ROOT}/libs/mir_reference_ports/src/essentia/kernels"
+    "${MIR_ESSENTIA_SOURCE_ROOT}/libs/mir_reference_ports/src/essentia/support")
+target_link_libraries(mir_essentia_reference_ports PUBLIC dsp_kernels PRIVATE rhythm_reference_peaks mir_nnls_math)
+set_target_properties(mir_essentia_reference_ports PROPERTIES AUTOMOC OFF SPDX_LICENSE_IDENTIFIER "AGPL-3.0-or-later")

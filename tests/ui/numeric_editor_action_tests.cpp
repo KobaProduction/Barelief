@@ -15,6 +15,8 @@
 #include <QTemporaryDir>
 #include <QJsonDocument>
 #include <QLineEdit>
+#include <barelief/ui_text.h>
+#include <string_view>
 #include <QComboBox>
 #include <QLineF>
 #include <cmath>
@@ -219,16 +221,19 @@ static void verify_basic_example(ActionContext& context,quint64 initialRevision,
             context.app.presenter().client().snapshot().statuses.value("analyzer").state==pipeline::State::Running,
             "Default action did not apply continuous processing");
 }
-static void run_action_oracles(CoreApplication& app){
+static ActionContext editor_context(CoreApplication& app) {
     auto* window=editor_ui_test_fixture::main_window(require);window->show();
     auto* editor=editor_ui_test_fixture::editor(*window,require);
     auto* graph=dynamic_cast<NumericEditorGraphModel*>(app._ctx.data_flow_graph.get());
     auto* scene=editor_ui_test_fixture::scene(*editor,require);
     auto* view=editor_ui_test_fixture::view(*editor,require);
     require(graph && editor->findChild<QTreeWidget*>("pipelineNodeLibrary"),"Editor components missing");
-    ActionContext context{app,window,editor,graph,scene,view};
     require(wait_until([&]{return editor->isVisible() && app.presenter().client().snapshot().graph_revision>0 &&
             !app.presenter().graph_request_pending();}),"Initial graph not applied");
+    return {app,window,editor,graph,scene,view};
+}
+static void run_action_oracles(CoreApplication& app) {
+    auto context=editor_context(app);
     const auto initialRevision=app.presenter().client().snapshot().graph_revision;
     QSignalSpy applied(&app.presenter(),&GuiPresenter::graph_apply_finished);
     const auto nodes=create_action_nodes(context);
@@ -242,6 +247,54 @@ static void run_action_oracles(CoreApplication& app){
     exercise_coordinate_free_preset(context,nodes.converter);
     verify_basic_example(context,initialRevision,applied);
 }
+static QTreeWidgetItem* library_entry(QTreeWidget& tree,const QString& kind) {
+    for(QTreeWidgetItemIterator item(&tree);*item;++item)
+        if((*item)->data(0,Qt::UserRole).toString()==kind)return *item;
+    return nullptr;
+}
+
+static void verify_source_group(QTreeWidget& tree,const QString& kind,const char* family,const char* root) {
+    const auto* entry=library_entry(tree,kind);
+    require(entry && entry->parent() && entry->parent()->parent(),"Prepared entry has selectable library group");
+    require(entry->parent()->text(0)==QString::fromUtf8(family),"Group comes from actual source library");
+    require(entry->parent()->parent()->text(0)==ui::text(root),"Entry is in the expected subject folder");
+}
+
+static float pitch_silence_value(const AudioNodeModel& model) {
+    const auto& params=std::get<domain::TransformProcessingParameters>(model.numeric_node()->parameters);
+    const auto value=std::find_if(params.values.begin(),params.values.end(),[](const auto& option){return option.key=="silence";});
+    require(value!=params.values.end(),"Pitch DTO has explicit source silence");
+    return std::get<float>(std::get<signal_contracts::NumericLiteral>(value->value));
+}
+
+static void verify_pitch_silence(ActionContext& context,QtNodes::NodeId pitch) {
+    auto* model=context.graph->delegateModel<AudioNodeModel>(pitch);
+    require(model && model->numeric_node() && model->name()=="mir.aubio.pitch.yin","Pitch action creates qualified method");
+    std::unique_ptr<QWidget> form(model->parameter_widget());
+    auto* silence=form->findChild<QLineEdit*>("silence");
+    require(silence && !form->findChild<QLineEdit*>("sample_rate"),"Real silence control is available while source rate stays explicit");
+    silence->setText("-40");silence->setModified(true);
+    QMetaObject::invokeMethod(silence,"editingFinished",Qt::DirectConnection);
+    model=context.graph->delegateModel<AudioNodeModel>(pitch);
+    require(model && model->numeric_node() && pitch_silence_value(*model)==-40.f,
+            "Editing the visible pitch control updates the actual graph DTO");
+    form.reset();
+    trigger(context.window,"undoDataFlow");
+    model=context.graph->delegateModel<AudioNodeModel>(pitch);
+    require(model && model->numeric_node() && pitch_silence_value(*model)==-50.f,"Undo restores the source setting");
+}
+
+static void run_mir_catalogue_scenario(CoreApplication& app) {
+    auto context=editor_context(app);
+    auto* library=context.editor->findChild<QTreeWidget*>("pipelineNodeLibrary");
+    require(library,"Actual editor palette exists");
+    verify_source_group(*library,"mir.aubio.pitch.yin","aubio","Musical analysis");
+    verify_source_group(*library,"mir.silvet.compressor","silvet","Research processing");
+    require(!library_entry(*library,"mir.librosa.yin"),"Cold YIN has no prepared palette entry");
+    require(!library_entry(*library,"mir.aubio.statistics.centroid"),"Configured-only method has no fabricated default");
+    verify_pitch_silence(context,create_node(context,"mir.aubio.pitch.yin"));
+}
+
 int main(int argc,char** argv){
     if(!test_fixture::isolated_gui_platform())return 2;
     try{
@@ -257,6 +310,10 @@ int main(int argc,char** argv){
         char executable[]="numeric_editor_action_tests",option[]="--config";
         char* arguments[]={executable,option,encoded.data(),nullptr};int count=3;
         CoreApplication app(count,arguments,test_fixture::synthetic_capture_factory(false));
+        if(argc==2 && std::string_view(argv[1])=="--mir-catalogue") {
+            run_mir_catalogue_scenario(app);
+            return 0;
+        }
         run_action_oracles(app);
         std::puts("canonical editor actions: create/edit/copy/paste/undo/redo/delete/routes, exact presets, deferred layout/default and manual Apply isolation PASS");
         return 0;

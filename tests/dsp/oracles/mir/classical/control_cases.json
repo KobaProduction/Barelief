@@ -1,0 +1,536 @@
+{
+  "format": "mir-equivalence-cases-v1",
+  "cohort": "classical_controls",
+  "driver": "control_driver.py",
+  "cases": [
+    {
+      "id": "aubio-pitch-schmitt-controls",
+      "kind": "mir.aubio.pitch.schmitt",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "pitch",
+        "confidence"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-pitch-schmitt-controls/original-proof.json",
+        "sha256": "aac186981e9ae7aa48e9781b79ddca8bb52b89286d8b7d99902472ad183c7705"
+      }
+    },
+    {
+      "id": "aubio-pitch-fcomb-controls",
+      "kind": "mir.aubio.pitch.fcomb",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "pitch",
+        "confidence"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-pitch-fcomb-controls/original-proof.json",
+        "sha256": "401b4426c231f252764c00a2bd5f5d3fa4efef7b490538c8c60fda8a977c4bc5"
+      }
+    },
+    {
+      "id": "aubio-pitch-mcomb-controls",
+      "kind": "mir.aubio.pitch.mcomb",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "pitch",
+        "confidence"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-pitch-mcomb-controls/original-proof.json",
+        "sha256": "430fb2dc14fb60ea08b54c8a38c671c263fef05050dc35f3cfb866b1b5e9f16c"
+      }
+    },
+    {
+      "id": "aubio-pitch-yin-controls",
+      "kind": "mir.aubio.pitch.yin",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "pitch",
+        "confidence"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-pitch-yin-controls/original-proof.json",
+        "sha256": "365410adb2232c20217aa69113c2933154e9e3476114926384857070d8d511a6"
+      }
+    },
+    {
+      "id": "aubio-pitch-yinfast-controls",
+      "kind": "mir.aubio.pitch.yinfast",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "pitch",
+        "confidence"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-pitch-yinfast-controls/original-proof.json",
+        "sha256": "7712ec6b67a5dc66310958abcdee93aff2833faae4d4c9c184096e7f9a117fd2"
+      }
+    },
+    {
+      "id": "aubio-pitch-yinfft-controls",
+      "kind": "mir.aubio.pitch.yinfft",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "pitch",
+        "confidence"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-pitch-yinfft-controls/original-proof.json",
+        "sha256": "969f4503b0d9bd0a9538f0d446df76de7a8a124086fccde23a601b3b1e5dc9f0"
+      }
+    },
+    {
+      "id": "aubio-pitch-specacf-controls",
+      "kind": "mir.aubio.pitch.specacf",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "pitch",
+        "confidence"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-pitch-specacf-controls/original-proof.json",
+        "sha256": "7567b3adc293785888cb515f6fca193bd6c53e41a9935fc284594e5e52610f07"
+      }
+    },
+    {
+      "id": "aubio-pitch-default-controls",
+      "kind": "mir.aubio.pitch.default",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "pitch",
+        "confidence"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-pitch-default-controls/original-proof.json",
+        "sha256": "443948df47b1358a829059e71e33a365080b272af7a7e35c0a0fc447daaede05"
+      }
+    },
+    {
+      "id": "aubio-onset-energy-controls",
+      "kind": "mir.aubio.onset.energy",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "onset",
+        "descriptor",
+        "thresholded",
+        "last_sample",
+        "last_seconds",
+        "last_milliseconds"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-onset-energy-controls/original-proof.json",
+        "sha256": "51c9b771e8b376dd1155aa2541691579dcb418fa90ee9367a1d23c33ead169fc"
+      }
+    },
+    {
+      "id": "aubio-onset-hfc-controls",
+      "kind": "mir.aubio.onset.hfc",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "onset",
+        "descriptor",
+        "thresholded",
+        "last_sample",
+        "last_seconds",
+        "last_milliseconds"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-onset-hfc-controls/original-proof.json",
+        "sha256": "061dcc44bfc057f72a0fbe2d93d8130412f06d116738f5417810f440d5d8c878"
+      }
+    },
+    {
+      "id": "aubio-onset-complex-controls",
+      "kind": "mir.aubio.onset.complex",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "onset",
+        "descriptor",
+        "thresholded",
+        "last_sample",
+        "last_seconds",
+        "last_milliseconds"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-onset-complex-controls/original-proof.json",
+        "sha256": "b8dbaf0cadbcd95a3007a73dc2ed07acfbb95b153c6ff079f1f82d3ff54441b4"
+      }
+    },
+    {
+      "id": "aubio-onset-phase-controls",
+      "kind": "mir.aubio.onset.phase",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "onset",
+        "descriptor",
+        "thresholded",
+        "last_sample",
+        "last_seconds",
+        "last_milliseconds"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-onset-phase-controls/original-proof.json",
+        "sha256": "06a45e9d67e91fd2afdd29b41a00558dbce3552e0d0282ad9c9e8c824710c3e1"
+      }
+    },
+    {
+      "id": "aubio-onset-wphase-controls",
+      "kind": "mir.aubio.onset.wphase",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "onset",
+        "descriptor",
+        "thresholded",
+        "last_sample",
+        "last_seconds",
+        "last_milliseconds"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-onset-wphase-controls/original-proof.json",
+        "sha256": "2f3f46a279560f40dd1eadf1369d358de02ce7b050a055c174226314409e8392"
+      }
+    },
+    {
+      "id": "aubio-onset-kl-controls",
+      "kind": "mir.aubio.onset.kl",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "onset",
+        "descriptor",
+        "thresholded",
+        "last_sample",
+        "last_seconds",
+        "last_milliseconds"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-onset-kl-controls/original-proof.json",
+        "sha256": "1775655b0fe3f00e0cd2bd5787dbc614f3775f78a5c7cf4157ccc69be6e5eb12"
+      }
+    },
+    {
+      "id": "aubio-onset-mkl-controls",
+      "kind": "mir.aubio.onset.mkl",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "onset",
+        "descriptor",
+        "thresholded",
+        "last_sample",
+        "last_seconds",
+        "last_milliseconds"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-onset-mkl-controls/original-proof.json",
+        "sha256": "d0eede97ef3f799c279ab269e9c1a65bdadb8edcca2c2cd4c5b869ae906af552"
+      }
+    },
+    {
+      "id": "aubio-onset-specdiff-controls",
+      "kind": "mir.aubio.onset.specdiff",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "onset",
+        "descriptor",
+        "thresholded",
+        "last_sample",
+        "last_seconds",
+        "last_milliseconds"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-onset-specdiff-controls/original-proof.json",
+        "sha256": "4d1b2fce6bb9a01c57ffbcf7e7f3970aab7af375f19d292ddefc231894f30811"
+      }
+    },
+    {
+      "id": "aubio-onset-specflux-controls",
+      "kind": "mir.aubio.onset.specflux",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "onset",
+        "descriptor",
+        "thresholded",
+        "last_sample",
+        "last_seconds",
+        "last_milliseconds"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-onset-specflux-controls/original-proof.json",
+        "sha256": "cc50a51a7337ee5fe17e8365391a8fc4e25487078d1411be1db4537d3847e2eb"
+      }
+    },
+    {
+      "id": "aubio-onset-default-controls",
+      "kind": "mir.aubio.onset.default",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "onset",
+        "descriptor",
+        "thresholded",
+        "last_sample",
+        "last_seconds",
+        "last_milliseconds"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-onset-default-controls/original-proof.json",
+        "sha256": "a839a3fef2930efacade901f4b88e8fb27563eae1cc3e3882cd683aa45348920"
+      }
+    },
+    {
+      "id": "aubio-onset-old_default-controls",
+      "kind": "mir.aubio.onset.old_default",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "onset",
+        "descriptor",
+        "thresholded",
+        "last_sample",
+        "last_seconds",
+        "last_milliseconds"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-onset-old_default-controls/original-proof.json",
+        "sha256": "9f454aadf93a8dd129b3869ef7f9bb12fc996d96349b4588cb0e96c9f43e2078"
+      }
+    },
+    {
+      "id": "aubio-onset-complexdomain-controls",
+      "kind": "mir.aubio.onset.complexdomain",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "onset",
+        "descriptor",
+        "thresholded",
+        "last_sample",
+        "last_seconds",
+        "last_milliseconds"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-onset-complexdomain-controls/original-proof.json",
+        "sha256": "3e5cc3e2e492d093a4117127449862fb4112859e1c39077e2f08a75bd498a2d6"
+      }
+    },
+    {
+      "id": "aubio-onset-centroid-controls",
+      "kind": "mir.aubio.onset.centroid",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "onset",
+        "descriptor",
+        "thresholded",
+        "last_sample",
+        "last_seconds",
+        "last_milliseconds"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-onset-centroid-controls/original-proof.json",
+        "sha256": "40d7f465dd798d97cc9dc2de3fc6f4fac5cf159d3720ff00539056f76ebe5162"
+      }
+    },
+    {
+      "id": "aubio-onset-spread-controls",
+      "kind": "mir.aubio.onset.spread",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "onset",
+        "descriptor",
+        "thresholded",
+        "last_sample",
+        "last_seconds",
+        "last_milliseconds"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-onset-spread-controls/original-proof.json",
+        "sha256": "b8d59a2a2a11814142946ae870c1c32edafda5167c330d57ea3ee58aa216ed8d"
+      }
+    },
+    {
+      "id": "aubio-onset-skewness-controls",
+      "kind": "mir.aubio.onset.skewness",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "onset",
+        "descriptor",
+        "thresholded",
+        "last_sample",
+        "last_seconds",
+        "last_milliseconds"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-onset-skewness-controls/original-proof.json",
+        "sha256": "f2ce7e9c037bcde74ce9b6418623694a828d961524e05805880c543a8d9682cc"
+      }
+    },
+    {
+      "id": "aubio-onset-kurtosis-controls",
+      "kind": "mir.aubio.onset.kurtosis",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "onset",
+        "descriptor",
+        "thresholded",
+        "last_sample",
+        "last_seconds",
+        "last_milliseconds"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-onset-kurtosis-controls/original-proof.json",
+        "sha256": "e133d2c7974ebda705c9cfd4ff457c6948d4fe3f0e9726b851f1939fa67d6ef1"
+      }
+    },
+    {
+      "id": "aubio-onset-slope-controls",
+      "kind": "mir.aubio.onset.slope",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "onset",
+        "descriptor",
+        "thresholded",
+        "last_sample",
+        "last_seconds",
+        "last_milliseconds"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-onset-slope-controls/original-proof.json",
+        "sha256": "ee6c308e81f5f458b509c200572d2a060e6f75797cb7ea20b09f6358c6345fb7"
+      }
+    },
+    {
+      "id": "aubio-onset-decrease-controls",
+      "kind": "mir.aubio.onset.decrease",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "onset",
+        "descriptor",
+        "thresholded",
+        "last_sample",
+        "last_seconds",
+        "last_milliseconds"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-onset-decrease-controls/original-proof.json",
+        "sha256": "0a39f37eae74cfd2dc3cc67a9d0cf7334d3907e9996dcfb7433ba5aa878e9e1f"
+      }
+    },
+    {
+      "id": "aubio-onset-rolloff-controls",
+      "kind": "mir.aubio.onset.rolloff",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "onset",
+        "descriptor",
+        "thresholded",
+        "last_sample",
+        "last_seconds",
+        "last_milliseconds"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-onset-rolloff-controls/original-proof.json",
+        "sha256": "3ae4330cc92f3b0c096c2b9cb84928afa07bee8a82f11e1fc41154297e51afba"
+      }
+    },
+    {
+      "id": "aubio-notes-silence",
+      "kind": "mir.aubio.notes.default",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "note_on",
+        "velocity",
+        "note_off"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-notes-silence/original-proof.json",
+        "sha256": "d85a7f13fac91e6b407c3595fe2a334488dc113980784da1ddcb025f2296d2a2"
+      }
+    },
+    {
+      "id": "aubio-notes-interval",
+      "kind": "mir.aubio.notes.default",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "note_on",
+        "velocity",
+        "note_off"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-notes-interval/original-proof.json",
+        "sha256": "f01489bd6af7e82a4a024621803f01788c95896516c65db85afd7b5d39a09c5d"
+      }
+    },
+    {
+      "id": "aubio-notes-release",
+      "kind": "mir.aubio.notes.default",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-aubio-configured-control",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "expected_fields": [
+        "note_on",
+        "velocity",
+        "note_off"
+      ],
+      "original": {
+        "path": "mir-f-aubio-variant-parity-v2/cases/aubio-notes-release/original-proof.json",
+        "sha256": "010234a021118f375a6687f1538b32a22f3f7704ad6b40c072efd795014ab565"
+      }
+    }
+  ]
+}

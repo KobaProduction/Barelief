@@ -25,6 +25,7 @@ bool magnitude_power(std::span<const float> magnitude,float exponent,std::span<f
 // each other. Failure may leave a successfully converted output prefix.
 // real_fft_size selects real DC/even-Nyquist endpoints and validates full half
 // spectrum geometry. Zero/Atan2 preserves signed-zero source differences.
+bool cartesian_to_polar_ieee(std::span<const float>,std::span<float>,std::span<float>,ZeroMagnitudePhase,ComplexMagnitudeNorm,std::size_t real_fft_size=0) noexcept;
 bool cartesian_to_polar(std::span<const float> complex,std::span<float> magnitude,
     std::span<float> phase,ZeroMagnitudePhase=ZeroMagnitudePhase::Zero,
     ComplexMagnitudeNorm=ComplexMagnitudeNorm::Hypot,std::size_t real_fft_size=0) noexcept;

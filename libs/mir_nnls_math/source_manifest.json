@@ -1,0 +1,24 @@
+{
+  "format": "mir-native-shared-nnls-v1",
+  "status": "AUTHOR_READY_REQUIRES_INDEPENDENT_REVIEW",
+  "sources": {
+    "chordino": {
+      "repository": "c4dm/nnls-chroma",
+      "revision": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+      "path": "nnls.c",
+      "sha256": "15d687e019bf0f09baf3d2643905b0c01d2cc6cfb72799a4e97a95fb3ae2b9f8"
+    },
+    "essentia_c4_candidate": {
+      "repository": "MTG/essentia",
+      "revision": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "local_path": "libs/mir_reference_ports/src/essentia/support/nnls.cpp",
+      "sha256": "f2e5fe7de7a6bc3762a4bd74ddbde61cf3754dc6f01a5d8c09944dfab73dcc43"
+    }
+  },
+  "precision": "Float32 active set, Float32 Householder/Givens, source mixed double literals retained",
+  "difference": "Chordino izmax initialized0, Essentia uninitialized. Used only after source positive maximum assignment.",
+  "adaptation": "Source goto NNLS decomposed into ActiveSet candidate/admit/dual/triangular/feasibility/remove/rotate stages; padded one-based storage removes before-array pointer arithmetic.",
+  "source_domain": "No new finite/shape restrictions on solver working domain; nonpositive row/column counts retain source mode2.",
+  "source_delta": "One-based padded owned buffers remove source before-array pointer arithmetic. Value API returns activation/dual/residual/mode; solve_in_place additionally preserves source A/B/X/W/ZZ/INDEX, leading-dimension padding, residual, mode and return-code mutations, with seeded unused work buffers.",
+  "proof": "13 finite/degenerate/wide/invalid cases checked against pinned original nnls.c, every in-place field and padding exact; source equivalence to C4 candidate remains subject to independent review. C forwarding proposal is separate, unapplied."
+}

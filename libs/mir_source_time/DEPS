@@ -1,0 +1,1 @@
+include_rules = ['+mir_source_time', '-Qt', '-adapters', '-domain', '-application', '-dataflow_runtime']

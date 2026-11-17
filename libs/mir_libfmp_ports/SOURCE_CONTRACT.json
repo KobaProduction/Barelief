@@ -1,0 +1,198 @@
+{
+  "format": "mir-d-libfmp-source-contract-v1",
+  "pin": "ed057ba7f884e0fb267809707b2657ca034359a6",
+  "source_map": [
+    {
+      "source_path": "c5/c5s2_chord_rec_template.py",
+      "source_file_sha256": "bb4f99188d2624b6f328d3b2a09469e282990cdf89d6f85108bcdc5ef1ab4fd6",
+      "functions": [
+        {
+          "source_function": "generate_chord_templates",
+          "source_lines": [
+            110,
+            130
+          ],
+          "source_function_utf8_sha256": "9210bd2120656650fb9022babda800b39428f879d97d3febca1cd3dda36258ac",
+          "source_arguments": "nonchord=False",
+          "source_defaults": {
+            "nonchord": "False"
+          },
+          "local_components": [
+            "libs/mir_libfmp_ports/src/templates.cpp"
+          ]
+        },
+        {
+          "source_function": "get_chord_labels",
+          "source_lines": [
+            89,
+            107
+          ],
+          "source_function_utf8_sha256": "99a3b3eaf5bbb172422f930b4135129a0548a20cd653c1505ac0a3e74f6a333f",
+          "source_arguments": "ext_minor='m', nonchord=False",
+          "source_defaults": {
+            "ext_minor": "'m'",
+            "nonchord": "False"
+          },
+          "local_components": [
+            "libs/mir_libfmp_ports/src/templates.cpp"
+          ]
+        },
+        {
+          "source_function": "chord_recognition_template",
+          "source_lines": [
+            133,
+            160
+          ],
+          "source_function_utf8_sha256": "4921e12bfbc3622d52742a7a05e0c1b0e9dd217bd660a4910c545427d216efe4",
+          "source_arguments": "X, norm_sim='1', nonchord=False",
+          "source_defaults": {
+            "norm_sim": "'1'",
+            "nonchord": "False"
+          },
+          "local_components": [
+            "libs/mir_libfmp_ports/src/templates.cpp"
+          ]
+        },
+        {
+          "source_function": "compute_eval_measures",
+          "source_lines": [
+            255,
+            283
+          ],
+          "source_function_utf8_sha256": "dbd5e8c6ea2ce2fa2f70c1ce2a1314824e7e62156def6072a7673e812c241f4e",
+          "source_arguments": "I_ref, I_est",
+          "source_defaults": {},
+          "local_components": [
+            "libs/mir_libfmp_ports/src/chord_pipeline.cpp"
+          ]
+        }
+      ]
+    },
+    {
+      "source_path": "c5/c5s3_chord_rec_hmm.py",
+      "source_file_sha256": "7c404872a8a87847bb150dfa92518084f9a27f93e601d32e1265a2c78371534b",
+      "functions": [
+        {
+          "source_function": "viterbi",
+          "source_lines": [
+            92,
+            129
+          ],
+          "source_function_utf8_sha256": "5b2078402d4648641a45d3d152d2cf8ed91841f429eca8ca714a989dd487d735",
+          "source_arguments": "A, C, B, O",
+          "source_defaults": {},
+          "local_components": [
+            "libs/mir_libfmp_ports/src/viterbi.cpp"
+          ]
+        },
+        {
+          "source_function": "viterbi_log",
+          "source_lines": [
+            133,
+            174
+          ],
+          "source_function_utf8_sha256": "e798aa0538def4aea86a05b33df2c565815b09e8eba6baa38516a96f70494900",
+          "source_arguments": "A, C, B, O",
+          "source_defaults": {},
+          "local_components": [
+            "libs/mir_libfmp_ports/src/viterbi.cpp"
+          ]
+        },
+        {
+          "source_function": "viterbi_log_likelihood",
+          "source_lines": [
+            298,
+            344
+          ],
+          "source_function_utf8_sha256": "716ababf407f945567fea4d7a63ce3f3658cd4fba6aad2d91321250d1997a36e",
+          "source_arguments": "A, C, B_O",
+          "source_defaults": {},
+          "local_components": [
+            "libs/mir_libfmp_ports/src/viterbi.cpp"
+          ]
+        },
+        {
+          "source_function": "chord_recognition_all",
+          "source_lines": [
+            347,
+            380
+          ],
+          "source_function_utf8_sha256": "9da04dbf09a2846d5448f439940cb4557cabc8d3e050f0771bb39811009e6a66",
+          "source_arguments": "X, ann_matrix, p=0.15, filt_len=None, filt_type='mean'",
+          "source_defaults": {
+            "p": "0.15",
+            "filt_len": "None",
+            "filt_type": "'mean'"
+          },
+          "local_components": [
+            "libs/mir_libfmp_ports/src/chord_pipeline.cpp"
+          ]
+        },
+        {
+          "source_function": "matrix_circular_mean",
+          "source_lines": [
+            239,
+            256
+          ],
+          "source_function_utf8_sha256": "0a79520010802dd203b43417643bbaa2e58ba14739e6ab3765f71ecbb4e62304",
+          "source_arguments": "A",
+          "source_defaults": {},
+          "local_components": [
+            "libs/mir_libfmp_ports/src/transitions.cpp"
+          ]
+        },
+        {
+          "source_function": "matrix_chord24_trans_inv",
+          "source_lines": [
+            259,
+            276
+          ],
+          "source_function_utf8_sha256": "7e029db89858167ed0fb20bd1256070d16f7db572c5f121c265d8b53a391802e",
+          "source_arguments": "A",
+          "source_defaults": {},
+          "local_components": [
+            "libs/mir_libfmp_ports/src/transitions.cpp"
+          ]
+        }
+      ]
+    },
+    {
+      "source_path": "c3/c3s1_post_processing.py",
+      "source_file_sha256": "f4d9dcc07ab15d8246c1c2beaab435f4174e502b011f312871d60b844420bdc7",
+      "functions": [
+        {
+          "source_function": "normalize_feature_sequence",
+          "source_lines": [
+            31,
+            93
+          ],
+          "source_function_utf8_sha256": "11e4a18dcd8e596e5c79202e4210a662632a2ffcd38555e71c50cee4cbf6c4bb",
+          "source_arguments": "X, norm='2', threshold=0.0001, v=None",
+          "source_defaults": {
+            "norm": "'2'",
+            "threshold": "0.0001",
+            "v": "None"
+          },
+          "local_components": [
+            "libs/mir_libfmp_ports/src/normalization.cpp"
+          ]
+        }
+      ]
+    }
+  ],
+  "lifecycle": {
+    "mode": "Cold allocating complete batch/sequence, noncausal and full lookahead as original APIs. No prepared hot noalloc claim.",
+    "state": "Processors retain immutable settings/dependency handles only; numerical matrices/plans/decoder pointers are per call. No retained audio clock/history between calls.",
+    "reset": "Source has no reset API; descriptor declares NotApplicable and reset_native throws. No invented reset semantics.",
+    "eof": "Each submitted batch is complete source input. Center/padding/frame counts, resampler rounding then fix-length/scale and filter tail flush are per source batch. No invented streaming EOF event.",
+    "clock": "Original sr/N/hop/window and sample count settings flow to source kernels; no forced36k/4096/600 profile."
+  },
+  "input_output_contract": "NUMERIC_TYPES.json",
+  "license": "MIT",
+  "common_contract": "../mir_librosa_ports/SOURCE_CONTRACT.json",
+  "status": "SOURCE_HANDOFF_PENDING_INTEGRATED_VALIDATION_AND_INDEPENDENT_REVIEW",
+  "common_dsp_reuse": {
+    "median": "Shared typed order statistics: HPSS symmetric padding uses the even upper order statistic; libfmp odd median uses zero padding; NumPy-style D reductions use the mean of both central values. NaN selection in SciPy median footprints is undefined; the C++ selector handles NaN before comparison.",
+    "viterbi": "Shared ordered predecessor reduction takes typed candidate arithmetic and a policy comparator. pYIN keeps sparse log scores, UInt16 backpointers and observation addition after search; libfmp keeps linear/log arithmetic, first-NaN/first-tie semantics and full D/E/S outputs."
+  }
+}

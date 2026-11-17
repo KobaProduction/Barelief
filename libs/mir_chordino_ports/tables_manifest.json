@@ -1,0 +1,18 @@
+{
+  "format": "mir-source-tables-v1",
+  "source_revision": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+  "source_files": {
+    "chromamethods.cpp": "a697d312f3da5ce199a0f93f5637b4f713e44c0e37a505089830f1e556e483fa",
+    "chromamethods.h": "30ac888fec953fbe0c895ac9177ee22269423f0fb4bb1474eb33fc7e45d89498"
+  },
+  "local_file": "src/chord_tables.h",
+  "local_sha256": "8b933d4a2e0577be8d75d4ca227717aebb1c6abc128d69b13a74d111c9b74ea0",
+  "tables": [
+    "basswindow",
+    "treblewindow",
+    "chord_suffixes36",
+    "chord_profiles18x24",
+    "bass_names13x12",
+    "root_names12"
+  ]
+}

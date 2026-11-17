@@ -1,0 +1,263 @@
+{
+  "format": "mir-e-source-component-map-v1",
+  "status": "AUTHOR_READY_REQUIRES_INDEPENDENT_REVIEW",
+  "revision": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+  "components": [
+    {
+      "target": "libs/mir_chordino_ports/include/mir_chordino_ports/chord_stages.h",
+      "sources": [
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "Chordino.h",
+          "sha256": "f9c83579bb32f5f7e27277380dbb8d3ad5c577edefc76dd3df42577d48c22681"
+        },
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "chromamethods.h",
+          "sha256": "30ac888fec953fbe0c895ac9177ee22269423f0fb4bb1474eb33fc7e45d89498"
+        },
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "viterbi.h",
+          "sha256": "ef810f529154217a308c0575594b7459a9ed542346ec4de37b55d56808178674"
+        }
+      ],
+      "adaptation": "Decomposed local C++ source arithmetic/state/output behavior; shared NNLS math only, source dictionary-by-value behavior in Essentia is unrelated and unchanged."
+    },
+    {
+      "target": "libs/mir_chordino_ports/include/mir_chordino_ports/pipeline.h",
+      "sources": [
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "NNLSBase.h",
+          "sha256": "3785d521d8258bceb7b88334eb27b54d5ec6631f880da4f297011e9595c0bc9d"
+        },
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "NNLSChroma.h",
+          "sha256": "7e2d29fff36952a0e6b8b97c7d6ae17caeaf86e3dd20e425cda36434eb171622"
+        },
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "Chordino.h",
+          "sha256": "f9c83579bb32f5f7e27277380dbb8d3ad5c577edefc76dd3df42577d48c22681"
+        },
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "Tuning.h",
+          "sha256": "ce63a12031bd4df6d2bf5d2f906f67eb68e039267699dc55eee1e8d51d9a0e8a"
+        }
+      ],
+      "adaptation": "Decomposed local C++ source arithmetic/state/output behavior; shared NNLS math only, source dictionary-by-value behavior in Essentia is unrelated and unchanged."
+    },
+    {
+      "target": "libs/mir_chordino_ports/include/mir_chordino_ports/spectral_stages.h",
+      "sources": [
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "NNLSBase.h",
+          "sha256": "3785d521d8258bceb7b88334eb27b54d5ec6631f880da4f297011e9595c0bc9d"
+        },
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "NNLSChroma.h",
+          "sha256": "7e2d29fff36952a0e6b8b97c7d6ae17caeaf86e3dd20e425cda36434eb171622"
+        },
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "chromamethods.h",
+          "sha256": "30ac888fec953fbe0c895ac9177ee22269423f0fb4bb1474eb33fc7e45d89498"
+        }
+      ],
+      "adaptation": "Decomposed local C++ source arithmetic/state/output behavior; shared NNLS math only, source dictionary-by-value behavior in Essentia is unrelated and unchanged."
+    },
+    {
+      "target": "libs/mir_chordino_ports/include/mir_chordino_ports/spectrum_input.h",
+      "sources": [
+        {
+          "repository": "vamp-plugins/vamp-plugin-sdk",
+          "path": "src/vamp-hostsdk/PluginInputDomainAdapter.cpp",
+          "sha256": "c775e21f19fca94d7cc595e678a2b57d76f6aec18559f7dd9c1b91a6b19570c0"
+        },
+        {
+          "repository": "vamp-plugins/vamp-plugin-sdk",
+          "path": "src/vamp-hostsdk/Window.h",
+          "sha256": "b09fce78951f484bee0e80603bcb8a6ee8b1d0f24540393434fcee1fd1ce126c"
+        }
+      ],
+      "adaptation": "Source-specific test-host profile port: Double periodic Hann, half-N sample rotation, common Double rFFT, Float32 interleaving, exact half-N sec/nsec adjustment and source 1ns policy. No SDK runtime."
+    },
+    {
+      "target": "libs/mir_chordino_ports/src/chord_decoder.cpp",
+      "sources": [
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "viterbi.cpp",
+          "sha256": "2ef53e9f8325dcf59bce9fe46bf4948d1803125d6786f0a37a80790660932ccd"
+        },
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "Chordino.cpp",
+          "sha256": "92b212e8dbe0c044273ad797dc96da9389d56d30ca1db84ef8a8dec898797005"
+        }
+      ],
+      "adaptation": "Decomposed local C++ source arithmetic/state/output behavior; shared NNLS math only, source dictionary-by-value behavior in Essentia is unrelated and unchanged."
+    },
+    {
+      "target": "libs/mir_chordino_ports/src/chord_dictionary.cpp",
+      "sources": [
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "chromamethods.cpp",
+          "sha256": "a697d312f3da5ce199a0f93f5637b4f713e44c0e37a505089830f1e556e483fa"
+        }
+      ],
+      "adaptation": "Decomposed local C++ source arithmetic/state/output behavior; shared NNLS math only, source dictionary-by-value behavior in Essentia is unrelated and unchanged."
+    },
+    {
+      "target": "libs/mir_chordino_ports/src/chord_events.cpp",
+      "sources": [
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "Chordino.cpp",
+          "sha256": "92b212e8dbe0c044273ad797dc96da9389d56d30ca1db84ef8a8dec898797005"
+        }
+      ],
+      "adaptation": "Decomposed local C++ source arithmetic/state/output behavior; shared NNLS math only, source dictionary-by-value behavior in Essentia is unrelated and unchanged."
+    },
+    {
+      "target": "libs/mir_chordino_ports/src/chord_tables.h",
+      "sources": [
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "chromamethods.cpp",
+          "sha256": "a697d312f3da5ce199a0f93f5637b4f713e44c0e37a505089830f1e556e483fa"
+        },
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "chromamethods.h",
+          "sha256": "30ac888fec953fbe0c895ac9177ee22269423f0fb4bb1474eb33fc7e45d89498"
+        }
+      ],
+      "adaptation": "Decomposed local C++ source arithmetic/state/output behavior; shared NNLS math only, source dictionary-by-value behavior in Essentia is unrelated and unchanged."
+    },
+    {
+      "target": "libs/mir_chordino_ports/src/chroma.cpp",
+      "sources": [
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "NNLSChroma.cpp",
+          "sha256": "873a7f6c19f80b2d65d294f9cdc5effa168ae7aa2670abe5ea602ca65adaa4c8"
+        },
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "Chordino.cpp",
+          "sha256": "92b212e8dbe0c044273ad797dc96da9389d56d30ca1db84ef8a8dec898797005"
+        },
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "chromamethods.cpp",
+          "sha256": "a697d312f3da5ce199a0f93f5637b4f713e44c0e37a505089830f1e556e483fa"
+        }
+      ],
+      "adaptation": "Decomposed local C++ source arithmetic/state/output behavior; shared NNLS math only, source dictionary-by-value behavior in Essentia is unrelated and unchanged."
+    },
+    {
+      "target": "libs/mir_chordino_ports/src/log_kernel.cpp",
+      "sources": [
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "chromamethods.cpp",
+          "sha256": "a697d312f3da5ce199a0f93f5637b4f713e44c0e37a505089830f1e556e483fa"
+        }
+      ],
+      "adaptation": "Decomposed local C++ source arithmetic/state/output behavior; shared NNLS math only, source dictionary-by-value behavior in Essentia is unrelated and unchanged."
+    },
+    {
+      "target": "libs/mir_chordino_ports/src/log_spectrum.cpp",
+      "sources": [
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "NNLSBase.cpp",
+          "sha256": "b8e4d169fed528d24db0de7239be3e61292e1b81f25979baec3e7c2e05a7e962"
+        }
+      ],
+      "adaptation": "Decomposed local C++ source arithmetic/state/output behavior; shared NNLS math only, source dictionary-by-value behavior in Essentia is unrelated and unchanged."
+    },
+    {
+      "target": "libs/mir_chordino_ports/src/parameters.cpp",
+      "sources": [
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "NNLSBase.cpp",
+          "sha256": "b8e4d169fed528d24db0de7239be3e61292e1b81f25979baec3e7c2e05a7e962"
+        }
+      ],
+      "adaptation": "Decomposed local C++ source arithmetic/state/output behavior; shared NNLS math only, source dictionary-by-value behavior in Essentia is unrelated and unchanged."
+    },
+    {
+      "target": "libs/mir_chordino_ports/src/pipeline.cpp",
+      "sources": [
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "NNLSBase.cpp",
+          "sha256": "b8e4d169fed528d24db0de7239be3e61292e1b81f25979baec3e7c2e05a7e962"
+        },
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "NNLSChroma.cpp",
+          "sha256": "873a7f6c19f80b2d65d294f9cdc5effa168ae7aa2670abe5ea602ca65adaa4c8"
+        },
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "Chordino.cpp",
+          "sha256": "92b212e8dbe0c044273ad797dc96da9389d56d30ca1db84ef8a8dec898797005"
+        },
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "Tuning.cpp",
+          "sha256": "32622a16eac5e2267c28dab202e16fabc814badfc38140116d3cda6955942d48"
+        }
+      ],
+      "adaptation": "Decomposed local C++ source arithmetic/state/output behavior; shared NNLS math only, source dictionary-by-value behavior in Essentia is unrelated and unchanged."
+    },
+    {
+      "target": "libs/mir_chordino_ports/src/spectrum_input.cpp",
+      "sources": [
+        {
+          "repository": "vamp-plugins/vamp-plugin-sdk",
+          "path": "src/vamp-hostsdk/PluginInputDomainAdapter.cpp",
+          "sha256": "c775e21f19fca94d7cc595e678a2b57d76f6aec18559f7dd9c1b91a6b19570c0"
+        },
+        {
+          "repository": "vamp-plugins/vamp-plugin-sdk",
+          "path": "src/vamp-hostsdk/Window.h",
+          "sha256": "b09fce78951f484bee0e80603bcb8a6ee8b1d0f24540393434fcee1fd1ce126c"
+        }
+      ],
+      "adaptation": "Source-specific test-host profile port: Double periodic Hann, half-N sample rotation, common Double rFFT, Float32 interleaving, exact half-N sec/nsec adjustment and source 1ns policy. No SDK runtime."
+    },
+    {
+      "target": "libs/mir_chordino_ports/src/whitening.cpp",
+      "sources": [
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "NNLSChroma.cpp",
+          "sha256": "873a7f6c19f80b2d65d294f9cdc5effa168ae7aa2670abe5ea602ca65adaa4c8"
+        },
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "Chordino.cpp",
+          "sha256": "92b212e8dbe0c044273ad797dc96da9389d56d30ca1db84ef8a8dec898797005"
+        },
+        {
+          "repository": "c4dm/nnls-chroma",
+          "path": "chromamethods.cpp",
+          "sha256": "a697d312f3da5ce199a0f93f5637b4f713e44c0e37a505089830f1e556e483fa"
+        }
+      ],
+      "adaptation": "Decomposed local C++ source arithmetic/state/output behavior; shared NNLS math only, source dictionary-by-value behavior in Essentia is unrelated and unchanged."
+    }
+  ],
+  "guard": "Typed pipeline block<4 rejects the source oversampled kernel out-of-bounds domain; PCM host separately requires even N>=2. Float32 useNNLS outside finite int conversion domain is explicit SourceUndefinedDomain. No new finite/shape restrictions are claimed on source-defined numeric values."
+}

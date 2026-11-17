@@ -1,0 +1,4 @@
+Source adapted from the modified libsoxr bundled in python-soxr1.1.0.
+Copyright(c)2007-2018 Rob Sykes. LGPL-2.1-or-later.
+Bessel I0 numerical primitive: Copyright(c)1996 Takuya Ooura, permissive notice in bessel.cpp.
+Local C++ stages preserve source quality/coefficients/decimation/precision/zero EOF paths; no external libsoxr runtime.

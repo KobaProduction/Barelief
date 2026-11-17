@@ -6,16 +6,20 @@
 #include "pipeline/engine_models.h"
 #include <domain/processing_contracts.h>
 #include <optional>
+#include <span>
 class NodePreviewCard;
 class NodeParameterModel;
 class QMenu;
 class QVBoxLayout;
 class QFormLayout;
 class QLineEdit;
+namespace numeric_editor { struct ResearchNodeDescriptor; }
+
 class AudioNodeModel final : public QtNodes::NodeDelegateModel {
     Q_OBJECT
 public:
     explicit AudioNodeModel(QString kind);
+    explicit AudioNodeModel(const numeric_editor::ResearchNodeDescriptor&);
     QString name() const override { return _kind; }
     QString caption() const override;
     static QString default_caption(const QString& kind);
@@ -101,7 +105,10 @@ protected:
     bool eventFilter(QObject *object, QEvent *event) override;
 private:
     NodeParameterModel* _parameters=nullptr;
+    AudioNodeModel(QString kind,std::optional<domain::ConfiguredProcessingNode> initial,
+                   QString caption_key,QString source_library,std::span<const domain::ParameterDescriptor>);
     QString _kind;
+    QString _research_caption_key,_source_library;
     QPointer<QWidget> _widget;
     QPointer<QLabel> _processing_activity;
     bool _activity_measured=false,_activity_active=false;

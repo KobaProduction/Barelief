@@ -2207,6 +2207,48 @@ static bool retired_pcm_onset_block_refused() {
     CHECK(same_processing_parameters(unchanged.parameters,graph.nodes.front().parameters));
     return retired_pcm_onset_graph_refused();
 }
+static ConfiguredProcessingNode configured_mir_node() {
+    ConfiguredProcessingNode node;
+    node.id=7;
+    node.kind="mir.silvet.compressor";
+    node.parameters=TransformProcessingParameters{{{"sampleRate",NumericLiteral{std::int64_t(48000)}}}};
+    std::uint32_t channel=0;
+    NumericContract pcm;
+    pcm.clock={"pcm",{1,48000},48000};
+    pcm.channel_order=std::span(&channel,1);
+    pcm.shape.rank=Rank::Vector;
+    pcm.shape.axes={Axis::Sample,Axis::None};
+    pcm.shape.extents={ExtentBounds{256,256},ExtentBounds{1,1}};
+    NumericContract gain;
+    gain.clock=pcm.clock;
+    gain.channel_order=pcm.channel_order;
+    const auto require_owned=[](bool okay,const char*){if(!okay)std::abort();};
+    const FrameLimits limits{64,1000000,16777216,16777216,1024,16777216};
+    const auto port=[&](PortId id,PortDirection direction,const NumericContract& contract){
+        return numeric_test_builders::port(id,direction,contract,limits,16777216,require_owned,"MIR stored port");
+    };
+    node.inputs={port(0,PortDirection::Input,pcm)};
+    node.outputs={port(0,PortDirection::Output,pcm),port(1,PortDirection::Output,gain)};
+    return node;
+}
+static bool prepared_mir_project_roundtrip() {
+    NumericProcessingGraph graph;
+    graph.graph_id="main";
+    const auto node=configured_mir_node();
+    graph.nodes={node};
+    NumericProjectDocument project;
+    NumericProcessingGraph decoded;
+    CHECK(create_numeric_project(graph,{},project));
+    CHECK(read_numeric_draft(project,decoded));
+    CHECK(decoded.nodes.size()==1 && decoded.nodes.front().kind==node.kind && decoded.nodes.front().id==node.id);
+    CHECK(same_processing_parameters(decoded.nodes.front().parameters,node.parameters));
+    CHECK(decoded.nodes.front().inputs.size()==1 && decoded.nodes.front().outputs.size()==2);
+    CHECK(same_contract(std::get<NumericContract>(decoded.nodes.front().inputs[0].contract.view()),
+                        std::get<NumericContract>(node.inputs[0].contract.view())));
+    CHECK(same_contract(std::get<NumericContract>(decoded.nodes.front().outputs[1].contract.view()),
+                        std::get<NumericContract>(node.outputs[1].contract.view())));
+    return true;
+}
 static int run_document_scenarios() {
     int failures=0;
     failures+=!retired_pcm_onset_block_refused();
@@ -2224,6 +2266,7 @@ static int run_manager_scenarios() {
 int main(int argc,char** argv) {
     QCoreApplication app(argc,argv);const auto arguments=app.arguments();
     if(arguments.size()==3&&arguments[1]=="--check-source")return check_source_argument(arguments[2]);
+    if(arguments.size()==2 && arguments[1]=="--mir-project-roundtrip")return prepared_mir_project_roundtrip()?0:1;
     if(!path_normalization())return 1;
 #ifdef NUMERIC_CONFIG_MANAGER_TESTS
     if(arguments.size()==4&&arguments[1]=="--verify-project")return verify_current_project(arguments[2],arguments[3])?0:1;

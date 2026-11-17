@@ -1,0 +1,241 @@
+{
+  "format": "mir-numeric-equivalence-cases-v1",
+  "driver": "registered_comparisons.py",
+  "source_pins": {
+    "librosa": "51a1c911c2305eba3411f9f80137d5b09d8f139f",
+    "libfmp": "ed057ba7f884e0fb267809707b2657ca034359a6"
+  },
+  "cases": [
+    {
+      "id": "offline-cqt-to-chord-template-f32",
+      "kind": "mir.librosa.chroma_cqt",
+      "observer": "mir_d_runtime_observer.exe",
+      "family": "librosa+libfmp",
+      "source_pin": "51a1c911c2305eba3411f9f80137d5b09d8f139f",
+      "mode": "offline_pipeline",
+      "prepared": false,
+      "driver_case": "cqt_chord_pipeline",
+      "counts_as_public_operation": false,
+      "original": {
+        "state": "SEALED_SOURCE_OUTPUTS",
+        "path": "mir-independent-expectations-v1/d-cqt-template",
+        "source_authority": {
+          "path": "C:\\Users\\Koba\\.codex\\worktrees\\mir-native-oracles\\shared-frontend-source\\.agent-workspace\\mir-original-sources\\libfmp-ed057ba7\\PIN.json",
+          "sha256": "e51bc16d1a0283f500b071e1ff114f0fafe1264a707c966faf78ad12241ece27",
+          "revision": "ed057ba7f884e0fb267809707b2657ca034359a6",
+          "repository": "meinardmueller/libfmp"
+        },
+        "launcher": {
+          "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-libfmp-oracle/Scripts/python.exe",
+          "sha256": "553e867886f2a2672e6473d589d322133716a60dbbeb38be06266460b1037d3d"
+        },
+        "sealed_expectations": {
+          "capture": {
+            "path": "mir-independent-expectations-v1/d-cqt-template/capture.json",
+            "sha256": "5a0b0effb368e90e96621be36fb822eb31a0190bd6594e9ec27dfb3e3571b218"
+          },
+          "execution": {
+            "path": "mir-independent-expectations-v1/d-cqt-template/execution.json",
+            "sha256": "dfd70b975ef0301994a929ce5a8002cbd8546dbf0d1caad7b72ac73eb7a0f086"
+          },
+          "recipe": {
+            "path": "mir-d-pipeline-original-run-v1/independent-generation-recipe.json",
+            "sha256": "862241cce8f2f6e47f0b2a8ed1ac7cec0b0a327bda127f5a6eaf2b90617ce6cf"
+          },
+          "producer": {
+            "path": "mir-d-per-block-source-v3/source/tests/dsp/oracles/mir/librosa/produce_pipeline_original.py",
+            "sha256": "89e7fc527830b594c4d80786b9299abd50e3a4b8355f3362a7a0dbe6143bf906"
+          },
+          "historical_workspace": "C:\\Users\\Koba\\Documents\\Codex\\2026-11-11\\ai-science-issue-owner-repo-issue\\work"
+        }
+      },
+      "stages": [
+        {
+          "id": "chroma-cqt-f32-defaults",
+          "kind": "mir.librosa.chroma_cqt",
+          "observer": "mir_d_runtime_observer.exe",
+          "source_pin": "51a1c911c2305eba3411f9f80137d5b09d8f139f",
+          "family": "librosa",
+          "mode": "registered_cold_batch",
+          "prepared": false,
+          "driver_case": "archived_variant",
+          "original": {
+            "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-librosa-variants-v1/chroma-cqt-f32-defaults/original.json",
+            "sha256": "a57207f5c52471f8a04bf382bdaa855b8ae11fe6600cac3b71e7dfa838e11201"
+          },
+          "authority": {
+            "cohort": "original-librosa-variants-v1",
+            "execution": {
+              "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-librosa-variants-v1.execution.json",
+              "sha256": "c52591f152de5487b981f3b75f1fa7ac06d2a0a2141aad44e9ea5e99a80adaf6"
+            }
+          },
+          "configuration": {
+            "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/variant-inputs-librosa-v1/chroma-cqt-f32-defaults/case.json",
+            "sha256": "53213674f4cc3b40dd8101efbdb3acc5158d4b9de8af451b65003ea1d9452fa1"
+          },
+          "original_status": "available",
+          "settings": {
+            "input_dtype": {
+              "dtype": "utf8",
+              "value": "float32"
+            }
+          },
+          "input_records": {
+            "y": {
+              "dtype": "float32-le",
+              "real": {
+                "path": "input-y.bin",
+                "dtype": "float32-le",
+                "shape": [
+                  16385
+                ],
+                "sha256": "0907ec6cb679a7625415b725ee0c3224fdb6865c093a903f72248b94b653bad1",
+                "axes": [
+                  {
+                    "name": "axis_0",
+                    "unit": "index",
+                    "coordinates": null
+                  }
+                ],
+                "order": "C"
+              }
+            }
+          },
+          "expected_fields": {
+            "chroma": {
+              "dtype": "float32-le",
+              "shape": [
+                12,
+                33
+              ]
+            }
+          },
+          "source_outputs": {
+            "chroma": {
+              "path": "output-chroma.bin",
+              "dtype": "float32-le",
+              "shape": [
+                12,
+                33
+              ],
+              "sha256": "73aef3322726236f0b69d85efc30fadd7a07afba930ede09277657a4a2a5203d",
+              "axes": [
+                {
+                  "name": "axis_0",
+                  "unit": "index",
+                  "coordinates": null
+                },
+                {
+                  "name": "axis_1",
+                  "unit": "index",
+                  "coordinates": null
+                }
+              ],
+              "order": "C"
+            }
+          },
+          "policies": {
+            "chroma": {
+              "mode": "absolute_relative",
+              "absolute": 2e-06,
+              "relative": 1e-05,
+              "rationale": "Pre-output source Float32 arithmetic/filter/SOXR core or native Float32 output budget"
+            }
+          },
+          "exact_additional_checks": {},
+          "historical_original_namespace": "C:\\Users\\Koba\\.codex\\worktrees\\mir-native-librosa-fmp\\shared-frontend-source\\.agent-workspace\\mir-d\\original-librosa-variants-v1\\chroma-cqt-f32-defaults\\original.json",
+          "result_state": "AWAITING_CURRENT_EXECUTION"
+        },
+        {
+          "kind": "mir.libfmp.chord_recognition_template",
+          "source_pin": "ed057ba7f884e0fb267809707b2657ca034359a6",
+          "settings": {
+            "input_dtype": {
+              "dtype": "utf8",
+              "value": "float32"
+            },
+            "norm_sim": {
+              "dtype": "None",
+              "value": null
+            },
+            "nonchord": {
+              "dtype": "bool",
+              "value": false
+            }
+          },
+          "expected_fields": {
+            "chord_sim": {
+              "dtype": "float64-le",
+              "shape": [
+                24,
+                33
+              ]
+            },
+            "chord_max": {
+              "dtype": "int32-le",
+              "shape": [
+                24,
+                33
+              ]
+            }
+          },
+          "policies": {
+            "chord_sim": {
+              "mode": "absolute_relative",
+              "absolute": 2e-06,
+              "relative": 1e-05,
+              "rationale": "Pre-output source Float32 arithmetic/filter/SOXR core or native Float32 output budget"
+            },
+            "chord_max": {
+              "mode": "exact",
+              "absolute": 0.0,
+              "relative": 0.0,
+              "rationale": "Source category/label/count/ratio field"
+            }
+          }
+        }
+      ],
+      "expected_fields": {
+        "chroma.chroma": {
+          "dtype": "float32-le",
+          "shape": [
+            12,
+            33
+          ]
+        },
+        "chords.chord_sim": {
+          "dtype": "float64-le",
+          "shape": [
+            24,
+            33
+          ]
+        },
+        "chords.chord_max": {
+          "dtype": "int32-le",
+          "shape": [
+            24,
+            33
+          ]
+        }
+      },
+      "connection": {
+        "from": "chroma",
+        "to": "X",
+        "dtype": "float32-le",
+        "shape": [
+          12,
+          33
+        ],
+        "layout": "C",
+        "row_axis": "index (chroma pitch class 0..11)",
+        "column_axis": "index (consecutive source frames 0..32)",
+        "sample_rate": 22050,
+        "hop_length": 512,
+        "clock_scope": "Source batch defaults used by CQT. No runtime semantic time-axis or stream timestamp is claimed."
+      },
+      "policy_basis": "Pre-native source Float32 CQT reaches the libfmp projections unchanged. The chain's similarity uses pre-existing F32 continuous policy and exact maxima, while the standalone F64 template similarity keeps its independently sealed per-method rule.",
+      "result_state": "AWAITING_CURRENT_NATIVE_EXECUTION"
+    }
+  ]
+}

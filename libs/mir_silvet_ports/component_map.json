@@ -1,0 +1,687 @@
+{
+  "format": "mir-e-source-component-map-v2",
+  "source_revision": "830d348f8571749745040af1325409932fd25cb1",
+  "status": "AUTHOR_READY_REQUIRES_INDEPENDENT_REVIEW",
+  "components": [
+    {
+      "target": "libs/mir_silvet_ports/include/mir_silvet_ports/pipeline.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "src/Silvet.h",
+          "sha256": "34d5333e33e812b756c1cf9eeb2a9b159ec6e896a12f0113c97cd1d2564c346e"
+        },
+        {
+          "repository": "cannam/silvet",
+          "path": "src/Silvet.cpp",
+          "sha256": "137713a002c878345dfb57690e230a8a94aa0a5b77e6e509c57dcc84a6bdc892"
+        }
+      ],
+      "adaptation": "Decomposed lifecycle, framing/preprocessing, serial independent-column EM, median/postprocess, notes and all 7 feature groups."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/cq/cq/ConstantQ.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "constant-q-cpp/cq/ConstantQ.h",
+          "sha256": "074a8601fee6ca347632f19cd559e0f9cc67553d002c472bb86eff5f18399afd"
+        }
+      ],
+      "adaptation": "Local namespace, source arithmetic/order retained; decomposed geometry, atom/Gram/sparse, octave buffering/interpolation, Kaiser/sinc/window primitives."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/cq/cq/CQBase.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "constant-q-cpp/cq/CQBase.h",
+          "sha256": "73a00a9b081bb6a5c0e37efc4b1dc13747a0982b1ae03c2665a701ddb22d9f88"
+        }
+      ],
+      "adaptation": "Local namespace, source arithmetic/order retained; decomposed geometry, atom/Gram/sparse, octave buffering/interpolation, Kaiser/sinc/window primitives."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/cq/cq/CQKernel.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "constant-q-cpp/cq/CQKernel.h",
+          "sha256": "d79d641d48aa352f50ee57f8a3170aaae1370b95b0793bbefce63b402756e106"
+        }
+      ],
+      "adaptation": "Local namespace, source arithmetic/order retained; decomposed geometry, atom/Gram/sparse, octave buffering/interpolation, Kaiser/sinc/window primitives."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/cq/cq/CQParameters.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "constant-q-cpp/cq/CQParameters.h",
+          "sha256": "b1ca92fce24d8885f1ab4bf64ee645bb1c07bdc0dda32c747ea972c9b7f098ee"
+        }
+      ],
+      "adaptation": "Local namespace, source arithmetic/order retained; decomposed geometry, atom/Gram/sparse, octave buffering/interpolation, Kaiser/sinc/window primitives."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/cq/cq/CQSpectrogram.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "constant-q-cpp/cq/CQSpectrogram.h",
+          "sha256": "dc1fa4d215fbc49a5e33b03659101d8a022710009ecee5c6c7fbb0cf2a0c97c1"
+        }
+      ],
+      "adaptation": "Local namespace, source arithmetic/order retained; decomposed geometry, atom/Gram/sparse, octave buffering/interpolation, Kaiser/sinc/window primitives."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/cq/src/ConstantQ.cpp",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "constant-q-cpp/src/ConstantQ.cpp",
+          "sha256": "1ce6f40ec5b9147633e615edbaf7176957cfefee61021eaa780b7b65529b6e91"
+        }
+      ],
+      "adaptation": "Local namespace, source arithmetic/order retained; decomposed geometry, atom/Gram/sparse, octave buffering/interpolation, Kaiser/sinc/window primitives."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/cq/src/CQKernel.cpp",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "constant-q-cpp/src/CQKernel.cpp",
+          "sha256": "1543464cb05c8498a40a15b93b45986b0d8d85fccaf845528b3241bfc1fc8eaf"
+        }
+      ],
+      "adaptation": "Local namespace, source arithmetic/order retained; decomposed geometry, atom/Gram/sparse, octave buffering/interpolation, Kaiser/sinc/window primitives."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/cq/src/CQSpectrogram.cpp",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "constant-q-cpp/src/CQSpectrogram.cpp",
+          "sha256": "2c21aad09df22e5957d5575a3942cc751636e8bcbf380d630d65cb81aed980c1"
+        }
+      ],
+      "adaptation": "Local namespace, source arithmetic/order retained; decomposed geometry, atom/Gram/sparse, octave buffering/interpolation, Kaiser/sinc/window primitives."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/cq/src/dsp/FFT.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "constant-q-cpp/src/dsp/FFT.h",
+          "sha256": "2d7c1413f64102bc2ffb081fd1fc5ad8212cc8680deef59ae81639abb311263d"
+        }
+      ],
+      "adaptation": "Source transform contract only; injected common public Fourier service; no KISS or upstream runtime dependency."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/cq/src/dsp/KaiserWindow.cpp",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "constant-q-cpp/src/dsp/KaiserWindow.cpp",
+          "sha256": "8e0af7b351a9f3fba282295f0ec9525755c59bae6d7139c875abc5104cc1f0bf"
+        }
+      ],
+      "adaptation": "Local namespace, source arithmetic/order retained; decomposed geometry, atom/Gram/sparse, octave buffering/interpolation, Kaiser/sinc/window primitives."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/cq/src/dsp/KaiserWindow.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "constant-q-cpp/src/dsp/KaiserWindow.h",
+          "sha256": "cb2028aa214fb2ce035169fd94ae59a4740dcfb8357fb177a3ea1bf959e2b556"
+        }
+      ],
+      "adaptation": "Local namespace, source arithmetic/order retained; decomposed geometry, atom/Gram/sparse, octave buffering/interpolation, Kaiser/sinc/window primitives."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/cq/src/dsp/MathUtilities.cpp",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "constant-q-cpp/src/dsp/MathUtilities.cpp",
+          "sha256": "f75d8cab8da68d83ed64c3604b969294e57e8fbe62dce5f10093b6b97a555327"
+        }
+      ],
+      "adaptation": "Local namespace, source arithmetic/order retained; decomposed geometry, atom/Gram/sparse, octave buffering/interpolation, Kaiser/sinc/window primitives."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/cq/src/dsp/MathUtilities.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "constant-q-cpp/src/dsp/MathUtilities.h",
+          "sha256": "b9c6ce5cda7a6edc1d722eb71192cc0cb7d096f883cd0c6fe130d188ef9e88f1"
+        }
+      ],
+      "adaptation": "Local namespace, source arithmetic/order retained; decomposed geometry, atom/Gram/sparse, octave buffering/interpolation, Kaiser/sinc/window primitives."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/cq/src/dsp/nan-inf.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "constant-q-cpp/src/dsp/nan-inf.h",
+          "sha256": "567da98ba45ce8058ddf5d2de2069ed0ac85f916f3c6cabcccffbff5f1f00607"
+        }
+      ],
+      "adaptation": "Local namespace, source arithmetic/order retained; decomposed geometry, atom/Gram/sparse, octave buffering/interpolation, Kaiser/sinc/window primitives."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/cq/src/dsp/pi.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "constant-q-cpp/src/dsp/pi.h",
+          "sha256": "7d28c0b847d89844867efeaedee7edb88786eeb347393b0fec342502d4a4090f"
+        }
+      ],
+      "adaptation": "Local namespace, source arithmetic/order retained; decomposed geometry, atom/Gram/sparse, octave buffering/interpolation, Kaiser/sinc/window primitives."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/cq/src/dsp/Resampler.cpp",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "constant-q-cpp/src/dsp/Resampler.cpp",
+          "sha256": "7d62a979640a9d671822ff8d6675324daf605e0d743a94f49f5f7cd45b74fe1c"
+        }
+      ],
+      "adaptation": "Local namespace, source arithmetic/order retained; decomposed geometry, atom/Gram/sparse, octave buffering/interpolation, Kaiser/sinc/window primitives."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/cq/src/dsp/Resampler.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "constant-q-cpp/src/dsp/Resampler.h",
+          "sha256": "ef075f909a9275ee120e6e9c58a3581652c9dc21f21610ad1a91f588b970d71e"
+        }
+      ],
+      "adaptation": "Local namespace, source arithmetic/order retained; decomposed geometry, atom/Gram/sparse, octave buffering/interpolation, Kaiser/sinc/window primitives."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/cq/src/dsp/SincWindow.cpp",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "constant-q-cpp/src/dsp/SincWindow.cpp",
+          "sha256": "0f62f38d16b628a6debc7d8849fafc34836f5bcc1cdca71a13ce1ea61f536cf1"
+        }
+      ],
+      "adaptation": "Local namespace, source arithmetic/order retained; decomposed geometry, atom/Gram/sparse, octave buffering/interpolation, Kaiser/sinc/window primitives."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/cq/src/dsp/SincWindow.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "constant-q-cpp/src/dsp/SincWindow.h",
+          "sha256": "c73149c9c97dace7aa20c27cdb2b1994e1713789fc1c78f659d9e19db9a9fc2f"
+        }
+      ],
+      "adaptation": "Local namespace, source arithmetic/order retained; decomposed geometry, atom/Gram/sparse, octave buffering/interpolation, Kaiser/sinc/window primitives."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/cq/src/dsp/Window.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "constant-q-cpp/src/dsp/Window.h",
+          "sha256": "076b75312d749f27ec5b239d4c792abd79774eca760c7aab1af36006c5df0b14"
+        }
+      ],
+      "adaptation": "Local namespace, source arithmetic/order retained; decomposed geometry, atom/Gram/sparse, octave buffering/interpolation, Kaiser/sinc/window primitives."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/cq_fourier.cpp",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "constant-q-cpp/src/dsp/FFT.cpp",
+          "sha256": "30b7aa12ec3ccd90b39f125ca83c62a7630d007923469b668b1275e41d93db3a"
+        }
+      ],
+      "adaptation": "Adapter on public Float64 Fourier service; conjugate reconstruction and backward 1/N scaling; no copied FFT kernel."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/EM.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "src/EM.h",
+          "sha256": "330fd0306cccc2f7234961831700fc2da5f12eb0dabf2268388589d6d51cbce9"
+        },
+        {
+          "repository": "cannam/silvet",
+          "path": "src/EM.cpp",
+          "sha256": "129bb75503fe199ba05e9f37f1a8ad3939ffe9f6f65b59d3d8166e58145552f4"
+        }
+      ],
+      "adaptation": "Float32 PLCA state/expectation/maximisation/normalization; source scalar operation order, local vectors, no bqvec runtime."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/em_expectation.cpp",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "src/EM.h",
+          "sha256": "330fd0306cccc2f7234961831700fc2da5f12eb0dabf2268388589d6d51cbce9"
+        },
+        {
+          "repository": "cannam/silvet",
+          "path": "src/EM.cpp",
+          "sha256": "129bb75503fe199ba05e9f37f1a8ad3939ffe9f6f65b59d3d8166e58145552f4"
+        }
+      ],
+      "adaptation": "Float32 PLCA state/expectation/maximisation/normalization; source scalar operation order, local vectors, no bqvec runtime."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/em_maximisation.cpp",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "src/EM.h",
+          "sha256": "330fd0306cccc2f7234961831700fc2da5f12eb0dabf2268388589d6d51cbce9"
+        },
+        {
+          "repository": "cannam/silvet",
+          "path": "src/EM.cpp",
+          "sha256": "129bb75503fe199ba05e9f37f1a8ad3939ffe9f6f65b59d3d8166e58145552f4"
+        }
+      ],
+      "adaptation": "Float32 PLCA state/expectation/maximisation/normalization; source scalar operation order, local vectors, no bqvec runtime."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/em_normalization.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "src/EM.h",
+          "sha256": "330fd0306cccc2f7234961831700fc2da5f12eb0dabf2268388589d6d51cbce9"
+        },
+        {
+          "repository": "cannam/silvet",
+          "path": "src/EM.cpp",
+          "sha256": "129bb75503fe199ba05e9f37f1a8ad3939ffe9f6f65b59d3d8166e58145552f4"
+        }
+      ],
+      "adaptation": "Float32 PLCA state/expectation/maximisation/normalization; source scalar operation order, local vectors, no bqvec runtime."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/em_state.cpp",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "src/EM.h",
+          "sha256": "330fd0306cccc2f7234961831700fc2da5f12eb0dabf2268388589d6d51cbce9"
+        },
+        {
+          "repository": "cannam/silvet",
+          "path": "src/EM.cpp",
+          "sha256": "129bb75503fe199ba05e9f37f1a8ad3939ffe9f6f65b59d3d8166e58145552f4"
+        }
+      ],
+      "adaptation": "Float32 PLCA state/expectation/maximisation/normalization; source scalar operation order, local vectors, no bqvec runtime."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/flatten_dynamics.cpp",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "flattendynamics/flattendynamics-ladspa.h",
+          "sha256": "c03e6f2c0697159aa9ff1ea264eaf3acadc7152da8bec13a155211100be448ed"
+        },
+        {
+          "repository": "cannam/silvet",
+          "path": "flattendynamics/flattendynamics-ladspa.cpp",
+          "sha256": "d4bf6a7a641f26bdd44d607a6ea93d2f48504f3424d1dc39bdfebcacd51c8944"
+        }
+      ],
+      "adaptation": "Source compressor/RMS state decomposed; native API only, LADSPA entry points removed."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/FlattenDynamics.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "flattendynamics/flattendynamics-ladspa.h",
+          "sha256": "c03e6f2c0697159aa9ff1ea264eaf3acadc7152da8bec13a155211100be448ed"
+        },
+        {
+          "repository": "cannam/silvet",
+          "path": "flattendynamics/flattendynamics-ladspa.cpp",
+          "sha256": "d4bf6a7a641f26bdd44d607a6ea93d2f48504f3424d1dc39bdfebcacd51c8944"
+        }
+      ],
+      "adaptation": "Source compressor/RMS state decomposed; native API only, LADSPA entry points removed."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/Instruments.cpp",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "src/Instruments.cpp",
+          "sha256": "5a91efda4dc01fab3eb5dd85eb5d1346b1f7d007007b687ead841eb7164b80f7"
+        }
+      ],
+      "adaptation": "Namespaced source model bank, Live reduction, or median primitive; source data/order preserved."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/Instruments.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "src/Instruments.h",
+          "sha256": "7c0b57b69867acee87f608bfbbae136d47cef2a063693658833f5ae0cc23cfc6"
+        }
+      ],
+      "adaptation": "Namespaced source model bank, Live reduction, or median primitive; source data/order preserved."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/LiveInstruments.cpp",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "src/LiveInstruments.cpp",
+          "sha256": "e401e969e8e68ec6ea40a39be55c59bda81146a435ae4bf542679998205123b2"
+        }
+      ],
+      "adaptation": "Namespaced source model bank, Live reduction, or median primitive; source data/order preserved."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/LiveInstruments.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "src/LiveInstruments.h",
+          "sha256": "2bfd9f50f4cca814ba5d2a78f30ed50645ee7f94dc246bca99336b3094840b1a"
+        }
+      ],
+      "adaptation": "Namespaced source model bank, Live reduction, or median primitive; source data/order preserved."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/MedianFilter.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "src/MedianFilter.h",
+          "sha256": "3d60310c63b59e1541aa02e09dd64104214d69d804bd3c0f5c4b0dc16cd45dce"
+        }
+      ],
+      "adaptation": "Namespaced source model bank, Live reduction, or median primitive; source data/order preserved."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/model/bassoon.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "data/include/bassoon.h",
+          "sha256": "edb91ad196eb599dd5b36d0369debd707408ec8ee6121631bcbd4683f097c965"
+        }
+      ],
+      "adaptation": "Pinned model text equal after CRLF/LF normalization; every numeric literal and bounds unchanged. See model_manifest.json for original, local and normalized hashes."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/model/cello.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "data/include/cello.h",
+          "sha256": "19439b7b1566e1ab6365e40f2a4bafedece86bf8153d2c8b56e28f7a6c17482c"
+        }
+      ],
+      "adaptation": "Pinned model text equal after CRLF/LF normalization; every numeric literal and bounds unchanged. See model_manifest.json for original, local and normalized hashes."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/model/clarinet.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "data/include/clarinet.h",
+          "sha256": "46c093ccbf8f1803bfd899bbd78178e7cf19d43842d819fdf5a66ff7256db79d"
+        }
+      ],
+      "adaptation": "Pinned model text equal after CRLF/LF normalization; every numeric literal and bounds unchanged. See model_manifest.json for original, local and normalized hashes."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/model/flute.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "data/include/flute.h",
+          "sha256": "a11e78f31ec9478b21e3d870bc3d457e9f35185b74d686abbc0f76da1da90c73"
+        }
+      ],
+      "adaptation": "Pinned model text equal after CRLF/LF normalization; every numeric literal and bounds unchanged. See model_manifest.json for original, local and normalized hashes."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/model/guitar.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "data/include/guitar.h",
+          "sha256": "9629eeedc7ed40fec171a3224f9cd5da08f9314f354cffc148c28fcb6776464e"
+        }
+      ],
+      "adaptation": "Pinned model text equal after CRLF/LF normalization; every numeric literal and bounds unchanged. See model_manifest.json for original, local and normalized hashes."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/model/horn.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "data/include/horn.h",
+          "sha256": "33e8382f8e591afcc64ed04cfa1dc8c888305d0404d02ef7a6b4013ef7e566d8"
+        }
+      ],
+      "adaptation": "Pinned model text equal after CRLF/LF normalization; every numeric literal and bounds unchanged. See model_manifest.json for original, local and normalized hashes."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/model/oboe.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "data/include/oboe.h",
+          "sha256": "e8d96fbb5976dd9e8095210bfab49b8e21768b517e8643ebd3f2be82253999fd"
+        }
+      ],
+      "adaptation": "Pinned model text equal after CRLF/LF normalization; every numeric literal and bounds unchanged. See model_manifest.json for original, local and normalized hashes."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/model/piano1.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "data/include/piano1.h",
+          "sha256": "128f3e13e3dd943c9e1bf63c95ad9cd3eef4e665a4bde4ba4f520eb284b1cff1"
+        }
+      ],
+      "adaptation": "Pinned model text equal after CRLF/LF normalization; every numeric literal and bounds unchanged. See model_manifest.json for original, local and normalized hashes."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/model/piano2.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "data/include/piano2.h",
+          "sha256": "a3beed726da415b98b0ab240586796bcd29258b2c96ca09ba08310c3766f5810"
+        }
+      ],
+      "adaptation": "Pinned model text equal after CRLF/LF normalization; every numeric literal and bounds unchanged. See model_manifest.json for original, local and normalized hashes."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/model/piano3.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "data/include/piano3.h",
+          "sha256": "f08d909461bf40ad09e77e7bf99b376480217d454b2b51f06de12b918faa2c6e"
+        }
+      ],
+      "adaptation": "Pinned model text equal after CRLF/LF normalization; every numeric literal and bounds unchanged. See model_manifest.json for original, local and normalized hashes."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/model/pianorwc.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "data/include/pianorwc.h",
+          "sha256": "1ffb3925f931a8e3d46dc73bce7dd273a8026c0558ff05033d0d7412beded0b6"
+        }
+      ],
+      "adaptation": "Pinned model text equal after CRLF/LF normalization; every numeric literal and bounds unchanged. See model_manifest.json for original, local and normalized hashes."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/model/templates.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "data/include/templates.h",
+          "sha256": "d8e455cd3dc9043a7b6bfb5e25e7ed09d4078b82baf1f100d96cf960a95ee36f"
+        }
+      ],
+      "adaptation": "Pinned model text equal after CRLF/LF normalization; every numeric literal and bounds unchanged. See model_manifest.json for original, local and normalized hashes."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/model/tenorsax.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "data/include/tenorsax.h",
+          "sha256": "2f211a91f1024bb564a5b40cec450b60e2afc946ff002324cd0a8f7b3ce98ece"
+        }
+      ],
+      "adaptation": "Pinned model text equal after CRLF/LF normalization; every numeric literal and bounds unchanged. See model_manifest.json for original, local and normalized hashes."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/model/viola.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "data/include/viola.h",
+          "sha256": "1a3c0b48ea7c138ed0c800af9bbc1b450f2e26096539375289af1a2499ee0ab2"
+        }
+      ],
+      "adaptation": "Pinned model text equal after CRLF/LF normalization; every numeric literal and bounds unchanged. See model_manifest.json for original, local and normalized hashes."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/model/violin.h",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "data/include/violin.h",
+          "sha256": "bd37e08b8fed88e8099f324a980235d634362d9d3c3e38da3f7161255f62ad12"
+        }
+      ],
+      "adaptation": "Pinned model text equal after CRLF/LF normalization; every numeric literal and bounds unchanged. See model_manifest.json for original, local and normalized hashes."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/pipeline_audio.cpp",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "src/Silvet.h",
+          "sha256": "34d5333e33e812b756c1cf9eeb2a9b159ec6e896a12f0113c97cd1d2564c346e"
+        },
+        {
+          "repository": "cannam/silvet",
+          "path": "src/Silvet.cpp",
+          "sha256": "137713a002c878345dfb57690e230a8a94aa0a5b77e6e509c57dcc84a6bdc892"
+        }
+      ],
+      "adaptation": "Decomposed lifecycle, framing/preprocessing, serial independent-column EM, median/postprocess, notes and all 7 feature groups."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/pipeline_events.cpp",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "src/Silvet.h",
+          "sha256": "34d5333e33e812b756c1cf9eeb2a9b159ec6e896a12f0113c97cd1d2564c346e"
+        },
+        {
+          "repository": "cannam/silvet",
+          "path": "src/Silvet.cpp",
+          "sha256": "137713a002c878345dfb57690e230a8a94aa0a5b77e6e509c57dcc84a6bdc892"
+        }
+      ],
+      "adaptation": "Decomposed lifecycle, framing/preprocessing, serial independent-column EM, median/postprocess, notes and all 7 feature groups."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/pipeline_lifecycle.cpp",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "src/Silvet.h",
+          "sha256": "34d5333e33e812b756c1cf9eeb2a9b159ec6e896a12f0113c97cd1d2564c346e"
+        },
+        {
+          "repository": "cannam/silvet",
+          "path": "src/Silvet.cpp",
+          "sha256": "137713a002c878345dfb57690e230a8a94aa0a5b77e6e509c57dcc84a6bdc892"
+        }
+      ],
+      "adaptation": "Decomposed lifecycle, framing/preprocessing, serial independent-column EM, median/postprocess, notes and all 7 feature groups."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/pipeline_note_tracking.cpp",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "src/Silvet.h",
+          "sha256": "34d5333e33e812b756c1cf9eeb2a9b159ec6e896a12f0113c97cd1d2564c346e"
+        },
+        {
+          "repository": "cannam/silvet",
+          "path": "src/Silvet.cpp",
+          "sha256": "137713a002c878345dfb57690e230a8a94aa0a5b77e6e509c57dcc84a6bdc892"
+        }
+      ],
+      "adaptation": "Decomposed lifecycle, framing/preprocessing, serial independent-column EM, median/postprocess, notes and all 7 feature groups."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/pipeline_preprocessing.cpp",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "src/Silvet.h",
+          "sha256": "34d5333e33e812b756c1cf9eeb2a9b159ec6e896a12f0113c97cd1d2564c346e"
+        },
+        {
+          "repository": "cannam/silvet",
+          "path": "src/Silvet.cpp",
+          "sha256": "137713a002c878345dfb57690e230a8a94aa0a5b77e6e509c57dcc84a6bdc892"
+        }
+      ],
+      "adaptation": "Decomposed lifecycle, framing/preprocessing, serial independent-column EM, median/postprocess, notes and all 7 feature groups."
+    },
+    {
+      "target": "libs/mir_silvet_ports/src/pipeline_transcription.cpp",
+      "sources": [
+        {
+          "repository": "cannam/silvet",
+          "path": "src/Silvet.h",
+          "sha256": "34d5333e33e812b756c1cf9eeb2a9b159ec6e896a12f0113c97cd1d2564c346e"
+        },
+        {
+          "repository": "cannam/silvet",
+          "path": "src/Silvet.cpp",
+          "sha256": "137713a002c878345dfb57690e230a8a94aa0a5b77e6e509c57dcc84a6bdc892"
+        }
+      ],
+      "adaptation": "Decomposed lifecycle, framing/preprocessing, serial independent-column EM, median/postprocess, notes and all 7 feature groups."
+    }
+  ],
+  "source_defined_guards": [
+    "When shift tracking is disabled, avoid indexing the absent localBestShifts vector; pass an empty vector to the same downstream source branch.",
+    "In backwards note-start scan, check start>=0 before history access; source before-begin access is undefined."
+  ],
+  "execution_delta": "Original asynchronous independent EM columns execute serially in native source order. No throughput, hot preparation, allocation-free, instrument-identification or neural claim."
+}

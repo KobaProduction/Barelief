@@ -1,0 +1,15 @@
+{
+  "format": "mir-source-time-v2",
+  "repository": "vamp-plugins/vamp-plugin-sdk",
+  "revision": "67adfc2bf9486912a0fce5123cf54360ea2678bc",
+  "files": {
+    "src/vamp-sdk/RealTime.cpp": "adceccb755c5299f6e9248fb758e43857b9e385f27a8b31a2284487c8ed8ca63",
+    "vamp-sdk/RealTime.h": "c6fedb2ccc4a9991458013b2e9fed65059dd2a074f11b5582602236706c41ad9",
+    "COPYING": "91572fd197f7333fc1f94b02e66cbaf6e804451d0f59ba85488fb22777b2a52a"
+  },
+  "license": "MIT",
+  "notice": "NOTICE contains original source notices, including Rosegarden relicensing. COPYING preserves SDK distribution notice.",
+  "adaptation": "Local signed Int32 sec/nsec construction, arithmetic and frame/seconds rounding; no Vamp runtime. SourceFeature is a local value contract.",
+  "status": "AUTHOR_READY_REQUIRES_INDEPENDENT_REVIEW",
+  "domain": "Retains source native integer widths and source-defined arithmetic domain; does not widen overflow/Float64-to-int conversions or normalize common transport raw fields."
+}

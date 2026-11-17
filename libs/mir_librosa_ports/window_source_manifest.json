@@ -1,0 +1,79 @@
+{
+  "format": "mir-d-source-window-closure-v1",
+  "status": "AUTHOR_SOURCE_AND_INCREMENTAL186_PARITY_PASS_PENDING_INDEPENDENT_DPSS_ADAPTATION_REVIEW",
+  "upstream": {
+    "scipy": {
+      "version": "1.18.1",
+      "source_files": [
+        {
+          "path": "${MIR_F_ROOT}/.agent-workspace/mir-python-oracle/Lib/site-packages/scipy/signal/windows/_windows.py",
+          "sha256": "d13b43af959d3a79b48edbb4b124e5ce185101a2a0f0f70cd0bdaa728a428134"
+        },
+        {
+          "path": "${MIR_F_ROOT}/.agent-workspace/mir-python-oracle/Lib/site-packages/scipy/linalg/_decomp.py",
+          "sha256": "75f5ce85364850c34ac621e033bc2eeb22dd370904df72f7630780c9bb5d8270"
+        }
+      ],
+      "license": {
+        "path": "${MIR_F_ROOT}/.agent-workspace/mir-python-oracle/Lib/site-packages/scipy-1.18.1.dist-info/LICENSE.txt",
+        "sha256": "f0f5c56b298ec9795df1199edc328a987242716d14a1bde6813112e22dc15f99"
+      }
+    },
+    "lapack": {
+      "version": "3.12.0",
+      "repository": "https://github.com/Reference-LAPACK/lapack",
+      "tag": "v3.12.0",
+      "revision": "04b044e020a3560ccfa9988c8a80a1fb7083fc2e",
+      "files": {
+        "SRC/dstebz.f": "219d471f1019bd75eeab40bf8d4c81b39fe06db35325fca7bed708602fe19343",
+        "SRC/dstein.f": "cbe9c344c12e48937dceb2ff11d7e91383cbdb3adb2fc1f32731a335348af822",
+        "SRC/dlaebz.f": "71cac223dd9560f057623b06ac3085413f207368cd541cb29ad1c9f9ce117a88",
+        "SRC/dlagtf.f": "1db5051de4537a264d2946bbfbc06f2df0b61fa5f9caccd8cc8922bf4cdd1719",
+        "SRC/dlagts.f": "c652cc5e1d644bf3b0f84a5864e64e20c1f371df21ae9f2f5581565abc9ff2e0",
+        "SRC/dlarnv.f": "9e16e50407da68da51e0c34f91dbbcf6ed52b8266a2e07d9e6ca49b0878fafa0",
+        "SRC/dlaruv.f": "64697c9ef1d53223db4759a0721acd70f94f1587aee595c4ae48955c6f714421",
+        "LICENSE": "978539245c405775bf347b1256c36df4daf8b69a64b099e94b1d53742201621e"
+      },
+      "scope": "Original-only source references for SciPy eigh_tridiagonal select=i STEBZ/STEIN DPSS singleton adaptation. No linked LAPACK runtime."
+    }
+  },
+  "source_to_local": [
+    {
+      "source": "scipy.signal.windows._windows.get_window/_WIN_FUNC_DATA",
+      "local": [
+        "src/window_contract.cpp"
+      ],
+      "contract": "All declared source aliases, periodic/symmetric suffixes, named/optional/required arities, tuple None/integer/bool scalar types; no fallback unknown names."
+    },
+    {
+      "source": "scipy.signal.windows._windows simple named formulas",
+      "local": [
+        "src/windows.cpp"
+      ],
+      "contract": "Float64 named windows; explicit supplied coefficient multiplication retains source input precision."
+    },
+    {
+      "source": "scipy.signal.windows._windows.chebwin/kaiser_bessel_derived/taylor",
+      "local": [
+        "src/window_spectral.cpp"
+      ],
+      "contract": "Same coefficient/phase/permutation/normalization/length orientation paths; public arbitrary-N native FFT injected. No new private FFT."
+    },
+    {
+      "source": "scipy.signal.windows._windows.dpss(Kmax=None,norm=approximate), scipy.linalg._decomp.eigh_tridiagonal(select=i,stebz), LAPACK3.12.0 DSTEBZ/DLAEBZ/DSTEIN/DLAGTF/DLAGTS/DLARNV/DLARUV",
+      "local": [
+        "src/window_dpss.cpp"
+      ],
+      "contract": "Irreducible source prolate tridiagonal, principal indexed eigenvalue bisection, source-seeded inverse iteration, scaled partial pivoting/perturbed solve, source l2/sign/max/even-length correction and truncation. Scalar single-eigenpair C++ decomposition replaces Fortran batching/BLAS calls; no linked LAPACK. Numerical ordering difference is explicit and requires separate independent review."
+    }
+  ],
+  "callback_mapping": "Native Window.generator(length) is caller-owned C++ generation; for registered methods that request a single known length the caller may supply the identical coefficient array. Native callbacks/coefficient transport do not invoke Python. Original callback-equivalence fixtures record their mapping explicitly.",
+  "precision_domain": "Native IEEE Float32/Float64 and Complex64/Complex128 source-admitted spectrum/C/chroma and CENS routes are implemented; 94 complex +24 automatic-FFT CQ mapping +20 promoted shape/waveform cases have incremental author receipts. Integer/bool matrix inputs in the separate18row table are reference-only outside the agreed native matrix input contract.",
+  "license_boundary": "ISC source port plus BSL Boost and BSD-3-Clause SciPy/LAPACK math. LGPL2.1+ SoXR remains only the explicit optional research target; native library/adapter does not acquire an automatic LGPL link.",
+  "native_residual_policy": "Existing F64 absolute2e-10/relative1e-8, F32 absolute2e-6/relative1e-5; exact source decisions/dtype/shape/axes/NaN masks remain separate. Window186 cases sealed before first new native output.",
+  "evidence_locator_tokens": {
+    "MIR_D_EVIDENCE_ROOT": "D-owned ignored evidence root, exact machine locator in delivery manifest",
+    "MIR_F_ROOT": "F original cache root, exact immutable dependency references in delivery manifest",
+    "MIR_HANDOFF_ROOT": "coordinator evidence root, exact acts in delivery manifest"
+  }
+}

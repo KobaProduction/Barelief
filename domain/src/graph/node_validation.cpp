@@ -72,12 +72,16 @@ bool single_parameter_valid(NodeKind kind,const ProcessingParameter& parameter,c
     const auto* text=std::get_if<std::string>(&parameter.value);
     return !text || text->size()<=limits.max_text_bytes;
 }
+bool unique_parameter_keys(std::span<const ProcessingParameter> values) noexcept {
+    for(std::size_t i=0;i<values.size();++i)
+        for(std::size_t j=0;j<i;++j)
+            if(values[i].key==values[j].key)return false;
+    return true;
+}
 bool parameter_fields_valid(NodeKind k,const std::vector<ProcessingParameter>& values,const ProcessingAdmissionLimits& limits) noexcept {
-    if(values.size()>limits.max_parameters_per_node)return false;
-    for(std::size_t i=0;i<values.size();++i){const auto& p=values[i];
-        if(!single_parameter_valid(k,p,limits))return false;
-        for(std::size_t j=0;j<i;++j)if(p.key==values[j].key)return false;
-    }return true;
+    return values.size()<=limits.max_parameters_per_node &&
+        std::all_of(values.begin(),values.end(),[&](const auto& p){return single_parameter_valid(k,p,limits);}) &&
+        unique_parameter_keys(values);
 }
 bool wled_contract(const DataContract& c) noexcept {
     const auto* s=std::get_if<StructuredContract>(&c);
@@ -545,7 +549,32 @@ ProcessingDiagnostic validate_matrixfft(const OperationValidation& context) noex
         return context.error(ProcessingError::InvalidContract);
     return expected_outputs(context,expected);
 }
+bool valid_external_parameter(const ProcessingParameter& value,const ProcessingAdmissionLimits& limits) noexcept {
+    if(value.key.empty() || value.key=="enabled" || value.key.size()>limits.max_text_bytes ||
+       value.key.find('\0')!=std::string::npos || value.value.valueless_by_exception())return false;
+    if(const auto* text=std::get_if<std::string>(&value.value))
+        return text->size()<=limits.max_text_bytes && text->find('\0')==std::string::npos;
+    return true;
+}
+bool numeric_ports(std::span<const ProcessingPort> ports) noexcept {
+    return !ports.empty() && std::all_of(ports.begin(),ports.end(),[](const auto& p){
+        return std::holds_alternative<NumericContract>(p.contract.view());
+    });
+}
+ProcessingDiagnostic validate_external_operation(const OperationValidation& context) noexcept {
+    // Domain shape is explicit. The selected profile owns exact method/parameter admission.
+    const auto* settings=std::get_if<TransformProcessingParameters>(&context.node.parameters);
+    if(!settings || settings->values.size()>context.limits.max_parameters_per_node ||
+       !unique_parameter_keys(settings->values) ||
+       !std::all_of(settings->values.begin(),settings->values.end(),[&](const auto& p){
+           return valid_external_parameter(p,context.limits);
+       }))return context.error(ProcessingError::InvalidParameters);
+    if(!numeric_ports(context.node.inputs) || !numeric_ports(context.node.outputs))
+        return context.error(ProcessingError::InvalidContract);
+    return {};
+}
 ProcessingDiagnostic validate_portable_operation(const OperationValidation& context) noexcept {
+    if(!context.kind)return validate_external_operation(context);
     if(!context.input || !transform_parameters_valid(context))return context.error(ProcessingError::InvalidParameters);
     std::vector<OwnedProcessingContract> expected;
     const auto status=common_operation_kind(context.node.kind)?common_operation_output_contracts(context.configured,*context.input,expected):

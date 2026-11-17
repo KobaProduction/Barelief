@@ -38,8 +38,16 @@ CoreApplication::CoreApplication(int &argc,char *argv[],pipeline::AudioSourceFac
     : QApplication(prepare_gui_arguments(argc),argv) {
     StartupState state;
     _initialize_display(std::move(display_api));_initialize_identity();
-    _prepare_startup(state);_create_editor_models();_load_initial_model(state);
-    _compose_engine(state,std::move(source_factory));_bind_editor_capabilities();
+    _prepare_startup(state);_create_editor_models();
+#if defined(BARELIEF_MIR_PREPARED_OPERATIONS)
+    _compose_engine(state,std::move(source_factory));
+    _bind_research_editor_catalogue();
+    _load_initial_model(state);
+#else
+    _load_initial_model(state);
+    _compose_engine(state,std::move(source_factory));
+#endif
+    _bind_editor_capabilities();
     _create_main_window();_bind_window_actions(state);_bind_configuration_events(state);
     _start_runtime(state);_start_heartbeat();
 }
@@ -191,6 +199,9 @@ void CoreApplication::_compose_engine(StartupState& state,pipeline::AudioSourceF
         if(_remote_host.isEmpty())_remote_host=serial.endpoint.port_name;
     }
     _presenter = std::make_unique<GuiPresenter>(_ctx, _engine_provider, _remote_host, _remote_port);
+#if defined(BARELIEF_MIR_PREPARED_OPERATIONS)
+    connect(_presenter.get(),&GuiPresenter::views_cleared,this,&CoreApplication::_bind_research_editor_catalogue);
+#endif
     if(state.first_example)_ctx.file_configs.ui.graph_views=example_view_preferences(*state.first_example,
         _presenter->device_id(),QString::fromStdString(state.numeric_draft.graph_id));
     connect(_presenter.get(), &GuiPresenter::on_config_updated, this, &CoreApplication::on_config_updated);
@@ -198,6 +209,13 @@ void CoreApplication::_compose_engine(StartupState& state,pipeline::AudioSourceF
     connect(_presenter.get(), &GuiPresenter::component_status_changed, this,
             &CoreApplication::component_status_changed);
 }
+#if defined(BARELIEF_MIR_PREPARED_OPERATIONS)
+void CoreApplication::_bind_research_editor_catalogue() {
+    auto* model=static_cast<NumericEditorGraphModel*>(_ctx.data_flow_graph.get());
+    const auto* host=dynamic_cast<pipeline::NumericDesktopHost*>(&_presenter->client());
+    model->set_research_catalogue(research_gui_catalogue(host?host->local_engine():nullptr));
+}
+#endif
 void CoreApplication::_bind_editor_capabilities() {
     auto* model=dynamic_cast<NumericEditorGraphModel*>(_ctx.data_flow_graph.get());if(!model)return;
     const auto* host=dynamic_cast<pipeline::NumericDesktopHost*>(&_presenter->client());

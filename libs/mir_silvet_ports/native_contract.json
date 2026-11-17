@@ -1,0 +1,75 @@
+{
+  "format": "mir-native-source-contract-v1",
+  "status": "AUTHOR_READY_REQUIRES_INDEPENDENT_REVIEW",
+  "source_defaults": {
+    "sampleRate": "Caller/native plugin rate; admission100..192000",
+    "channels": 1,
+    "preferredBlock": 1024,
+    "step": "Equals block",
+    "mode": 1,
+    "finetune": 0,
+    "instrument": 0,
+    "processingSampleRate": 44100
+  },
+  "geometry": {
+    "live": "12 bins/octave; min55Hz; max14700*2^(-1/30); q.8; atomHop1; FasterDecimator; Hann; linear interpolation",
+    "hq": "60 bins/octave; min27.5Hz; max14700; q.8; atomHop.3; BetterDecimator; Hann; linear interpolation",
+    "threshold": 0.0005,
+    "clock": "Exact source CQT column hop and counters; source descriptor integer44100/hop; 50Hz output metadata preserved"
+  },
+  "precision": "PCM/compressor/models/PLCA Float32; resampler/CQT/preprocess/postprocess Double; source feature values Float32. Common public Fourier service Float64 only for source Double transform path.",
+  "outputs": [
+    {
+      "group": 0,
+      "id": "notes",
+      "payload": "frequencyHz,velocity",
+      "timestamp": true,
+      "duration": true
+    },
+    {
+      "group": 1,
+      "id": "onsets",
+      "payload": "frequencyHz,velocity",
+      "timestamp": true
+    },
+    {
+      "group": 2,
+      "id": "onoffsets",
+      "payload": "frequencyHz,velocity; source off markers retained",
+      "timestamp": true
+    },
+    {
+      "group": 3,
+      "id": "timefreq",
+      "payload": "545HQ/109Live",
+      "timestamp": false
+    },
+    {
+      "group": 4,
+      "id": "pitchactivation",
+      "payload": 88,
+      "timestamp": false
+    },
+    {
+      "group": 5,
+      "id": "chroma",
+      "payload": 12,
+      "timestamp": false
+    },
+    {
+      "group": 6,
+      "id": "templates",
+      "payload": "549HQ/109Live; original labels/note bounds",
+      "timestamp": true
+    }
+  ],
+  "lifecycle": {
+    "process": "Live emits causal features after source CQT/median lookahead; HQ retains numeric/note output until EOF; model features may publish in first call.",
+    "eof": "CQT tail->same transcribe->empty piano-roll sentinel->noteTrack. Do not independently flush resampler: source does not.",
+    "native_reset": "Delegates source reset: reconstruct resampler/compressor/CQT/median and reset counts/history; intentionally retains m_current and m_pianoRollShifts as original.",
+    "reconstruction": "A new instance creates fresh source state; different from reset.",
+    "stages_without_reset": "CQSpectrogram/EM/Resampler expose Unsupported reset; no invented source reset."
+  },
+  "resources": "Cold allocating source pipelines keep histories; no prepared/noalloc guarantee. Fourier service may impose its explicit caller resource cap.",
+  "licensing": "Optional GPL-2.0-or-later research composition. MIT Constant-Q/public Fourier/source-time dependencies retain notices. Not registered or linked into default MIT SDK by this owned tranche."
+}

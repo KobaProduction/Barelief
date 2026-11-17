@@ -1,6 +1,7 @@
 #include <core/diagnostic_saves.h>
 #include <desktop/numeric_project_document.h>
 #include <desktop/numeric_frame_budget.h>
+#include <domain/graph/admission.h>
 #include <project_storage/numeric_array_codec.h>
 #include <QCoreApplication>
 #include <QFile>
@@ -402,8 +403,11 @@ void map(Mapper& m,ProcessingParameter& v) {
     FIELD(value);
 }
 bool registered(std::string_view kind,std::string_view key) {
-    auto k=node_kind(kind);if(!k)return false;auto* d=parameter_descriptor(*k,key);
-    return d && d->classification==ParameterClassification::Processing && key!="enabled";
+    if(external_numeric_extension_kind(kind))
+        return !key.empty() && key!="enabled" && key.find('\0')==std::string_view::npos;
+    const auto k=node_kind(kind);
+    const auto* descriptor=k?parameter_descriptor(*k,key):nullptr;
+    return descriptor && descriptor->classification==ParameterClassification::Processing && key!="enabled";
 }
 bool validate_parameter_keys(Mapper& m,const std::vector<ProcessingParameter>& values) {
     QSet<QString> seen;
@@ -535,7 +539,9 @@ void node_ports(Mapper& m,ConfiguredProcessingNode& v) {
 void map(Mapper& m,ConfiguredProcessingNode& v) {
     if(!m.reading() && (v.inputs.size()>64 || v.outputs.size()>64 || v.kind.size()>1024)){m.fail("Node limits");return;}
     FIELD(id);FIELD(kind);FIELD(enabled);m.kind=v.kind;
-    if(v.id<0 || (v.kind!="Converter" && !node_kind(v.kind))){m.fail("Invalid node identity/kind");return;}
+    if(v.id<0 || (v.kind!="Converter" && !node_kind(v.kind) && !external_numeric_extension_kind(v.kind))){
+        m.fail("Invalid node identity/kind");return;
+    }
     FIELD(parameters);
     node_ports(m,v);
 }

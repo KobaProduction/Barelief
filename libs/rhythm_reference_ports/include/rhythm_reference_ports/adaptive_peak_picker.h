@@ -24,6 +24,8 @@ struct AdaptivePeakObservation {
 };
 class PreparedAdaptivePeakPicker {
 public:
+    bool state_compatible(const PreparedAdaptivePeakPicker&) const noexcept;
+    bool copy_state_from(const PreparedAdaptivePeakPicker&) noexcept;
     bool prepare(AdaptivePeakConfig={});
     static bool storage_bytes(AdaptivePeakConfig,std::size_t&) noexcept;
     std::size_t workspace_bytes() const noexcept {
@@ -38,8 +40,12 @@ public:
     AdaptivePeakFunction peak_function() const noexcept {return config_.peak_function;}
     bool process(std::span<const float> smoothed_history,AdaptivePeakObservation&) noexcept;
 private:
-    float statistic(std::span<const float>) noexcept;
-    void publish(float average,float median,float thresholded,AdaptivePeakObservation&) noexcept;
+    friend class PreparedAubioPeakPicker;
+    bool set_threshold_source(float) noexcept;
+    bool process_source(std::span<const float>,AdaptivePeakObservation&) noexcept;
+    bool process_smoothed(std::span<const float>,AdaptivePeakObservation&,bool source) noexcept;
+    float statistic(std::span<const float>,bool source) noexcept;
+    void publish(float average,float median,float thresholded,AdaptivePeakObservation&,bool source) noexcept;
     AdaptivePeakConfig config_;
     std::array<float,3> peak_{};
     std::vector<float> scratch_;

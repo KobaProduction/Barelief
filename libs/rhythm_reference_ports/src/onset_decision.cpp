@@ -50,13 +50,37 @@ bool PreparedOnsetDecision::process(float peak,bool silent,OnsetDecision& output
     output={accepted,last_sample(),accepted>0};
     total_+=config_.hop_samples;return true;
 }
-bool pcm_is_silent(std::span<const float> pcm,float threshold,bool& silent) noexcept {
-    if(pcm.empty() || !std::isfinite(threshold))return false;
+bool PreparedOnsetDecision::source_candidate(float peak,bool silent,float& accepted,std::uint32_t& last,std::uint32_t total) const noexcept {
+    if(silent){accepted=0;return true;}
+    const double offset=std::floor(double(peak*float(config_.hop_samples))+.5);
+    // Only the source-reached cast is guarded; NaN/negative noncandidate values
+    // and silent positive infinity do not reach this conversion in the source.
+    if(!std::isfinite(offset) || offset<0 || double(offset)>double(UINT32_MAX))return false;
+    const std::uint32_t time=total+std::uint32_t(offset),limit=last+std::uint32_t(config_.minimum_interval_samples);
+    if(!(limit<time) || (last>0 && config_.delay_samples>time)){accepted=0;return true;}
+    last=std::max(std::uint32_t(config_.delay_samples),time);return true;
+}
+void PreparedOnsetDecision::source_startup(bool silent,float& accepted,std::uint32_t& last,std::uint32_t total) const noexcept {
+    if(total>config_.delay_samples || silent)return;
+    const std::uint32_t limit=last+std::uint32_t(config_.minimum_interval_samples);
+    if(total==0 || limit<total){accepted=float(std::uint32_t(config_.delay_samples)/config_.hop_samples);last=total+std::uint32_t(config_.delay_samples);}
+}
+bool PreparedOnsetDecision::process_source(float peak,bool silent,OnsetDecision& output) noexcept {
+    if(!prepared_ || config_.delay_samples>UINT32_MAX || config_.minimum_interval_samples>UINT32_MAX)return false;
+    const auto total=std::uint32_t(total_);auto last=std::uint32_t(last_);float accepted=peak;
+    if(peak>0){if(!source_candidate(peak,silent,accepted,last,total))return false;}
+    else source_startup(silent,accepted,last,total);
+    last_=last;total_=std::uint32_t(total+config_.hop_samples);
+    output={accepted,last_sample_source(),accepted>0};return true;
+}
+namespace {
+bool silent(std::span<const float> pcm,float threshold,bool& output,bool source) noexcept {
+    if(!source && (pcm.empty() || !std::isfinite(threshold)))return false;
     float energy=0;
-    for(float value:pcm){if(!std::isfinite(value))return false;energy+=value*value;}
-    if(!std::isfinite(energy))return false;
-    const float level=10.f*std::log10(energy/float(pcm.size()));
-    silent=level<threshold;return true;
+    for(float value:pcm){if(!source && !std::isfinite(value))return false;energy+=value*value;}
+    if(!source && !std::isfinite(energy))return false;
+    const float level=10.f*std::log10(energy/float(pcm.size()));output=level<threshold;return true;
+}
 }
 namespace {
 void complex_recipe(OnsetRecipeParameters& p) noexcept {
@@ -83,4 +107,7 @@ OnsetRecipeParameters onset_recipe_parameters(OnsetRecipe recipe) noexcept {
     }
     return result;
 }
+bool pcm_is_silent(std::span<const float> pcm,float threshold,bool& output) noexcept {return silent(pcm,threshold,output,false);}
+bool pcm_is_silent_source(std::span<const float> pcm,float threshold,bool& output) noexcept {return silent(pcm,threshold,output,true);}
+
 }

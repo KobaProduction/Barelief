@@ -9,6 +9,10 @@ namespace rhythm_reference_ports {
 // whitening, compression, picker or clocks are hidden; the caller composes them.
 class PreparedOnsetDescriptor {
 public:
+    // No allocation: compatible prepared geometry only, atomic on mismatch.
+    // Retains destination static plans; copies semantic state and warm controls.
+    bool state_compatible(const PreparedOnsetDescriptor&) const noexcept;
+    bool copy_state_from(const PreparedOnsetDescriptor&) noexcept;
     bool prepare(std::size_t bins,OnsetRecipe);
     // Pure dynamic-payload bound; excludes this object and caller stack.
     static bool storage_bytes(std::size_t bins,OnsetRecipe,std::size_t&) noexcept;
@@ -22,6 +26,7 @@ public:
         return recipe_.kind==OnsetDescriptorKind::Histogram?histogram_.rescaled_histogram_values():std::span<const float>{};
     }
     void restart() noexcept;
+    bool process_source(std::span<const float>,std::span<const float>,float&) noexcept;
     bool process(std::span<const float> magnitude,std::span<const float> phase,float&) noexcept;
 private:
     OnsetDescriptorRecipe recipe_;

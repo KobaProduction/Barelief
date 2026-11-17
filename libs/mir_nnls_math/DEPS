@@ -1,0 +1,1 @@
+include_rules = ['+mir_nnls_math', '-Qt', '-adapters', '-domain', '-application', '-dataflow_runtime']

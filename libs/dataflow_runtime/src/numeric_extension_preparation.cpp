@@ -116,15 +116,20 @@ Status PreparedNumericExtension::Impl::prepare_outputs(const NumericRuntimeProfi
     return Status::ok;
 }
 namespace {
-template<class Extension> Status bind_descriptor(Extension& state,const ResolvedProcessingNode& source,const NumericRuntimeProfile& profile) {
-    state.factory=profile.operation_factory;if(!state.factory)return Status::unavailable;
+Status describe_extension(const ResolvedProcessingNode& source,const NumericRuntimeProfile& profile,
+    std::shared_ptr<const NumericOperationDescriptor>& descriptor) {
+    const auto& factory=profile.operation_factory;
+    if(!factory)return Status::unavailable;
     if(!numeric_ports(source))return Status::incompatible_contract;
-    const auto status=state.factory->describe(numeric_operation_node_view(source),state.descriptor);if(status!=Status::ok)return status;
-    return state.descriptor && extension_descriptor_valid(source,*state.descriptor)?Status::ok:Status::incompatible_contract;
+    const auto status=factory->describe(numeric_operation_node_view(source),descriptor);
+    if(status!=Status::ok)return status;
+    return descriptor && extension_descriptor_valid(source,*descriptor)?Status::ok:Status::incompatible_contract;
 }
 }
 Status PreparedNumericExtension::Impl::bind(const ResolvedProcessingNode& source,const NumericRuntimeProfile& profile) {
-    auto status=bind_descriptor(*this,source,profile);if(status!=Status::ok)return status;
+    factory=profile.operation_factory;
+    auto status=describe_extension(source,profile,descriptor);
+    if(status!=Status::ok)return status;
     input_ports.assign(source.inputs.begin(),source.inputs.end());output_ports.assign(source.outputs.begin(),source.outputs.end());
     status=prepare_latches(profile);if(status!=Status::ok)return status;
     prepare_invocation();return Status::ok;
@@ -184,3 +189,20 @@ Status PreparedNumericExtension::copy_state_from(const PreparedNumericExtension&
 }
 void PreparedNumericExtension::reset() noexcept {value_->reset();}
 } // namespace dataflow_runtime::detail
+
+
+namespace dataflow_runtime {
+Status PreparedGraph::validate_numeric_extension(const domain::ResolvedProcessingNode& source,
+    const NumericRuntimeProfile& profile) {
+    const auto node=numeric_operation_node_view(source);
+    std::size_t limit=0;
+    if(!numeric_operation_descriptor_required_bytes(node,profile.admission,limit) ||
+       limit>profile.resources.maximum.plan_bytes)return Status::exhausted;
+    std::shared_ptr<const NumericOperationDescriptor> descriptor;
+    const auto status=detail::describe_extension(source,profile,descriptor);
+    if(status!=Status::ok)return status;
+    std::size_t owned=0;
+    return numeric_operation_descriptor_owned_bytes(*descriptor,profile.admission,owned) && owned<=limit?
+        Status::ok:Status::exhausted;
+}
+}

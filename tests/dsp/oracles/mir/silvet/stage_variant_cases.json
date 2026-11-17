@@ -1,0 +1,404 @@
+{
+  "format": "mir-equivalence-cases-v1",
+  "cohort": "silvet-chordino-variants",
+  "driver": "stage_registered_driver.py",
+  "cases": [
+    {
+      "id": "silvet-window-rectangular",
+      "kind": "mir.silvet.window",
+      "source_pin": "830d348f8571749745040af1325409932fd25cb1",
+      "mode": "pinned-source",
+      "observer": "mir_reference_inspect.exe",
+      "expected_fields": [
+        "samples",
+        "coefficients"
+      ],
+      "original": {
+        "path": "mir-ce-variant-parity-v1/e-stage/original-captures/silvet-window-rectangular/original.stdout.json",
+        "sha256": "296e3e54dcd39cf100392aee8cf27eaf82ed6ae0d24f6830fa0be239e40f10f1"
+      },
+      "archive": {
+        "path": "mir-ce-variant-parity-v1/e-stage",
+        "manifest_sha256": "a85a7ed5f77cd58cf90ee10225613914efd99844620c267412c7cfe03406b169"
+      }
+    },
+    {
+      "id": "silvet-window-bartlett",
+      "kind": "mir.silvet.window",
+      "source_pin": "830d348f8571749745040af1325409932fd25cb1",
+      "mode": "pinned-source",
+      "observer": "mir_reference_inspect.exe",
+      "expected_fields": [
+        "samples",
+        "coefficients"
+      ],
+      "original": {
+        "path": "mir-ce-variant-parity-v1/e-stage/original-captures/silvet-window-bartlett/original.stdout.json",
+        "sha256": "aea734b62a0498aeacd458fbfd6dcc906c06efbd5ceb16279f050d395b2bc3b6"
+      },
+      "archive": {
+        "path": "mir-ce-variant-parity-v1/e-stage",
+        "manifest_sha256": "a85a7ed5f77cd58cf90ee10225613914efd99844620c267412c7cfe03406b169"
+      }
+    },
+    {
+      "id": "silvet-window-hamming",
+      "kind": "mir.silvet.window",
+      "source_pin": "830d348f8571749745040af1325409932fd25cb1",
+      "mode": "pinned-source",
+      "observer": "mir_reference_inspect.exe",
+      "expected_fields": [
+        "samples",
+        "coefficients"
+      ],
+      "original": {
+        "path": "mir-ce-variant-parity-v1/e-stage/original-captures/silvet-window-hamming/original.stdout.json",
+        "sha256": "f33aaee4b7255653c198bc6d31f106adbb20e0396133651725ed7d1fbab4dc02"
+      },
+      "archive": {
+        "path": "mir-ce-variant-parity-v1/e-stage",
+        "manifest_sha256": "a85a7ed5f77cd58cf90ee10225613914efd99844620c267412c7cfe03406b169"
+      }
+    },
+    {
+      "id": "silvet-window-blackman",
+      "kind": "mir.silvet.window",
+      "source_pin": "830d348f8571749745040af1325409932fd25cb1",
+      "mode": "pinned-source",
+      "observer": "mir_reference_inspect.exe",
+      "expected_fields": [
+        "samples",
+        "coefficients"
+      ],
+      "original": {
+        "path": "mir-ce-variant-parity-v1/e-stage/original-captures/silvet-window-blackman/original.stdout.json",
+        "sha256": "6bd932a4cd271aef4c49e412cb16955985615801baa424ee06c7028323be2a13"
+      },
+      "archive": {
+        "path": "mir-ce-variant-parity-v1/e-stage",
+        "manifest_sha256": "a85a7ed5f77cd58cf90ee10225613914efd99844620c267412c7cfe03406b169"
+      }
+    },
+    {
+      "id": "silvet-window-blackman-harris",
+      "kind": "mir.silvet.window",
+      "source_pin": "830d348f8571749745040af1325409932fd25cb1",
+      "mode": "pinned-source",
+      "observer": "mir_reference_inspect.exe",
+      "expected_fields": [
+        "samples",
+        "coefficients"
+      ],
+      "original": {
+        "path": "mir-ce-variant-parity-v1/e-stage/original-captures/silvet-window-blackman-harris/original.stdout.json",
+        "sha256": "2c2ba790cae44d8b5aca470c15a9a734320e526c3ae7661b2fe20976dda5e8bc"
+      },
+      "archive": {
+        "path": "mir-ce-variant-parity-v1/e-stage",
+        "manifest_sha256": "a85a7ed5f77cd58cf90ee10225613914efd99844620c267412c7cfe03406b169"
+      }
+    },
+    {
+      "id": "silvet-resampler-identity",
+      "kind": "mir.silvet.resampler",
+      "source_pin": "830d348f8571749745040af1325409932fd25cb1",
+      "mode": "pinned-source",
+      "observer": "mir_reference_inspect.exe",
+      "expected_fields": [
+        "samples",
+        "latency"
+      ],
+      "original": {
+        "path": "mir-ce-variant-parity-v1/e-stage/original-captures/silvet-resampler-identity/original.stdout.json",
+        "sha256": "e9d890fc1d64f0c955b8a1b9a8c0ee7c6ed9dd501d2e394d0821201bc072763e"
+      },
+      "archive": {
+        "path": "mir-ce-variant-parity-v1/e-stage",
+        "manifest_sha256": "a85a7ed5f77cd58cf90ee10225613914efd99844620c267412c7cfe03406b169"
+      }
+    },
+    {
+      "id": "silvet-resampler-upsampling",
+      "kind": "mir.silvet.resampler",
+      "source_pin": "830d348f8571749745040af1325409932fd25cb1",
+      "mode": "pinned-source",
+      "observer": "mir_reference_inspect.exe",
+      "expected_fields": [
+        "samples",
+        "latency"
+      ],
+      "original": {
+        "path": "mir-ce-variant-parity-v1/e-stage/original-captures/silvet-resampler-upsampling/original.stdout.json",
+        "sha256": "7a98ebd6d3fe78524b7507ea86991b7e3e263da150e6cf457768ce616994411c"
+      },
+      "archive": {
+        "path": "mir-ce-variant-parity-v1/e-stage",
+        "manifest_sha256": "a85a7ed5f77cd58cf90ee10225613914efd99844620c267412c7cfe03406b169"
+      }
+    },
+    {
+      "id": "silvet-cqt-live-partitioned",
+      "kind": "mir.silvet.cqt",
+      "source_pin": "830d348f8571749745040af1325409932fd25cb1",
+      "mode": "pinned-source",
+      "observer": "mir_reference_inspect.exe",
+      "expected_fields": [
+        "spectrogram"
+      ],
+      "original": {
+        "path": "mir-ce-variant-parity-v1/e-stage/original-captures/silvet-cqt-live-partitioned/original.stdout.json",
+        "sha256": "111f4470c6387d17b01689c6831efe916bb07f997ce04171437f538d8e7c3038"
+      },
+      "archive": {
+        "path": "mir-ce-variant-parity-v1/e-stage",
+        "manifest_sha256": "a85a7ed5f77cd58cf90ee10225613914efd99844620c267412c7cfe03406b169"
+      }
+    },
+    {
+      "id": "silvet-cqt-hq-partitioned",
+      "kind": "mir.silvet.cqt",
+      "source_pin": "830d348f8571749745040af1325409932fd25cb1",
+      "mode": "pinned-source",
+      "observer": "mir_reference_inspect.exe",
+      "expected_fields": [
+        "spectrogram"
+      ],
+      "original": {
+        "path": "mir-ce-variant-parity-v1/e-stage/original-captures/silvet-cqt-hq-partitioned/original.stdout.json",
+        "sha256": "dbbdc42d6711da164800c92a68e375514cdfe3dfc2b7a5ebbdfa6d78d930dede"
+      },
+      "archive": {
+        "path": "mir-ce-variant-parity-v1/e-stage",
+        "manifest_sha256": "a85a7ed5f77cd58cf90ee10225613914efd99844620c267412c7cfe03406b169"
+      }
+    },
+    {
+      "id": "silvet-templates-live-piano",
+      "kind": "mir.silvet.templates",
+      "source_pin": "830d348f8571749745040af1325409932fd25cb1",
+      "mode": "pinned-source",
+      "observer": "mir_reference_inspect.exe",
+      "expected_fields": [
+        "name",
+        "models",
+        "noteBounds",
+        "polyphony",
+        "threshold"
+      ],
+      "original": {
+        "path": "mir-ce-variant-parity-v1/e-stage/original-captures/silvet-templates-live-piano/original.stdout.json",
+        "sha256": "ee5317a1936dd7020a72e6b5c723a99f7d1fdc25ee1fa7335896144862be6576"
+      },
+      "archive": {
+        "path": "mir-ce-variant-parity-v1/e-stage",
+        "manifest_sha256": "a85a7ed5f77cd58cf90ee10225613914efd99844620c267412c7cfe03406b169"
+      }
+    },
+    {
+      "id": "silvet-templates-hq-piano",
+      "kind": "mir.silvet.templates",
+      "source_pin": "830d348f8571749745040af1325409932fd25cb1",
+      "mode": "pinned-source",
+      "observer": "mir_reference_inspect.exe",
+      "expected_fields": [
+        "name",
+        "models",
+        "noteBounds",
+        "polyphony",
+        "threshold"
+      ],
+      "original": {
+        "path": "mir-ce-variant-parity-v1/e-stage/original-captures/silvet-templates-hq-piano/original.stdout.json",
+        "sha256": "ea90bca527e1f280a88fa717228a5ba714b967b3b1772ee3e11e12caa8bf20a0"
+      },
+      "archive": {
+        "path": "mir-ce-variant-parity-v1/e-stage",
+        "manifest_sha256": "a85a7ed5f77cd58cf90ee10225613914efd99844620c267412c7cfe03406b169"
+      }
+    },
+    {
+      "id": "silvet-em-live-shifts",
+      "kind": "mir.silvet.em",
+      "source_pin": "830d348f8571749745040af1325409932fd25cb1",
+      "mode": "pinned-source",
+      "observer": "mir_reference_inspect.exe",
+      "expected_fields": [
+        "pitches",
+        "estimate",
+        "sources",
+        "shifts"
+      ],
+      "original": {
+        "path": "mir-ce-variant-parity-v1/e-stage/original-captures/silvet-em-live-shifts/original.stdout.json",
+        "sha256": "b808d204ac4460a8c78d49a0877cfc894d00bc1bea9cdad2b0f1942257ba154e"
+      },
+      "archive": {
+        "path": "mir-ce-variant-parity-v1/e-stage",
+        "manifest_sha256": "a85a7ed5f77cd58cf90ee10225613914efd99844620c267412c7cfe03406b169"
+      }
+    },
+    {
+      "id": "silvet-em-hq-no-shifts",
+      "kind": "mir.silvet.em",
+      "source_pin": "830d348f8571749745040af1325409932fd25cb1",
+      "mode": "pinned-source",
+      "observer": "mir_reference_inspect.exe",
+      "expected_fields": [
+        "pitches",
+        "estimate",
+        "sources",
+        "shifts"
+      ],
+      "original": {
+        "path": "mir-ce-variant-parity-v1/e-stage/original-captures/silvet-em-hq-no-shifts/original.stdout.json",
+        "sha256": "2664fba8a2764457fc65c1f437ab8d83a8ee70cb0d4c01c87b490cfbfa41fda5"
+      },
+      "archive": {
+        "path": "mir-ce-variant-parity-v1/e-stage",
+        "manifest_sha256": "a85a7ed5f77cd58cf90ee10225613914efd99844620c267412c7cfe03406b169"
+      }
+    },
+    {
+      "id": "nnls_chroma-chroma-nnls-maximum",
+      "kind": "mir.nnls_chroma.chroma",
+      "source_pin": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+      "mode": "pinned-source",
+      "observer": "mir_reference_inspect.exe",
+      "expected_fields": [
+        "semitone",
+        "treble",
+        "bass",
+        "both"
+      ],
+      "original": {
+        "path": "mir-ce-variant-parity-v1/e-stage/original-captures/nnls_chroma-chroma-nnls-maximum/original.stdout.json",
+        "sha256": "b67b15fb8323b4c71c937f29fa5eac9d6547a9d2ca6045b32827ead54e6a334c"
+      },
+      "archive": {
+        "path": "mir-ce-variant-parity-v1/e-stage",
+        "manifest_sha256": "a85a7ed5f77cd58cf90ee10225613914efd99844620c267412c7cfe03406b169"
+      }
+    },
+    {
+      "id": "nnls_chroma-chroma-nnls-l1",
+      "kind": "mir.nnls_chroma.chroma",
+      "source_pin": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+      "mode": "pinned-source",
+      "observer": "mir_reference_inspect.exe",
+      "expected_fields": [
+        "semitone",
+        "treble",
+        "bass",
+        "both"
+      ],
+      "original": {
+        "path": "mir-ce-variant-parity-v1/e-stage/original-captures/nnls_chroma-chroma-nnls-l1/original.stdout.json",
+        "sha256": "d03c50d181d8912780f3f54c4f9c3b2626966567b25c6b01ee7ca49ef4975522"
+      },
+      "archive": {
+        "path": "mir-ce-variant-parity-v1/e-stage",
+        "manifest_sha256": "a85a7ed5f77cd58cf90ee10225613914efd99844620c267412c7cfe03406b169"
+      }
+    },
+    {
+      "id": "nnls_chroma-chroma-nnls-l2",
+      "kind": "mir.nnls_chroma.chroma",
+      "source_pin": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+      "mode": "pinned-source",
+      "observer": "mir_reference_inspect.exe",
+      "expected_fields": [
+        "semitone",
+        "treble",
+        "bass",
+        "both"
+      ],
+      "original": {
+        "path": "mir-ce-variant-parity-v1/e-stage/original-captures/nnls_chroma-chroma-nnls-l2/original.stdout.json",
+        "sha256": "e7862b18a19ed73abfc6bfd8c67a8759da4c8b644052cabdad772689db8832e3"
+      },
+      "archive": {
+        "path": "mir-ce-variant-parity-v1/e-stage",
+        "manifest_sha256": "a85a7ed5f77cd58cf90ee10225613914efd99844620c267412c7cfe03406b169"
+      }
+    },
+    {
+      "id": "nnls_chroma-tune_whiten-disabled",
+      "kind": "mir.nnls_chroma.tune_whiten",
+      "source_pin": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+      "mode": "pinned-source",
+      "observer": "mir_reference_inspect.exe",
+      "expected_fields": [
+        "spectrum"
+      ],
+      "original": {
+        "path": "mir-ce-variant-parity-v1/e-stage/original-captures/nnls_chroma-tune_whiten-disabled/original.stdout.json",
+        "sha256": "ac54a17132cd211dc254922389b2a2b5b8a0f46046ff1c15780f5994f28ddfd3"
+      },
+      "archive": {
+        "path": "mir-ce-variant-parity-v1/e-stage",
+        "manifest_sha256": "a85a7ed5f77cd58cf90ee10225613914efd99844620c267412c7cfe03406b169"
+      }
+    },
+    {
+      "id": "nnls_chroma-log_spectrum-rollon",
+      "kind": "mir.nnls_chroma.log_spectrum",
+      "source_pin": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+      "mode": "pinned-source",
+      "observer": "mir_reference_inspect.exe",
+      "expected_fields": [
+        "spectrum",
+        "localTuning",
+        "globalTuning"
+      ],
+      "original": {
+        "path": "mir-ce-variant-parity-v1/e-stage/original-captures/nnls_chroma-log_spectrum-rollon/original.stdout.json",
+        "sha256": "e7c0c55b6e468135e775787993a9374f1bdf51a8304fd7bebb435562f4dfd270"
+      },
+      "archive": {
+        "path": "mir-ce-variant-parity-v1/e-stage",
+        "manifest_sha256": "a85a7ed5f77cd58cf90ee10225613914efd99844620c267412c7cfe03406b169"
+      }
+    },
+    {
+      "id": "nnls_chroma-pipeline-local-l1",
+      "kind": "mir.nnls_chroma.pipeline",
+      "source_pin": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+      "mode": "pinned-source",
+      "observer": "mir_reference_inspect.exe",
+      "expected_fields": [
+        "features"
+      ],
+      "original": {
+        "path": "mir-ce-variant-parity-v1/e-stage/original-captures/nnls_chroma-pipeline-local-l1/original.stdout.json",
+        "sha256": "6246766e53e7370fba7fd86851b27ae26ce6d8646e1ec392053dac150d611948"
+      },
+      "archive": {
+        "path": "mir-ce-variant-parity-v1/e-stage",
+        "manifest_sha256": "a85a7ed5f77cd58cf90ee10225613914efd99844620c267412c7cfe03406b169"
+      }
+    },
+    {
+      "id": "nnls_chroma-chordino-harte",
+      "kind": "mir.nnls_chroma.chordino",
+      "source_pin": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+      "mode": "pinned-source",
+      "observer": "mir_reference_inspect.exe",
+      "expected_fields": [
+        "features"
+      ],
+      "original": {
+        "path": "mir-ce-variant-parity-v1/e-stage/original-captures/nnls_chroma-chordino-harte/original.stdout.json",
+        "sha256": "508af834e3a5284ebb22cb2110fa9cdad5d08c51eab77434fd2a4cabb5514e30"
+      },
+      "archive": {
+        "path": "mir-ce-variant-parity-v1/e-stage",
+        "manifest_sha256": "a85a7ed5f77cd58cf90ee10225613914efd99844620c267412c7cfe03406b169"
+      }
+    }
+  ],
+  "original_manifest": {
+    "path": "mir-ce-variant-parity-v1/e-stage/manifest.json",
+    "sha256": "a85a7ed5f77cd58cf90ee10225613914efd99844620c267412c7cfe03406b169",
+    "bytes": 60820
+  }
+}

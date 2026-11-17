@@ -1,0 +1,44 @@
+{
+  "format": "mir-d-source-native-numeric-contract-v1",
+  "pin": "ed057ba7f884e0fb267809707b2657ca034359a6",
+  "native_inputs": {
+    "X_ann_matrix": [
+      "Float32Tensor",
+      "Float64Tensor"
+    ],
+    "A_B_C_B_O": [
+      "Float32Tensor",
+      "Float64Tensor"
+    ],
+    "O": "Int64Tensor observation indices"
+  },
+  "native_outputs": {
+    "chord_templates_similarity_accumulation": "Float64Tensor",
+    "chordmax_state_predecessor_stateonehot": "Int32Tensor",
+    "labels": "Utf8Vector",
+    "TP_FP_FN": "Int64",
+    "P_R_F": "explicit outputonly Int64|Float64 union: nativeInt64zero branch, Float64positiveTP ratios"
+  },
+  "precision": "Source NumPy/Numba Float32 reductions and initialization paths retained before source-defined Float64 destination. Per-input settings-qualified dtype selects native F32/F64/mixed source routes. No universal integer/bool matrix admission claim.",
+  "evaluation_source_table": {
+    "path": "${MIR_D_EVIDENCE_ROOT}/libfmp-evaluation-native-types-v1.json",
+    "sha256": "2fd7bcae834a098161246c60cb6c40396686689cc358cc27dcc6c636cc6989f3"
+  },
+  "accepted_common_union": {
+    "manifest": {
+      "path": "${MIR_D_EVIDENCE_ROOT}/runtime-output-union-review-v1/manifest.json",
+      "sha256": "8ffc136a94038bef2ef97f24b109643ad4be8e13182f9ff19d13c6b18ec424c5"
+    },
+    "act": {
+      "path": "${MIR_HANDOFF_ROOT}/work/native-review-high-v2/d-output-union-act.json",
+      "sha256": "4892756264c812a97ea5de4afbd79537429fa044b5272b9077f22139eccffb87"
+    }
+  },
+  "state": "Stateless fullsequence/batch. Reset is NotApplicable/sourcehasnoresetAPI; cold allocating execution, no preparedhotnoalloc claim.",
+  "status": "AUTHOR_CONTRACT_PENDING_FULL_D_REVIEW",
+  "evidence_locator_tokens": {
+    "MIR_D_EVIDENCE_ROOT": "D-owned ignored evidence root, exact machine locator in delivery manifest",
+    "MIR_F_ROOT": "F original cache root, exact immutable dependency references in delivery manifest",
+    "MIR_HANDOFF_ROOT": "coordinator evidence root, exact acts in delivery manifest"
+  }
+}

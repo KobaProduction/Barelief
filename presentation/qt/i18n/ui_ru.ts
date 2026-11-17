@@ -547,6 +547,9 @@
     <message><source>Emit every N input frames</source><translation>Выдавать каждый N-й входной кадр</translation></message>
     <message><source>Per-band differences</source><translation>Разности по полосам</translation></message>
     <message><source>librosa: beat tracking</source><translation>librosa: поиск долей</translation></message>
+    <message><source>Rhythm analysis: librosa</source><translation>Анализ ритма: librosa</translation></message>
+    <message><source>Essentia: compact spectrogram</source><translation>Essentia: компактная спектрограмма</translation></message>
+    <message><source>Rhythm analysis: compact spectrogram</source><translation>Ритмический анализ: компактная спектрограмма</translation></message>
     <message><source>PCM block assembly</source><translation>Формирование блоков PCM</translation></message>
     <message><source>Signal window</source><translation>Накопитель сигнала</translation></message>
     <message><source>Window length</source><translation>Длина окна</translation></message>
@@ -2622,7 +2625,12 @@ Escape — отмена. Поддерживаются все раскладки.
 <message><source>Signal processing</source><translation>Обработка сигналов</translation></message>
 <message><source>Signal analysis</source><translation>Анализ сигналов</translation></message>
 <message><source>Numeric operations</source><translation>Числовые операции</translation></message>
-<message><source>Music analysis</source><translation>Музыкальный анализ</translation></message>
+<message><source>Musical analysis</source><translation>Музыкальный анализ</translation></message>
+<message><source>Research processing</source><translation>Исследовательская обработка</translation></message>
+<message><source>Aubio pitch (%1)</source><translation>Высота тона Aubio (%1)</translation></message>
+<message><source>Silvet compressor</source><translation>Компрессор Silvet</translation></message>
+<message><source>Source operation (%1)</source><translation>Операция библиотеки (%1)</translation></message>
+<message><source>Silence threshold, dB</source><translation>Порог тишины, дБ</translation></message>
 <message><source>Windowing</source><translation>Оконная обработка</translation></message>
 <message><source>Fourier transforms</source><translation>Преобразования Фурье</translation></message>
 <message><source>Spectrum and scaling</source><translation>Спектр и масштабирование</translation></message>

@@ -1,0 +1,6 @@
+include_rules = [
+    '+mir_native_execution', '+mir_native_runtime', '+mir_native_binding_support',
+    '+mir_reference_ports', '+mir_classical_graph', '+mir_graph_adapters', '+mir_silvet_ports/native_stages.h',
+    '+kiss_backend.h', '+native_pocketfft_service.h', '+mir_classical_bindings', '+mir_librosa_native', '+mir_libfmp_native', '+mir_silvet_chordino', '+soxr_backend.h', '+signal_contracts', '+dataflow_runtime',
+    '-rhythm_graph_adapters', '-rhythm_reference_ports', '-Qt', '-ui',
+]

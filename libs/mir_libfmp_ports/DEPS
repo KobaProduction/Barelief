@@ -1,0 +1,1 @@
+include_rules = ["+mir_libfmp_ports", "+dsp_kernels/order_statistics.h", "+dsp_kernels/temporal_window.h", "+dsp_kernels/sparse_markov.h", "-QtCore", "-QtWidgets", "-adapters", "-application", "-domain"]

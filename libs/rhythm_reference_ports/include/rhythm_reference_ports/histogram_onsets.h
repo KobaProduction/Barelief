@@ -7,6 +7,10 @@ namespace rhythm_reference_ports {
 struct HistogramConfig {std::size_t bins=10;float minimum=0,maximum=3.14159265358979323846f;};
 class PreparedHistogram {
 public:
+    // No allocation: compatible prepared geometry only, atomic on mismatch.
+    // Retains destination static plans; copies semantic state and warm controls.
+    bool state_compatible(const PreparedHistogram&) const noexcept;
+    bool copy_state_from(const PreparedHistogram&) noexcept;
     bool prepare(HistogramConfig={});
     static bool storage_bytes(HistogramConfig,std::size_t&) noexcept;
     std::size_t workspace_bytes() const noexcept {return (counts_.capacity()+centers_.capacity())*sizeof(float);}
@@ -32,6 +36,10 @@ struct HistogramOnsetConfig {
 // WeightedPhase preserves the source's two histogram/rescaling passes.
 class PreparedHistogramOnset {
 public:
+    // No allocation: compatible prepared geometry only, atomic on mismatch.
+    // Retains destination static plans; copies semantic state and warm controls.
+    bool state_compatible(const PreparedHistogramOnset&) const noexcept;
+    bool copy_state_from(const PreparedHistogramOnset&) noexcept;
     bool prepare(std::size_t complex_bins,HistogramOnsetConfig={});
     static bool storage_bytes(std::size_t bins,HistogramOnsetConfig,std::size_t&) noexcept;
     std::size_t workspace_bytes() const noexcept {
@@ -44,14 +52,16 @@ public:
     void reset() noexcept;
     bool process(std::span<const float> complex,float& output) noexcept;
     bool process_polar(std::span<const float> magnitude,std::span<const float> phase,float& output) noexcept;
+    // Source input IEEE is allowed only when staged histogram casts are defined.
+    bool process_polar_source(std::span<const float>,std::span<const float>,float&) noexcept;
     // SpectralDifference consumes magnitude/old magnitude only. No invented
     // phase row, phase validation or Cartesian conversion is needed.
     bool process_magnitude(std::span<const float> magnitude,float& output) noexcept;
 private:
     bool polar(std::span<const float>) noexcept;
     bool weighted_phase(float&) noexcept;
-    bool evaluate(float& output) noexcept;
-    void phase_difference() noexcept;
+    bool evaluate(float& output,bool source=false) noexcept;
+    void phase_difference(bool source) noexcept;
     void magnitude_difference() noexcept;
     void commit() noexcept;
     HistogramOnsetConfig config_;

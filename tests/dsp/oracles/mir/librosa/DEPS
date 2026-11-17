@@ -1,0 +1,2 @@
+# Test-only access to the Librosa API and typed runtime.
+include_rules = ['+mir_librosa_ports', '+mir_native_runtime', '+mir_native_execution/reference_registry.h']

@@ -92,7 +92,7 @@ void NodeParameterModel::appendContractRepresentation(domain::PortDirection dire
 }
 void NodeParameterModel::appendContractPort(const domain::ProcessingPort& port,domain::PortDirection direction) {
     appendContractCaption(port,direction);
-    if(inferred_analysis_contract(_node.kind) || numeric_editor::is_graph_view(QString::fromStdString(_node.kind)) || !std::holds_alternative<signal_contracts::NumericContract>(port.contract.view()))return;
+    if(_fixed_source_contract || inferred_analysis_contract(_node.kind) || numeric_editor::is_graph_view(QString::fromStdString(_node.kind)) || !std::holds_alternative<signal_contracts::NumericContract>(port.contract.view()))return;
     appendContractDtype(direction,port.id);appendContractShape(direction,port.id);
     for(std::size_t axis=0;axis<2;++axis)appendContractExtent(direction,port.id,axis);
     appendContractRepresentation(direction,port.id);

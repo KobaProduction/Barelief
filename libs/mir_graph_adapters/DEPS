@@ -1,0 +1,6 @@
+include_rules = [
+    '+mir_graph_adapters', '+mir_reference_ports', '+dataflow_runtime',
+    '+domain', '+signal_contracts', '+dsp_kernels',
+    '-rhythm_reference_ports', '-rhythm_graph_adapters',
+    '-application', '-adapters', '-desktop', '-ui', '-Qt',
+]

@@ -1,0 +1,2 @@
+allowed = ["libs/mir_native_runtime", "libs/mir_classical_ports", "libs/mir_reference_ports", "libs/rhythm_reference_ports"]
+forbidden = ["presentation", "adapters/desktop/rhythm"]

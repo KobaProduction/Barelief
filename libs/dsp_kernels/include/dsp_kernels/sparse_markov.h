@@ -1,11 +1,30 @@
 #pragma once
 #include <dsp_kernels/numeric_rows.h>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <span>
 #include <vector>
 
 namespace dsp_kernels {
+template<class Score,class Index>
+struct ViterbiPredecessor {
+    Score score;
+    Index index;
+};
+
+// Ordered max over the caller's transition candidates. The caller chooses
+// the score precision, initial winner, IEEE/tie policy and emission order.
+template<class Score,class Index,class Candidate,class Better=std::greater<Score>>
+ViterbiPredecessor<Score,Index> viterbi_transition_max(std::size_t first,std::size_t last,
+    ViterbiPredecessor<Score,Index> best,Candidate candidate,Better better={}) {
+    for(auto position=first;position<last;++position) {
+        const auto next=candidate(position);
+        if(better(next.score,best.score))best=next;
+    }
+    return best;
+}
+
 struct MarkovTransition {std::uint32_t from=0,to=0;float probability=0;};
 struct SparseMarkovView {
     std::span<const std::size_t> offsets;
@@ -22,6 +41,13 @@ public:
     bool prepare(std::size_t states,std::span<const MarkovTransition>);
     SparseMarkovView view() const noexcept {return {offsets_,predecessors_,probabilities_,logs_};}
 private:
+    friend class PreparedBeatStateDecoder;
+    friend class PreparedSparseMarkovModel;
+    // The owned CSR was validated during preparation.
+    bool viterbi_step(std::span<const float> density,std::span<const float> previous,
+        std::span<float> current,std::span<std::uint32_t> backlinks) const noexcept;
+    bool forward_step(std::span<const float> density,std::span<const float> previous,
+        std::span<float> current) const noexcept;
     bool configure(std::size_t,std::span<const MarkovTransition>);
     bool append(std::span<const MarkovTransition>,std::size_t);
     void append_edge(const MarkovTransition&);
@@ -30,7 +56,8 @@ private:
     std::vector<std::uint32_t> predecessors_;
     std::vector<float> probabilities_,logs_;
 };
-// Shared numerical steps for beat, bar and pattern HMMs. State densities are
+// Shared numerical steps for beat, bar and pattern HMMs. A malformed CSR
+// is rejected before any output is written. State densities are
 // explicit: finite or -inf for Viterbi, finite nonnegative for forward.
 // Strict > keeps the first predecessor on ties. Observations are added INSIDE
 // the predecessor comparison, retaining source Float32 expression ordering.

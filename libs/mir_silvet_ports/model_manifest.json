@@ -1,0 +1,127 @@
+{
+  "format": "mir-e-model-hashes-v1",
+  "source_revision": "830d348f8571749745040af1325409932fd25cb1",
+  "models": [
+    {
+      "local_path": "libs/mir_silvet_ports/src/model/bassoon.h",
+      "source_path": "data/include/bassoon.h",
+      "source_sha256": "edb91ad196eb599dd5b36d0369debd707408ec8ee6121631bcbd4683f097c965",
+      "local_sha256": "e15f7d937e57e713f44d2045ceb16c055df2aca4adee405273e62eebcbed6a18",
+      "normalized_lf_sha256": "edb91ad196eb599dd5b36d0369debd707408ec8ee6121631bcbd4683f097c965",
+      "text_equal_after_newline_normalization": true
+    },
+    {
+      "local_path": "libs/mir_silvet_ports/src/model/cello.h",
+      "source_path": "data/include/cello.h",
+      "source_sha256": "19439b7b1566e1ab6365e40f2a4bafedece86bf8153d2c8b56e28f7a6c17482c",
+      "local_sha256": "82201e76971e97919ec843f85dca4df566e6a7f438aebd30324486e5019ffe49",
+      "normalized_lf_sha256": "19439b7b1566e1ab6365e40f2a4bafedece86bf8153d2c8b56e28f7a6c17482c",
+      "text_equal_after_newline_normalization": true
+    },
+    {
+      "local_path": "libs/mir_silvet_ports/src/model/clarinet.h",
+      "source_path": "data/include/clarinet.h",
+      "source_sha256": "46c093ccbf8f1803bfd899bbd78178e7cf19d43842d819fdf5a66ff7256db79d",
+      "local_sha256": "8ee148615b88402bca44f48dc299a2a17e81e8d18d9a38e3fe76eb6bee2dd569",
+      "normalized_lf_sha256": "46c093ccbf8f1803bfd899bbd78178e7cf19d43842d819fdf5a66ff7256db79d",
+      "text_equal_after_newline_normalization": true
+    },
+    {
+      "local_path": "libs/mir_silvet_ports/src/model/flute.h",
+      "source_path": "data/include/flute.h",
+      "source_sha256": "a11e78f31ec9478b21e3d870bc3d457e9f35185b74d686abbc0f76da1da90c73",
+      "local_sha256": "9c07e389f1eabe9c16368a0e2643c5b6c3f47ff390e8b835daa9d1b454bf79a1",
+      "normalized_lf_sha256": "a11e78f31ec9478b21e3d870bc3d457e9f35185b74d686abbc0f76da1da90c73",
+      "text_equal_after_newline_normalization": true
+    },
+    {
+      "local_path": "libs/mir_silvet_ports/src/model/guitar.h",
+      "source_path": "data/include/guitar.h",
+      "source_sha256": "9629eeedc7ed40fec171a3224f9cd5da08f9314f354cffc148c28fcb6776464e",
+      "local_sha256": "1dda775ed8215e66c2087f4fbfc22ee07a58db35e6da72083ae432c1c984c279",
+      "normalized_lf_sha256": "9629eeedc7ed40fec171a3224f9cd5da08f9314f354cffc148c28fcb6776464e",
+      "text_equal_after_newline_normalization": true
+    },
+    {
+      "local_path": "libs/mir_silvet_ports/src/model/horn.h",
+      "source_path": "data/include/horn.h",
+      "source_sha256": "33e8382f8e591afcc64ed04cfa1dc8c888305d0404d02ef7a6b4013ef7e566d8",
+      "local_sha256": "7b742a39fc43bf20f7999e5b7b6f3c3599627ac480118df80c9047bea4d02362",
+      "normalized_lf_sha256": "33e8382f8e591afcc64ed04cfa1dc8c888305d0404d02ef7a6b4013ef7e566d8",
+      "text_equal_after_newline_normalization": true
+    },
+    {
+      "local_path": "libs/mir_silvet_ports/src/model/oboe.h",
+      "source_path": "data/include/oboe.h",
+      "source_sha256": "e8d96fbb5976dd9e8095210bfab49b8e21768b517e8643ebd3f2be82253999fd",
+      "local_sha256": "98cd4c6fa531d5d70461c2f799b2f3a69dfb255a793d1a5927d8a80917069bd7",
+      "normalized_lf_sha256": "e8d96fbb5976dd9e8095210bfab49b8e21768b517e8643ebd3f2be82253999fd",
+      "text_equal_after_newline_normalization": true
+    },
+    {
+      "local_path": "libs/mir_silvet_ports/src/model/piano1.h",
+      "source_path": "data/include/piano1.h",
+      "source_sha256": "128f3e13e3dd943c9e1bf63c95ad9cd3eef4e665a4bde4ba4f520eb284b1cff1",
+      "local_sha256": "0dc0e45c11192638c9b27d69c153811d9fcfe2147c48ccdc112935b64c5c6777",
+      "normalized_lf_sha256": "128f3e13e3dd943c9e1bf63c95ad9cd3eef4e665a4bde4ba4f520eb284b1cff1",
+      "text_equal_after_newline_normalization": true
+    },
+    {
+      "local_path": "libs/mir_silvet_ports/src/model/piano2.h",
+      "source_path": "data/include/piano2.h",
+      "source_sha256": "a3beed726da415b98b0ab240586796bcd29258b2c96ca09ba08310c3766f5810",
+      "local_sha256": "577d2c1ee8c9b25c2a49163ca54dc2d494fcb73baa096ea6ac0e230bf339f583",
+      "normalized_lf_sha256": "a3beed726da415b98b0ab240586796bcd29258b2c96ca09ba08310c3766f5810",
+      "text_equal_after_newline_normalization": true
+    },
+    {
+      "local_path": "libs/mir_silvet_ports/src/model/piano3.h",
+      "source_path": "data/include/piano3.h",
+      "source_sha256": "f08d909461bf40ad09e77e7bf99b376480217d454b2b51f06de12b918faa2c6e",
+      "local_sha256": "3b6cbe78a90fe5ded11d358595bb7f5e7479c4615775a8d52e9459d1c2145361",
+      "normalized_lf_sha256": "f08d909461bf40ad09e77e7bf99b376480217d454b2b51f06de12b918faa2c6e",
+      "text_equal_after_newline_normalization": true
+    },
+    {
+      "local_path": "libs/mir_silvet_ports/src/model/pianorwc.h",
+      "source_path": "data/include/pianorwc.h",
+      "source_sha256": "1ffb3925f931a8e3d46dc73bce7dd273a8026c0558ff05033d0d7412beded0b6",
+      "local_sha256": "8b8f603dada664279f710e74d1d92fcb806c4118d30701c1f9914ea9740ebe28",
+      "normalized_lf_sha256": "1ffb3925f931a8e3d46dc73bce7dd273a8026c0558ff05033d0d7412beded0b6",
+      "text_equal_after_newline_normalization": true
+    },
+    {
+      "local_path": "libs/mir_silvet_ports/src/model/templates.h",
+      "source_path": "data/include/templates.h",
+      "source_sha256": "d8e455cd3dc9043a7b6bfb5e25e7ed09d4078b82baf1f100d96cf960a95ee36f",
+      "local_sha256": "7571f7d4e933f34e7f557b670654c9f94aa4bce7614fb0ad80e5e2b3161ac6fe",
+      "normalized_lf_sha256": "d8e455cd3dc9043a7b6bfb5e25e7ed09d4078b82baf1f100d96cf960a95ee36f",
+      "text_equal_after_newline_normalization": true
+    },
+    {
+      "local_path": "libs/mir_silvet_ports/src/model/tenorsax.h",
+      "source_path": "data/include/tenorsax.h",
+      "source_sha256": "2f211a91f1024bb564a5b40cec450b60e2afc946ff002324cd0a8f7b3ce98ece",
+      "local_sha256": "5572d7f842266b56a135dc7af1a763169c02c0d57bab8ab46152426c1edbb907",
+      "normalized_lf_sha256": "2f211a91f1024bb564a5b40cec450b60e2afc946ff002324cd0a8f7b3ce98ece",
+      "text_equal_after_newline_normalization": true
+    },
+    {
+      "local_path": "libs/mir_silvet_ports/src/model/viola.h",
+      "source_path": "data/include/viola.h",
+      "source_sha256": "1a3c0b48ea7c138ed0c800af9bbc1b450f2e26096539375289af1a2499ee0ab2",
+      "local_sha256": "f8c1c713897a359133f3f5a9bceebc79771b7a187e344da83096d37c46d9d2bf",
+      "normalized_lf_sha256": "1a3c0b48ea7c138ed0c800af9bbc1b450f2e26096539375289af1a2499ee0ab2",
+      "text_equal_after_newline_normalization": true
+    },
+    {
+      "local_path": "libs/mir_silvet_ports/src/model/violin.h",
+      "source_path": "data/include/violin.h",
+      "source_sha256": "bd37e08b8fed88e8099f324a980235d634362d9d3c3e38da3f7161255f62ad12",
+      "local_sha256": "6790fa00e8564355664698e64a59adfbff290b6d69077c3fbf5862e056659d4a",
+      "normalized_lf_sha256": "bd37e08b8fed88e8099f324a980235d634362d9d3c3e38da3f7161255f62ad12",
+      "text_equal_after_newline_normalization": true
+    }
+  ],
+  "note": "14 data models plus one catalogue header; exact source text, only platform newlines differ."
+}

@@ -8,6 +8,10 @@ namespace rhythm_reference_ports {
 // oldest-first view without copying the full window on the processing path.
 class ScalarHistory {
 public:
+    // No allocation: compatible prepared geometry only, atomic on mismatch.
+    // Retains destination static plans; copies semantic state and warm controls.
+    bool state_compatible(const ScalarHistory&) const noexcept;
+    bool copy_state_from(const ScalarHistory&) noexcept;
     bool prepare(std::size_t count);
     // Mirrored ring payload only; excludes this object and caller stack.
     static bool storage_bytes(std::size_t count,std::size_t&) noexcept;

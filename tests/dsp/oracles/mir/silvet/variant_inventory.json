@@ -1,0 +1,801 @@
+{
+  "format": "mir-variant-inventory-v1",
+  "registrations": {
+    "mir.silvet.compressor": {
+      "variants": [
+        {
+          "id": "prepared-graph",
+          "boundary": "prepared_graph",
+          "contract": "GraphExecutor delivers the independently captured compressor operands and output state.",
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/reference_graph.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/graph_stage_cases.json",
+              "id": "silvet-compressor-default"
+            }
+          ]
+        },
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_registered_cases.json",
+              "id": "silvet-compressor-default"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/schema.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.silvet.cqt": {
+      "variants": [
+        {
+          "id": "live-stream",
+          "boundary": "registry",
+          "contract": "Mode-specific constant-Q profile including continuous partitioning and EOF output.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_registered_cases.json",
+              "id": "silvet-cqt-live"
+            },
+            {
+              "manifest": "silvet/stage_variant_cases.json",
+              "id": "silvet-cqt-live-partitioned"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/silvet_stages.cpp"
+          ]
+        },
+        {
+          "id": "hq-stream",
+          "boundary": "registry",
+          "contract": "Mode-specific constant-Q profile including continuous partitioning and EOF output.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_registered_cases.json",
+              "id": "silvet-cqt-hq"
+            },
+            {
+              "manifest": "silvet/stage_variant_cases.json",
+              "id": "silvet-cqt-hq-partitioned"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/silvet_stages.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.silvet.em": {
+      "variants": [
+        {
+          "id": "live-no-shifts",
+          "boundary": "registry",
+          "contract": "Explicit shift branch and output presence with the same selected source model family.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_registered_cases.json",
+              "id": "silvet-em-live"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/silvet_stages.cpp"
+          ]
+        },
+        {
+          "id": "hq-shifts",
+          "boundary": "registry",
+          "contract": "Explicit shift branch and output presence with the same selected source model family.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_registered_cases.json",
+              "id": "silvet-em-hq"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/silvet_stages.cpp"
+          ]
+        },
+        {
+          "id": "live-shifts",
+          "boundary": "registry",
+          "contract": "Explicit shift branch and output presence with the same selected source model family.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_variant_cases.json",
+              "id": "silvet-em-live-shifts"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/silvet_stages.cpp"
+          ]
+        },
+        {
+          "id": "hq-no-shifts",
+          "boundary": "registry",
+          "contract": "Explicit shift branch and output presence with the same selected source model family.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_variant_cases.json",
+              "id": "silvet-em-hq-no-shifts"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/silvet_stages.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.silvet.pipeline": {
+      "variants": [
+        {
+          "id": "live",
+          "boundary": "registry",
+          "contract": "Mode-specific source CQT/model; process/EOF and exact event membership.",
+          "cases": [
+            {
+              "manifest": "silvet/registered_cases.json",
+              "id": "live-harmonic_burst-presence-v3"
+            },
+            {
+              "manifest": "silvet/registered_cases.json",
+              "id": "live-online-presence-v3"
+            },
+            {
+              "manifest": "silvet/registered_cases.json",
+              "id": "live-piano48-reset-presence-v3"
+            },
+            {
+              "manifest": "silvet/registered_cases.json",
+              "id": "live-silence-presence-v3"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/pipeline.cpp"
+          ]
+        },
+        {
+          "id": "hq",
+          "boundary": "registry",
+          "contract": "Mode-specific source CQT/model; process/EOF and exact event membership.",
+          "cases": [
+            {
+              "manifest": "silvet/registered_cases.json",
+              "id": "hq-guitar32-fine-presence-v3"
+            },
+            {
+              "manifest": "silvet/registered_cases.json",
+              "id": "hq-harmonic_burst-presence-v3"
+            },
+            {
+              "manifest": "silvet/registered_cases.json",
+              "id": "hq-silence-presence-v3"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/pipeline.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.silvet.resampler": {
+      "variants": [
+        {
+          "id": "downsampling",
+          "boundary": "registry",
+          "contract": "Independent source output count, numerical samples and exact latency for the selected rate relation.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_registered_cases.json",
+              "id": "silvet-resampler-default"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/silvet_stages.cpp"
+          ]
+        },
+        {
+          "id": "identity",
+          "boundary": "registry",
+          "contract": "Independent source output count, numerical samples and exact latency for the selected rate relation.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_variant_cases.json",
+              "id": "silvet-resampler-identity"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/silvet_stages.cpp"
+          ]
+        },
+        {
+          "id": "upsampling",
+          "boundary": "registry",
+          "contract": "Independent source output count, numerical samples and exact latency for the selected rate relation.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_variant_cases.json",
+              "id": "silvet-resampler-upsampling"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/silvet_stages.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.silvet.templates": {
+      "variants": [
+        {
+          "id": "live-instrument-models",
+          "boundary": "registry",
+          "contract": "Original whole model pack by instrument, mode-specific representation.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_registered_cases.json",
+              "id": "silvet-templates-live"
+            },
+            {
+              "manifest": "silvet/stage_variant_cases.json",
+              "id": "silvet-templates-live-piano"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/silvet_stages.cpp"
+          ]
+        },
+        {
+          "id": "hq-instrument-models",
+          "boundary": "registry",
+          "contract": "Original whole model pack by instrument, mode-specific representation.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_registered_cases.json",
+              "id": "silvet-templates-hq"
+            },
+            {
+              "manifest": "silvet/stage_variant_cases.json",
+              "id": "silvet-templates-hq-piano"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/silvet_stages.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.silvet.window": {
+      "variants": [
+        {
+          "id": "hanning",
+          "boundary": "registry",
+          "contract": "Source window coefficients and applied samples for the enumerated window type.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_registered_cases.json",
+              "id": "silvet-window-default"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/silvet_stages.cpp"
+          ]
+        },
+        {
+          "id": "rectangular",
+          "boundary": "registry",
+          "contract": "Source window coefficients and applied samples for the enumerated window type.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_variant_cases.json",
+              "id": "silvet-window-rectangular"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/silvet_stages.cpp"
+          ]
+        },
+        {
+          "id": "bartlett",
+          "boundary": "registry",
+          "contract": "Source window coefficients and applied samples for the enumerated window type.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_variant_cases.json",
+              "id": "silvet-window-bartlett"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/silvet_stages.cpp"
+          ]
+        },
+        {
+          "id": "hamming",
+          "boundary": "registry",
+          "contract": "Source window coefficients and applied samples for the enumerated window type.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_variant_cases.json",
+              "id": "silvet-window-hamming"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/silvet_stages.cpp"
+          ]
+        },
+        {
+          "id": "blackman",
+          "boundary": "registry",
+          "contract": "Source window coefficients and applied samples for the enumerated window type.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_variant_cases.json",
+              "id": "silvet-window-blackman"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/silvet_stages.cpp"
+          ]
+        },
+        {
+          "id": "blackman-harris",
+          "boundary": "registry",
+          "contract": "Source window coefficients and applied samples for the enumerated window type.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_variant_cases.json",
+              "id": "silvet-window-blackman-harris"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/silvet_stages.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.nnls_chroma.chord_decoder": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_registered_cases.json",
+              "id": "nnls_chroma-chord_decoder-default"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/schema.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.nnls_chroma.chord_dictionary": {
+      "variants": [
+        {
+          "id": "plain",
+          "boundary": "registry",
+          "contract": "Source table transposition and label syntax with exact MIDI notes.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_registered_cases.json",
+              "id": "nnls_chroma-chord_dictionary-plain"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/chordino_stages.cpp"
+          ]
+        },
+        {
+          "id": "harte",
+          "boundary": "registry",
+          "contract": "Source table transposition and label syntax with exact MIDI notes.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_registered_cases.json",
+              "id": "nnls_chroma-chord_dictionary-harte"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/chordino_stages.cpp"
+          ]
+        },
+        {
+          "id": "custom-dictionary",
+          "boundary": "registry",
+          "contract": "Exact caller-supplied quartal table, transposition and Harte slash notation.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_variant_extra_cases.json",
+              "id": "nnls_chroma-chord_dictionary-custom-harte"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/chordino_stages.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.nnls_chroma.chord_salience": {
+      "variants": [
+        {
+          "id": "active-observation",
+          "boundary": "registry",
+          "contract": "Independent pinned scoring loop, including actual finite score clipping where selected.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_variant_extra_cases.json",
+              "id": "nnls_chroma-chord_salience-active"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/chordino_stages.cpp"
+          ]
+        },
+        {
+          "id": "clipped-observation",
+          "boundary": "registry",
+          "contract": "Independent pinned scoring loop, including actual finite score clipping where selected.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_variant_extra_cases.json",
+              "id": "nnls_chroma-chord_salience-clipped"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/chordino_stages.cpp"
+          ]
+        },
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_registered_cases.json",
+              "id": "nnls_chroma-chord_salience-default"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/schema.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.nnls_chroma.chordino": {
+      "variants": [
+        {
+          "id": "harte-labels",
+          "boundary": "registry",
+          "contract": "Direct source branch with exact settings and field-specific typed output policy.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_variant_cases.json",
+              "id": "nnls_chroma-chordino-harte"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/pipeline.cpp"
+          ]
+        },
+        {
+          "id": "default-labels",
+          "boundary": "registry",
+          "contract": "Direct source branch with exact settings and field-specific typed output policy.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_registered_cases.json",
+              "id": "nnls_chroma-chordino-default"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/pipeline.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.nnls_chroma.chordino_pcm": {
+      "variants": [
+        {
+          "id": "harte-label-transitions",
+          "boundary": "registry",
+          "contract": "PCM host and source Harte event labels and times.",
+          "cases": [
+            {
+              "manifest": "silvet/registered_cases.json",
+              "id": "chord-transitions-harte-presence-v3"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/pipeline.cpp"
+          ]
+        },
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "silvet/registered_cases.json",
+              "id": "chordino-harmonic_burst-presence-v3"
+            },
+            {
+              "manifest": "silvet/registered_cases.json",
+              "id": "chordino-silence-presence-v3"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/schema.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.nnls_chroma.chroma": {
+      "variants": [
+        {
+          "id": "direct",
+          "boundary": "registry",
+          "contract": "Source linear mapping or NNLS and selected chroma normalization at exact typed width.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_registered_cases.json",
+              "id": "nnls_chroma-chroma-direct"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/chordino_stages.cpp"
+          ]
+        },
+        {
+          "id": "nnls",
+          "boundary": "registry",
+          "contract": "Source linear mapping or NNLS and selected chroma normalization at exact typed width.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_registered_cases.json",
+              "id": "nnls_chroma-chroma-nnls"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/chordino_stages.cpp"
+          ]
+        },
+        {
+          "id": "nnls-maximum",
+          "boundary": "registry",
+          "contract": "Source linear mapping or NNLS and selected chroma normalization at exact typed width.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_variant_cases.json",
+              "id": "nnls_chroma-chroma-nnls-maximum"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/chordino_stages.cpp"
+          ]
+        },
+        {
+          "id": "nnls-l1",
+          "boundary": "registry",
+          "contract": "Source linear mapping or NNLS and selected chroma normalization at exact typed width.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_variant_cases.json",
+              "id": "nnls_chroma-chroma-nnls-l1"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/chordino_stages.cpp"
+          ]
+        },
+        {
+          "id": "nnls-l2",
+          "boundary": "registry",
+          "contract": "Source linear mapping or NNLS and selected chroma normalization at exact typed width.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_variant_cases.json",
+              "id": "nnls_chroma-chroma-nnls-l2"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/chordino_stages.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.nnls_chroma.log_spectrum": {
+      "variants": [
+        {
+          "id": "spectral-roll-on",
+          "boundary": "registry",
+          "contract": "Direct source branch with exact settings and field-specific typed output policy.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_variant_cases.json",
+              "id": "nnls_chroma-log_spectrum-rollon"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/chordino_stages.cpp"
+          ]
+        },
+        {
+          "id": "unaltered-spectrum",
+          "boundary": "registry",
+          "contract": "Direct source branch with exact settings and field-specific typed output policy.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_registered_cases.json",
+              "id": "nnls_chroma-log_spectrum-default"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/chordino_stages.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.nnls_chroma.nnls": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_registered_cases.json",
+              "id": "nnls_chroma-nnls-default"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/schema.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.nnls_chroma.pcm": {
+      "variants": [
+        {
+          "id": "local-nondefault-clock-reset",
+          "boundary": "registry",
+          "contract": "PCM conversion, alternate clock, local tuning and actual reset.",
+          "cases": [
+            {
+              "manifest": "silvet/registered_cases.json",
+              "id": "direct-local48-reset-presence-v3"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/pipeline.cpp"
+          ]
+        },
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "silvet/registered_cases.json",
+              "id": "nnls_chroma-harmonic_burst-presence-v3"
+            },
+            {
+              "manifest": "silvet/registered_cases.json",
+              "id": "nnls_chroma-silence-presence-v3"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/schema.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.nnls_chroma.pipeline": {
+      "variants": [
+        {
+          "id": "local-tuning-l1",
+          "boundary": "registry",
+          "contract": "Direct source branch with exact settings and field-specific typed output policy.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_variant_cases.json",
+              "id": "nnls_chroma-pipeline-local-l1"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/pipeline.cpp"
+          ]
+        },
+        {
+          "id": "default-global-tuning",
+          "boundary": "registry",
+          "contract": "Direct source branch with exact settings and field-specific typed output policy.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_registered_cases.json",
+              "id": "nnls_chroma-pipeline-default"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/pipeline.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.nnls_chroma.tune_whiten": {
+      "variants": [
+        {
+          "id": "whitening-off",
+          "boundary": "registry",
+          "contract": "Direct source branch with exact settings and field-specific typed output policy.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_variant_cases.json",
+              "id": "nnls_chroma-tune_whiten-disabled"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/chordino_stages.cpp"
+          ]
+        },
+        {
+          "id": "whitening-on",
+          "boundary": "registry",
+          "contract": "Direct source branch with exact settings and field-specific typed output policy.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_registered_cases.json",
+              "id": "nnls_chroma-tune_whiten-default"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/chordino_stages.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.nnls_chroma.tuning": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "silvet/stage_registered_cases.json",
+              "id": "nnls_chroma-tuning-default"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/schema.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.nnls_chroma.tuning_pcm": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "silvet/registered_cases.json",
+              "id": "tuning48-presence-v3"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_silvet_chordino/schema.cpp"
+          ]
+        }
+      ]
+    }
+  }
+}

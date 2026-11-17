@@ -53,9 +53,8 @@ bool PreparedSpectralFrameRecipe::prepare_window_coefficients(std::span<const fl
     if(!count || count>config_.framing.length)return false;
     TemporalWindowConfig c;c.length=count;c.function=config_.window;c.periodic=config_.periodic;
     PreparedTemporalWindow window;if(!window.prepare(c,supplied))return false;
-    output.assign(config_.framing.length,0.f);
-    std::copy(window.coefficients().begin(),window.coefficients().end(),output.begin()+std::ptrdiff_t((output.size()-count)/2));
-    return true;
+    output.resize(config_.framing.length);
+    return place_centered_window(window.coefficients(),std::span<float>(output));
 }
 TemporalWindowConfig PreparedSpectralFrameRecipe::spectrum_window() const noexcept {
     TemporalWindowConfig window;window.length=config_.framing.length;window.hop=1;

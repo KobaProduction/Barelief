@@ -1,0 +1,204 @@
+{
+  "format": "mir-equivalence-cohort-v1",
+  "cohort": "essentia_klapuri",
+  "driver": "registered_driver.py",
+  "cases": [
+    {
+      "id": "klapuri-active-steady-duet",
+      "kind": "mir.essentia.multi_pitch_klapuri",
+      "method": "MultiPitchKlapuri",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-klapuri/klapuri-active-steady-duet/original.json",
+        "sha256": "d903810b2f0a6e2a41f7933e6d7812f562e315ec32c1a2cce1261fe0891d80d3"
+      },
+      "request": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-klapuri/klapuri-active-steady-duet/case.json",
+        "sha256": "7dda1cd36cdf70fa52be8bb6f895acc6593f40f91fe57d15993c07b5335b9530"
+      },
+      "source_build": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-klapuri/build.json",
+        "sha256": "3022cf54ef899e70e3778f12cd90825f0a44e8bd7d7969eefdef0d7c6d03b74c"
+      },
+      "source_binary": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-klapuri/essentia-klapuri-reference.exe",
+        "sha256": "9f8140f5e3d57457d75b61c6a6617916709f1602a1c66c5bf2c04c9fcbaaf185"
+      },
+      "expected_fields": [
+        "pitch"
+      ],
+      "authorities": [
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/capture_observers.py",
+          "sha256": "c6c089cb99a5be5e35db12755ea3b4209f94e7070d4556a4ec8c879875583d06"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/build_observers.py",
+          "sha256": "fc8a50ee63a9ed102626a1c4be215aeffa87c91df2029bb1d994f73b0253e794"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/registered_klapuri.json",
+          "sha256": "64ee8463394084d50063b72c36db556478020911589b95e088a2b54859303165"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-klapuri/summary.json",
+          "sha256": "7a36f7d3054719ab0b782dc742da12acdafc735ca0098aa696721574c5639b10"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-klapuri/klapuri-active-steady-duet/frame-start-samples.i64",
+          "sha256": "6bc35c034a75837bf658658984ba6b4ac2d7e37f3f60f005aa5e2338dd50d6f5"
+        }
+      ],
+      "independent_checks": {
+        "valid": true,
+        "observed_rows": 9,
+        "expected_rows": 9,
+        "polyphonic_frames": 9,
+        "distinct_row_content": 3,
+        "all_scheduled_frames_emitted": true,
+        "frame_start_samples": {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-klapuri/klapuri-active-steady-duet/frame-start-samples.i64",
+          "sha256": "6bc35c034a75837bf658658984ba6b4ac2d7e37f3f60f005aa5e2338dd50d6f5"
+        },
+        "index_domain": "Hz in [70,1800]; harmonics <=18000 <22050; original argmax-1 must stay in range, checked."
+      }
+    },
+    {
+      "id": "klapuri-active-six-duets",
+      "kind": "mir.essentia.multi_pitch_klapuri",
+      "method": "MultiPitchKlapuri",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-klapuri/klapuri-active-six-duets/original.json",
+        "sha256": "10903578461e13229b2521381fd473f090fdc193534fd31fcd9690c5b37c1756"
+      },
+      "request": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-klapuri/klapuri-active-six-duets/case.json",
+        "sha256": "935f08fdf4026960f4c8e1ed50ca1771064bb6f0516b808b06de5f636b5a613d"
+      },
+      "source_build": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-klapuri/build.json",
+        "sha256": "3022cf54ef899e70e3778f12cd90825f0a44e8bd7d7969eefdef0d7c6d03b74c"
+      },
+      "source_binary": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-klapuri/essentia-klapuri-reference.exe",
+        "sha256": "9f8140f5e3d57457d75b61c6a6617916709f1602a1c66c5bf2c04c9fcbaaf185"
+      },
+      "expected_fields": [
+        "pitch"
+      ],
+      "authorities": [
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/capture_observers.py",
+          "sha256": "c6c089cb99a5be5e35db12755ea3b4209f94e7070d4556a4ec8c879875583d06"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/build_observers.py",
+          "sha256": "fc8a50ee63a9ed102626a1c4be215aeffa87c91df2029bb1d994f73b0253e794"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/registered_klapuri.json",
+          "sha256": "64ee8463394084d50063b72c36db556478020911589b95e088a2b54859303165"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-klapuri/summary.json",
+          "sha256": "7a36f7d3054719ab0b782dc742da12acdafc735ca0098aa696721574c5639b10"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-klapuri/klapuri-active-six-duets/frame-start-samples.i64",
+          "sha256": "68df2778238f7a35bfb38bd114810ee6ebeb21d5e92893b19d5ed2d685b3cb44"
+        }
+      ],
+      "independent_checks": {
+        "valid": true,
+        "observed_rows": 38,
+        "expected_rows": 38,
+        "polyphonic_frames": 38,
+        "distinct_row_content": 24,
+        "all_scheduled_frames_emitted": true,
+        "frame_start_samples": {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-klapuri/klapuri-active-six-duets/frame-start-samples.i64",
+          "sha256": "68df2778238f7a35bfb38bd114810ee6ebeb21d5e92893b19d5ed2d685b3cb44"
+        },
+        "index_domain": "Hz in [70,1800]; harmonics <=18000 <22050; original argmax-1 must stay in range, checked."
+      }
+    },
+    {
+      "id": "klapuri-active-six-simultaneous-moving-fundamentals",
+      "kind": "mir.essentia.multi_pitch_klapuri",
+      "method": "MultiPitchKlapuri",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-klapuri-active-six-simultaneous-v2/klapuri-active-six-simultaneous-moving-fundamentals/original.json",
+        "sha256": "5b2faf7dde4259e6958cab8801797cdff232461ad0df635917740705e69ee005"
+      },
+      "request": {
+        "path": "mir-essentia-klapuri-active-six-simultaneous-v2/klapuri-active-six-simultaneous-moving-fundamentals/case.json",
+        "sha256": "d803752e5df8eae061c729d8342d873d4e11ac913baf78b7f16bdfa2f7a118b6"
+      },
+      "source_build": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-klapuri/build.json",
+        "sha256": "3022cf54ef899e70e3778f12cd90825f0a44e8bd7d7969eefdef0d7c6d03b74c"
+      },
+      "source_binary": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-klapuri/essentia-klapuri-reference.exe",
+        "sha256": "9f8140f5e3d57457d75b61c6a6617916709f1602a1c66c5bf2c04c9fcbaaf185"
+      },
+      "expected_fields": [
+        "pitch"
+      ],
+      "authorities": [
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/capture_observers.py",
+          "sha256": "c6c089cb99a5be5e35db12755ea3b4209f94e7070d4556a4ec8c879875583d06"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/build_observers.py",
+          "sha256": "fc8a50ee63a9ed102626a1c4be215aeffa87c91df2029bb1d994f73b0253e794"
+        },
+        {
+          "path": "mir-essentia-klapuri-active-six-simultaneous-v2/klapuri-active-six-simultaneous-moving-fundamentals/fixture-provenance.json",
+          "sha256": "3517a0dfa26e1f62fa477791bf6d30ccf84c3217006b8039498708d80ca3aa8d"
+        },
+        {
+          "path": "mir-essentia-klapuri-active-six-simultaneous-v2/capture.py",
+          "sha256": "f64d1defb88dd2b004c644b763d8514da0b63fea7c628feb50283852ba231fc9"
+        },
+        {
+          "path": "mir-essentia-klapuri-active-six-simultaneous-v2/registered_klapuri.json",
+          "sha256": "70311dce2deb532216d5643422862433628b8ae35eee6ab11c9700d21f94ce85"
+        },
+        {
+          "path": "mir-essentia-klapuri-active-six-simultaneous-v2/summary.json",
+          "sha256": "aa518f8dd4583ba08146e29d793566e663dcc3712ec47d15a72fcf8351603f03"
+        },
+        {
+          "path": "mir-essentia-klapuri-active-six-simultaneous-v2/klapuri-active-six-simultaneous-moving-fundamentals/frame-start-samples.i64",
+          "sha256": "68df2778238f7a35bfb38bd114810ee6ebeb21d5e92893b19d5ed2d685b3cb44"
+        }
+      ],
+      "independent_checks": {
+        "valid": true,
+        "observed_rows": 38,
+        "expected_rows": 38,
+        "polyphonic_frames": 34,
+        "distinct_row_content": 38,
+        "all_scheduled_frames_emitted": true,
+        "frame_start_samples": {
+          "path": "mir-essentia-klapuri-active-six-simultaneous-v2/klapuri-active-six-simultaneous-moving-fundamentals/frame-start-samples.i64",
+          "sha256": "68df2778238f7a35bfb38bd114810ee6ebeb21d5e92893b19d5ed2d685b3cb44"
+        },
+        "index_domain": "Hz in [70,1800]; harmonics <=18000 <22050; original argmax-1 must stay in range, checked."
+      }
+    }
+  ]
+}

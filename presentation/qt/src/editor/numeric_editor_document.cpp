@@ -32,6 +32,10 @@ void NumericEditorGraphModel::load(const QJsonObject& json){
     domain::NumericProcessingGraph decoded;
     if(!desktop::decode_numeric_editor_graph(QJsonDocument(json).toJson(QJsonDocument::Compact),decoded))return;
     if(!unique_sample_clock_bindings(decoded))return;
+    const auto registry=dataModelRegistry();
+    if(std::any_of(decoded.nodes.begin(),decoded.nodes.end(),[&](const auto& node){
+        return !numeric_editor::registered_model(*registry,QString::fromStdString(node.kind));
+    }))return;
     _execution_interval=decoded.execution_interval;
     _graph_id=json.value("graph_id").toString("main").toStdString();_edge_policies.clear();
     load_document_policies(json);
@@ -261,8 +265,7 @@ bool draft_header_valid(const domain::NumericProcessingGraph& graph,const domain
 }
 }
 bool NumericEditorGraphModel::load_draft_node(const domain::ConfiguredProcessingNode& node,const QJsonObject& adapters,QString* error){
-    if(node.id<0 || std::uint64_t(node.id)>=std::numeric_limits<QtNodes::NodeId>::max() || nodeExists(QtNodes::NodeId(node.id)) ||
-       !dataModelRegistry()->registeredModelCreators().contains(QString::fromStdString(node.kind)))return draft_failure(error,"Draft contains unsupported nodes");
+    if(node.id<0 || std::uint64_t(node.id)>=std::numeric_limits<QtNodes::NodeId>::max() || nodeExists(QtNodes::NodeId(node.id)) || !numeric_editor::registered_model(*dataModelRegistry(),QString::fromStdString(node.kind)))return draft_failure(error,"Draft contains unsupported nodes");
     const QJsonObject json{{"id",node.id},{"internal-data",QJsonObject{{"model-name",QString::fromStdString(node.kind)}}}};
     loadNode(json);auto* model=delegateModel<AudioNodeModel>(QtNodes::NodeId(node.id));
     if(!model)return draft_failure(error,"Draft contains unsupported nodes");

@@ -1,0 +1,42 @@
+{
+  "upstream": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+  "items": [
+    {
+      "id": "nnls_helper_by_value",
+      "scope": "EXACT_ORIGINAL_HELPER_AND_CONFIGURE_CONFIRMED_NOT_WHOLE_OUTPUT_QUALITY",
+      "evidence": "F ownroot/.agent-workspace/mir-original-cases/essentia-nnls-helper-v1/evidence.json",
+      "evidence_sha256": "4a390d43b7f506a4c83ab0e1ef3314e116693ff0e5c5a9f39e8875571e1279b6",
+      "facts": [
+        "actual dictionary is std::vector<Real>; copying and mutation leaves original untouched",
+        "dictionaryMatrix/logFreqMatrix called by value leave nonzero caller matrices untouched",
+        "configured original dictionary21504 entries contains0nonzero and sparse kernel has0 entries"
+      ],
+      "local_semantics": "same deep std::vector<Real> by-value signatures and zero initialization; no correction or pin change",
+      "whole_method_oracle": "PENDING"
+    },
+    {
+      "id": "segmentation_long_contour_reachability",
+      "scope": "EXACT_ORIGINAL_REACHABILITY_CONFIRMED_EXPLICIT_LOCAL_CORRECTION_REVIEW_PENDING",
+      "facts": [
+        "reSegment reads pitch[0] without empty guard",
+        "long contour cents-conversion loop uses <=contourH.size() before indexing"
+      ],
+      "author_case_note": "author-runtime-v3-extra segmentation exited0 without bounds instrumentation; this is not a source-definedness or scientific PASS",
+      "local_change": "source_corrections.json: empty handling and valid sample conversion bound; final native island/onset/duration/MIDI formulas preserved",
+      "original_canary_sha256": "b2104b8bf7e2ef58258710bf31f8b491b3d1c73481b99da22d28c60b9568704f",
+      "original_debug_sha256": "c184e37ef1084edcb8b4b221e260bbf78b40d5806e055ce7144a2270b698a626",
+      "original_trace_limits": "empty reSegment vector[0] callsite confirmed; long optimized DWARF attribution spans long-contour block, no assertion of exact line119",
+      "validation": "author release and all8-unit STL-assertion contracts PASS; original-defined short/single full numeric compare still pending; corrected empty/long analytic only",
+      "single_frame_note": "source final mean-range formula emits -Inf MIDI for one frame; this nonfinite convention is retained, not silently repaired; independent original single-frame canary pending"
+    },
+    {
+      "id": "native_midi_labels_and_replay",
+      "scope": "PORT_ONLY_AUTHOR_OBSERVATION_ORIGINAL_PENDING",
+      "facts": [
+        "actual output labels contain underscores: note_on and note_off",
+        "repeated note_off outputs retained exactly, not deduplicated",
+        "test observer groups raw source rows only; it adds no note tracker, timestamps, EOF flush or resampling"
+      ]
+    }
+  ]
+}

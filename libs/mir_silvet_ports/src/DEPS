@@ -1,0 +1,1 @@
+include_rules = ['+cq/cq/CQSpectrogram.h', '+cq/src/dsp/FFT.h', '+cq/src/dsp/Window.h', '+cq/src/dsp/Resampler.h', '+model/templates.h']

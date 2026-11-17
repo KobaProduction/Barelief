@@ -88,16 +88,22 @@ Status prepare_fourier(OperationKernelState& kernel,const ResolvedProcessingNode
     kernel.operation.emplace<dsp_kernels::FFT>();
     return std::get<dsp_kernels::FFT>(kernel.operation).prepare(kernel.fourier_size,operation_text(node,"radix")=="radix4")?Status::ok:Status::unavailable;
 }
-Status prepare_precise_fourier(OperationKernelState& kernel,const ResolvedProcessingNode& node) {
-    if(!operation_text(node,"backend_id").empty())return Status::unavailable;
-    kernel.precise_input.resize(kernel.input.size());kernel.precise_output.resize(kernel.fourier_size+2);
+Status prepare_precise_fourier(OperationKernelState& kernel,const dsp_kernels::FourierBackendFactory* backend) {
+    kernel.precise_input.resize(kernel.input.size());
+    kernel.precise_output.resize(kernel.fourier_size+2);
+    if(backend){
+        auto& operation=kernel.operation.emplace<dsp_kernels::PreparedFourierBackend>();
+        const dsp_kernels::FourierBackendRequest request{kernel.fourier_size,dsp_kernels::FourierBackendTransform::RealForward};
+        return operation.prepare64(request,*backend)?Status::ok:Status::unavailable;
+    }
     auto& transform=kernel.operation.emplace<dsp_kernels::detail::PreparedReferenceFourier>();
     return transform.prepare(kernel.fourier_size)?Status::ok:Status::unavailable;
 }
 Status prepare_real_fourier(OperationKernelState& kernel,const ResolvedProcessingNode& node,const NumericRuntimeProfile& profile) {
-    if(std::get<NumericContract>(node.inputs.front().contract.view()).dtype==DType::Float64)return prepare_precise_fourier(kernel,node);
     const dsp_kernels::FourierBackendFactory* backend=nullptr;
     if(!select_fourier_backend(node,profile,backend))return Status::unavailable;
+    if(std::get<NumericContract>(node.inputs.front().contract.view()).dtype==DType::Float64)
+        return prepare_precise_fourier(kernel,backend);
     if(backend)return prepare_named_fourier(kernel,*backend,dsp_kernels::FourierBackendTransform::RealForward);
     kernel.operation.emplace<dsp_kernels::PreparedRfft>();
     return std::get<dsp_kernels::PreparedRfft>(kernel.operation).prepare(kernel.fourier_size,operation_text(node,"radix")=="radix4")?Status::ok:Status::unavailable;

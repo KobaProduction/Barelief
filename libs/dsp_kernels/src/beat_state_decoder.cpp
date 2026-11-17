@@ -142,7 +142,7 @@ void PreparedBeatStateDecoder::load_observations(float value,bool logarithmic) n
 }
 bool PreparedBeatStateDecoder::viterbi_frame(float value,std::size_t frame) noexcept {
     load_observations(value,true);
-    if(!sparse_viterbi_step(transitions_.view(),densities_,previous_,current_,
+    if(!transitions_.viterbi_step(densities_,previous_,current_,
                             std::span(links_).subspan(frame*states_,states_)))return false;
     previous_.swap(current_);return true;
 }
@@ -206,7 +206,7 @@ bool PreparedBeatStateDecoder::offline(std::span<const float> input,std::span<st
 }
 std::size_t PreparedBeatStateDecoder::forward(float value) noexcept {
     load_observations(value,false);
-    if(!sparse_forward_step(transitions_.view(),densities_,forward_previous_,current_))return states_;
+    if(!transitions_.forward_step(densities_,forward_previous_,current_))return states_;
     forward_previous_.swap(current_);
     return std::size_t(std::max_element(forward_previous_.begin(),forward_previous_.end())-forward_previous_.begin());
 }

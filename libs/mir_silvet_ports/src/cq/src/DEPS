@@ -1,0 +1,1 @@
+include_rules = ['+dsp/MathUtilities.h', '+dsp/FFT.h', '+dsp/Window.h', '+dsp/Resampler.h']

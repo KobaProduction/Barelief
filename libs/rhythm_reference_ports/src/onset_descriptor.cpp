@@ -4,6 +4,7 @@
 // GPL3 or later; no warranty, see ../COPYING.
 #include <rhythm_reference_ports/onset_descriptor.h>
 #include <utility>
+#include <cmath>
 namespace rhythm_reference_ports {
 bool PreparedOnsetDescriptor::prepare(std::size_t bins,OnsetRecipe method) {
     PreparedOnsetDescriptor next;std::size_t bytes=0;
@@ -28,5 +29,17 @@ bool PreparedOnsetDescriptor::process(std::span<const float> magnitude,std::span
         histogram_.process_magnitude(magnitude,value):histogram_.process_polar(magnitude,phase,value);
     return recipe_.spectral.method==dsp_kernels::SpectralDescriptor::ComplexDifference?spectral_.process_polar(magnitude,phase,value):
         spectral_.process_values(magnitude,value);
+}
+
+bool PreparedOnsetDescriptor::process_source(std::span<const float> magnitude,std::span<const float> phase,float& value) noexcept {
+    if(!prepared_)return false;
+    if(recipe_.kind==OnsetDescriptorKind::Histogram)return histogram_.process_polar_source(magnitude,phase,value);
+    float result=0;
+    const bool ok=recipe_.spectral.method==dsp_kernels::SpectralDescriptor::ComplexDifference?
+        spectral_.process_polar_ieee(magnitude,phase,result):spectral_.process_values_ieee(magnitude,result);
+    if(!ok)return false;
+    const bool divergence=recipe_.spectral.method==dsp_kernels::SpectralDescriptor::KullbackLeibler ||
+        recipe_.spectral.method==dsp_kernels::SpectralDescriptor::ModifiedKullbackLeibler;
+    value=divergence && std::isnan(result)?0:result;return true;
 }
 }

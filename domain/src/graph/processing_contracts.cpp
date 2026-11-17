@@ -393,15 +393,37 @@ ProcessingDiagnostic inspect_port_list(const NodeResolution& state,std::span<con
     }
     return {};
 }
+}
+bool external_numeric_extension_kind(std::string_view kind) noexcept {
+    if(!kind.starts_with("mir."))return false;
+    kind.remove_prefix(4);
+    if(kind.find('.')==std::string_view::npos)return false;
+    bool empty=true;
+    for(const auto ch:kind){
+        if(ch=='.'){
+            if(empty)return false;
+            empty=true;
+        }else{
+            if(!((ch>='a' && ch<='z') || (ch>='0' && ch<='9') || ch=='_'))return false;
+            empty=false;
+        }
+    }
+    return !empty;
+}
+namespace {
 ProcessingDiagnostic inspect_kind(NodeResolution& state) {
     const auto& node=state.configured;
     if(node.id<0)return state.error(ProcessingError::InvalidNode);
     if(node.kind.empty() || node.kind.size()>state.limits.max_text_bytes)return state.error(ProcessingError::Limit);
     state.kind=node_kind(node.kind);
-    if(node.kind!="Converter") {
-        if(!state.kind)return state.error(ProcessingError::UnknownKind);
-        state.role=node_role(*state.kind);state.operation=operation(*state.kind,state.role);
+    if(state.kind){
+        state.role=node_role(*state.kind);
+        state.operation=operation(*state.kind,state.role);
+        return {};
     }
+    if(node.kind=="Converter")return {};
+    if(!external_numeric_extension_kind(node.kind))return state.error(ProcessingError::UnknownKind);
+    state.operation=ProcessingOperation::NumericExtension;
     return {};
 }
 ProcessingDiagnostic inspect_identity(NodeResolution& state) {
@@ -435,7 +457,8 @@ void paired_arity(NodeResolution& state) {
     if(op==ProcessingOperation::ComplexPolar){state.input_count=2;state.output_count=state.kind==NodeKind::AmplitudePhase?3:2;}
 }
 void numeric_extension_arity(NodeResolution& state) {
-    if(sequence_operation_kind(state.configured.kind) || reference_operation_kind(state.configured.kind)){state.input_count=state.inputs.size();state.output_count=state.outputs.size();}
+    const bool external=!state.kind && state.operation==ProcessingOperation::NumericExtension;
+    if(external || sequence_operation_kind(state.configured.kind) || reference_operation_kind(state.configured.kind)){state.input_count=state.inputs.size();state.output_count=state.outputs.size();}
     if(const auto* spec=common_operation_spec(state.configured.kind)){
         state.input_count=spec->optional_inputs?state.inputs.size():spec->inputs;
         state.output_count=spec->outputs;

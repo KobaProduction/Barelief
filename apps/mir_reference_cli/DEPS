@@ -1,0 +1,1 @@
+include_rules = ['+mir_native_execution', '+mir_native_runtime', '+mir_reference_ports', '+cbor.h', '-Qt']

@@ -1,0 +1,6 @@
+# Prepared MIR connects to the existing local research composition.
+specific_include_rules = {
+    r"^research_gui_engine[.]cpp$": [
+        "+mir_native_execution/reference_graph.h", "+mir_graph_adapters/placement.h",
+    ],
+}

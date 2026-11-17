@@ -1,0 +1,1 @@
+include_rules = ['+mir_chordino_ports', '+mir_reference_ports/native_fourier_service.h', '+dsp_kernels', '+mir_nnls_math', '+mir_source_time', '-Qt', '-adapters', '-domain', '-application', '-dataflow_runtime']

@@ -38,6 +38,41 @@ NumericEditorGraphModel::NumericEditorGraphModel(std::shared_ptr<QtNodes::NodeDe
     connect(this,&NumericEditorGraphModel::connectionCreated,this,[this](auto edge){refresh_bound_parameters(edge.inNodeId);});
     connect(this,&NumericEditorGraphModel::connectionDeleted,this,[this](auto edge){refresh_bound_parameters(edge.inNodeId);});
 }
+namespace {
+auto find_research_node(std::vector<numeric_editor::ResearchNodeDescriptor>& catalogue,const QString& kind) {
+    return std::find_if(catalogue.begin(),catalogue.end(),[&](const auto& node){return node.kind==kind;});
+}
+}
+std::span<const numeric_editor::ResearchNodeDescriptor> NumericEditorGraphModel::research_catalogue() const noexcept {
+    if(_research_catalogue)return *_research_catalogue;
+    return {};
+}
+void NumericEditorGraphModel::set_research_catalogue(std::vector<numeric_editor::ResearchNodeDescriptor> descriptors) {
+    if(!_research_catalogue)_research_catalogue=std::make_shared<std::vector<numeric_editor::ResearchNodeDescriptor>>();
+    for(auto& descriptor:*_research_catalogue)descriptor.default_node.reset();
+    for(auto& descriptor:descriptors)install_research_node(std::move(descriptor));
+    emit research_catalogue_changed();
+}
+void NumericEditorGraphModel::install_research_node(numeric_editor::ResearchNodeDescriptor descriptor) {
+    if(descriptor.kind.isEmpty() || descriptor.source_library.isEmpty())return;
+    const auto kind=descriptor.kind;
+    if(descriptor.default_node && descriptor.default_node->kind!=kind.toStdString())descriptor.default_node.reset();
+    const auto existing=find_research_node(*_research_catalogue,kind);
+    if(existing!=_research_catalogue->end()){*existing=std::move(descriptor);return;}
+    const auto registry=dataModelRegistry();
+    if(numeric_editor::registered_model(*registry,kind))return;
+    _research_catalogue->push_back(std::move(descriptor));
+    // Registry creators outlive temporary editor models used for loading and paste.
+    registry->registerModel([catalogue=_research_catalogue,kind] {
+        return std::make_unique<AudioNodeModel>(*find_research_node(*catalogue,kind));
+    },QStringLiteral("Processors"));
+}
+bool NumericEditorGraphModel::requires_configured_snapshot(const QString& kind) const {
+    if(!_research_catalogue)return false;
+    const auto found=find_research_node(*_research_catalogue,kind);
+    return found!=_research_catalogue->end() && !found->default_node;
+}
+
 void NumericEditorGraphModel::refresh_bound_parameters() {
     for(const auto id:allNodeIds())refresh_bound_parameters(id);
 }
@@ -383,7 +418,12 @@ void NumericEditorGraphModel::refresh_connected_dc(QtNodes::NodeId id) {
     for(const auto& edge:allConnectionIds(id))if(edge.outNodeId==id && (edge.outPortIndex==2 || edge.outPortIndex==3)){connected=true;break;}
     node->set_dc_connections_visible(connected);
 }
-void NumericEditorGraphModel::loadNode(const QJsonObject& json){DataFlowGraphModel::loadNode(json);const auto id=QtNodes::NodeId(json.value("id").toInteger());bind_node(id);}
+void NumericEditorGraphModel::loadNode(const QJsonObject& json) {
+    const auto kind=json.value("internal-data").toObject().value("model-name").toString();
+    if(!numeric_editor::registered_model(*dataModelRegistry(),kind))return;
+    DataFlowGraphModel::loadNode(json);
+    bind_node(QtNodes::NodeId(json.value("id").toInteger()));
+}
 namespace {
 void use_unambiguous_mixer_clock(const domain::NumericProcessingGraph& graph,domain::ConfiguredProcessingNode& configured){
     const domain::ConfiguredProcessingNode* clock=nullptr;
@@ -401,17 +441,24 @@ void NumericEditorGraphModel::sync_new_audio_source(){
     auto graph=numeric_graph();QString error;
     if(resolve_native_sources(graph,&error))replace_clock_graph(graph);else emit edit_rejected(error);
 }
-QtNodes::NodeId NumericEditorGraphModel::addNode(QString kind){
-    auto id=DataFlowGraphModel::addNode(kind);
-    if(auto* node=delegateModel<AudioNodeModel>(id)){
-        auto configured=numeric_editor::default_node(kind);
-        // Editor default only: materialize an explicit, editable clock reference
-        // when there is one unambiguous clock. Never guess among independent clocks.
-        if(kind=="Mixer")use_unambiguous_mixer_clock(numeric_graph(),configured);
-        node->set_numeric_node(configured);
-    }
-    bind_node(id);if(auto* model=delegateModel<AudioNodeModel>(id);model && model->numeric_node() && model->numeric_node()->clock_node>=0)DataFlowGraphModel::addConnection(configuration_connection({model->numeric_node()->clock_node,domain::NodeId(id)}));
-    if(kind=="AudioSource" && _capture_device_provider)sync_new_audio_source();return id;
+void NumericEditorGraphModel::apply_creation_defaults(QtNodes::NodeId id,const QString& kind) {
+    auto* model=delegateModel<AudioNodeModel>(id);
+    if(!model || !model->numeric_node())return;
+    auto configured=*model->numeric_node();
+    // Stock Mixer retains its existing connection to one unambiguous clock.
+    if(kind=="Mixer")use_unambiguous_mixer_clock(numeric_graph(),configured);
+    model->set_numeric_node(configured);
+    bind_node(id);
+    if(configured.clock_node>=0)
+        DataFlowGraphModel::addConnection(configuration_connection({configured.clock_node,domain::NodeId(id)}));
+}
+QtNodes::NodeId NumericEditorGraphModel::addNode(QString kind) {
+    if(requires_configured_snapshot(kind))return QtNodes::InvalidNodeId;
+    const auto id=DataFlowGraphModel::addNode(kind);
+    if(id==QtNodes::InvalidNodeId)return id;
+    apply_creation_defaults(id,kind);
+    if(kind=="AudioSource" && _capture_device_provider)sync_new_audio_source();
+    return id;
 }
 namespace {
 const domain::ProcessingPort* graph_port(const domain::NumericProcessingGraph& graph,domain::NodeId id,domain::PortDirection direction,domain::PortId port){

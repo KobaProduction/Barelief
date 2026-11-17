@@ -13,7 +13,9 @@
 #include <QFileDialog>
 #include <QFile>
 #include <QMessageBox>
-NodeParameterModel::NodeParameterModel(QObject *parent) : QObject(parent) {}
+NodeParameterModel::NodeParameterModel(QObject* parent,std::span<const domain::ParameterDescriptor> research_parameters,
+                                       bool fixed_source_contract)
+    : QObject(parent),_research_parameters(research_parameters),_fixed_source_contract(fixed_source_contract) {}
 void NodeParameterModel::setBoundParameters(QStringList keys) {
     keys.removeDuplicates();keys.sort();
     if(keys==_bound_parameters)return;

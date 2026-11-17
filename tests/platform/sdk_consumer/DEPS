@@ -1,0 +1,3 @@
+specific_include_rules = {
+    r'^mir_reference[.]cpp$': ['+mir_native_execution', '+mir_classical_ports'],
+}

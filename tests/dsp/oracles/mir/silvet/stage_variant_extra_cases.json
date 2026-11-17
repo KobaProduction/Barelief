@@ -1,0 +1,68 @@
+{
+  "format": "mir-equivalence-cases-v1",
+  "cohort": "silvet-chordino-variants",
+  "driver": "stage_registered_driver.py",
+  "cases": [
+    {
+      "id": "nnls_chroma-chord_dictionary-custom-harte",
+      "kind": "mir.nnls_chroma.chord_dictionary",
+      "source_pin": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+      "mode": "pinned-source",
+      "observer": "mir_reference_inspect.exe",
+      "expected_fields": [
+        "labels",
+        "profiles",
+        "notes"
+      ],
+      "original": {
+        "path": "mir-ce-variant-parity-v1/e-stage-extra-v2/original-captures/nnls_chroma-chord_dictionary-custom-harte/original.stdout.json",
+        "sha256": "d5a0c35f5d03f3decdb4fa19f2b7d9938d3c2788d138c100605b5d2e7fa8269c"
+      },
+      "archive": {
+        "path": "mir-ce-variant-parity-v1/e-stage-extra-v2",
+        "manifest_sha256": "84b9da2dff1f33ac6c053047e9c2593c7cf47edf1a99d72cbe604e5ca9d80373"
+      }
+    },
+    {
+      "id": "nnls_chroma-chord_salience-active",
+      "kind": "mir.nnls_chroma.chord_salience",
+      "source_pin": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+      "mode": "pinned-source",
+      "observer": "mir_reference_inspect.exe",
+      "expected_fields": [
+        "probability"
+      ],
+      "original": {
+        "path": "mir-ce-variant-parity-v1/e-stage-extra-v2/original-captures/nnls_chroma-chord_salience-active/original.stdout.json",
+        "sha256": "85e9f1092812559b7bc3868ffc3ebd3a3586b9aba465f4d06b587105657f232f"
+      },
+      "archive": {
+        "path": "mir-ce-variant-parity-v1/e-stage-extra-v2",
+        "manifest_sha256": "84b9da2dff1f33ac6c053047e9c2593c7cf47edf1a99d72cbe604e5ca9d80373"
+      }
+    },
+    {
+      "id": "nnls_chroma-chord_salience-clipped",
+      "kind": "mir.nnls_chroma.chord_salience",
+      "source_pin": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+      "mode": "pinned-source",
+      "observer": "mir_reference_inspect.exe",
+      "expected_fields": [
+        "probability"
+      ],
+      "original": {
+        "path": "mir-ce-variant-parity-v1/e-stage-extra-v2/original-captures/nnls_chroma-chord_salience-clipped/original.stdout.json",
+        "sha256": "a4bb5d3b47fb84847fe93af6d15ef2eac7abe478b1e450d557eb2b4efd69c7f2"
+      },
+      "archive": {
+        "path": "mir-ce-variant-parity-v1/e-stage-extra-v2",
+        "manifest_sha256": "84b9da2dff1f33ac6c053047e9c2593c7cf47edf1a99d72cbe604e5ca9d80373"
+      }
+    }
+  ],
+  "original_manifest": {
+    "path": "mir-ce-variant-parity-v1/e-stage-extra-v2/manifest.json",
+    "sha256": "84b9da2dff1f33ac6c053047e9c2593c7cf47edf1a99d72cbe604e5ca9d80373",
+    "bytes": 10513
+  }
+}

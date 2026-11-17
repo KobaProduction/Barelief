@@ -13,6 +13,7 @@ bool rotate_samples(std::span<const double> input,std::span<double> output,std::
 // the FFT buffer is shorter than the frame. Either half must fit. Odd frames
 // use floor(N/2) left and ceil(N/2) right, matching generic rotation semantics.
 // Disjoint spans or exact equal-size in-place spans only; finite scalar data.
+bool embed_fourier_frame_ieee(std::span<const float>,std::span<float>,bool zero_phase=false) noexcept;
 bool embed_fourier_frame(std::span<const float> frame,std::span<float> output,bool zero_phase=false) noexcept;
 bool embed_fourier_frame(std::span<const double> frame,std::span<double> output,bool zero_phase=false) noexcept;
 }

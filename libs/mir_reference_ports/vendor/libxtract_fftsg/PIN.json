@@ -1,0 +1,7 @@
+{
+  "upstream": "LibXtract @92721a48382c7d46418ae284b618e8b52aed2e61, Ooura FFTSG Double",
+  "local_source_sha256": "f5ce417f9dff353bc9b3b25711950a890f123b830f3d56f18020152fe828edf3",
+  "previous_local_path": "libs/mir_classical_ports/src/libxtract/math/fftsg.c",
+  "changes": "Exact file bytes and prior prefixed C symbol compile definitions retained",
+  "license": "Original notices in source file and LibXtract Zlib license in libs/mir_classical_ports/LICENSES/libxtract.txt"
+}

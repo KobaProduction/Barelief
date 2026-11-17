@@ -19,8 +19,14 @@ struct OnsetDecision {
 // 64-bit counters extend the source's 32-bit clock without wraparound.
 class PreparedOnsetDecision {
 public:
+    // No allocation: compatible prepared geometry only, atomic on mismatch.
+    // Retains destination static plans; copies semantic state and warm controls.
+    bool state_compatible(const PreparedOnsetDecision&) const noexcept;
+    bool copy_state_from(const PreparedOnsetDecision&) noexcept;
     bool prepare(OnsetDecisionConfig={}) noexcept;
     void reset() noexcept;
+    bool process_source(float peak_position,bool silent,OnsetDecision&) noexcept;
+    std::uint32_t last_sample_source() const noexcept {return std::uint32_t(last_)-std::uint32_t(config_.delay_samples); }
     bool process(float peak_position,bool silent,OnsetDecision&) noexcept;
     bool set_delay_samples(std::uint64_t) noexcept;
     bool set_minimum_interval_samples(std::uint64_t) noexcept;
@@ -28,6 +34,8 @@ public:
     std::uint64_t minimum_interval_samples() const noexcept {return config_.minimum_interval_samples;}
     std::uint64_t last_sample() const noexcept {return last_>=config_.delay_samples?last_-config_.delay_samples:0;}
 private:
+    bool source_candidate(float,bool,float&,std::uint32_t&,std::uint32_t) const noexcept;
+    void source_startup(bool,float&,std::uint32_t&,std::uint32_t) const noexcept;
     bool candidate(float,bool,float&) noexcept;
     void startup(bool,float&) noexcept;
     bool separated(std::uint64_t sample) const noexcept;
@@ -35,6 +43,7 @@ private:
     std::uint64_t total_=0,last_=0;
     bool prepared_=false;
 };
+bool pcm_is_silent_source(std::span<const float>,float threshold_db,bool& silent) noexcept;
 bool pcm_is_silent(std::span<const float> pcm,float threshold_db,bool& silent) noexcept;
 enum class OnsetRecipe {Energy,FrequencyContent,Complex,Phase,WeightedPhase,
                         ModifiedKullbackLeibler,KullbackLeibler,SpectralFlux,SpectralDifference,OldDefault};

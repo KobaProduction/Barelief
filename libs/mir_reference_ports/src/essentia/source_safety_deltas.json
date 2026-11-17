@@ -1,0 +1,57 @@
+{
+  "upstream": "MTG/essentia@23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+  "policy": "Explicit admission rejection of demonstrated undefined native-source domains; no replacement numerical algorithms or fabricated original parity. Requires independent source/delta review.",
+  "deltas": [
+    {
+      "id": "peak_detection_two_bins",
+      "source": "src/algorithms/standard/peakdetection.cpp",
+      "source_operation": "array[i-1] when i==size-2==0 in final-neighbour test",
+      "local": "kernels/peakdetection.cpp",
+      "admission": "reject only array.size()==2 && computed starting index i==0, immediately after i computation; defined i>=1 upper-bound searches preserved",
+      "affected_paths": [
+        "PeakDetection",
+        "SpectralPeaks",
+        "PitchSalienceFunctionPeaks",
+        "pipeline callers"
+      ],
+      "upstream_evidence": "Independent reviewer _GLIBCXX_ASSERTIONS two-bin probe compile0/execute3; task/work/native-review-c1-v1/two-bin-result.json",
+      "review_status": "REVISED_AFTER_V2_MINIMALITY_CHANGES_REQUESTED_PENDING_REVIEW"
+    },
+    {
+      "id": "salience_zero_weight_600_table",
+      "source": "src/algorithms/tonal/pitchsaliencefunction.cpp",
+      "source_operation": "harmonicWeight==0 fills exactly600 _harmonicWeights, compute indexes up to numberHarmonics-1 for sufficiently high-frequency peaks",
+      "local": "kernels/pitchsaliencefunction.cpp",
+      "admission": "allow configuration and defined empty/low-frequency/non-contributing cases; reject only immediately before an actual harmonicWeights[h] contribution read when h>=table.size()",
+      "affected_paths": [
+        "PitchSalienceFunction",
+        "Melodia callers using that configuration"
+      ],
+      "upstream_evidence": "Pinned configure loop h=1;h<600 followed by compute _harmonicWeights[h] with h<numberHarmonics",
+      "review_status": "REVISED_AFTER_V2_MINIMALITY_CHANGES_REQUESTED_PENDING_REVIEW"
+    },
+    {
+      "id": "integer_parameter_undefined_cast",
+      "source": "src/essentia/parameter.h Parameter::toInt",
+      "local": "support/parameter.h",
+      "source_operation": "conversion from stored Real to int outside representable integer range or nonfinite is undefined C++ behaviour",
+      "admission": "local selected config shim rejects only nonfinite or non-representable integer conversion before casting; defined Real\u2192INT truncation and INT\u2192REAL coercions retained",
+      "affected_paths": [
+        "integer parameter configuration in selected closure"
+      ],
+      "review_status": "PENDING"
+    },
+    {
+      "id": "peak_detection_nonprogress",
+      "source": "src/algorithms/standard/peakdetection.cpp while(true)",
+      "local": "kernels/peakdetection.cpp",
+      "source_operation": "unordered comparisons can leave i unchanged in a non-terminal loop, e.g array{NaN,1,0}; source has no progress or exit",
+      "admission": "reject only after completing the original loop stages when i is unchanged and no original terminal/early-stop branch exited; defined terminal NaN cases retained",
+      "review_status": "PENDING_EXACT_ORIGINAL_TIMEOUT_AND_REVIEW",
+      "fixtures": [
+        "non-progress NaN-leading three-bin array",
+        "defined NaN-last three-bin array"
+      ]
+    }
+  ]
+}

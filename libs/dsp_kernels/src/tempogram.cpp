@@ -132,6 +132,13 @@ bool PreparedFourierTempogram::process_at(std::span<const float> values,std::ptr
     return output.size()==2*bins() && window_.read_at(values,first,windowed_,padding) &&
         embed_fourier_frame(windowed_,input_,zero_phase_) && (!rotation || rotate_samples(input_,input_,rotation)) && execute(output);
 }
+bool PreparedFourierTempogram::process_at_ieee(std::span<const float> values,std::ptrdiff_t first,std::span<float> output,std::ptrdiff_t rotation,TemporalPadding padding) noexcept {
+    if(!supports_ieee() || output.size()!=2*bins())return false;
+    ready_=false;
+    if(!window_.read_at_ieee(values,first,windowed_,padding) || !embed_fourier_frame_ieee(windowed_,input_,zero_phase_) ||
+       (rotation && !rotate_samples(input_,input_,rotation)) || !backend_.process_ieee(input_,std::span(output_).first(2*bins())))return false;
+    std::copy_n(output_.begin(),output.size(),output.begin());ready_=true;return true;
+}
 bool PreparedFourierTempogram::execute(std::span<float> output) noexcept {
     if(!reference_input_.empty())return execute_reference(output);
     const bool ok=backend_.ready()?backend_.process(input_,std::span(output_).first(2*bins())):

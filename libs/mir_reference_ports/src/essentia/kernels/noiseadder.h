@@ -1,0 +1,65 @@
+/*
+ * Copyright (C) 2006-2021  Music Technology Group - Universitat Pompeu Fabra
+ *
+ * This file is part of Essentia
+ *
+ * Essentia is free software: you can redistribute it and/or modify it under
+ * the terms of the GNU Affero General Public License as published by the Free
+ * Software Foundation (FSF), either version 3 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+ * FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more
+ * details.
+ *
+ * You should have received a copy of the Affero GNU General Public License
+ * version 3 along with this program.  If not, see http://www.gnu.org/licenses/
+ */
+
+#pragma once
+#include "algorithmfactory.h"
+
+namespace mir_essentia_native { namespace standard {
+
+
+class NoiseAdder : public Algorithm {
+
+ private:
+  Input<std::vector<Real> > _signal;
+  Output<std::vector<Real> > _noise;
+
+#ifdef CPP_11
+  std::mt19937 _mtrand;
+#else
+  MTRand _mtrand;
+#endif
+
+  Real _level;
+
+ public:
+  NoiseAdder()
+#ifdef CPP_11
+      : _mtrand(time(NULL) ^ clock())
+#endif
+  {
+    declareInput(_signal, "signal", "the input signal");
+    declareOutput(_noise, "signal", "the output signal with the added noise");
+  }
+
+  void declareParameters() {
+    declareParameter("level", "power level of the noise generator [dB]", "(-inf,0]", -100);
+    declareParameter("fixSeed", "if true, 0 is used as the seed for generating random values", "{true,false}", false);
+  }
+
+  void configure();
+  void compute();
+
+  static const char* name;
+  static const char* category;
+  static const char* description;
+
+};
+
+
+}}

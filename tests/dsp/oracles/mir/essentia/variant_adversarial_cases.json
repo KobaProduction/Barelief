@@ -1,0 +1,226 @@
+{
+  "format": "mir-equivalence-cases-v1",
+  "cohort": "variant_adversarial_cases",
+  "driver": "registered_driver.py",
+  "cases": [
+    {
+      "id": "adversarial-mono-guess-false",
+      "kind": "mir.essentia.pitch_contours_mono_melody",
+      "method": "PitchContoursMonoMelody",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "pinned-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures-adversarial/adversarial-mono-guess-false/original.json",
+        "sha256": "c54346c68d0216b442fb650fe1ffe7d994c28d4472ce3732c96ba8fa667a9245"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures-adversarial/adversarial-mono-guess-false/case.json",
+        "sha256": "2580acee0bdc9873602b0c242f5ad090120ece51dccabd01d0b31cb598e2c878"
+      },
+      "source_build": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/attested-build.json",
+        "sha256": "83cf14cb0bf353f9494f83c3ab07172a3e737e017a2e8935e6bdb3aff9aaf0f9"
+      },
+      "source_binary": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/essentia-original.exe",
+        "sha256": "45b0ab6c76db12b3d6fa29cff2e124fabb5277fc2d710cc20be66b1ac5df0408"
+      },
+      "expected_fields": [
+        "pitch",
+        "pitchConfidence"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia_adversarial.py",
+          "sha256": "16f3e6edea7c3247f8df330b7ff71a09cd39df09a925e964396454f1172f5eb0"
+        }
+      ],
+      "scope": "Isolated tail after an overlapping weak octave was removed from selected contours."
+    },
+    {
+      "id": "adversarial-contour-vibrato-false",
+      "kind": "mir.essentia.pitch_contours_melody",
+      "method": "PitchContoursMelody",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "pinned-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures-adversarial/adversarial-contour-vibrato-false/original.json",
+        "sha256": "32575e2d2aa53c9db00135a62d9fc2fca74b848dcdf0e957c630af08e29e5a91"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures-adversarial/adversarial-contour-vibrato-false/case.json",
+        "sha256": "fea67f5eec8e2127bee4405a3a59c8a15d5132c38491bf5eb89a25bc87180340"
+      },
+      "source_build": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/attested-build.json",
+        "sha256": "83cf14cb0bf353f9494f83c3ab07172a3e737e017a2e8935e6bdb3aff9aaf0f9"
+      },
+      "source_binary": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/essentia-original.exe",
+        "sha256": "45b0ab6c76db12b3d6fa29cff2e124fabb5277fc2d710cc20be66b1ac5df0408"
+      },
+      "expected_fields": [
+        "pitch",
+        "pitchConfidence"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia_adversarial.py",
+          "sha256": "16f3e6edea7c3247f8df330b7ff71a09cd39df09a925e964396454f1172f5eb0"
+        }
+      ],
+      "scope": "Independent weak 6.25 Hz pitch modulation after the dominant stable contour."
+    },
+    {
+      "id": "adversarial-mono-guess-true",
+      "kind": "mir.essentia.pitch_contours_mono_melody",
+      "method": "PitchContoursMonoMelody",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "pinned-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures-adversarial/adversarial-mono-guess-true/original.json",
+        "sha256": "effd81237a8580f228916586e488a9b6064d7ae9a1fcb6faab8623fae135a705"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures-adversarial/adversarial-mono-guess-true/case.json",
+        "sha256": "0f927df34be95b9e5c02ee114aebeb31c5bbcf2ad6a302a69c6d2e088c50fd25"
+      },
+      "source_build": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/attested-build.json",
+        "sha256": "83cf14cb0bf353f9494f83c3ab07172a3e737e017a2e8935e6bdb3aff9aaf0f9"
+      },
+      "source_binary": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/essentia-original.exe",
+        "sha256": "45b0ab6c76db12b3d6fa29cff2e124fabb5277fc2d710cc20be66b1ac5df0408"
+      },
+      "expected_fields": [
+        "pitch",
+        "pitchConfidence"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia_adversarial.py",
+          "sha256": "16f3e6edea7c3247f8df330b7ff71a09cd39df09a925e964396454f1172f5eb0"
+        }
+      ],
+      "scope": "Isolated tail after an overlapping weak octave was removed from selected contours."
+    },
+    {
+      "id": "adversarial-contour-vibrato-true",
+      "kind": "mir.essentia.pitch_contours_melody",
+      "method": "PitchContoursMelody",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "pinned-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures-adversarial/adversarial-contour-vibrato-true/original.json",
+        "sha256": "a8a45110b546d946c860cc7551b4df5c79496ee1c3d025ef999bbb037c462c84"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures-adversarial/adversarial-contour-vibrato-true/case.json",
+        "sha256": "a79679044ecff77212498a24489176444d1e83aaa3ae9167bc6587972dda4c3e"
+      },
+      "source_build": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/attested-build.json",
+        "sha256": "83cf14cb0bf353f9494f83c3ab07172a3e737e017a2e8935e6bdb3aff9aaf0f9"
+      },
+      "source_binary": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-builds/essentia-full-v1/essentia-original.exe",
+        "sha256": "45b0ab6c76db12b3d6fa29cff2e124fabb5277fc2d710cc20be66b1ac5df0408"
+      },
+      "expected_fields": [
+        "pitch",
+        "pitchConfidence"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia_adversarial.py",
+          "sha256": "16f3e6edea7c3247f8df330b7ff71a09cd39df09a925e964396454f1172f5eb0"
+        }
+      ],
+      "scope": "Independent weak 6.25 Hz pitch modulation after the dominant stable contour."
+    },
+    {
+      "id": "adversarial-melodia-multi-equal-voices-32k",
+      "kind": "mir.essentia.multi_pitch_melodia",
+      "method": "MultiPitchMelodia",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source",
+      "format": "full",
+      "original": {
+        "path": "mir-ce-variant-parity-v1/captures-adversarial/adversarial-melodia-multi-equal-voices-32k/original.json",
+        "sha256": "72bf0f47ca58adec67411937460535470e79075c89d2e9b6c4d123d4c1712563"
+      },
+      "request": {
+        "path": "mir-ce-variant-parity-v1/captures-adversarial/adversarial-melodia-multi-equal-voices-32k/case.json",
+        "sha256": "0ca0945ec5e6485c79df6fffa11cc7fdfed9f91cdf327239bc8d3718451c0571"
+      },
+      "source_build": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-klapuri/build.json",
+        "sha256": "3022cf54ef899e70e3778f12cd90825f0a44e8bd7d7969eefdef0d7c6d03b74c"
+      },
+      "source_binary": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-klapuri/essentia-klapuri-reference.exe",
+        "sha256": "9f8140f5e3d57457d75b61c6a6617916709f1602a1c66c5bf2c04c9fcbaaf185"
+      },
+      "expected_fields": [
+        "pitch"
+      ],
+      "authorities": [
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia.py",
+          "sha256": "b03a4e032d86d493b6ec0813efcec6d83fc17383d0fe799b66b0b73eb9e0490a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/essentia_fixtures.py",
+          "sha256": "c298ad3b3650796dbea3559393bbcf1618b62c75e2d16b7df6485861aaa8451a"
+        },
+        {
+          "path": "mir-ce-variant-parity-v1/capture_essentia_adversarial.py",
+          "sha256": "16f3e6edea7c3247f8df330b7ff71a09cd39df09a925e964396454f1172f5eb0"
+        }
+      ],
+      "scope": "Comparable simultaneous energy at separate non-octave fundamentals, with explicit thresholds."
+    }
+  ]
+}

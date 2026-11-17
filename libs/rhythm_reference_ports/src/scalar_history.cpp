@@ -28,4 +28,9 @@ bool ScalarHistory::reset_length(std::size_t count,float initial_value) noexcept
     count_=count;head_=0;std::fill_n(values_.begin(),2*count,initial_value);return true;
 }
 void ScalarHistory::clear() noexcept {std::fill(values_.begin(),values_.end(),0.f);head_=0;}
+bool ScalarHistory::state_compatible(const ScalarHistory& other) const noexcept {return count_ && count_==other.count_ && values_.size()==other.values_.size();}
+bool ScalarHistory::copy_state_from(const ScalarHistory& other) noexcept {
+    if(!state_compatible(other))return false;
+    std::copy(other.values_.begin(),other.values_.end(),values_.begin());head_=other.head_;return true;
+}
 }

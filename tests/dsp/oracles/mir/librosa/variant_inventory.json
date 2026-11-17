@@ -1,0 +1,1370 @@
+{
+  "format": "mir-variant-inventory-v1",
+  "registrations": {
+    "mir.librosa.yin": {
+      "variants": [
+        {
+          "id": "pcm-f32-unpadded-nd",
+          "boundary": "registry",
+          "contract": "Float32 PCM with two leading slices and odd unpadded frame, exact trough/fallback path.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "yin-f32-nd-odd"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_pitch.cpp"
+          ]
+        },
+        {
+          "id": "pcm-f64-centered-mono",
+          "boundary": "registry",
+          "contract": "Float64 mono PCM, even centered frame and default constant padding.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "yin-tone"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_pitch.cpp"
+          ]
+        },
+        {
+          "id": "pcm-empty",
+          "boundary": "registry",
+          "contract": "Empty centered PCM produces source-sized f0.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "yin-empty-default"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_pitch.cpp"
+          ]
+        },
+        {
+          "id": "zero-leading-extent",
+          "boundary": "registry",
+          "contract": "No PCM slice exists but the output retains zero leading extent and frame count.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "yin-zero-leading"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_pitch.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.librosa.pyin": {
+      "variants": [
+        {
+          "id": "pcm-f32-nd-sparse-disabled",
+          "boundary": "registry",
+          "contract": "Float32 independent ND slices, nondefault distribution and voicing switch prior, no transition pruning and no unvoiced replacement.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "pyin-f32-nd-options"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_pitch.cpp"
+          ]
+        },
+        {
+          "id": "pcm-f64-default-pruning",
+          "boundary": "registry",
+          "contract": "Float64 mono PCM, default finite transition threshold, NaN f0 fill on unvoiced frames and exact voiced flags.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "pyin-transition"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "pyin-silence"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_pitch.cpp"
+          ]
+        },
+        {
+          "id": "transition-infinite",
+          "boundary": "registry",
+          "contract": "Infinite transition minimum exercises the source degeneracy path.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "pyin-transition-infinite"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_pitch.cpp"
+          ]
+        },
+        {
+          "id": "transition-nan",
+          "boundary": "registry",
+          "contract": "NaN threshold reports the exact pinned-source error.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "pyin-transition-nan"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_pitch.cpp"
+          ]
+        },
+        {
+          "id": "pcm-empty-centered",
+          "boundary": "registry",
+          "contract": "Centered zero-length Float32 produces one source result frame.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "pyin-empty-default"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_pitch.cpp"
+          ]
+        },
+        {
+          "id": "pcm-f64-nd-explicit-fill",
+          "boundary": "registry",
+          "contract": "Float64 nested leading axes, reflect/center framing, explicit unvoiced fill and finite nondefault precision/grid pruning.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "pyin-f64-rank3-reflect-fill"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_pitch.cpp"
+          ]
+        },
+        {
+          "id": "zero-leading-valueerror",
+          "boundary": "registry",
+          "contract": "A populated time extent with zero leading slices triggers the pinned NumPy vectorization error.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "pyin-f64-zero-leading"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_pitch.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.librosa.piptrack": {
+      "variants": [
+        {
+          "id": "supplied-s-real-f32",
+          "boundary": "registry",
+          "contract": "Float32 ND magnitude spectrogram with per-frame callable mean reference.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "piptrack-f32-nd-S"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_pitch.cpp"
+          ]
+        },
+        {
+          "id": "supplied-s-real-f64-ieee",
+          "boundary": "registry",
+          "contract": "Float64 magnitude spectrogram, default max reference and nonfinite low cutoff with exact support.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "piptrack-f64-IEEE-fmin"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_pitch.cpp"
+          ]
+        },
+        {
+          "id": "supplied-s-complex",
+          "boundary": "registry",
+          "contract": "Complex64 or Complex128 supplied spectra take magnitude before real precision-dependent peaks.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "piptrack-S-complex64"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "piptrack-S-complex128"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_pitch.cpp"
+          ]
+        },
+        {
+          "id": "supplied-s-scalar-reference",
+          "boundary": "registry",
+          "contract": "Scalar reference broadcasts independently of the per-frame spectral maximum.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "piptrack-strong-scalar-ref-f32"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_pitch.cpp"
+          ]
+        },
+        {
+          "id": "waveform-mono-default",
+          "boundary": "registry",
+          "contract": "Float64 PCM passes through STFT before threshold and parabolic interpolation.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "piptrack-tone"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_pitch.cpp"
+          ]
+        },
+        {
+          "id": "waveform-window-typed",
+          "boundary": "registry",
+          "contract": "ND PCM with parameterized window, explicit F32/F64 vectors or explicit integer/bool windows and exact support masks.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "piptrack-chebyshev"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "piptrack-caller-window"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "piptrack-explicit-float32_vector"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "piptrack-explicit-bool_vector"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "piptrack-explicit-int64_vector"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_pitch.cpp"
+          ]
+        },
+        {
+          "id": "unsupported-complex-stft-window",
+          "boundary": "registry",
+          "contract": "PCM STFT has the same pinned rejection for explicit complex windows.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "piptrack-complex-window-rejection-float64"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_pitch.cpp"
+          ]
+        },
+        {
+          "id": "empty-and-zero-leading",
+          "boundary": "registry",
+          "contract": "Empty PCM and zero-leading auto reduction distinguish valid shape from ValueError.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "piptrack-empty-default"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "piptrack-zero-leading-auto-float64"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_pitch.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.librosa.hpss": {
+      "variants": [
+        {
+          "id": "complex-separation",
+          "boundary": "registry",
+          "contract": "Complex ND source output preserves phase with directionally even windows and distinct margins.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "hpss-complex64-nd"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/compute_hpss.cpp"
+          ]
+        },
+        {
+          "id": "real-separation",
+          "boundary": "registry",
+          "contract": "Real spectrogram multiplies masks into both outputs at the input dtype.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "decompose_hpss-tone"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/compute_hpss.cpp"
+          ]
+        },
+        {
+          "id": "infinite-power-bool-mask",
+          "boundary": "registry",
+          "contract": "Infinite power returns bool masks with exact source decisions.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "hpss-complex128-bool"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/compute_hpss.cpp"
+          ]
+        },
+        {
+          "id": "empty-shapes",
+          "boundary": "registry",
+          "contract": "Empty 2-D payload and rank-3 zero-leading payload retain exact geometry.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "hpss-empty-default"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "hpss-zero-leading"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/compute_hpss.cpp"
+          ]
+        },
+        {
+          "id": "finite-mask-power",
+          "boundary": "registry",
+          "contract": "Finite power returns real-valued masks for complex input, including split-zero and unequal-margin behavior.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "hpss-complex128-finite-mask"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/compute_hpss.cpp"
+          ]
+        },
+        {
+          "id": "complex128-separation",
+          "boundary": "registry",
+          "contract": "Double-precision complex data retains phase and Native dtype rather than the bool mask family.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "hpss-complex128-separation"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/compute_hpss.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.librosa.chroma_stft": {
+      "variants": [
+        {
+          "id": "pcm-f32-auto-tuning",
+          "boundary": "registry",
+          "contract": "Float32 PCM ND, shared automatic tuning and odd FFT with exact output geometry.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "chroma-stft-f32-nd-auto-odd"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_features.cpp"
+          ]
+        },
+        {
+          "id": "pcm-f64-explicit-tuning",
+          "boundary": "registry",
+          "contract": "Float64 ND PCM using source default Tukey parameters and explicit tuning.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "chroma-stft-tukey-default"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_features.cpp"
+          ]
+        },
+        {
+          "id": "supplied-s-complex",
+          "boundary": "registry",
+          "contract": "Complex S with explicit Float32 filter product or shared auto tuning for complex128 input.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "chroma-stft-S-complex64-0.0"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "chroma-stft-S-complex128-None"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_features.cpp"
+          ]
+        },
+        {
+          "id": "supplied-s-filter-promotion",
+          "boundary": "registry",
+          "contract": "Real Float32 S multiplied by Float64 or complex64 filter, with result metadata following promotion.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "stft-filter-float32-float64"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "stft-filter-float32-complex64"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_features.cpp"
+          ]
+        },
+        {
+          "id": "empty-and-zero-leading",
+          "boundary": "registry",
+          "contract": "Empty PCM, explicit-tuning zero-leading S, and invalid auto tuning of empty input.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "chroma_stft-empty-default"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "chroma_stft-zero-leading"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "chroma_stft-zero-leading-auto-float32"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_features.cpp"
+          ]
+        },
+        {
+          "id": "supplied-s-real-f64",
+          "boundary": "registry",
+          "contract": "Nonempty real Float64 S and explicit filter/output normalization options.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "chroma-stft-f64-supplied-s-l1"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_features.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.librosa.chroma_cqt": {
+      "variants": [
+        {
+          "id": "pcm-full-default",
+          "boundary": "registry",
+          "contract": "Full CQT with default geometry, automatic tuning, shared resampling and Float32 filter construction.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "chroma-cqt-f32-defaults"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_features.cpp"
+          ]
+        },
+        {
+          "id": "pcm-hybrid-f64-nd",
+          "boundary": "registry",
+          "contract": "Float64 PCM ND selects hybrid grouping, explicit tuning and shorter octave/hop.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "chroma-cqt-f64-nd-hybrid"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_features.cpp"
+          ]
+        },
+        {
+          "id": "pcm-complex-mapping",
+          "boundary": "registry",
+          "contract": "PCM→CQT uses explicit complex chroma mapping and preserves Complex64 output.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "waveform-complex-mapping-float32-chroma_cqt"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_features.cpp"
+          ]
+        },
+        {
+          "id": "supplied-c-complex",
+          "boundary": "registry",
+          "contract": "Supplied C bypasses PCM analysis and preserves Complex64/128 output with matching mapping dtype.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "chroma_cqt-C-complex64"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "chroma_cqt-C-complex128"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_features.cpp"
+          ]
+        },
+        {
+          "id": "supplied-c-real-mapping-promotion",
+          "boundary": "registry",
+          "contract": "Real Float32 C, real double or complex-single vector map causes specific promoted output dtype.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "chroma_cqt-mapping-float32-float64_vector"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "chroma_cqt-mapping-float32-complex64_vector"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_features.cpp"
+          ]
+        },
+        {
+          "id": "supplied-c-complex-map-promotion",
+          "boundary": "registry",
+          "contract": "Complex64 C times a double mapping promotes the complex result.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "complex-map-complex64-chroma_cqt-float64_vector"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_features.cpp"
+          ]
+        },
+        {
+          "id": "supplied-c-window-convolution",
+          "boundary": "registry",
+          "contract": "Source direct 2-D window or FFT convolution, including complex column mapping.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "map-2d-float32-float32"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "map-2d-complex64-complex128"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "fft-mapping-complex64-complex64-vertical"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_features.cpp"
+          ]
+        },
+        {
+          "id": "empty-and-zero-leading",
+          "boundary": "registry",
+          "contract": "Centered empty PCM and zero-channel supplied C retain source geometry.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "chroma_cqt-empty-default"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "chroma_cqt-zero-leading"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_features.cpp"
+          ]
+        },
+        {
+          "id": "source-rejections",
+          "boundary": "registry",
+          "contract": "Invalid PCM CQT mode and empty supplied mapping window preserve exact error classes.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "chroma-cqt-invalid-mode"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "map-empty-window"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_features.cpp"
+          ]
+        },
+        {
+          "id": "pcm-f32-hybrid-pseudo-only",
+          "boundary": "registry",
+          "contract": "Hybrid has a material pseudo-only case when no wavelet needs decimation; cover this independently of mixed hybrid.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "chroma-cqt-f32-hybrid-pseudo-only"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_features.cpp"
+          ]
+        },
+        {
+          "id": "offline-f32-to-chord-template",
+          "boundary": "composed",
+          "contract": "Actual Float32 CQT chroma routes unmodified into libfmp template through Registry/Session. Independent stage two uses archived original chroma, and all outputs are compared.",
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/compute_real.cpp",
+            "adapters/desktop/mir_libfmp_native/src/compute.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "librosa/offline_pipeline.json",
+              "id": "offline-cqt-to-chord-template-f32"
+            }
+          ]
+        },
+        {
+          "id": "supplied-c-hard-threshold",
+          "boundary": "registry",
+          "contract": "With same supplied C, hard zeroing below explicit threshold changes source support. None normalization leaves those decisions visible.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "cqt-weak-threshold-f32"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_features.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.librosa.chroma_cens": {
+      "variants": [
+        {
+          "id": "pcm-full-default",
+          "boundary": "registry",
+          "contract": "Full PCM CQT routed through default 41-frame CENS smoothing.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "feature_chroma_cens-tone"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_features.cpp"
+          ]
+        },
+        {
+          "id": "pcm-complex-map",
+          "boundary": "registry",
+          "contract": "PCM chromagram uses explicit complex mapping and CENS complex smoothing path.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "waveform-complex-mapping-float32-chroma_cens"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_features.cpp"
+          ]
+        },
+        {
+          "id": "supplied-c-named-smoothing",
+          "boundary": "registry",
+          "contract": "ND supplied Float32 C with named/eigenvector parameterized smoothers and no final normalization.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "cens-f32-nd-C-options"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "cens-window-dpss"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_features.cpp"
+          ]
+        },
+        {
+          "id": "supplied-c-complex-convolution",
+          "boundary": "registry",
+          "contract": "Complex C or mapping with independent smoothing coefficient type and source output cast.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "chroma_cens-C-complex64"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "chroma_cens-C-complex128"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "cens-complex-window-float32-complex64"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "complex-map-complex64-chroma_cens-complex128_vector"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "cens-complex-input-window-complex64-complex128"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "fft-mapping-float32-float32-both"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_features.cpp"
+          ]
+        },
+        {
+          "id": "supplied-c-no-smoothing",
+          "boundary": "registry",
+          "contract": "Optional None bypasses smoothing but keeps complex shape and dtype.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "cens-zero-smoothing-complex-float32"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "cens-zero-smoothing-complex-float64"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_features.cpp"
+          ]
+        },
+        {
+          "id": "explicit-coefficient-contract",
+          "boundary": "registry",
+          "contract": "Explicit floating coefficients are normalized; integer coefficients cause the exact source in-place-cast error.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "cens-window-explicit-f32"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "cens-window-explicit-int"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_features.cpp"
+          ]
+        },
+        {
+          "id": "pcm-empty",
+          "boundary": "registry",
+          "contract": "Centered empty PCM returns one chroma frame.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "chroma_cens-empty-default"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_features.cpp"
+          ]
+        },
+        {
+          "id": "pcm-f64-hybrid",
+          "boundary": "registry",
+          "contract": "Float64 ND hybrid CQT underneath CENS followed by quantization, frame smoothing and norm.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "chroma-cens-f64-nd-hybrid"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_features.cpp"
+          ]
+        },
+        {
+          "id": "supplied-c-weak-quantization",
+          "boundary": "registry",
+          "contract": "Supplied C near source quantization thresholds with smoothing and output normalization disabled; exact weak-support decisions are separated from continuous magnitude tolerance.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "cens-weak-quantization-f32"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/config_features.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.librosa.tonnetz": {
+      "variants": [
+        {
+          "id": "supplied-chroma-real",
+          "boundary": "registry",
+          "contract": "Float32 ND chroma projected to Float64 tonal centroids.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "tonnetz-f32-nd-chroma"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/compute_real.cpp"
+          ]
+        },
+        {
+          "id": "supplied-chroma-complex",
+          "boundary": "registry",
+          "contract": "Complex64/128 supplied chroma map to Complex128 tonal centroids.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "tonnetz-chroma-complex64"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "tonnetz-chroma-complex128"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/compute_real.cpp"
+          ]
+        },
+        {
+          "id": "pcm-full-and-complex-map",
+          "boundary": "registry",
+          "contract": "Full PCM→CQT route with real default or complex mapping into tonal centroid projection.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "feature_tonnetz-tone"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "waveform-complex-mapping-float32-tonnetz"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/compute_real.cpp"
+          ]
+        },
+        {
+          "id": "empty-and-zero-leading",
+          "boundary": "registry",
+          "contract": "Empty PCM and real or complex zero-leading supplied chroma preserve shape and dtype.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "tonnetz-empty-default"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "tonnetz-zero-leading"
+            },
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "tonnetz-zero-leading-complex64"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/compute_real.cpp"
+          ]
+        },
+        {
+          "id": "pcm-f64-hybrid",
+          "boundary": "registry",
+          "contract": "Float64 ND PCM enters hybrid chroma mode and projects the result.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_cases.json",
+              "id": "tonnetz-f64-nd-hybrid"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_librosa_native/src/factory.cpp",
+            "adapters/desktop/mir_librosa_native/src/compute_real.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.libfmp.generate_chord_templates": {
+      "variants": [
+        {
+          "id": "triads-only",
+          "boundary": "registry",
+          "contract": "Binary rolled major/minor templates in fixed 12×24 order.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_libfmp_cases.json",
+              "id": "generate_chord_templates-False"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_libfmp_native/src/factory.cpp",
+            "adapters/desktop/mir_libfmp_native/src/compute.cpp"
+          ]
+        },
+        {
+          "id": "with-nonchord",
+          "boundary": "registry",
+          "contract": "Used no-chord setup appends exact source column.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_libfmp_cases.json",
+              "id": "generate_chord_templates-True"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_libfmp_native/src/factory.cpp",
+            "adapters/desktop/mir_libfmp_native/src/compute.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.libfmp.get_chord_labels": {
+      "variants": [
+        {
+          "id": "default-triads",
+          "boundary": "registry",
+          "contract": "Pinned ordered names, default 'm' suffix and no extra nonchord.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_libfmp_cases.json",
+              "id": "libfmp-chord-labels-default"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_libfmp_native/src/factory.cpp",
+            "adapters/desktop/mir_libfmp_native/src/compute.cpp"
+          ]
+        },
+        {
+          "id": "custom-with-nonchord",
+          "boundary": "registry",
+          "contract": "UTF8 ragged actual pitches, caller-defined minor suffix and explicit N label.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_libfmp_cases.json",
+              "id": "labels-custom-minor"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_libfmp_native/src/factory.cpp",
+            "adapters/desktop/mir_libfmp_native/src/compute.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.libfmp.chord_recognition_template": {
+      "variants": [
+        {
+          "id": "norm-none",
+          "boundary": "registry",
+          "contract": "Unnormalized scores and exact maxima with nonchord.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_libfmp_cases.json",
+              "id": "template-f32-None"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_libfmp_native/src/factory.cpp",
+            "adapters/desktop/mir_libfmp_native/src/compute.cpp"
+          ]
+        },
+        {
+          "id": "norm-l1",
+          "boundary": "registry",
+          "contract": "L1 per-column similarity with a separate nonchord template.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_libfmp_cases.json",
+              "id": "template-f32-1"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_libfmp_native/src/factory.cpp",
+            "adapters/desktop/mir_libfmp_native/src/compute.cpp"
+          ]
+        },
+        {
+          "id": "norm-l2",
+          "boundary": "registry",
+          "contract": "Euclidean normalization with Float64 chroma.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_libfmp_cases.json",
+              "id": "chord_recognition_template-2"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_libfmp_native/src/factory.cpp",
+            "adapters/desktop/mir_libfmp_native/src/compute.cpp"
+          ]
+        },
+        {
+          "id": "norm-max",
+          "boundary": "registry",
+          "contract": "Maximum norm and exact argmax membership with Float64 chroma.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_libfmp_cases.json",
+              "id": "chord_recognition_template-max"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_libfmp_native/src/factory.cpp",
+            "adapters/desktop/mir_libfmp_native/src/compute.cpp"
+          ]
+        },
+        {
+          "id": "norm-z",
+          "boundary": "registry",
+          "contract": "Standard-score normalization and exact decision.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_libfmp_cases.json",
+              "id": "template-f32-z"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_libfmp_native/src/factory.cpp",
+            "adapters/desktop/mir_libfmp_native/src/compute.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.libfmp.viterbi": {
+      "variants": [
+        {
+          "id": "linear-f32-init-mixed-a",
+          "boundary": "registry",
+          "contract": "Float32 prior×emission before Float64 recursion, rank-2 prior, Int64 observation sequence.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_libfmp_cases.json",
+              "id": "viterbi-mixed-native"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_libfmp_native/src/factory.cpp",
+            "adapters/desktop/mir_libfmp_native/src/compute.cpp"
+          ]
+        },
+        {
+          "id": "linear-f64",
+          "boundary": "registry",
+          "contract": "All-Float64 probability route, rank-1 prior and exact complete E/S arrays.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_libfmp_cases.json",
+              "id": "viterbi-two_state"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_libfmp_native/src/factory.cpp",
+            "adapters/desktop/mir_libfmp_native/src/compute.cpp"
+          ]
+        },
+        {
+          "id": "linear-ties-and-single-frame",
+          "boundary": "registry",
+          "contract": "Seed-only D and zero-width E or strict first-wins on equal zero candidates.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_libfmp_cases.json",
+              "id": "libfmp-viterbi-f64-single-frame-tie"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_libfmp_native/src/factory.cpp",
+            "adapters/desktop/mir_libfmp_native/src/compute.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.libfmp.viterbi_log": {
+      "variants": [
+        {
+          "id": "log-f32-emissions-mixed-a",
+          "boundary": "registry",
+          "contract": "Float32 emissions and prior with Float64 A and log-domain recursion, full D_log/E/S.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_libfmp_cases.json",
+              "id": "viterbi_log-mixed-native"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_libfmp_native/src/factory.cpp",
+            "adapters/desktop/mir_libfmp_native/src/compute.cpp"
+          ]
+        },
+        {
+          "id": "log-f64",
+          "boundary": "registry",
+          "contract": "All-Float64 symbol lookup and complete log/backpointer output.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_libfmp_cases.json",
+              "id": "viterbi_log-two_state"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_libfmp_native/src/factory.cpp",
+            "adapters/desktop/mir_libfmp_native/src/compute.cpp"
+          ]
+        },
+        {
+          "id": "log-zero-and-tie",
+          "boundary": "registry",
+          "contract": "Source tiny replacement/log rounding and first predecessor on equal scores.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_libfmp_cases.json",
+              "id": "libfmp-viterbi-log-f64-zero-emission-tie"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_libfmp_native/src/factory.cpp",
+            "adapters/desktop/mir_libfmp_native/src/compute.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.libfmp.viterbi_log_likelihood": {
+      "variants": [
+        {
+          "id": "likelihood-f32-f64-mixed",
+          "boundary": "registry",
+          "contract": "Explicit emission lattice B_O with mixed dtype, full one-hot lattice, E/D_log/S.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_libfmp_cases.json",
+              "id": "viterbi_log_likelihood-mixed-native"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_libfmp_native/src/factory.cpp",
+            "adapters/desktop/mir_libfmp_native/src/compute.cpp"
+          ]
+        },
+        {
+          "id": "likelihood-f64",
+          "boundary": "registry",
+          "contract": "All-Float64 likelihood lattice and exact S_mat, S_opt, E.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_libfmp_cases.json",
+              "id": "viterbi_log_likelihood-two_state"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_libfmp_native/src/factory.cpp",
+            "adapters/desktop/mir_libfmp_native/src/compute.cpp"
+          ]
+        },
+        {
+          "id": "likelihood-single-frame-tie",
+          "boundary": "registry",
+          "contract": "Equal score first index at N=1 with no transitions and full one-hot output.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_libfmp_cases.json",
+              "id": "libfmp-viterbi-log-likelihood-f64-single-frame-tie"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_libfmp_native/src/factory.cpp",
+            "adapters/desktop/mir_libfmp_native/src/compute.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.libfmp.chord_recognition_all": {
+      "variants": [
+        {
+          "id": "no-prefilter-f32",
+          "boundary": "registry",
+          "contract": "Float32 chroma and annotations without prefilter, exact chord decisions and both metric groups.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_libfmp_cases.json",
+              "id": "chord-all-f32-None"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_libfmp_native/src/factory.cpp",
+            "adapters/desktop/mir_libfmp_native/src/compute.cpp"
+          ]
+        },
+        {
+          "id": "mean-prefilter-f32",
+          "boundary": "registry",
+          "contract": "Mean prefilter with source output types and both metric groups.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_libfmp_cases.json",
+              "id": "chord-all-f32-mean"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_libfmp_native/src/factory.cpp",
+            "adapters/desktop/mir_libfmp_native/src/compute.cpp"
+          ]
+        },
+        {
+          "id": "median-prefilter-f32",
+          "boundary": "registry",
+          "contract": "Odd median prefilter with source output types and both metric groups.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_libfmp_cases.json",
+              "id": "chord-all-f32-median"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_libfmp_native/src/factory.cpp",
+            "adapters/desktop/mir_libfmp_native/src/compute.cpp"
+          ]
+        },
+        {
+          "id": "full-f64-positive-evaluation",
+          "boundary": "registry",
+          "contract": "Float64 chroma and annotations, explicit transition probability and true positives that yield floating precision/recall/F1 in the HMM branch.",
+          "cases": [
+            {
+              "manifest": "librosa/registered_libfmp_cases.json",
+              "id": "libfmp-chord-all-f64-positive"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_libfmp_native/src/factory.cpp",
+            "adapters/desktop/mir_libfmp_native/src/compute.cpp"
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -61,17 +61,27 @@ const char* musical_spectrogram_caption(QtNodes::PortType type,int id) {
     return "Note spectrum";
 }
 }
-AudioNodeModel::AudioNodeModel(QString kind) : _kind(std::move(kind)) {
+AudioNodeModel::AudioNodeModel(QString kind)
+    : AudioNodeModel(kind,numeric_editor::default_node(kind),{}, {},{}) {}
+
+AudioNodeModel::AudioNodeModel(const numeric_editor::ResearchNodeDescriptor& descriptor)
+    : AudioNodeModel(descriptor.kind,descriptor.default_node,descriptor.display_name_key,
+                     descriptor.source_library,descriptor.editable_parameters) {}
+
+AudioNodeModel::AudioNodeModel(QString kind,std::optional<domain::ConfiguredProcessingNode> initial,
+                               QString caption_key,QString source_library,
+                               std::span<const domain::ParameterDescriptor> editable)
+    : _kind(std::move(kind)),_research_caption_key(std::move(caption_key)),
+      _source_library(std::move(source_library)),_numeric(std::move(initial)) {
     update_node_style();
     connect(&ui::Theme::instance(), &ui::Theme::changed, this, [this] { update_node_style(); });
-    _numeric = numeric_editor::default_node(_kind);
-    _parameters=new NodeParameterModel(this);
+    _parameters=new NodeParameterModel(this,editable,!_source_library.isEmpty());
     bind_parameter_model();
     connect(&ui::Language::instance(), &ui::Language::changed, this, [this] { update_previews();emit requestNodeUpdate(); });
 }
 void AudioNodeModel::bind_parameter_model() {
     _parameters->setEditHandlers([this](const auto& n){return edit_numeric(n);},[this](const auto& a){return edit_adapter(a);},[this](const auto& key,bool shown){return set_parameter_on_block(key,shown);});
-    _parameters->setNode(*_numeric,true);
+    if(_numeric)_parameters->setNode(*_numeric,true);
     connect(this,&AudioNodeModel::parameter_values_changed,_parameters,[this]{if(_numeric)_parameters->setNode(*_numeric,false);});
     connect(this,&AudioNodeModel::parameter_structure_changed,_parameters,[this]{if(_numeric)_parameters->setNode(*_numeric,true);});
     connect(this,&AudioNodeModel::adapter_changed,_parameters,[this]{_parameters->setAdapter(_adapter);});
@@ -1559,6 +1569,7 @@ QString AudioNodeModel::caption() const {
     const auto custom=numeric_editor::presentation_label(_presentation);
     if(_kind=="AudioSource" && _numeric)return (custom.isEmpty()?ui::text("Audio source"):custom)+QStringLiteral(" · ")+ui::text(numeric_editor::capture_source_kind(*_numeric)==0?"Loopback":"Microphone");
     if(!custom.isEmpty())return custom;
+    if(!_source_library.isEmpty())return numeric_editor::research_node_caption(_kind,_research_caption_key,_source_library);
     if(_kind=="ArrayMultiply")return ui::text(array_math_node_title(numeric_editor::array_operation(numeric_node())));
     if(_kind=="FrequencyNormalizer")return normalizer_caption(numeric_node());
     return static_node_caption(_kind);

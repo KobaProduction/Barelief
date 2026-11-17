@@ -40,6 +40,36 @@ toolchain: host static archive нельзя просто переложить в
 Ссылки из общей документации на исходники desktop/GUI рассчитаны на полный
 checkout репозитория; source package содержит переносимую и embedded-части.
 
+### Опциональный host-компонент MIRReferences
+
+Для host-пакета нативного анализа используйте штатный preset SDK с явным
+`PORTABLE_SDK_MIR_REFERENCES=ON`. В него входят реализации девяти источников,
+экспорты их C++ контрактов, утилита `mir_reference_inspect` и уведомления о
+лицензиях в `share/PortableDSP/licenses/MIRReferences`. Компонент использует
+исключения и RTTI. Профиль portable-целей и состав прошивки сохраняются.
+
+```powershell
+cmake --preset sdk -DPORTABLE_SDK_MIR_REFERENCES=ON
+cmake --build --preset sdk --target portable_sdk_mir
+cmake --build --preset sdk
+cmake --install cmake-build-sdk
+```
+
+Внешний host-потребитель подключается к тому же package и namespace:
+
+```cmake
+find_package(PortableDSP CONFIG REQUIRED COMPONENTS MIRReferences)
+target_link_libraries(consumer PRIVATE PortableDSP::mir_reference_native_registry)
+```
+
+`<mir_native_execution/reference_registry.h>` предоставляет общую
+композицию Registry и установку prepared-фабрик в профиль Graph. Пример
+внешнего потребителя находится в `tests/platform/sdk_consumer`. Параметр
+`PORTABLE_SDK_CONSUMER_MIR_REFERENCES=ON` добавляет `sdk_mir_consumer` к
+обычному `sdk_consumer`. При отсутствии host-компонента в установленном
+пакете обязательный запрос `COMPONENTS MIRReferences` отклоняется.
+[Контракты нативного анализа](mir-reference-capabilities.md).
+
 ## ESP-IDF source components
 
 Stock-пример — [examples/esp32_streamer](../../examples/esp32_streamer/CMakeLists.txt).

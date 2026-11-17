@@ -2,6 +2,7 @@
 #pragma once
 #include <rhythm_reference_ports/onset_decision.h>
 #include <rhythm_reference_ports/histogram_onsets.h>
+#include <rhythm_reference_ports/spectral_whitening.h>
 #include <dsp_kernels/spectral_descriptors.h>
 #include <dsp_kernels/energy_novelty.h>
 namespace rhythm_reference_ports {
@@ -38,4 +39,6 @@ struct PredictiveOnsetParameters {
 // requires even frame sizes; energy does not need an FFT size.
 bool predictive_onset_parameters(PredictiveOnsetMethod,std::size_t fft_size,
                                  PredictiveOnsetParameters&) noexcept;
+// Pinned strict-C99 Aubio constructor profile: Double delay and FLOOR(x+.5).
+bool onset_decision_parameters_source(OnsetRecipe,std::uint32_t hop,std::uint32_t sample_rate,OnsetDecisionConfig&) noexcept;
 }

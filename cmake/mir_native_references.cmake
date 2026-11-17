@@ -1,0 +1,23 @@
+# Explicit optional research composition. No family enters ordinary app/SDK
+# links or installs. These local C++ providers also support headless builds.
+add_subdirectory(adapters/desktop/fourier EXCLUDE_FROM_ALL)
+add_subdirectory(adapters/desktop/resampling EXCLUDE_FROM_ALL)
+add_subdirectory(adapters/desktop/mir_fourier EXCLUDE_FROM_ALL)
+add_subdirectory(libs/mir_librosa_ports EXCLUDE_FROM_ALL)
+add_subdirectory(adapters/desktop/mir_librosa_native EXCLUDE_FROM_ALL)
+add_subdirectory(libs/mir_classical_ports EXCLUDE_FROM_ALL)
+add_subdirectory(libs/mir_classical_ports/bindings EXCLUDE_FROM_ALL)
+add_subdirectory(libs/mir_classical_ports/graph EXCLUDE_FROM_ALL)
+add_subdirectory(libs/mir_libfmp_ports EXCLUDE_FROM_ALL)
+add_subdirectory(adapters/desktop/mir_libfmp_native EXCLUDE_FROM_ALL)
+add_subdirectory(libs/mir_source_time EXCLUDE_FROM_ALL)
+add_subdirectory(libs/mir_silvet_ports EXCLUDE_FROM_ALL)
+add_subdirectory(libs/mir_chordino_ports EXCLUDE_FROM_ALL)
+add_subdirectory(adapters/desktop/mir_silvet_chordino EXCLUDE_FROM_ALL)
+add_subdirectory(adapters/desktop/mir_native_execution EXCLUDE_FROM_ALL)
+# Registered CLI scenarios invoke the actual public executable from the ordinary opt-in test build.
+if(BUILD_TESTING)
+    add_subdirectory(apps/mir_reference_cli)
+else()
+    add_subdirectory(apps/mir_reference_cli EXCLUDE_FROM_ALL)
+endif()

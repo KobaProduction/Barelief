@@ -61,6 +61,8 @@ struct NumericOperationMeaningRule {
     std::vector<signal_contracts::Quantity> quantities;
     std::vector<signal_contracts::NumericUnit> units;
     std::optional<domain::PortId> same_unit_as_input;
+    std::optional<domain::PortId> same_contract_as_input;
+    std::optional<signal_contracts::NumericUnit> excluded_unit;
     bool operator==(const NumericOperationMeaningRule&) const=default;
 };
 struct NumericOperationCoordinateRoute {

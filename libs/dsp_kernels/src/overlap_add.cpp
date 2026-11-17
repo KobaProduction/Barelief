@@ -41,15 +41,14 @@ bool PreparedOverlapAdd::accumulate(std::size_t index,float value,float window) 
     const float sample=value*window;
     if(!std::isfinite(sample)){valid_=false;return false;}
     if(selection_==OverlapSampleSelection::Positive && sample<=0)return true;
-    sum_[index]+=sample;
-    if(normalization_==OverlapNormalization::WindowSquared)weight_[index]+=window*window;
+    accumulate_overlap_sample(sum_[index],weight_[index],sample,window,normalization_);
     valid_=std::isfinite(sum_[index]) && std::isfinite(weight_[index]);return valid_;
 }
 bool PreparedOverlapAdd::finish(std::span<float> output) const noexcept {
     if(!valid_ || offset_>sum_.size() || output.size()>sum_.size()-offset_)return false;
     for(std::size_t i=0;i<output.size();++i){
         const auto at=i+offset_;const float scale=weight_[at];
-        output[i]=at>=used_?0:(normalization_==OverlapNormalization::WindowSquared && scale>std::numeric_limits<float>::min()?sum_[at]/scale:sum_[at]);
+        output[i]=at>=used_?0:normalized_overlap_sample(sum_[at],scale,normalization_);
     }
     return true;
 }

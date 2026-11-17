@@ -1,4 +1,5 @@
 #include <dsp_kernels/recursive_filter.h>
+#include <dsp_kernels/detail/direct_i_filter.h>
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -16,26 +17,17 @@ bool overlapping_buffers(std::span<const float> input,std::span<float> output) n
     return before(input.data(),output.data()+output.size()) && before(output.data(),input.data()+input.size());
 }
 }
-namespace {
-bool finite_normalized_coefficients(std::span<const float> b,std::span<const float> a) noexcept {
-    const auto finite=[divisor=a[0]](float value){return std::isfinite(value/divisor);};
-    return std::all_of(b.begin(),b.end(),finite) && std::all_of(a.begin(),a.end(),finite);
+bool PreparedRecursiveFilter::coefficients_valid(std::span<const float> b,std::span<const float> a,
+                                                   std::size_t capacity) const noexcept {
+    if(options_.coefficients==RecursiveCoefficients::IEEE)
+        return !b.empty() && !a.empty() && a.front()!=0 && std::max(a.size(),b.size())<=capacity;
+    return detail::normalized_coefficients_valid<float>(b,a,capacity);
 }
-void store_normalized_coefficients(std::span<const float> b,std::span<const float> a,
-    std::span<float> numerator,std::span<float> denominator) noexcept {
-    for(std::size_t i=0;i<b.size();++i)numerator[i]=b[i]/a[0];
-    for(std::size_t i=1;i<a.size();++i)denominator[i]=a[i]/a[0];
-    denominator[0]=1;
-}
-}
-
 bool PreparedRecursiveFilter::coefficients(std::span<const float> b,std::span<const float> a) {
-    if(b.empty() || a.empty() || a[0]==0 || !finite_values(b) || !finite_values(a))return false;
     const auto count=std::max(b.size(),a.size());
-    numerator_.assign(count,0);denominator_.assign(count,0);
-    store_normalized_coefficients(b,a,numerator_,denominator_);
-    numerator_size_=b.size();denominator_size_=a.size();active_size_=count;
-    return finite_values(numerator_) && finite_values(denominator_);
+    if(!coefficients_valid(b,a,count))return false;
+    numerator_.resize(count);denominator_.resize(count);detail::normalized_coefficients<float>(b,a,numerator_,denominator_);
+    numerator_size_=b.size();denominator_size_=a.size();active_size_=count;return true;
 }
 std::size_t PreparedRecursiveFilter::state_count() const noexcept {
     return active_size_*(options_.form==RecursiveFilterForm::DirectI?2:1);
@@ -45,8 +37,8 @@ bool PreparedRecursiveFilter::prepare(std::span<const float> b,std::span<const f
     if(options.form==RecursiveFilterForm::DirectI &&
        std::max(b.size(),a.size())>std::numeric_limits<std::size_t>::max()/2)return false;
     PreparedRecursiveFilter next;
-    if(!next.coefficients(b,a))return false;
     next.cleanup_=cleanup;next.options_=options;
+    if(!next.coefficients(b,a))return false;
     next.state_.resize(next.state_count());next.pending_.resize(next.state_.size());
     if(next.storage_bytes()>bound)return false;
     *this=std::move(next);return true;
@@ -58,10 +50,8 @@ bool PreparedRecursiveFilter::reconfigure(std::span<const float> b,std::span<con
     *this=std::move(next);return true;
 }
 bool PreparedRecursiveFilter::copy_coefficients(std::span<const float> b,std::span<const float> a) noexcept {
-    if(b.empty() || a.empty() || a[0]==0 || std::max(a.size(),b.size())>numerator_.size())return false;
-    if(!finite_normalized_coefficients(b,a))return false;
-    std::fill(numerator_.begin(),numerator_.end(),0);std::fill(denominator_.begin(),denominator_.end(),0);
-    store_normalized_coefficients(b,a,numerator_,denominator_);
+    if(!coefficients_valid(b,a,numerator_.size()))return false;
+    detail::normalized_coefficients<float>(b,a,numerator_,denominator_);
     numerator_size_=b.size();denominator_size_=a.size();return true;
 }
 bool PreparedRecursiveFilter::set_coefficients(std::span<const float> b,std::span<const float> a,bool preserve) noexcept {
@@ -87,41 +77,40 @@ float PreparedRecursiveFilter::next_state(std::size_t k,float input,float output
     if(k>=denominator_size_)return numerator_[k]*input+state_[k];
     return (numerator_[k]*input-denominator_[k]*output)+state_[k];
 }
-bool PreparedRecursiveFilter::advance(float input,float output) noexcept {
+bool PreparedRecursiveFilter::advance(float input,float output,bool ieee) noexcept {
     for(std::size_t k=1;k<active_size_;++k){
         const float value=next_state(k,input,output);
-        if(!std::isfinite(value))return false;
+        if(!ieee && !std::isfinite(value))return false;
         pending_[k-1]=clean(value,k-1);
     }
     pending_[active_size_-1]=0;return true;
 }
-bool PreparedRecursiveFilter::process(float input,float& output) noexcept {
-    if(!active_size_ || !std::isfinite(input))return false;
+bool PreparedRecursiveFilter::process(float input,float& output) noexcept {return process_sample(input,output,false); }
+bool PreparedRecursiveFilter::process_ieee(float input,float& output) noexcept {return process_sample(input,output,true); }
+bool PreparedRecursiveFilter::process_sample(float input,float& output,bool ieee) noexcept {
+    if(!active_size_ || (!ieee && !std::isfinite(input)))return false;
     if(std::abs(input)<options_.input_zero_threshold)input=0;
-    if(options_.form==RecursiveFilterForm::DirectI)return direct(input,output);
+    if(options_.form==RecursiveFilterForm::DirectI)return direct(input,output,ieee);
     const float value=numerator_[0]*input+state_[0];
-    if(!std::isfinite(value) || !advance(input,value))return false;
+    if((!ieee && !std::isfinite(value)) || !advance(input,value,ieee))return false;
     state_.swap(pending_);output=value;return true;
 }
-bool PreparedRecursiveFilter::direct(float input,float& output) noexcept {
-    float value=numerator_[0]*input;
-    for(std::size_t k=1;k<active_size_;++k){
-        value+=numerator_[k]*state_[k-1];
-        value-=denominator_[k]*state_[active_size_+k-1];
-    }
-    if(!std::isfinite(value))return false;
+bool PreparedRecursiveFilter::direct(float input,float& output,bool ieee) noexcept {
+    const float value=detail::direct_i_value<float>(numerator_,denominator_,state_,input,active_size_);
+    if(!ieee && !std::isfinite(value))return false;
     advance_direct(input,value);state_.swap(pending_);output=value;return true;
 }
 void PreparedRecursiveFilter::advance_direct(float input,float output) noexcept {
-    pending_[0]=clean(input,0);pending_[active_size_]=clean(output,0);
-    for(std::size_t k=1;k<active_size_;++k){
-        pending_[k]=clean(state_[k-1],k);
-        pending_[active_size_+k]=clean(state_[active_size_+k-1],k);
-    }
+    detail::direct_i_advance<float>(state_,pending_,input,output,active_size_,[this](float value,std::size_t index){return clean(value,index);});
 }
 bool PreparedRecursiveFilter::process(std::span<const float> input,std::span<float> output) noexcept {
     if(!active_size_ || input.size()!=output.size() || overlapping_buffers(input,output) || !finite_values(input))return false;
     for(std::size_t i=0;i<input.size();++i)if(!process(input[i],output[i]))return false;
+    return true;
+}
+bool PreparedRecursiveFilter::process_ieee(std::span<const float> input,std::span<float> output) noexcept {
+    if(!active_size_ || input.size()!=output.size() || overlapping_buffers(input,output))return false;
+    for(std::size_t i=0;i<input.size();++i)if(!process_ieee(input[i],output[i]))return false;
     return true;
 }
 std::size_t PreparedRecursiveFilter::storage_bytes() const noexcept {
@@ -129,6 +118,7 @@ std::size_t PreparedRecursiveFilter::storage_bytes() const noexcept {
 }
 bool PreparedRecursiveFilter::storage_bytes(std::size_t b,std::size_t a,RecursiveFilterOptions options,std::size_t& bytes) noexcept {
     if(!b || !a || unsigned(options.form)>unsigned(RecursiveFilterForm::DirectI) ||
+       unsigned(options.coefficients)>unsigned(RecursiveCoefficients::IEEE) ||
        !std::isfinite(options.input_zero_threshold) || options.input_zero_threshold<0)return false;
     const auto count=std::max(a,b),width=(options.form==RecursiveFilterForm::DirectI?6u:4u)*sizeof(float);
     if(count>std::numeric_limits<std::size_t>::max()/width)return false;

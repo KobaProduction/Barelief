@@ -109,8 +109,11 @@ bool NodeParameterModel::parameterVisible(const ParameterDescriptor& descriptor)
 }
 void NodeParameterModel::append_registered_fields() {
     const auto kind=node_kind(_node.kind);
-    if(!kind || (!std::holds_alternative<EndpointProcessingParameters>(_node.parameters) && !std::holds_alternative<TransformProcessingParameters>(_node.parameters)))return;
-    for(const auto& descriptor:parameter_descriptors(*kind))if(parameterVisible(descriptor))appendParameterField(descriptor);
+    if(!std::holds_alternative<EndpointProcessingParameters>(_node.parameters) &&
+       !std::holds_alternative<TransformProcessingParameters>(_node.parameters))return;
+    const auto descriptors=kind?parameter_descriptors(*kind):_research_parameters;
+    if(_fixed_source_contract)_field_section=Section::Processing;
+    for(const auto& descriptor:descriptors)if(parameterVisible(descriptor))appendParameterField(descriptor);
 }
 void NodeParameterModel::appendParameterField(const ParameterDescriptor& descriptor) {
     const auto key=QString::fromUtf8(descriptor.key.data(),int(descriptor.key.size()));
@@ -134,6 +137,10 @@ void NodeParameterModel::appendInvalidParameter(const QString& title,const QStri
 void NodeParameterModel::configureParameterAvailability(const ParameterDescriptor& descriptor) {
     auto& field=_fields.back();
     if(const auto bounds=processing_parameter_numeric_bounds(_node,descriptor.key)){field.numeric_minimum=bounds->minimum;field.numeric_maximum=bounds->maximum;}
+    else if(_fixed_source_contract && field.editor==Editor::Literal) {
+        field.numeric_minimum=descriptor.minimum;
+        field.numeric_maximum=descriptor.maximum;
+    }
     if(_node.kind=="MatrixCenter" && descriptor.key=="offset")field.available=[this]{return matrix_offset_available(_node);};
     field.help=numeric_editor::parameter_help(QString::fromStdString(_node.kind),field.key);
 }

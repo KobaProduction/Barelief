@@ -14,6 +14,18 @@ struct FrameSamplingConfig {
     std::size_t frame_count=0;
     bool center=true; // Complete selects STFT frames inside the padded extent.
 };
+// Complete frames on an exact integer grid (including a possible centered
+// even-sized empty frame). Coordinates are measured in input samples.
+struct CompleteFrameLayout {
+    std::size_t length=0,hop=0,padding=0,count=0;
+    // Requires a successful complete_frame_layout result and frame < count.
+    std::ptrdiff_t first_sample(std::size_t frame) const noexcept {
+        return std::ptrdiff_t(frame*hop)-std::ptrdiff_t(padding);
+    }
+};
+bool complete_frame_layout(std::size_t samples,std::size_t length,std::size_t hop,
+                           bool center,CompleteFrameLayout&) noexcept;
+
 class PreparedFrameSampling {
 public:
     bool prepare(std::size_t maximum_samples,FrameSamplingConfig={}) noexcept;

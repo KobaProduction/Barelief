@@ -1,0 +1,59 @@
+{
+  "format": "mir-native-source-contract-v1",
+  "status": "AUTHOR_READY_REQUIRES_INDEPENDENT_REVIEW",
+  "source_defaults": {
+    "sampleRate": "Caller native rate",
+    "channels": 1,
+    "block": 16384,
+    "step": 2048,
+    "useNNLS": 1,
+    "whitening": 1,
+    "s": 0.7,
+    "rollon": 0,
+    "boostn": 0.1,
+    "tuningmode": 0,
+    "chromanormalize": 0,
+    "usehartesyntax": 0,
+    "preset": "setter no-op; getter0"
+  },
+  "precision": "Source Float32 magnitude/log kernel/tuning/whitening/NNLS/chroma and published features; Double chord salience/Viterbi state. Source host uses Double Hann/FFT and casts spectrum to Float32.",
+  "outputs": {
+    "NNLSChroma": {
+      "process": {
+        "0": "log256"
+      },
+      "eof": {
+        "1": "tuned256",
+        "2": "semitone84",
+        "3": "treble12",
+        "4": "bass12",
+        "5": "both24"
+      }
+    },
+    "Chordino": {
+      "process": {},
+      "eof": {
+        "0": "chord labels, exact transitions/final N",
+        "1": "optional MIDI notes with durations; missing group retained",
+        "2": "harmonic-change Float32",
+        "3": "log-likelihood Float32"
+      }
+    },
+    "Tuning": {
+      "process": {
+        "1": "local tuning Hz Float32"
+      },
+      "eof": {
+        "0": "global tuning Hz Float32+label, timestamp0, duration last source timestamp"
+      }
+    }
+  },
+  "lifecycle": {
+    "initialize": "Source accumulation/reinitialization behavior retained for dictionaries, whitening window and chord profiles; initialize is not reconstruction or reset.",
+    "native_reset": "Clears tuning/history; retains source geometry/dictionaries. PCM host has no mutable FFT/window history.",
+    "eof": "Source complete stored history tuning/whitening/inference and decoder; no synthetic adapter frame.",
+    "timestamps": "Int32 sec/nsec; explicit caller times for spectrum API. PCM variant reproduces source Vamp2.10 ShiftTimestamp halfN+1ns policy. Negative startup and duration sign preserved.",
+    "parameters": "Native source integer truncation useNNLS; bool tuningmode; unknown identifiers no-op. No UI range clamping."
+  },
+  "composition": "Optional GPL-2.0-or-later research target, no installed upstream/Vamp/Python runtime. Common shared NNLS and public Fourier dependencies are injected/reused."
+}

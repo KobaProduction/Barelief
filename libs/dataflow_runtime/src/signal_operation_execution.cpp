@@ -153,15 +153,25 @@ bool real_row(OperationKernelState& kernel,std::span<const float> input,std::spa
     if(auto* backend=std::get_if<dsp_kernels::PreparedFourierBackend>(&kernel.operation))return backend->process(input,output);
     return std::get<dsp_kernels::PreparedRfft>(kernel.operation).process(input,output);
 }
+bool precise_row(OperationKernelState& kernel,std::span<const double> input) noexcept {
+    if(auto* backend=std::get_if<dsp_kernels::PreparedFourierBackend>(&kernel.operation))
+        return backend->process(input,kernel.precise_output);
+    return std::get<dsp_kernels::detail::PreparedReferenceFourier>(kernel.operation).forward(input,kernel.precise_output);
+}
+bool narrow_fourier_row(std::span<const double> input,std::span<float> output) noexcept {
+    for(std::size_t i=0;i<input.size();++i){
+        const auto value=input[i];
+        if(!std::isfinite(value) || std::abs(value)>std::numeric_limits<float>::max())return false;
+        output[i]=float(value);
+    }
+    return true;
+}
 Status precise_rows(OperationKernelState& kernel,std::size_t rows) noexcept {
-    auto& transform=std::get<dsp_kernels::detail::PreparedReferenceFourier>(kernel.operation);
     const auto n=kernel.fourier_size;
     for(std::size_t row=0;row<rows;++row){
-        if(!transform.forward(std::span<const double>(kernel.precise_input).subspan(row*n,n),kernel.precise_output))return Status::overflow;
-        for(std::size_t i=0;i<n+2;++i){
-            const auto value=kernel.precise_output[i];if(std::abs(value)>std::numeric_limits<float>::max())return Status::overflow;
-            kernel.output[row*(n+2)+i]=float(value);
-        }
+        const auto input=std::span<const double>(kernel.precise_input).subspan(row*n,n);
+        const auto output=std::span<float>(kernel.output).subspan(row*(n+2),n+2);
+        if(!precise_row(kernel,input) || !narrow_fourier_row(kernel.precise_output,output))return Status::overflow;
     }
     return Status::ok;
 }

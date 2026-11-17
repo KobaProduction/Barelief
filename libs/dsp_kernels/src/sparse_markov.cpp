@@ -38,6 +38,12 @@ bool dimensions(SparseMarkovView model,std::size_t density,std::size_t previous,
         model.offsets.back()==model.predecessors.size() &&
         model.probabilities.size()==model.predecessors.size() && model.log_probabilities.size()==model.predecessors.size();
 }
+bool valid_csr(SparseMarkovView model) noexcept {
+    return !model.offsets.empty() && model.offsets.front()==0 &&
+        std::is_sorted(model.offsets.begin(),model.offsets.end()) &&
+        std::all_of(model.predecessors.begin(),model.predecessors.end(),
+            [states=model.states()](auto from){return from<states;});
+}
 }
 void PreparedSparseMarkovTransitions::append_edge(const MarkovTransition& edge) {
     if(predecessors_.empty() || !offsets_[edge.to+1] || predecessors_.back()!=edge.from){
@@ -76,15 +82,13 @@ bool PreparedSparseMarkovTransitions::prepare(std::size_t states,std::span<const
 namespace {
 bool viterbi_state(SparseMarkovView model,std::size_t state,float density,std::span<const float> previous,float& current,std::uint32_t& backlink) noexcept {
     if(!log_value(density))return false;
-    float best=negative_infinity;
-    std::uint32_t origin=0;
-    for(std::size_t edge=model.offsets[state];edge<model.offsets[state+1];++edge){
-        const auto from=model.predecessors[edge];
-        const float score=previous[from]+model.log_probabilities[edge]+density;
-        if(score>best){best=score;origin=from;}
-    }
-    current=best;backlink=origin;
-    return log_value(best);
+    const auto best=viterbi_transition_max(model.offsets[state],model.offsets[state+1],
+        ViterbiPredecessor<float,std::uint32_t>{negative_infinity,0},[&](std::size_t edge){
+            const auto from=model.predecessors[edge];
+            return ViterbiPredecessor<float,std::uint32_t>{previous[from]+model.log_probabilities[edge]+density,from};
+        });
+    current=best.score;backlink=best.index;
+    return log_value(best.score);
 }
 bool forward_state(SparseMarkovView model,std::size_t state,float density,std::span<const float> previous,float& current,float& total) noexcept {
     if(!std::isfinite(density) || density<0)return false;
@@ -101,21 +105,37 @@ bool normalize_forward(std::span<float> current,float total) noexcept {
     for(auto& value:current)value*=factor;
     return true;
 }
-}
-bool sparse_viterbi_step(SparseMarkovView model,std::span<const float> density,std::span<const float> previous,
+bool viterbi_row(SparseMarkovView model,std::span<const float> density,std::span<const float> previous,
                          std::span<float> current,std::span<std::uint32_t> backlinks) noexcept {
     if(!dimensions(model,density.size(),previous.size(),current.size()) || backlinks.size()!=current.size())return false;
     for(std::size_t state=0;state<current.size();++state)
         if(!viterbi_state(model,state,density[state],previous,current[state],backlinks[state]))return false;
     return true;
 }
-bool sparse_forward_step(SparseMarkovView model,std::span<const float> density,std::span<const float> previous,
+bool forward_row(SparseMarkovView model,std::span<const float> density,std::span<const float> previous,
                          std::span<float> current) noexcept {
     if(!dimensions(model,density.size(),previous.size(),current.size()))return false;
     float total=0;
     for(std::size_t state=0;state<current.size();++state)
         if(!forward_state(model,state,density[state],previous,current[state],total))return false;
     return normalize_forward(current,total);
+}
+}
+bool sparse_viterbi_step(SparseMarkovView model,std::span<const float> density,std::span<const float> previous,
+                        std::span<float> current,std::span<std::uint32_t> backlinks) noexcept {
+    return valid_csr(model) && viterbi_row(model,density,previous,current,backlinks);
+}
+bool sparse_forward_step(SparseMarkovView model,std::span<const float> density,std::span<const float> previous,
+                        std::span<float> current) noexcept {
+    return valid_csr(model) && forward_row(model,density,previous,current);
+}
+bool PreparedSparseMarkovTransitions::viterbi_step(std::span<const float> density,std::span<const float> previous,
+        std::span<float> current,std::span<std::uint32_t> backlinks) const noexcept {
+    return viterbi_row(view(),density,previous,current,backlinks);
+}
+bool PreparedSparseMarkovTransitions::forward_step(std::span<const float> density,std::span<const float> previous,
+        std::span<float> current) const noexcept {
+    return forward_row(view(),density,previous,current);
 }
 bool PreparedSparseMarkovModel::initial(std::span<const float> values) {
     initial_.assign(pointers_.size(),1.f/float(pointers_.size()));
@@ -170,13 +190,13 @@ bool PreparedSparseMarkovModel::trace(std::size_t frames) noexcept {
     result_frames_=frames;status_=MarkovResultStatus::Ready;return true;
 }
 bool PreparedSparseMarkovModel::viterbi_frame(FloatMatrixSource source,std::size_t frame) noexcept {
-    if(!load(source,frame,true) || !sparse_viterbi_step(transitions_.view(),state_densities_,previous_,current_,
+    if(!load(source,frame,true) || !transitions_.viterbi_step(state_densities_,previous_,current_,
             std::span(backlinks_).subspan(frame*pointers_.size(),pointers_.size())))return false;
     previous_.swap(current_);
     return true;
 }
 bool PreparedSparseMarkovModel::forward_frame(FloatMatrixSource source,std::size_t frame,FloatMatrixDestination output) noexcept {
-    if(!load(source,frame,false) || !sparse_forward_step(transitions_.view(),state_densities_,forward_previous_,forward_current_))return false;
+    if(!load(source,frame,false) || !transitions_.forward_step(state_densities_,forward_previous_,forward_current_))return false;
     forward_previous_.swap(forward_current_);
     path_[frame]=std::uint32_t(std::max_element(forward_previous_.begin(),forward_previous_.end())-forward_previous_.begin());
     return !output.write || output.write(output.context,frame,forward_previous_);

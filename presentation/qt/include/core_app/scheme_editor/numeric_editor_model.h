@@ -4,6 +4,8 @@
 #include <QUndoStack>
 #include <QJsonArray>
 #include <map>
+#include <span>
+#include <vector>
 #include <tuple>
 #include <utility>
 class QTreeWidget;
@@ -12,7 +14,8 @@ namespace presentation { struct PlotDescriptor; }
 #include "core_app/scheme_editor/numeric_node_operations.h"
 namespace numeric_editor {
 presentation::PlotDescriptor plot_descriptor_for_kind(const QString&);
-void populate_catalog(QTreeWidget*);
+void populate_catalog(QTreeWidget*,std::span<const ResearchNodeDescriptor> research={});
+bool registered_model(const QtNodes::NodeDelegateModelRegistry&,const QString& kind);
 void filter_catalog(QTreeWidget*,const QString&);
 }
 
@@ -20,6 +23,8 @@ class NumericEditorGraphModel final : public QtNodes::DataFlowGraphModel {
     Q_OBJECT
 public:
     explicit NumericEditorGraphModel(std::shared_ptr<QtNodes::NodeDelegateModelRegistry>);
+    void set_research_catalogue(std::vector<numeric_editor::ResearchNodeDescriptor>);
+    std::span<const numeric_editor::ResearchNodeDescriptor> research_catalogue() const noexcept;
     bool connectionPossible(QtNodes::ConnectionId) const override;
     void addConnection(QtNodes::ConnectionId) override;
     bool deleteConnection(QtNodes::ConnectionId) override;
@@ -61,6 +66,7 @@ public:
     bool synchronize_native_sources(QString* error=nullptr);
     QString node_error(const domain::ConfiguredProcessingNode&) const;
 signals:
+    void research_catalogue_changed();
     void edit_rejected(const QString&);
     void connection_diagnostics_changed();
     void atomic_edit_finished();
@@ -68,6 +74,10 @@ signals:
     void persistence_topology_changed();
 private:
     domain::ProcessingAdmissionLimits processing_limits() const;
+    void install_research_node(numeric_editor::ResearchNodeDescriptor);
+    bool requires_configured_snapshot(const QString& kind) const;
+    void apply_creation_defaults(QtNodes::NodeId,const QString& kind);
+    std::shared_ptr<std::vector<numeric_editor::ResearchNodeDescriptor>> _research_catalogue;
     int compute_connection_visual_state(QtNodes::ConnectionId) const;
     bool connection_endpoints_available(QtNodes::ConnectionId) const;
     bool connection_would_cycle(QtNodes::ConnectionId) const;

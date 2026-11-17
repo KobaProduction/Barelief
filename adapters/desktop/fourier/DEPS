@@ -1,5 +1,5 @@
 include_rules = [
-    '+dsp_kernels', '+signal_contracts',
+    '+dsp_kernels', '+signal_contracts', '+mir_reference_ports/native_fourier_backend.h', '+mir_reference_ports/aubio_ooura.h',
     '-domain', '-application', '-dataflow_runtime', '-rhythm_reference_ports',
     '-rhythm_graph_adapters', '-Qt',
 ]

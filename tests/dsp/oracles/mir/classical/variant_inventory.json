@@ -1,0 +1,3836 @@
+{
+  "format": "mir-variant-inventory-v1",
+  "registrations": {
+    "mir.aubio.pitch.schmitt": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "pitch.schmitt, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "aubio-v1.aubio_pitch-schmitt"
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registered_cases.json",
+              "id": "aubio-v1.aubio_pitch-schmitt"
+            }
+          ]
+        },
+        {
+          "id": "non-default-unit-controls",
+          "boundary": "registry",
+          "contract": "Alternate source MIDI, cent and frequency-bin conversion, silence decisions and applicable tolerance",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-pitch-schmitt-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.pitch.fcomb": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "pitch.fcomb, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "aubio-v1.aubio_pitch-fcomb"
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registered_cases.json",
+              "id": "aubio-v1.aubio_pitch-fcomb"
+            }
+          ]
+        },
+        {
+          "id": "non-default-unit-controls",
+          "boundary": "registry",
+          "contract": "Alternate source MIDI, cent and frequency-bin conversion, silence decisions and applicable tolerance",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-pitch-fcomb-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.pitch.mcomb": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "pitch.mcomb, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "aubio-v1.aubio_pitch-mcomb"
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registered_cases.json",
+              "id": "aubio-v1.aubio_pitch-mcomb"
+            }
+          ]
+        },
+        {
+          "id": "non-default-unit-controls",
+          "boundary": "registry",
+          "contract": "Alternate source MIDI, cent and frequency-bin conversion, silence decisions and applicable tolerance",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-pitch-mcomb-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.pitch.yin": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "pitch.yin, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "aubio-v1.aubio_pitch-yin"
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registered_cases.json",
+              "id": "aubio-v1.aubio_pitch-yin"
+            }
+          ]
+        },
+        {
+          "id": "non-default-unit-controls",
+          "boundary": "registry",
+          "contract": "Alternate source MIDI, cent and frequency-bin conversion, silence decisions and applicable tolerance",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-pitch-yin-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.pitch.yinfast": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "pitch.yinfast, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "aubio-v1.aubio_pitch-yinfast"
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registered_cases.json",
+              "id": "aubio-v1.aubio_pitch-yinfast"
+            }
+          ]
+        },
+        {
+          "id": "non-default-unit-controls",
+          "boundary": "registry",
+          "contract": "Alternate source MIDI, cent and frequency-bin conversion, silence decisions and applicable tolerance",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-pitch-yinfast-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.pitch.yinfft": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "pitch.yinfft, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "aubio-v1.aubio_pitch-yinfft"
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registered_cases.json",
+              "id": "aubio-v1.aubio_pitch-yinfft"
+            }
+          ]
+        },
+        {
+          "id": "non-default-unit-controls",
+          "boundary": "registry",
+          "contract": "Alternate source MIDI, cent and frequency-bin conversion, silence decisions and applicable tolerance",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-pitch-yinfft-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.pitch.specacf": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "pitch.specacf, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "aubio-v1.aubio_pitch-specacf"
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registered_cases.json",
+              "id": "aubio-v1.aubio_pitch-specacf"
+            }
+          ]
+        },
+        {
+          "id": "non-default-unit-controls",
+          "boundary": "registry",
+          "contract": "Alternate source MIDI, cent and frequency-bin conversion, silence decisions and applicable tolerance",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-pitch-specacf-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.pitch.default": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "pitch.default, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "aubio-v1.aubio_pitch-default"
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registered_cases.json",
+              "id": "aubio-v1.aubio_pitch-default"
+            }
+          ]
+        },
+        {
+          "id": "non-default-unit-controls",
+          "boundary": "registry",
+          "contract": "Alternate source MIDI, cent and frequency-bin conversion, silence decisions and applicable tolerance",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-pitch-default-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.onset.energy": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "onset.energy, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_registered",
+              "witness": "mir.aubio.onset.energy",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_full_onset_ports",
+              "witness": "mir.aubio.onset.energy",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "overridden-source-controls",
+          "boundary": "registry",
+          "contract": "Explicit threshold/silence/compression/whitening enable, delay and minimum interval",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-onset-energy-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.specdesc.energy": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "specdesc.energy, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "aubio-v1.aubio_specdesc-energy"
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registered_cases.json",
+              "id": "aubio-v1.aubio_specdesc-energy"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.onset.hfc": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "onset.hfc, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_registered",
+              "witness": "mir.aubio.onset.hfc",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_full_onset_ports",
+              "witness": "mir.aubio.onset.hfc",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "overridden-source-controls",
+          "boundary": "registry",
+          "contract": "Explicit threshold/silence/compression/whitening enable, delay and minimum interval",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-onset-hfc-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.specdesc.hfc": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "specdesc.hfc, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "aubio-v1.aubio_specdesc-hfc"
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registered_cases.json",
+              "id": "aubio-v1.aubio_specdesc-hfc"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.onset.complex": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "onset.complex, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_registered",
+              "witness": "mir.aubio.onset.complex",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_full_onset_ports",
+              "witness": "mir.aubio.onset.complex",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "overridden-source-controls",
+          "boundary": "registry",
+          "contract": "Explicit threshold/silence/compression/whitening enable, delay and minimum interval",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-onset-complex-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.specdesc.complex": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "specdesc.complex, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "aubio-v1.aubio_specdesc-complex"
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registered_cases.json",
+              "id": "aubio-v1.aubio_specdesc-complex"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.onset.phase": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "onset.phase, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_registered",
+              "witness": "mir.aubio.onset.phase",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_full_onset_ports",
+              "witness": "mir.aubio.onset.phase",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "overridden-source-controls",
+          "boundary": "registry",
+          "contract": "Explicit threshold/silence/compression/whitening enable, delay and minimum interval",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-onset-phase-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.specdesc.phase": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "specdesc.phase, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "aubio-v1.aubio_specdesc-phase"
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registered_cases.json",
+              "id": "aubio-v1.aubio_specdesc-phase"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.onset.wphase": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "onset.wphase, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_registered",
+              "witness": "mir.aubio.onset.wphase",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_full_onset_ports",
+              "witness": "mir.aubio.onset.wphase",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "overridden-source-controls",
+          "boundary": "registry",
+          "contract": "Explicit threshold/silence/compression/whitening enable, delay and minimum interval",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-onset-wphase-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.specdesc.wphase": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "specdesc.wphase, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "aubio-v1.aubio_specdesc-wphase"
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registered_cases.json",
+              "id": "aubio-v1.aubio_specdesc-wphase"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.onset.kl": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "onset.kl, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_registered",
+              "witness": "mir.aubio.onset.kl",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_full_onset_ports",
+              "witness": "mir.aubio.onset.kl",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "overridden-source-controls",
+          "boundary": "registry",
+          "contract": "Explicit threshold/silence/compression/whitening enable, delay and minimum interval",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-onset-kl-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.specdesc.kl": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "specdesc.kl, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "aubio-v1.aubio_specdesc-kl"
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registered_cases.json",
+              "id": "aubio-v1.aubio_specdesc-kl"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.onset.mkl": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "onset.mkl, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_registered",
+              "witness": "mir.aubio.onset.mkl",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_full_onset_ports",
+              "witness": "mir.aubio.onset.mkl",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "overridden-source-controls",
+          "boundary": "registry",
+          "contract": "Explicit threshold/silence/compression/whitening enable, delay and minimum interval",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-onset-mkl-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.specdesc.mkl": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "specdesc.mkl, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "aubio-v1.aubio_specdesc-mkl"
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registered_cases.json",
+              "id": "aubio-v1.aubio_specdesc-mkl"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.onset.specdiff": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "onset.specdiff, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_registered",
+              "witness": "mir.aubio.onset.specdiff",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_full_onset_ports",
+              "witness": "mir.aubio.onset.specdiff",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "overridden-source-controls",
+          "boundary": "registry",
+          "contract": "Explicit threshold/silence/compression/whitening enable, delay and minimum interval",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-onset-specdiff-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.specdesc.specdiff": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "specdesc.specdiff, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "aubio-v1.aubio_specdesc-specdiff"
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registered_cases.json",
+              "id": "aubio-v1.aubio_specdesc-specdiff"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.onset.specflux": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "onset.specflux, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_registered",
+              "witness": "mir.aubio.onset.specflux",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_full_onset_ports",
+              "witness": "mir.aubio.onset.specflux",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "overridden-source-controls",
+          "boundary": "registry",
+          "contract": "Explicit threshold/silence/compression/whitening enable, delay and minimum interval",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-onset-specflux-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.specdesc.specflux": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "specdesc.specflux, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "aubio-v1.aubio_specdesc-specflux"
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registered_cases.json",
+              "id": "aubio-v1.aubio_specdesc-specflux"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.onset.default": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "onset.default, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_registered",
+              "witness": "mir.aubio.onset.default",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_full_onset_ports",
+              "witness": "mir.aubio.onset.default",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "overridden-source-controls",
+          "boundary": "registry",
+          "contract": "Explicit threshold/silence/compression/whitening enable, delay and minimum interval",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-onset-default-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.specdesc.default": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "specdesc.default, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.specdesc.default",
+              "fields": [
+                "descriptor"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.specdesc.default",
+              "fields": [
+                "descriptor"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.onset.old_default": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "onset.old_default, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.onset.old_default",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.onset.old_default",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "overridden-source-controls",
+          "boundary": "registry",
+          "contract": "Explicit threshold/silence/compression/whitening enable, delay and minimum interval",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-onset-old_default-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.specdesc.old_default": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "specdesc.old_default, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.specdesc.old_default",
+              "fields": [
+                "descriptor"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.specdesc.old_default",
+              "fields": [
+                "descriptor"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.onset.complexdomain": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "onset.complexdomain, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.onset.complexdomain",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.onset.complexdomain",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "overridden-source-controls",
+          "boundary": "registry",
+          "contract": "Explicit threshold/silence/compression/whitening enable, delay and minimum interval",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-onset-complexdomain-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.specdesc.complexdomain": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "specdesc.complexdomain, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.specdesc.complexdomain",
+              "fields": [
+                "descriptor"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.specdesc.complexdomain",
+              "fields": [
+                "descriptor"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.statistics.centroid": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "statistics.centroid, independent_source_batch",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.statistics.centroid",
+              "fields": [
+                "descriptor"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.statistics.centroid",
+              "fields": [
+                "descriptor"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.onset.centroid": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "onset.centroid, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.onset.centroid",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.onset.centroid",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "overridden-source-controls",
+          "boundary": "registry",
+          "contract": "Explicit threshold/silence/compression/whitening enable, delay and minimum interval",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-onset-centroid-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.statistics.spread": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "statistics.spread, independent_source_batch",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.statistics.spread",
+              "fields": [
+                "descriptor"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.statistics.spread",
+              "fields": [
+                "descriptor"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.onset.spread": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "onset.spread, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.onset.spread",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.onset.spread",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "overridden-source-controls",
+          "boundary": "registry",
+          "contract": "Explicit threshold/silence/compression/whitening enable, delay and minimum interval",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-onset-spread-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.statistics.skewness": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "statistics.skewness, independent_source_batch",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.statistics.skewness",
+              "fields": [
+                "descriptor"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.statistics.skewness",
+              "fields": [
+                "descriptor"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.onset.skewness": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "onset.skewness, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.onset.skewness",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.onset.skewness",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "overridden-source-controls",
+          "boundary": "registry",
+          "contract": "Explicit threshold/silence/compression/whitening enable, delay and minimum interval",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-onset-skewness-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.statistics.kurtosis": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "statistics.kurtosis, independent_source_batch",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.statistics.kurtosis",
+              "fields": [
+                "descriptor"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.statistics.kurtosis",
+              "fields": [
+                "descriptor"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.onset.kurtosis": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "onset.kurtosis, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.onset.kurtosis",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.onset.kurtosis",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "overridden-source-controls",
+          "boundary": "registry",
+          "contract": "Explicit threshold/silence/compression/whitening enable, delay and minimum interval",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-onset-kurtosis-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.statistics.slope": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "statistics.slope, independent_source_batch",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.statistics.slope",
+              "fields": [
+                "descriptor"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.statistics.slope",
+              "fields": [
+                "descriptor"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.onset.slope": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "onset.slope, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.onset.slope",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.onset.slope",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "overridden-source-controls",
+          "boundary": "registry",
+          "contract": "Explicit threshold/silence/compression/whitening enable, delay and minimum interval",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-onset-slope-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.statistics.decrease": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "statistics.decrease, independent_source_batch",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.statistics.decrease",
+              "fields": [
+                "descriptor"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.statistics.decrease",
+              "fields": [
+                "descriptor"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.onset.decrease": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "onset.decrease, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.onset.decrease",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.onset.decrease",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "overridden-source-controls",
+          "boundary": "registry",
+          "contract": "Explicit threshold/silence/compression/whitening enable, delay and minimum interval",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-onset-decrease-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.statistics.rolloff": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "statistics.rolloff, independent_source_batch",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.statistics.rolloff",
+              "fields": [
+                "descriptor"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.statistics.rolloff",
+              "fields": [
+                "descriptor"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.onset.rolloff": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "onset.rolloff, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.onset.rolloff",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "test": "mir_aubio_original_prepared_routes",
+              "witness": "mir.aubio.onset.rolloff",
+              "fields": [
+                "onset",
+                "descriptor",
+                "thresholded",
+                "last_sample",
+                "last_seconds",
+                "last_milliseconds"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "overridden-source-controls",
+          "boundary": "registry",
+          "contract": "Explicit threshold/silence/compression/whitening enable, delay and minimum interval",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-onset-rolloff-controls"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.notes.default": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "notes.default, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "aubio-v1.aubio_notes-default"
+            }
+          ]
+        },
+        {
+          "id": "silence",
+          "boundary": "registry",
+          "contract": "Changed source note-on/off events and velocity under the explicit Notes control",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-notes-silence"
+            }
+          ]
+        },
+        {
+          "id": "interval",
+          "boundary": "registry",
+          "contract": "Changed source note-on/off events and velocity under the explicit Notes control",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-notes-interval"
+            }
+          ]
+        },
+        {
+          "id": "release",
+          "boundary": "registry",
+          "contract": "Changed source note-on/off events and velocity under the explicit Notes control",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/control_cases.json",
+              "id": "aubio-notes-release"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.tss": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "tss, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "aubio-spectral-complete-v2.aubio_tss-default"
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registered_cases.json",
+              "id": "aubio-spectral-complete-v2.aubio_tss-default"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.spectral_whitening": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "spectral_whitening, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "aubio-spectral-complete-v2.aubio_spectral_whitening-default"
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registered_cases.json",
+              "id": "aubio-spectral-complete-v2.aubio_spectral_whitening-default"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.aubio.peakpicker": {
+      "variants": [
+        {
+          "id": "source-native",
+          "boundary": "registry",
+          "contract": "peakpicker, ordered source frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/stage_registered_cases.json",
+              "id": "aubio-peakpicker-default"
+            },
+            {
+              "manifest": "classical/stage_registered_cases.json",
+              "id": "aubio-peakpicker-threshold-038"
+            }
+          ]
+        },
+        {
+          "id": "prepared-route",
+          "boundary": "prepared_graph",
+          "contract": "Present typed packets on the actual prepared route, preserving source-state ordering and origin stamp",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp",
+            "libs/mir_classical_ports/graph/src/factory.cpp",
+            "libs/mir_classical_ports/graph/src/plan.cpp",
+            "libs/mir_classical_ports/graph/src/operation.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/graph_stage_cases.json",
+              "id": "aubio-peakpicker-default"
+            },
+            {
+              "manifest": "classical/graph_stage_cases.json",
+              "id": "aubio-peakpicker-threshold-038"
+            }
+          ]
+        },
+        {
+          "id": "default",
+          "boundary": "registry",
+          "contract": "Threshold changes the stream decisions; preserve exact decision mask and recreation",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/stage_registered_cases.json",
+              "id": "aubio-peakpicker-default"
+            }
+          ]
+        },
+        {
+          "id": "threshold-038",
+          "boundary": "registry",
+          "contract": "Threshold changes the stream decisions; preserve exact decision mask and recreation",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/aubio.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/stage_registered_cases.json",
+              "id": "aubio-peakpicker-threshold-038"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.gist.pipeline.float32": {
+      "variants": [
+        {
+          "id": "1024-44100-tone",
+          "boundary": "registry",
+          "contract": "Hann Gist 1024-44100: ordered tone, stateful pitch and spectral differences",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/gist.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "gist-float-v2.float32-1024-44100-tone"
+            }
+          ]
+        },
+        {
+          "id": "1024-44100-silence",
+          "boundary": "registry",
+          "contract": "Hann Gist 1024-44100: ordered silence, stateful pitch and spectral differences",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/gist.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "gist-float-v2.float32-1024-44100-silence"
+            }
+          ]
+        },
+        {
+          "id": "1024-44100-transients",
+          "boundary": "registry",
+          "contract": "Hann Gist 1024-44100: ordered transients, stateful pitch and spectral differences",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/gist.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "gist-float-v2.float32-1024-44100-transients"
+            }
+          ]
+        },
+        {
+          "id": "1536-48000-tone",
+          "boundary": "registry",
+          "contract": "Hann Gist 1536-48000: ordered tone, stateful pitch and spectral differences",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/gist.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "gist-float-v2.float32-1536-48000-tone"
+            }
+          ]
+        },
+        {
+          "id": "1536-48000-silence",
+          "boundary": "registry",
+          "contract": "Hann Gist 1536-48000: ordered silence, stateful pitch and spectral differences",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/gist.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "gist-float-v2.float32-1536-48000-silence"
+            }
+          ]
+        },
+        {
+          "id": "1536-48000-transients",
+          "boundary": "registry",
+          "contract": "Hann Gist 1536-48000: ordered transients, stateful pitch and spectral differences",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/gist.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "gist-float-v2.float32-1536-48000-transients"
+            }
+          ]
+        },
+        {
+          "id": "window-rectangular",
+          "boundary": "registry",
+          "contract": "Source rectangular window changes FFT/spectrum and derived state across six ordered frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/gist.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "gist-float32-rectangular"
+            }
+          ]
+        },
+        {
+          "id": "window-hamming",
+          "boundary": "registry",
+          "contract": "Source hamming window changes FFT/spectrum and derived state across six ordered frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/gist.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "gist-float32-hamming"
+            }
+          ]
+        },
+        {
+          "id": "window-blackman",
+          "boundary": "registry",
+          "contract": "Source blackman window changes FFT/spectrum and derived state across six ordered frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/gist.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "gist-float32-blackman"
+            }
+          ]
+        },
+        {
+          "id": "window-tukey",
+          "boundary": "registry",
+          "contract": "Source tukey window changes FFT/spectrum and derived state across six ordered frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/gist.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "gist-float32-tukey"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.gist.pipeline.float64": {
+      "variants": [
+        {
+          "id": "1024-44100-tone",
+          "boundary": "registry",
+          "contract": "Hann Gist 1024-44100: ordered tone, stateful pitch and spectral differences",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/gist.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "gist-v1.1024-44100-tone"
+            }
+          ]
+        },
+        {
+          "id": "1024-44100-silence",
+          "boundary": "registry",
+          "contract": "Hann Gist 1024-44100: ordered silence, stateful pitch and spectral differences",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/gist.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "gist-v1.1024-44100-silence"
+            }
+          ]
+        },
+        {
+          "id": "1024-44100-transients",
+          "boundary": "registry",
+          "contract": "Hann Gist 1024-44100: ordered transients, stateful pitch and spectral differences",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/gist.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "gist-v1.1024-44100-transients"
+            }
+          ]
+        },
+        {
+          "id": "1536-48000-tone",
+          "boundary": "registry",
+          "contract": "Hann Gist 1536-48000: ordered tone, stateful pitch and spectral differences",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/gist.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "gist-v1.1536-48000-tone"
+            }
+          ]
+        },
+        {
+          "id": "1536-48000-silence",
+          "boundary": "registry",
+          "contract": "Hann Gist 1536-48000: ordered silence, stateful pitch and spectral differences",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/gist.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "gist-v1.1536-48000-silence"
+            }
+          ]
+        },
+        {
+          "id": "1536-48000-transients",
+          "boundary": "registry",
+          "contract": "Hann Gist 1536-48000: ordered transients, stateful pitch and spectral differences",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/gist.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "gist-v1.1536-48000-transients"
+            }
+          ]
+        },
+        {
+          "id": "window-rectangular",
+          "boundary": "registry",
+          "contract": "Source rectangular window changes FFT/spectrum and derived state across six ordered frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/gist.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "gist-float64-rectangular"
+            }
+          ]
+        },
+        {
+          "id": "window-hamming",
+          "boundary": "registry",
+          "contract": "Source hamming window changes FFT/spectrum and derived state across six ordered frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/gist.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "gist-float64-hamming"
+            }
+          ]
+        },
+        {
+          "id": "window-blackman",
+          "boundary": "registry",
+          "contract": "Source blackman window changes FFT/spectrum and derived state across six ordered frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/gist.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "gist-float64-blackman"
+            }
+          ]
+        },
+        {
+          "id": "window-tukey",
+          "boundary": "registry",
+          "contract": "Source tukey window changes FFT/spectrum and derived state across six ordered frames",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/gist.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "gist-float64-tukey"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.libxtract.peak_spectrum": {
+      "variants": [
+        {
+          "id": "tone",
+          "boundary": "registry",
+          "contract": "Float64 source tone, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.peak_spectrum-tone"
+            }
+          ]
+        },
+        {
+          "id": "silence",
+          "boundary": "registry",
+          "contract": "Float64 source silence, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.peak_spectrum-silence"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.libxtract.harmonic_spectrum": {
+      "variants": [
+        {
+          "id": "tone",
+          "boundary": "registry",
+          "contract": "Float64 source tone, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.harmonic_spectrum-tone"
+            }
+          ]
+        },
+        {
+          "id": "silence",
+          "boundary": "registry",
+          "contract": "Float64 source silence, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.harmonic_spectrum-silence"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.libxtract.flatness": {
+      "variants": [
+        {
+          "id": "tone",
+          "boundary": "registry",
+          "contract": "Float64 source tone, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.flatness-tone"
+            }
+          ]
+        },
+        {
+          "id": "silence",
+          "boundary": "registry",
+          "contract": "Float64 source silence, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.flatness-silence"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.libxtract.flatness_db": {
+      "variants": [
+        {
+          "id": "tone",
+          "boundary": "registry",
+          "contract": "Float64 source tone, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.flatness_db-tone"
+            }
+          ]
+        },
+        {
+          "id": "silence",
+          "boundary": "registry",
+          "contract": "Float64 source silence, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.flatness_db-silence"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.libxtract.tonality": {
+      "variants": [
+        {
+          "id": "tone",
+          "boundary": "registry",
+          "contract": "Float64 source tone, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.tonality-tone"
+            }
+          ]
+        },
+        {
+          "id": "silence",
+          "boundary": "registry",
+          "contract": "Float64 source silence, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.tonality-silence"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.libxtract.noisiness": {
+      "variants": [
+        {
+          "id": "tone",
+          "boundary": "registry",
+          "contract": "Float64 source tone, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.noisiness-tone"
+            }
+          ]
+        },
+        {
+          "id": "silence",
+          "boundary": "registry",
+          "contract": "Float64 source silence, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.noisiness-silence"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.libxtract.spectral_centroid": {
+      "variants": [
+        {
+          "id": "tone",
+          "boundary": "registry",
+          "contract": "Float64 source tone, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.spectral_centroid-tone"
+            }
+          ]
+        },
+        {
+          "id": "silence",
+          "boundary": "registry",
+          "contract": "Float64 source silence, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.spectral_centroid-silence"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.libxtract.spread": {
+      "variants": [
+        {
+          "id": "tone",
+          "boundary": "registry",
+          "contract": "Float64 source tone, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.spread-tone"
+            }
+          ]
+        },
+        {
+          "id": "silence",
+          "boundary": "registry",
+          "contract": "Float64 source silence, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.spread-silence"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.libxtract.rolloff": {
+      "variants": [
+        {
+          "id": "tone",
+          "boundary": "registry",
+          "contract": "Float64 source tone, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.rolloff-tone"
+            }
+          ]
+        },
+        {
+          "id": "silence",
+          "boundary": "registry",
+          "contract": "Float64 source silence, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.rolloff-silence"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.libxtract.spectral_slope": {
+      "variants": [
+        {
+          "id": "tone",
+          "boundary": "registry",
+          "contract": "Float64 source tone, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.spectral_slope-tone"
+            }
+          ]
+        },
+        {
+          "id": "silence",
+          "boundary": "registry",
+          "contract": "Float64 source silence, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.spectral_slope-silence"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.libxtract.spectral_entropy": {
+      "variants": [
+        {
+          "id": "tone",
+          "boundary": "registry",
+          "contract": "Float64 source tone, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.spectral_entropy-tone"
+            }
+          ]
+        },
+        {
+          "id": "silence",
+          "boundary": "registry",
+          "contract": "Float64 source silence, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.spectral_entropy-silence"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.libxtract.spectral_inharmonicity": {
+      "variants": [
+        {
+          "id": "tone",
+          "boundary": "registry",
+          "contract": "Float64 source tone, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.spectral_inharmonicity-tone"
+            }
+          ]
+        },
+        {
+          "id": "silence",
+          "boundary": "registry",
+          "contract": "Float64 source silence, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.spectral_inharmonicity-silence"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.libxtract.tristimulus_1": {
+      "variants": [
+        {
+          "id": "tone",
+          "boundary": "registry",
+          "contract": "Float64 source tone, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.tristimulus_1-tone"
+            }
+          ]
+        },
+        {
+          "id": "silence",
+          "boundary": "registry",
+          "contract": "Float64 source silence, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.tristimulus_1-silence"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.libxtract.tristimulus_2": {
+      "variants": [
+        {
+          "id": "tone",
+          "boundary": "registry",
+          "contract": "Float64 source tone, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.tristimulus_2-tone"
+            }
+          ]
+        },
+        {
+          "id": "silence",
+          "boundary": "registry",
+          "contract": "Float64 source silence, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.tristimulus_2-silence"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.libxtract.tristimulus_3": {
+      "variants": [
+        {
+          "id": "tone",
+          "boundary": "registry",
+          "contract": "Float64 source tone, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.tristimulus_3-tone"
+            }
+          ]
+        },
+        {
+          "id": "silence",
+          "boundary": "registry",
+          "contract": "Float64 source silence, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.tristimulus_3-silence"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.libxtract.smoothness": {
+      "variants": [
+        {
+          "id": "tone",
+          "boundary": "registry",
+          "contract": "Float64 source tone, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.smoothness-tone"
+            }
+          ]
+        },
+        {
+          "id": "silence",
+          "boundary": "registry",
+          "contract": "Float64 source silence, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.smoothness-silence"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.libxtract.hps": {
+      "variants": [
+        {
+          "id": "tone",
+          "boundary": "registry",
+          "contract": "Float64 source tone, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.hps-tone"
+            }
+          ]
+        },
+        {
+          "id": "silence",
+          "boundary": "registry",
+          "contract": "Float64 source silence, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.hps-silence"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.libxtract.f0": {
+      "variants": [
+        {
+          "id": "tone",
+          "boundary": "registry",
+          "contract": "Float64 source tone, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.f0-tone"
+            }
+          ]
+        },
+        {
+          "id": "silence",
+          "boundary": "registry",
+          "contract": "Float64 source silence, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.f0-silence"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.libxtract.failsafe_f0": {
+      "variants": [
+        {
+          "id": "tone",
+          "boundary": "source_stage",
+          "contract": "Float64 source tone, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registered_cases.json",
+              "id": "libxtract-v1.failsafe_f0-tone"
+            }
+          ]
+        },
+        {
+          "id": "silence",
+          "boundary": "source_stage",
+          "contract": "Float64 source silence, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registered_cases.json",
+              "id": "libxtract-v1.failsafe_f0-silence"
+            }
+          ]
+        },
+        {
+          "id": "failsafe_f0-initialized",
+          "boundary": "registry",
+          "contract": "Isolated source lifetime with exact status, silence and recreation",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/libxtract_state_cases.json",
+              "id": "failsafe_f0-initialized"
+            }
+          ]
+        },
+        {
+          "id": "failsafe_f0-no-spectrum",
+          "boundary": "registry",
+          "contract": "Isolated source lifetime with exact status, silence and recreation",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/libxtract_state_cases.json",
+              "id": "failsafe_f0-no-spectrum"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.libxtract.wavelet_f0": {
+      "variants": [
+        {
+          "id": "tone",
+          "boundary": "source_stage",
+          "contract": "Float64 source tone, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registered_cases.json",
+              "id": "libxtract-v1.wavelet_f0-tone"
+            }
+          ]
+        },
+        {
+          "id": "silence",
+          "boundary": "source_stage",
+          "contract": "Float64 source silence, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registered_cases.json",
+              "id": "libxtract-v1.wavelet_f0-silence"
+            }
+          ]
+        },
+        {
+          "id": "wavelet_f0-initialized",
+          "boundary": "registry",
+          "contract": "Isolated source lifetime with exact status, silence and recreation",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/libxtract_state_cases.json",
+              "id": "wavelet_f0-initialized"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.libxtract.mcleod_f0": {
+      "variants": [
+        {
+          "id": "tone",
+          "boundary": "registry",
+          "contract": "Float64 source tone, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.mcleod_f0-tone"
+            }
+          ]
+        },
+        {
+          "id": "silence",
+          "boundary": "registry",
+          "contract": "Float64 source silence, exact return status and declared result layout",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/libxtract.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "libxtract-v1.mcleod_f0-silence"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.rubber_band.PercussiveAudioCurve.float32": {
+      "variants": [
+        {
+          "id": "512-0-peaks",
+          "boundary": "registry",
+          "contract": "Exact percussive ratio through source instance and declared reset",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/rubber_band.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/stage_registered_cases.json",
+              "id": "rubber-curve-float32-512-0-peaks"
+            }
+          ]
+        },
+        {
+          "id": "1536-2-ramp",
+          "boundary": "registry",
+          "contract": "Exact percussive ratio through source instance and declared reset",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/rubber_band.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/stage_registered_cases.json",
+              "id": "rubber-curve-float32-1536-2-ramp"
+            }
+          ]
+        },
+        {
+          "id": "512-0-silence",
+          "boundary": "registry",
+          "contract": "Exact percussive ratio through source instance and declared reset",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/rubber_band.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/stage_registered_cases.json",
+              "id": "rubber-curve-float32-512-0-silence"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.rubber_band.PercussiveAudioCurve.float64": {
+      "variants": [
+        {
+          "id": "512-0-peaks",
+          "boundary": "registry",
+          "contract": "Exact percussive ratio through source instance and declared reset",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/rubber_band.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/stage_registered_cases.json",
+              "id": "rubber-curve-float64-512-0-peaks"
+            }
+          ]
+        },
+        {
+          "id": "1536-2-ramp",
+          "boundary": "registry",
+          "contract": "Exact percussive ratio through source instance and declared reset",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/rubber_band.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/stage_registered_cases.json",
+              "id": "rubber-curve-float64-1536-2-ramp"
+            }
+          ]
+        },
+        {
+          "id": "512-0-silence",
+          "boundary": "registry",
+          "contract": "Exact percussive ratio through source instance and declared reset",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/rubber_band.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/stage_registered_cases.json",
+              "id": "rubber-curve-float64-512-0-silence"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.rubber_band.BinClassifier.float32": {
+      "variants": [
+        {
+          "id": "fft-512-lag-0",
+          "boundary": "registry",
+          "contract": "512-sample FFT bins, classifier lag 0, integer decisions and reset",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/rubber_band.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "rubber-band-v1.512-0-peaks.classifier-f32"
+            },
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "rubber-band-v1.512-0-silence.classifier-f32"
+            },
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "rubber-band-v1.512-0-ramp.classifier-f32"
+            }
+          ]
+        },
+        {
+          "id": "fft-512-lag-2",
+          "boundary": "registry",
+          "contract": "512-sample FFT bins, classifier lag 2, integer decisions and reset",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/rubber_band.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "rubber-band-v1.512-2-peaks.classifier-f32"
+            },
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "rubber-band-v1.512-2-silence.classifier-f32"
+            },
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "rubber-band-v1.512-2-ramp.classifier-f32"
+            }
+          ]
+        },
+        {
+          "id": "fft-1536-lag-0",
+          "boundary": "registry",
+          "contract": "1536-sample FFT bins, classifier lag 0, integer decisions and reset",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/rubber_band.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "rubber-band-v1.1536-0-peaks.classifier-f32"
+            },
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "rubber-band-v1.1536-0-silence.classifier-f32"
+            },
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "rubber-band-v1.1536-0-ramp.classifier-f32"
+            }
+          ]
+        },
+        {
+          "id": "fft-1536-lag-2",
+          "boundary": "registry",
+          "contract": "1536-sample FFT bins, classifier lag 2, integer decisions and reset",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/rubber_band.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "rubber-band-v1.1536-2-peaks.classifier-f32"
+            },
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "rubber-band-v1.1536-2-silence.classifier-f32"
+            },
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "rubber-band-v1.1536-2-ramp.classifier-f32"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.rubber_band.BinClassifier.float64": {
+      "variants": [
+        {
+          "id": "fft-512-lag-0",
+          "boundary": "registry",
+          "contract": "512-sample FFT bins, classifier lag 0, integer decisions and reset",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/rubber_band.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "rubber-band-v1.512-0-peaks"
+            },
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "rubber-band-v1.512-0-silence"
+            },
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "rubber-band-v1.512-0-ramp"
+            }
+          ]
+        },
+        {
+          "id": "fft-512-lag-2",
+          "boundary": "registry",
+          "contract": "512-sample FFT bins, classifier lag 2, integer decisions and reset",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/rubber_band.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "rubber-band-v1.512-2-peaks"
+            },
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "rubber-band-v1.512-2-silence"
+            },
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "rubber-band-v1.512-2-ramp"
+            }
+          ]
+        },
+        {
+          "id": "fft-1536-lag-0",
+          "boundary": "registry",
+          "contract": "1536-sample FFT bins, classifier lag 0, integer decisions and reset",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/rubber_band.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "rubber-band-v1.1536-0-peaks"
+            },
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "rubber-band-v1.1536-0-silence"
+            },
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "rubber-band-v1.1536-0-ramp"
+            }
+          ]
+        },
+        {
+          "id": "fft-1536-lag-2",
+          "boundary": "registry",
+          "contract": "1536-sample FFT bins, classifier lag 2, integer decisions and reset",
+          "authority": [
+            "libs/mir_classical_ports/bindings/src/rubber_band.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "rubber-band-v1.1536-2-peaks"
+            },
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "rubber-band-v1.1536-2-silence"
+            },
+            {
+              "manifest": "classical/registry_cases.json",
+              "id": "rubber-band-v1.1536-2-ramp"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

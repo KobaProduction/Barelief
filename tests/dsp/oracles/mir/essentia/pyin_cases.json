@@ -1,0 +1,911 @@
+{
+  "format": "mir-equivalence-cohort-v1",
+  "cohort": "essentia_pyin",
+  "driver": "registered_driver.py",
+  "cases": [
+    {
+      "id": "probability-precise-quiet",
+      "kind": "mir.essentia.pitch_yin_probabilities",
+      "method": "PitchYinProbabilities",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source-precise-time",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probability-precise-quiet/original.json",
+        "sha256": "d2056c29e4c0437386ccf4abfb036d720ad89d9969d82bdc76b1f1e10ed1202c"
+      },
+      "request": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probability-precise-quiet/case.json",
+        "sha256": "46b6fff0c2de496b40d48e6e51d4c9c26055aed309eb3e5cca3e5dc5ce759083"
+      },
+      "source_build": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/build.json",
+        "sha256": "3f959ac25220a9c729332452027188ed6d49284a9d88e2ca286f01b0f546c585"
+      },
+      "source_binary": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/essentia-corrected-reference.exe",
+        "sha256": "2fa038fbacd7db4ca698c1c2b3d0bce2db8640b2565168a035e6963f71b7aeac"
+      },
+      "expected_fields": [
+        "pitch",
+        "probabilities",
+        "RMS"
+      ],
+      "authorities": [
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/capture_reference.py",
+          "sha256": "abe3f57ba451cf4fd13ab538ac06f223c538082112cdc940e0151be174e19a27"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build_reference.py",
+          "sha256": "5d870fff6993816ab5ba038f13549f602af6d3f7abfe6923bdd5334328ec2be8"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build/repair.diff",
+          "sha256": "dd9a3903a56b9d3f9c10a4f64c36d3d7ec3d22a736377fdf65dcb11bda7ff779"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/registered_supplement.json",
+          "sha256": "2f98afd0c30260ee80d496334edf3965fa134430544315d7e3230dd2ec033e99"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/captures/summary.json",
+          "sha256": "695baefcdc0d80064bbc1b5919b800df3ecf6f2c14826b716d84fb223aea6575"
+        }
+      ],
+      "scope": "Test-only bounds-corrected pinned upstream, with independent normalized FFT correlation; no old undefined capture."
+    },
+    {
+      "id": "probability-precise-tone",
+      "kind": "mir.essentia.pitch_yin_probabilities",
+      "method": "PitchYinProbabilities",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source-precise-time",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probability-precise-tone/original.json",
+        "sha256": "34db74fc62895103b2ef5bfe60c23b034171e6148e2ea174312c15b73c5ff9a3"
+      },
+      "request": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probability-precise-tone/case.json",
+        "sha256": "191ba13bb32c93005f2c3874b41a6003109e63f417100ef25375ae6e58752ff1"
+      },
+      "source_build": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/build.json",
+        "sha256": "3f959ac25220a9c729332452027188ed6d49284a9d88e2ca286f01b0f546c585"
+      },
+      "source_binary": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/essentia-corrected-reference.exe",
+        "sha256": "2fa038fbacd7db4ca698c1c2b3d0bce2db8640b2565168a035e6963f71b7aeac"
+      },
+      "expected_fields": [
+        "pitch",
+        "probabilities",
+        "RMS"
+      ],
+      "authorities": [
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/capture_reference.py",
+          "sha256": "abe3f57ba451cf4fd13ab538ac06f223c538082112cdc940e0151be174e19a27"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build_reference.py",
+          "sha256": "5d870fff6993816ab5ba038f13549f602af6d3f7abfe6923bdd5334328ec2be8"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build/repair.diff",
+          "sha256": "dd9a3903a56b9d3f9c10a4f64c36d3d7ec3d22a736377fdf65dcb11bda7ff779"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/registered_supplement.json",
+          "sha256": "2f98afd0c30260ee80d496334edf3965fa134430544315d7e3230dd2ec033e99"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/captures/summary.json",
+          "sha256": "695baefcdc0d80064bbc1b5919b800df3ecf6f2c14826b716d84fb223aea6575"
+        }
+      ],
+      "scope": "Test-only bounds-corrected pinned upstream, with independent normalized FFT correlation; no old undefined capture."
+    },
+    {
+      "id": "probability-precise-low-amplitude",
+      "kind": "mir.essentia.pitch_yin_probabilities",
+      "method": "PitchYinProbabilities",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source-precise-time",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probability-precise-low-amplitude/original.json",
+        "sha256": "0735db6df42bfbb55e35c79e2a1c6c9eb87cc716f49687d7394351ddceca0afd"
+      },
+      "request": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probability-precise-low-amplitude/case.json",
+        "sha256": "a006518cdc3243230e18643367dd5e291af968eca2e67ac2c4a01676001f0081"
+      },
+      "source_build": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/build.json",
+        "sha256": "3f959ac25220a9c729332452027188ed6d49284a9d88e2ca286f01b0f546c585"
+      },
+      "source_binary": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/essentia-corrected-reference.exe",
+        "sha256": "2fa038fbacd7db4ca698c1c2b3d0bce2db8640b2565168a035e6963f71b7aeac"
+      },
+      "expected_fields": [
+        "pitch",
+        "probabilities",
+        "RMS"
+      ],
+      "authorities": [
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/capture_reference.py",
+          "sha256": "abe3f57ba451cf4fd13ab538ac06f223c538082112cdc940e0151be174e19a27"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build_reference.py",
+          "sha256": "5d870fff6993816ab5ba038f13549f602af6d3f7abfe6923bdd5334328ec2be8"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build/repair.diff",
+          "sha256": "dd9a3903a56b9d3f9c10a4f64c36d3d7ec3d22a736377fdf65dcb11bda7ff779"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/registered_supplement.json",
+          "sha256": "2f98afd0c30260ee80d496334edf3965fa134430544315d7e3230dd2ec033e99"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/captures/summary.json",
+          "sha256": "695baefcdc0d80064bbc1b5919b800df3ecf6f2c14826b716d84fb223aea6575"
+        }
+      ],
+      "scope": "Test-only bounds-corrected pinned upstream, with independent normalized FFT correlation; no old undefined capture."
+    },
+    {
+      "id": "probabilistic-precise-quiet-negative",
+      "kind": "mir.essentia.pitch_yin_probabilistic",
+      "method": "PitchYinProbabilistic",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source-precise-time",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probabilistic-precise-quiet-negative/original.json",
+        "sha256": "c0d6866c98676715de52cd8750c31a779edf1b0d94357db3bdfa34ddd1e18906"
+      },
+      "request": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probabilistic-precise-quiet-negative/case.json",
+        "sha256": "22511d5d8104e85ba1f1b74122af2a1415a0d1dfa1d08d7cfe823f7efc5832ae"
+      },
+      "source_build": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/build.json",
+        "sha256": "3f959ac25220a9c729332452027188ed6d49284a9d88e2ca286f01b0f546c585"
+      },
+      "source_binary": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/essentia-corrected-reference.exe",
+        "sha256": "2fa038fbacd7db4ca698c1c2b3d0bce2db8640b2565168a035e6963f71b7aeac"
+      },
+      "expected_fields": [
+        "pitch",
+        "voicedProbabilities"
+      ],
+      "authorities": [
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/capture_reference.py",
+          "sha256": "abe3f57ba451cf4fd13ab538ac06f223c538082112cdc940e0151be174e19a27"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build_reference.py",
+          "sha256": "5d870fff6993816ab5ba038f13549f602af6d3f7abfe6923bdd5334328ec2be8"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build/repair.diff",
+          "sha256": "dd9a3903a56b9d3f9c10a4f64c36d3d7ec3d22a736377fdf65dcb11bda7ff779"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/registered_supplement.json",
+          "sha256": "2f98afd0c30260ee80d496334edf3965fa134430544315d7e3230dd2ec033e99"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/captures/summary.json",
+          "sha256": "695baefcdc0d80064bbc1b5919b800df3ecf6f2c14826b716d84fb223aea6575"
+        }
+      ],
+      "scope": "Test-only bounds-corrected pinned upstream, with independent normalized FFT correlation; no old undefined capture."
+    },
+    {
+      "id": "probabilistic-precise-transition-negative",
+      "kind": "mir.essentia.pitch_yin_probabilistic",
+      "method": "PitchYinProbabilistic",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source-precise-time",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probabilistic-precise-transition-negative/original.json",
+        "sha256": "eb84cc9c19cf00ec4e933a64be439a2fd86458b651d3f4e05309091f6e9b9c60"
+      },
+      "request": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probabilistic-precise-transition-negative/case.json",
+        "sha256": "f1ee34dba26859d0a365b5868831e67e8a0f360d87037aea28fe282220fb7ba2"
+      },
+      "source_build": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/build.json",
+        "sha256": "3f959ac25220a9c729332452027188ed6d49284a9d88e2ca286f01b0f546c585"
+      },
+      "source_binary": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/essentia-corrected-reference.exe",
+        "sha256": "2fa038fbacd7db4ca698c1c2b3d0bce2db8640b2565168a035e6963f71b7aeac"
+      },
+      "expected_fields": [
+        "pitch",
+        "voicedProbabilities"
+      ],
+      "authorities": [
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/capture_reference.py",
+          "sha256": "abe3f57ba451cf4fd13ab538ac06f223c538082112cdc940e0151be174e19a27"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build_reference.py",
+          "sha256": "5d870fff6993816ab5ba038f13549f602af6d3f7abfe6923bdd5334328ec2be8"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build/repair.diff",
+          "sha256": "dd9a3903a56b9d3f9c10a4f64c36d3d7ec3d22a736377fdf65dcb11bda7ff779"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/registered_supplement.json",
+          "sha256": "2f98afd0c30260ee80d496334edf3965fa134430544315d7e3230dd2ec033e99"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/captures/summary.json",
+          "sha256": "695baefcdc0d80064bbc1b5919b800df3ecf6f2c14826b716d84fb223aea6575"
+        }
+      ],
+      "scope": "Test-only bounds-corrected pinned upstream, with independent normalized FFT correlation; no old undefined capture."
+    },
+    {
+      "id": "probabilistic-precise-transition-zero",
+      "kind": "mir.essentia.pitch_yin_probabilistic",
+      "method": "PitchYinProbabilistic",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source-precise-time",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probabilistic-precise-transition-zero/original.json",
+        "sha256": "21434b8eb9accea1e0739189cafc31e776b4d873ab9d3bae2a807bd8b4e6f519"
+      },
+      "request": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probabilistic-precise-transition-zero/case.json",
+        "sha256": "94762010551a891a8cc7d1bf40b3e1fbe7e3f7a0d7253989f7c46972f391914e"
+      },
+      "source_build": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/build.json",
+        "sha256": "3f959ac25220a9c729332452027188ed6d49284a9d88e2ca286f01b0f546c585"
+      },
+      "source_binary": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/essentia-corrected-reference.exe",
+        "sha256": "2fa038fbacd7db4ca698c1c2b3d0bce2db8640b2565168a035e6963f71b7aeac"
+      },
+      "expected_fields": [
+        "pitch",
+        "voicedProbabilities"
+      ],
+      "authorities": [
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/capture_reference.py",
+          "sha256": "abe3f57ba451cf4fd13ab538ac06f223c538082112cdc940e0151be174e19a27"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build_reference.py",
+          "sha256": "5d870fff6993816ab5ba038f13549f602af6d3f7abfe6923bdd5334328ec2be8"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build/repair.diff",
+          "sha256": "dd9a3903a56b9d3f9c10a4f64c36d3d7ec3d22a736377fdf65dcb11bda7ff779"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/registered_supplement.json",
+          "sha256": "2f98afd0c30260ee80d496334edf3965fa134430544315d7e3230dd2ec033e99"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/captures/summary.json",
+          "sha256": "695baefcdc0d80064bbc1b5919b800df3ecf6f2c14826b716d84fb223aea6575"
+        }
+      ],
+      "scope": "Test-only bounds-corrected pinned upstream, with independent normalized FFT correlation; no old undefined capture."
+    },
+    {
+      "id": "probabilistic-precise-transition-abs",
+      "kind": "mir.essentia.pitch_yin_probabilistic",
+      "method": "PitchYinProbabilistic",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source-precise-time",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probabilistic-precise-transition-abs/original.json",
+        "sha256": "be785629ec2a7c22dbec9e70f90e9b64c6781b7d76d381e8752099745f3c6de2"
+      },
+      "request": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probabilistic-precise-transition-abs/case.json",
+        "sha256": "2cca905ad0bd9dca809d60bb10a94867eb22ee7b2b1986e735659eb6952678e0"
+      },
+      "source_build": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/build.json",
+        "sha256": "3f959ac25220a9c729332452027188ed6d49284a9d88e2ca286f01b0f546c585"
+      },
+      "source_binary": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/essentia-corrected-reference.exe",
+        "sha256": "2fa038fbacd7db4ca698c1c2b3d0bce2db8640b2565168a035e6963f71b7aeac"
+      },
+      "expected_fields": [
+        "pitch",
+        "voicedProbabilities"
+      ],
+      "authorities": [
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/capture_reference.py",
+          "sha256": "abe3f57ba451cf4fd13ab538ac06f223c538082112cdc940e0151be174e19a27"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build_reference.py",
+          "sha256": "5d870fff6993816ab5ba038f13549f602af6d3f7abfe6923bdd5334328ec2be8"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build/repair.diff",
+          "sha256": "dd9a3903a56b9d3f9c10a4f64c36d3d7ec3d22a736377fdf65dcb11bda7ff779"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/registered_supplement.json",
+          "sha256": "2f98afd0c30260ee80d496334edf3965fa134430544315d7e3230dd2ec033e99"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/captures/summary.json",
+          "sha256": "695baefcdc0d80064bbc1b5919b800df3ecf6f2c14826b716d84fb223aea6575"
+        }
+      ],
+      "scope": "Test-only bounds-corrected pinned upstream, with independent normalized FFT correlation; no old undefined capture."
+    },
+    {
+      "id": "probability-fast-quiet",
+      "kind": "mir.essentia.pitch_yin_probabilities",
+      "method": "PitchYinProbabilities",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source-normalized-fast",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probability-fast-quiet/original.json",
+        "sha256": "98f9f090a2466ecfb22c4b70b4335142982ede3d1aef091b40f50172b5480a4e"
+      },
+      "request": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probability-fast-quiet/case.json",
+        "sha256": "227965af655999f089b588a77163db6aeb7b8ad0ae8fb604472645ddd6dcdf04"
+      },
+      "source_build": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/build.json",
+        "sha256": "3f959ac25220a9c729332452027188ed6d49284a9d88e2ca286f01b0f546c585"
+      },
+      "source_binary": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/essentia-corrected-reference.exe",
+        "sha256": "2fa038fbacd7db4ca698c1c2b3d0bce2db8640b2565168a035e6963f71b7aeac"
+      },
+      "expected_fields": [
+        "pitch",
+        "probabilities",
+        "RMS"
+      ],
+      "authorities": [
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/capture_reference.py",
+          "sha256": "abe3f57ba451cf4fd13ab538ac06f223c538082112cdc940e0151be174e19a27"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build_reference.py",
+          "sha256": "5d870fff6993816ab5ba038f13549f602af6d3f7abfe6923bdd5334328ec2be8"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build/repair.diff",
+          "sha256": "dd9a3903a56b9d3f9c10a4f64c36d3d7ec3d22a736377fdf65dcb11bda7ff779"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/registered_supplement.json",
+          "sha256": "2f98afd0c30260ee80d496334edf3965fa134430544315d7e3230dd2ec033e99"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/captures/summary.json",
+          "sha256": "695baefcdc0d80064bbc1b5919b800df3ecf6f2c14826b716d84fb223aea6575"
+        }
+      ],
+      "scope": "Test-only bounds-corrected pinned upstream, with independent normalized FFT correlation; no old undefined capture."
+    },
+    {
+      "id": "probability-fast-tone",
+      "kind": "mir.essentia.pitch_yin_probabilities",
+      "method": "PitchYinProbabilities",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source-normalized-fast",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probability-fast-tone/original.json",
+        "sha256": "48982ea8d544b52d82a6d758dded1fcea5a7d637920462418909ab8dea81caf5"
+      },
+      "request": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probability-fast-tone/case.json",
+        "sha256": "b9ec6af3dc0c5fb6019d831bf5fb2b84490197847d91629bca801a4bcaa70728"
+      },
+      "source_build": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/build.json",
+        "sha256": "3f959ac25220a9c729332452027188ed6d49284a9d88e2ca286f01b0f546c585"
+      },
+      "source_binary": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/essentia-corrected-reference.exe",
+        "sha256": "2fa038fbacd7db4ca698c1c2b3d0bce2db8640b2565168a035e6963f71b7aeac"
+      },
+      "expected_fields": [
+        "pitch",
+        "probabilities",
+        "RMS"
+      ],
+      "authorities": [
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/capture_reference.py",
+          "sha256": "abe3f57ba451cf4fd13ab538ac06f223c538082112cdc940e0151be174e19a27"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build_reference.py",
+          "sha256": "5d870fff6993816ab5ba038f13549f602af6d3f7abfe6923bdd5334328ec2be8"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build/repair.diff",
+          "sha256": "dd9a3903a56b9d3f9c10a4f64c36d3d7ec3d22a736377fdf65dcb11bda7ff779"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/registered_supplement.json",
+          "sha256": "2f98afd0c30260ee80d496334edf3965fa134430544315d7e3230dd2ec033e99"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/captures/summary.json",
+          "sha256": "695baefcdc0d80064bbc1b5919b800df3ecf6f2c14826b716d84fb223aea6575"
+        }
+      ],
+      "scope": "Test-only bounds-corrected pinned upstream, with independent normalized FFT correlation; no old undefined capture."
+    },
+    {
+      "id": "probability-fast-low-amplitude",
+      "kind": "mir.essentia.pitch_yin_probabilities",
+      "method": "PitchYinProbabilities",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source-normalized-fast",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probability-fast-low-amplitude/original.json",
+        "sha256": "00ab776cbdc469d2bb7103ab6380d876025c9329a9fe2fbb61c6593dcae44fb0"
+      },
+      "request": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probability-fast-low-amplitude/case.json",
+        "sha256": "8d1aa94f9b944d0285acd81ccca061b7bd5cd1a19a8ed288547b277a9fe69c04"
+      },
+      "source_build": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/build.json",
+        "sha256": "3f959ac25220a9c729332452027188ed6d49284a9d88e2ca286f01b0f546c585"
+      },
+      "source_binary": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/essentia-corrected-reference.exe",
+        "sha256": "2fa038fbacd7db4ca698c1c2b3d0bce2db8640b2565168a035e6963f71b7aeac"
+      },
+      "expected_fields": [
+        "pitch",
+        "probabilities",
+        "RMS"
+      ],
+      "authorities": [
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/capture_reference.py",
+          "sha256": "abe3f57ba451cf4fd13ab538ac06f223c538082112cdc940e0151be174e19a27"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build_reference.py",
+          "sha256": "5d870fff6993816ab5ba038f13549f602af6d3f7abfe6923bdd5334328ec2be8"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build/repair.diff",
+          "sha256": "dd9a3903a56b9d3f9c10a4f64c36d3d7ec3d22a736377fdf65dcb11bda7ff779"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/registered_supplement.json",
+          "sha256": "2f98afd0c30260ee80d496334edf3965fa134430544315d7e3230dd2ec033e99"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/captures/summary.json",
+          "sha256": "695baefcdc0d80064bbc1b5919b800df3ecf6f2c14826b716d84fb223aea6575"
+        }
+      ],
+      "scope": "Test-only bounds-corrected pinned upstream, with independent normalized FFT correlation; no old undefined capture."
+    },
+    {
+      "id": "probabilistic-fast-quiet-negative",
+      "kind": "mir.essentia.pitch_yin_probabilistic",
+      "method": "PitchYinProbabilistic",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source-normalized-fast",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probabilistic-fast-quiet-negative/original.json",
+        "sha256": "d0b4f99d957ae4641e1ab48eda2c5ee462725d034618926502c3a2390e3988fb"
+      },
+      "request": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probabilistic-fast-quiet-negative/case.json",
+        "sha256": "80cbd079fa631eefa80839376de20fc09f7005b24f6c796d01b68f6bdd583f08"
+      },
+      "source_build": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/build.json",
+        "sha256": "3f959ac25220a9c729332452027188ed6d49284a9d88e2ca286f01b0f546c585"
+      },
+      "source_binary": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/essentia-corrected-reference.exe",
+        "sha256": "2fa038fbacd7db4ca698c1c2b3d0bce2db8640b2565168a035e6963f71b7aeac"
+      },
+      "expected_fields": [
+        "pitch",
+        "voicedProbabilities"
+      ],
+      "authorities": [
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/capture_reference.py",
+          "sha256": "abe3f57ba451cf4fd13ab538ac06f223c538082112cdc940e0151be174e19a27"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build_reference.py",
+          "sha256": "5d870fff6993816ab5ba038f13549f602af6d3f7abfe6923bdd5334328ec2be8"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build/repair.diff",
+          "sha256": "dd9a3903a56b9d3f9c10a4f64c36d3d7ec3d22a736377fdf65dcb11bda7ff779"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/registered_supplement.json",
+          "sha256": "2f98afd0c30260ee80d496334edf3965fa134430544315d7e3230dd2ec033e99"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/captures/summary.json",
+          "sha256": "695baefcdc0d80064bbc1b5919b800df3ecf6f2c14826b716d84fb223aea6575"
+        }
+      ],
+      "scope": "Test-only bounds-corrected pinned upstream, with independent normalized FFT correlation; no old undefined capture."
+    },
+    {
+      "id": "probabilistic-fast-transition-negative",
+      "kind": "mir.essentia.pitch_yin_probabilistic",
+      "method": "PitchYinProbabilistic",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source-normalized-fast",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probabilistic-fast-transition-negative/original.json",
+        "sha256": "78c7ba58fa9edb73633082ae8cb617623849a02cc14205cf0b0f5e0cb6c80d60"
+      },
+      "request": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probabilistic-fast-transition-negative/case.json",
+        "sha256": "cb20407e15b98b88483cd3a84ba3d3f4b13c89c8c74969b47fa3ad34535c4480"
+      },
+      "source_build": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/build.json",
+        "sha256": "3f959ac25220a9c729332452027188ed6d49284a9d88e2ca286f01b0f546c585"
+      },
+      "source_binary": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/essentia-corrected-reference.exe",
+        "sha256": "2fa038fbacd7db4ca698c1c2b3d0bce2db8640b2565168a035e6963f71b7aeac"
+      },
+      "expected_fields": [
+        "pitch",
+        "voicedProbabilities"
+      ],
+      "authorities": [
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/capture_reference.py",
+          "sha256": "abe3f57ba451cf4fd13ab538ac06f223c538082112cdc940e0151be174e19a27"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build_reference.py",
+          "sha256": "5d870fff6993816ab5ba038f13549f602af6d3f7abfe6923bdd5334328ec2be8"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build/repair.diff",
+          "sha256": "dd9a3903a56b9d3f9c10a4f64c36d3d7ec3d22a736377fdf65dcb11bda7ff779"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/registered_supplement.json",
+          "sha256": "2f98afd0c30260ee80d496334edf3965fa134430544315d7e3230dd2ec033e99"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/captures/summary.json",
+          "sha256": "695baefcdc0d80064bbc1b5919b800df3ecf6f2c14826b716d84fb223aea6575"
+        }
+      ],
+      "scope": "Test-only bounds-corrected pinned upstream, with independent normalized FFT correlation; no old undefined capture."
+    },
+    {
+      "id": "probabilistic-fast-transition-zero",
+      "kind": "mir.essentia.pitch_yin_probabilistic",
+      "method": "PitchYinProbabilistic",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source-normalized-fast",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probabilistic-fast-transition-zero/original.json",
+        "sha256": "45e4b7609b5930baa4181736636b0e2456674e792863458565b3e851979b386c"
+      },
+      "request": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probabilistic-fast-transition-zero/case.json",
+        "sha256": "279ede14f4a301608a22797e03e7339385a601aa1459ee033361b5c50417d485"
+      },
+      "source_build": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/build.json",
+        "sha256": "3f959ac25220a9c729332452027188ed6d49284a9d88e2ca286f01b0f546c585"
+      },
+      "source_binary": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/essentia-corrected-reference.exe",
+        "sha256": "2fa038fbacd7db4ca698c1c2b3d0bce2db8640b2565168a035e6963f71b7aeac"
+      },
+      "expected_fields": [
+        "pitch",
+        "voicedProbabilities"
+      ],
+      "authorities": [
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/capture_reference.py",
+          "sha256": "abe3f57ba451cf4fd13ab538ac06f223c538082112cdc940e0151be174e19a27"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build_reference.py",
+          "sha256": "5d870fff6993816ab5ba038f13549f602af6d3f7abfe6923bdd5334328ec2be8"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build/repair.diff",
+          "sha256": "dd9a3903a56b9d3f9c10a4f64c36d3d7ec3d22a736377fdf65dcb11bda7ff779"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/registered_supplement.json",
+          "sha256": "2f98afd0c30260ee80d496334edf3965fa134430544315d7e3230dd2ec033e99"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/captures/summary.json",
+          "sha256": "695baefcdc0d80064bbc1b5919b800df3ecf6f2c14826b716d84fb223aea6575"
+        }
+      ],
+      "scope": "Test-only bounds-corrected pinned upstream, with independent normalized FFT correlation; no old undefined capture."
+    },
+    {
+      "id": "probabilistic-fast-transition-abs",
+      "kind": "mir.essentia.pitch_yin_probabilistic",
+      "method": "PitchYinProbabilistic",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source-normalized-fast",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probabilistic-fast-transition-abs/original.json",
+        "sha256": "dcc24cc3ad636cf0385ce390b03f4c35cf829717a2751f74de1605fcc128c2c7"
+      },
+      "request": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/captures/probabilistic-fast-transition-abs/case.json",
+        "sha256": "230366046fdfcae56fa29485f63588495d38c33a2883acd85e17707171f25ad1"
+      },
+      "source_build": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/build.json",
+        "sha256": "3f959ac25220a9c729332452027188ed6d49284a9d88e2ca286f01b0f546c585"
+      },
+      "source_binary": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/essentia-corrected-reference.exe",
+        "sha256": "2fa038fbacd7db4ca698c1c2b3d0bce2db8640b2565168a035e6963f71b7aeac"
+      },
+      "expected_fields": [
+        "pitch",
+        "voicedProbabilities"
+      ],
+      "authorities": [
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/capture_reference.py",
+          "sha256": "abe3f57ba451cf4fd13ab538ac06f223c538082112cdc940e0151be174e19a27"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build_reference.py",
+          "sha256": "5d870fff6993816ab5ba038f13549f602af6d3f7abfe6923bdd5334328ec2be8"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build/repair.diff",
+          "sha256": "dd9a3903a56b9d3f9c10a4f64c36d3d7ec3d22a736377fdf65dcb11bda7ff779"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/registered_supplement.json",
+          "sha256": "2f98afd0c30260ee80d496334edf3965fa134430544315d7e3230dd2ec033e99"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/captures/summary.json",
+          "sha256": "695baefcdc0d80064bbc1b5919b800df3ecf6f2c14826b716d84fb223aea6575"
+        }
+      ],
+      "scope": "Test-only bounds-corrected pinned upstream, with independent normalized FFT correlation; no old undefined capture."
+    },
+    {
+      "id": "probability-omitted-default-tone",
+      "kind": "mir.essentia.pitch_yin_probabilities",
+      "method": "PitchYinProbabilities",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source-normalized-fast-defaults",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-pyin-corrected-reference-v2/captures/probability-omitted-default-tone/original.json",
+        "sha256": "ade64dbad0403e1c91e14bacc3a99e1f32d8041c86ba91770d6f4b08449e22c2"
+      },
+      "request": {
+        "path": "mir-essentia-pyin-corrected-reference-v2/captures/probability-omitted-default-tone/case.json",
+        "sha256": "4f57b28033f693fc5fedb9827911556591194f961f4b7b4cc2e0a4a0de53535c"
+      },
+      "source_build": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/build.json",
+        "sha256": "3f959ac25220a9c729332452027188ed6d49284a9d88e2ca286f01b0f546c585"
+      },
+      "source_binary": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/essentia-corrected-reference.exe",
+        "sha256": "2fa038fbacd7db4ca698c1c2b3d0bce2db8640b2565168a035e6963f71b7aeac"
+      },
+      "expected_fields": [
+        "pitch",
+        "probabilities",
+        "RMS"
+      ],
+      "authorities": [
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v2/capture_default_lifecycle.py",
+          "sha256": "aa5494914c50ff36f3f6eea04b08b854241e833898a2121a8f9656b5ac75bef1"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build_reference.py",
+          "sha256": "5d870fff6993816ab5ba038f13549f602af6d3f7abfe6923bdd5334328ec2be8"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/capture_reference.py",
+          "sha256": "abe3f57ba451cf4fd13ab538ac06f223c538082112cdc940e0151be174e19a27"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build/repair.diff",
+          "sha256": "dd9a3903a56b9d3f9c10a4f64c36d3d7ec3d22a736377fdf65dcb11bda7ff779"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v2/registered_supplement.json",
+          "sha256": "8b6539c6e0566e1210de65d26e0f89609c0af2b2cad29e92d08635ea1d87192c"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v2/captures/summary.json",
+          "sha256": "48f087d0c1f1c4d25f4d5297419e67f7640686fcdcdf2ed423d360116c2060e4"
+        }
+      ],
+      "scope": "Corrected pinned original with all settings omitted. Registry defaults and actual lifecycle."
+    },
+    {
+      "id": "probabilistic-omitted-default-transition",
+      "kind": "mir.essentia.pitch_yin_probabilistic",
+      "method": "PitchYinProbabilistic",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source-normalized-fast-defaults",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-pyin-corrected-reference-v2/captures/probabilistic-omitted-default-transition/original.json",
+        "sha256": "49e9f275986636a2f31a6ee352a1d6df38a850da40b6d8183ebe4a26ae5aff10"
+      },
+      "request": {
+        "path": "mir-essentia-pyin-corrected-reference-v2/captures/probabilistic-omitted-default-transition/case.json",
+        "sha256": "6bc2cbeaaea3d29d945e1565256790d68f03383bea506d71cccc239c0a0da327"
+      },
+      "source_build": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/build.json",
+        "sha256": "3f959ac25220a9c729332452027188ed6d49284a9d88e2ca286f01b0f546c585"
+      },
+      "source_binary": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/essentia-corrected-reference.exe",
+        "sha256": "2fa038fbacd7db4ca698c1c2b3d0bce2db8640b2565168a035e6963f71b7aeac"
+      },
+      "expected_fields": [
+        "pitch",
+        "voicedProbabilities"
+      ],
+      "authorities": [
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v2/capture_default_lifecycle.py",
+          "sha256": "aa5494914c50ff36f3f6eea04b08b854241e833898a2121a8f9656b5ac75bef1"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build_reference.py",
+          "sha256": "5d870fff6993816ab5ba038f13549f602af6d3f7abfe6923bdd5334328ec2be8"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/capture_reference.py",
+          "sha256": "abe3f57ba451cf4fd13ab538ac06f223c538082112cdc940e0151be174e19a27"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build/repair.diff",
+          "sha256": "dd9a3903a56b9d3f9c10a4f64c36d3d7ec3d22a736377fdf65dcb11bda7ff779"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v2/registered_supplement.json",
+          "sha256": "8b6539c6e0566e1210de65d26e0f89609c0af2b2cad29e92d08635ea1d87192c"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v2/captures/summary.json",
+          "sha256": "48f087d0c1f1c4d25f4d5297419e67f7640686fcdcdf2ed423d360116c2060e4"
+        }
+      ],
+      "scope": "Corrected pinned original with all settings omitted. Registry defaults and actual lifecycle."
+    },
+    {
+      "id": "probability-omitted-default-lifecycle",
+      "kind": "mir.essentia.pitch_yin_probabilities",
+      "method": "PitchYinProbabilities",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_typed_observer.exe",
+      "mode": "corrected-source-normalized-fast-defaults",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-pyin-corrected-reference-v2/captures/probability-omitted-default-lifecycle/original.json",
+        "sha256": "dd35d39b1bccc1ad35f35e203112326265f158a18e743708118287fa2120d5ac"
+      },
+      "request": {
+        "path": "mir-essentia-pyin-corrected-reference-v2/captures/probability-omitted-default-lifecycle/case.json",
+        "sha256": "36a712cf38ed82aa0094429ea1a2c0d03fa899911cd062692c1093094bd30a77"
+      },
+      "source_build": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/build.json",
+        "sha256": "3f959ac25220a9c729332452027188ed6d49284a9d88e2ca286f01b0f546c585"
+      },
+      "source_binary": {
+        "path": "mir-essentia-pyin-corrected-reference-v1/build/essentia-corrected-reference.exe",
+        "sha256": "2fa038fbacd7db4ca698c1c2b3d0bce2db8640b2565168a035e6963f71b7aeac"
+      },
+      "expected_fields": [
+        "pitch",
+        "probabilities",
+        "RMS"
+      ],
+      "authorities": [
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v2/capture_default_lifecycle.py",
+          "sha256": "aa5494914c50ff36f3f6eea04b08b854241e833898a2121a8f9656b5ac75bef1"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build_reference.py",
+          "sha256": "5d870fff6993816ab5ba038f13549f602af6d3f7abfe6923bdd5334328ec2be8"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/capture_reference.py",
+          "sha256": "abe3f57ba451cf4fd13ab538ac06f223c538082112cdc940e0151be174e19a27"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v1/build/repair.diff",
+          "sha256": "dd9a3903a56b9d3f9c10a4f64c36d3d7ec3d22a736377fdf65dcb11bda7ff779"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v2/registered_supplement.json",
+          "sha256": "8b6539c6e0566e1210de65d26e0f89609c0af2b2cad29e92d08635ea1d87192c"
+        },
+        {
+          "path": "mir-essentia-pyin-corrected-reference-v2/captures/summary.json",
+          "sha256": "48f087d0c1f1c4d25f4d5297419e67f7640686fcdcdf2ed423d360116c2060e4"
+        }
+      ],
+      "scope": "Corrected pinned original with all settings omitted. Registry defaults and actual lifecycle."
+    }
+  ]
+}

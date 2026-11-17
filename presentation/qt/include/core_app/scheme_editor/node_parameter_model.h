@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <span>
 #include <variant>
 
 // Presentation state and edit requests. No dependency on a widget or QtNodes.
@@ -45,7 +46,9 @@ class NodeParameterModel final : public QObject {
         QStringList error_arguments;
         bool dirty = false;
     };
-    explicit NodeParameterModel(QObject *parent = nullptr);
+    explicit NodeParameterModel(QObject *parent=nullptr,
+                                std::span<const domain::ParameterDescriptor> research_parameters={},
+                                bool fixed_source_contract=false);
     void setNode(const domain::ConfiguredProcessingNode &, bool rebuild);
     void setAdapter(QJsonObject);
     void setPresentation(QJsonObject);
@@ -79,6 +82,8 @@ class NodeParameterModel final : public QObject {
 
   private:
     domain::ConfiguredProcessingNode _node;
+    std::span<const domain::ParameterDescriptor> _research_parameters;
+    bool _fixed_source_contract=false;
     QStringList _bound_parameters;
     QJsonObject _adapter, _presentation;
     std::vector<Field> _fields;

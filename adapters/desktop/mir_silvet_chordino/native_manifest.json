@@ -1,0 +1,38 @@
+{
+  "format": "mir-e-native-factory-v1",
+  "status": "AUTHOR_READY_REQUIRES_INDEPENDENT_REVIEW",
+  "kinds": [
+    "mir.silvet.pipeline",
+    "mir.nnls_chroma.pipeline",
+    "mir.nnls_chroma.chordino",
+    "mir.nnls_chroma.tuning",
+    "mir.nnls_chroma.pcm",
+    "mir.nnls_chroma.chordino_pcm",
+    "mir.nnls_chroma.tuning_pcm",
+    "mir.silvet.cqt",
+    "mir.silvet.em",
+    "mir.silvet.templates",
+    "mir.silvet.resampler",
+    "mir.silvet.compressor",
+    "mir.silvet.window",
+    "mir.nnls_chroma.nnls",
+    "mir.nnls_chroma.log_spectrum",
+    "mir.nnls_chroma.tune_whiten",
+    "mir.nnls_chroma.chroma",
+    "mir.nnls_chroma.chord_dictionary",
+    "mir.nnls_chroma.chord_salience",
+    "mir.nnls_chroma.chord_decoder"
+  ],
+  "runtime": "A frozen public runtime29/EventGroups; caller injects public NativeFourierService; registrations() returns optional research methods only.",
+  "publication": "Exactly one EventGroups output for whole pipelines; original map keys including empty groups, ragged Float32 rows, labels, timestamp/duration presence and raw Int32 sec/nsec preserved. No hidden clock from Result.FrameStamp.",
+  "resources": "Cold allocating source operations; runtime limits apply to declared transport. No hot prepared/noalloc guarantee.",
+  "integration": "Global root CMake/registry/SDK changes are owned by common integration author and excluded from this patch. Add source_time,nnls_math,chordino_ports,silvet_ports and native binding subdirectories only under explicit GPL research option; never default MIT SDK.",
+  "proof_observation": {
+    "version": "E-v3",
+    "fields": "featureCalls + ragged exact featureGroups/featureGroupSizes; each output observedCall/present; original and native actual process/EOF results read without map insertion",
+    "original_numeric_unchanged": "All14 earlier observable payloads exactly unchanged under instrumentation",
+    "bounded_cases": 14,
+    "transport_controls": "Compiled missing/present-empty/nonempty controls pass; actual14 source cases emit908 empty maps and0 present-empty groups",
+    "guard": "Accepted F artifact resolution and native snapshot/exactargv guards reused; original multi-authority build adapter checks status/timeout/source/build/compiler/objects/helpers/binary/fullargv/config/input/output. Source memo is transaction-local, expected digest/repository/pin checked before reuse."
+  }
+}

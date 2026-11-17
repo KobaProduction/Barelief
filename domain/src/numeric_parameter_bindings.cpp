@@ -588,6 +588,10 @@ std::optional<bool> derive_routing_contract(ConfiguredProcessingNode& node,const
     return {};
 }
 bool derive(ConfiguredProcessingNode& node,const ProcessingAdmissionLimits& limits) {
+    if(external_numeric_extension_kind(node.kind)){
+        ResolvedProcessingNode resolved;
+        return bool(resolve_processing_node(node,limits,resolved));
+    }
     if(const auto kind=node_kind(node.kind);kind && node_role(*kind)==NodeRole::Sink)return true;
     if(node.inputs.empty() || node.outputs.empty())return true;
     if(const auto routed=derive_routing_contract(node,limits))return *routed;

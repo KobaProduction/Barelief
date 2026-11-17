@@ -129,12 +129,16 @@ protected:
     }
 };
 
+static bool clipboard_kind(NumericEditorGraphModel& candidate,const QString& kind) {
+    if(!numeric_editor::registered_model(*candidate.dataModelRegistry(),kind))return false;
+    return !numeric_editor::model_catalog().contains(kind) || numeric_editor::catalog().contains(kind);
+}
 static bool add_clipboard_node(const QJsonValue& value,NumericEditorGraphModel& candidate) {
     const auto node=value.toObject();const auto id=node.value("id").toInteger(-1);
     const auto kind=node.value("internal-data").toObject().value("model-name").toString();
     if(!value.isObject() || id<0 || std::uint64_t(id)>=std::numeric_limits<QtNodes::NodeId>::max() ||
        node.value("id").toDouble()!=double(id) || candidate.nodeExists(QtNodes::NodeId(id)) ||
-       !numeric_editor::catalog().contains(kind))return false;
+       !clipboard_kind(candidate,kind))return false;
     const auto position=node.value("position").toObject();
     if(!position.value("x").isDouble() || !position.value("y").isDouble() ||
        !std::isfinite(position.value("x").toDouble()) || !std::isfinite(position.value("y").toDouble()))return false;
@@ -202,12 +206,6 @@ static bool valid_clipboard_document(const QJsonObject& document) {
         document.value("connections").isArray() &&
         document.value("connections").toArray().size()<=int(numeric_editor::limits().max_edges);
 }
-static std::shared_ptr<QtNodes::NodeDelegateModelRegistry> clipboard_registry() {
-    auto registry=std::make_shared<QtNodes::NodeDelegateModelRegistry>();
-    const auto kinds=numeric_editor::model_catalog();
-    for(const auto& kind:kinds)registry->registerModel([kind]{return std::make_unique<AudioNodeModel>(kind);});
-    return registry;
-}
 static void replace_clipboard_connections(QJsonObject document,const QJsonArray& connections) {
     document["connections"]=connections;
     const auto corrected=QJsonDocument(document).toJson(QJsonDocument::Compact);
@@ -216,9 +214,10 @@ static void replace_clipboard_connections(QJsonObject document,const QJsonArray&
     result->setText(QString::fromUtf8(corrected));
     QApplication::clipboard()->setMimeData(result);
 }
-static bool validate_clipboard_graph(const QJsonObject& document,QJsonArray& connections) {
+static bool validate_clipboard_graph(const QJsonObject& document,QJsonArray& connections,
+                                     const std::shared_ptr<NodeDelegateModelRegistry>& registry) {
     const auto nodes=document.value("nodes").toArray();
-    NumericEditorGraphModel candidate(clipboard_registry());
+    NumericEditorGraphModel candidate(registry);
     for(const auto value:nodes)if(!add_clipboard_node(value,candidate))return false;
     domain::NumericProcessingGraph checked;if(!candidate.export_numeric_graph(checked,nullptr,false))return false;
     if(!valid_clipboard_groups(document.value("groups"),nodes,candidate))return false;
@@ -233,7 +232,7 @@ static bool install_trimmed_clipboard(QJsonObject& document,const QJsonArray& co
     replace_clipboard_connections(document,connections);
     return true;
 }
-static bool trim_clipboard_connections() {
+static bool trim_clipboard_connections(DataFlowGraphModel& graph) {
     const auto *mime=QApplication::clipboard()->mimeData();
     if(!mime) return false;
     const auto bytes=mime->hasFormat("application/qt-nodes-graph")
@@ -242,7 +241,7 @@ static bool trim_clipboard_connections() {
     auto document=QJsonDocument::fromJson(bytes).object();
     if(!valid_clipboard_document(document))return false;
     QJsonArray connections;
-    if(!validate_clipboard_graph(document,connections))return false;
+    if(!validate_clipboard_graph(document,connections,graph.dataModelRegistry()))return false;
     return install_trimmed_clipboard(document,connections);
 }
 
@@ -281,13 +280,13 @@ public:
         for(auto *action:actions) {
             if(action->text()=="Copy") ui::bind(action,"text","Copy");
             else if(action->text()=="Cut") ui::bind(action,"text","Cut");
-            connect(action,&QAction::triggered,this,[] { trim_clipboard_connections(); });
+            connect(action,&QAction::triggered,this,[this] { trim_clipboard_connections(static_cast<DataFlowGraphModel&>(graphModel())); });
         }
     }
     void add_paste_delete_actions(QMenu* menu,QPointF scene_position) {
         auto *paste=menu->addAction(ui::text("Paste")); paste->setShortcut(QKeySequence::Paste);
         connect(paste,&QAction::triggered,this,[this,scene_position] {
-            if(!trim_clipboard_connections())return;
+            if(!trim_clipboard_connections(static_cast<DataFlowGraphModel&>(graphModel())))return;
             undoStack().push(new QtNodes::PasteCommand(this,scene_position));
         });
         auto *remove=menu->addAction(ui::text("Delete selection"));
@@ -351,13 +350,19 @@ public:
         auto* menu=new QMenu;auto* content=new QWidget(menu);auto* layout=new QVBoxLayout(content);
         auto* search=new QLineEdit(content);ui::bind(search,"placeholderText","Filter");layout->addWidget(search);
         auto* tree=new QTreeWidget(content);tree->setObjectName("numericContextCatalog");tree->setHeaderHidden(true);layout->addWidget(tree);
-        numeric_editor::populate_catalog(tree);
         bind_catalog_menu(menu,search,tree,scene_position);
         auto* action=new QWidgetAction(menu);action->setDefaultWidget(content);menu->addAction(action);
         return menu;
     }
     void bind_catalog_menu(QMenu* menu,QLineEdit* search,QTreeWidget* tree,QPointF scene_position) {
-        connect(&ui::Language::instance(),&ui::Language::changed,menu,[tree]{numeric_editor::populate_catalog(tree);});
+        auto* graph=dynamic_cast<NumericEditorGraphModel*>(&graphModel());
+        const auto refresh=[tree,search,model=QPointer<NumericEditorGraphModel>(graph)] {
+            numeric_editor::populate_catalog(tree,model?model->research_catalogue():std::span<const numeric_editor::ResearchNodeDescriptor>{});
+            numeric_editor::filter_catalog(tree,search->text());
+        };
+        refresh();
+        connect(&ui::Language::instance(),&ui::Language::changed,menu,refresh);
+        if(graph)connect(graph,&NumericEditorGraphModel::research_catalogue_changed,menu,refresh);
         connect(search,&QLineEdit::textChanged,tree,[tree](const QString& query){numeric_editor::filter_catalog(tree,query);});
         connect(tree,&QTreeWidget::itemDoubleClicked,this,[this,menu,scene_position](QTreeWidgetItem* item){const auto kind=item->data(0,Qt::UserRole).toString();if(kind.isEmpty())return;undoStack().push(new QtNodes::CreateCommand(this,kind,scene_position));menu->close();});
     }
@@ -434,13 +439,13 @@ class ProfiledGraphicsView final : public GraphicsView {
     void onCopySelectedObjects() override {
         if(editing_control_focused()) return;
         QtNodes::CopyCommand copy(nodeScene());
-        trim_clipboard_connections();
+        trim_clipboard_connections(static_cast<DataFlowGraphModel&>(nodeScene()->graphModel()));
     }
     void onPasteObjects() override {
         if(editing_control_focused() || !isInteractive()) return;
         const auto point=_pointer_seen && viewport()->rect().contains(_last_pointer)
             ? _last_pointer : viewport()->rect().center();
-        if(!trim_clipboard_connections())return;
+        if(!trim_clipboard_connections(static_cast<DataFlowGraphModel&>(nodeScene()->graphModel())))return;
         nodeScene()->undoStack().push(new QtNodes::PasteCommand(nodeScene(),mapToScene(point)));
     }
     void set_navigation_speed(float speed) {
@@ -988,12 +993,14 @@ void SchemeEditorWidget::changeEvent(QEvent *event) {
         _view->viewport()->update();
     }
 }
-static QJsonArray editable_nodes(const QJsonObject& document,bool& unsupported,QSet<int>& ids) {
+static QJsonArray editable_nodes(const QJsonObject& document,bool& unsupported,QSet<int>& ids,
+                                 const NodeDelegateModelRegistry& registry) {
     QJsonArray nodes;
     const auto document_nodes=document.value("nodes").toArray();
     for(const auto &value:document_nodes) {
         const auto node=value.toObject();
-        if(!numeric_editor::model_catalog().contains(node.value("internal-data").toObject().value("model-name").toString())) {
+        const auto kind=node.value("internal-data").toObject().value("model-name").toString();
+        if(!numeric_editor::registered_model(registry,kind)) {
             unsupported=true; continue;
         }
         nodes.append(node); ids.insert(node.value("id").toInt());
@@ -1009,12 +1016,13 @@ static QJsonArray editable_connections(const QJsonObject& document,const QSet<in
     }
     return connections;
 }
-static QJsonObject editable_document(const QJsonObject &document, bool &unsupported) {
+static QJsonObject editable_document(const QJsonObject &document,bool &unsupported,
+                                     const NodeDelegateModelRegistry& registry) {
     auto visible=document;
     const auto version=document.value("version").toInt();
     unsupported=!document.isEmpty() && (version!=5 || document.value("processing_version").toInt()!=4);
     QSet<int> ids;
-    const auto nodes=editable_nodes(document,unsupported,ids);
+    const auto nodes=editable_nodes(document,unsupported,ids,registry);
     const auto connections=editable_connections(document,ids);
     visible["nodes"]=nodes; visible["connections"]=connections; return visible;
 }
@@ -1237,9 +1245,11 @@ void SchemeEditorWidget::setup_node_library(QSplitter* splitter) {
     library->viewport()->setBackgroundRole(QPalette::Window);
     library->viewport()->setAutoFillBackground(true);
     library->setHeaderHidden(true); library->setMinimumWidth(140);
-    numeric_editor::populate_catalog(library);
-    connect(&ui::Language::instance(),&ui::Language::changed,this,
-            [this,library] {refresh_library_language(library);});
+    const auto refresh=[this,library]{refresh_library_language(library);};
+    refresh();
+    connect(&ui::Language::instance(),&ui::Language::changed,this,refresh);
+    if(auto* graph=dynamic_cast<NumericEditorGraphModel*>(_application.state().data_flow_graph.get()))
+        connect(graph,&NumericEditorGraphModel::research_catalogue_changed,this,refresh);
     library->setEnabled(!_unsupported_document);
     connect(library,&QTreeWidget::itemDoubleClicked,this,[this](QTreeWidgetItem *item) {
         const auto kind=item->data(0,Qt::UserRole).toString();
@@ -1248,7 +1258,8 @@ void SchemeEditorWidget::setup_node_library(QSplitter* splitter) {
     });
 }
 void SchemeEditorWidget::refresh_library_language(QTreeWidget* library) {
-    numeric_editor::populate_catalog(library);
+    const auto* graph=dynamic_cast<NumericEditorGraphModel*>(_application.state().data_flow_graph.get());
+    numeric_editor::populate_catalog(library,graph?graph->research_catalogue():std::span<const numeric_editor::ResearchNodeDescriptor>{});
     auto* title=findChild<QLabel *>("pipelineInspectorTitle");
     auto* model=_application.state().data_flow_graph->delegateModel<AudioNodeModel>(_inspected_node);
     if(title && model)title->setText(model->caption());
@@ -1433,7 +1444,7 @@ void SchemeEditorWidget::set_editor_display_setting(const QString& key,int value
 void SchemeEditorWidget::initialize_document() {
     setObjectName("pipelineEditor");
     _document_template = _application.state().file_configs.scene_graph.isEmpty()?_application.state().data_flow_graph->save():_application.state().file_configs.scene_graph;
-    editable_document(_document_template,_unsupported_document);
+    editable_document(_document_template,_unsupported_document,*_application.state().data_flow_graph->dataModelRegistry());
     retain_unrendered_connections();
     setStyle__();
     connect(&ui::Theme::instance(),&ui::Theme::changed,this,[this] {
@@ -1685,7 +1696,8 @@ void SchemeEditorWidget::set_navigation_speed(float speed) {
 namespace {
 class EditorDocumentSnapshot {
 public:
-    explicit EditorDocumentSnapshot(const QJsonObject& original) : _original(original) {
+    EditorDocumentSnapshot(const QJsonObject& original,const NodeDelegateModelRegistry& registry)
+        : _original(original),_registry(registry) {
         const auto nodes=original.value("nodes").toArray();
         for (const auto value : nodes) {
             const auto node = value.toObject();
@@ -1710,8 +1722,8 @@ private:
         const auto original_nodes=_original.value("nodes").toArray();
         for (const auto value : original_nodes) {
             const auto node = value.toObject();
-            if (!numeric_editor::model_catalog().contains(node.value("internal-data").toObject().value("model-name").toString()))
-                result.append(node);
+            const auto kind=node.value("internal-data").toObject().value("model-name").toString();
+            if(!numeric_editor::registered_model(_registry,kind))result.append(node);
         }
         const auto edited_nodes=graph.value("nodes").toArray();
         for (const auto value : edited_nodes) {
@@ -1739,12 +1751,14 @@ private:
         return result;
     }
     QJsonObject _original;
+    const NodeDelegateModelRegistry& _registry;
     QMap<int, QJsonObject> _nodes;
 };
 }
 
 QJsonObject SchemeEditorWidget::document() const {
-    return EditorDocumentSnapshot(_document_template).save(_application.state().data_flow_graph->save(), _unrendered_connections);
+    auto& graph=*_application.state().data_flow_graph;
+    return EditorDocumentSnapshot(_document_template,*graph.dataModelRegistry()).save(graph.save(),_unrendered_connections);
 }
 void SchemeEditorWidget::clear_previews() {
     _preview_times.clear();
@@ -2335,7 +2349,7 @@ void SchemeEditorWidget::rebuild_document_graph() {
         const QSignalBlocker graph_blocker(&graph), scene_blocker(_scene);
         const auto ids = graph.allNodeIds();
         for (const auto id : ids) graph.deleteNode(id);
-        graph.load(editable_document(_document_template, _unsupported_document));
+        graph.load(editable_document(_document_template,_unsupported_document,*graph.dataModelRegistry()));
         retain_unrendered_connections();
         _scene->onModelReset();
         _scene->undoStack().clear();

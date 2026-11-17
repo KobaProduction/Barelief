@@ -1,0 +1,1912 @@
+{
+  "format": "mir-classical-source-provenance-v5",
+  "not_acceptance": true,
+  "pins": {
+    "aubio": {
+      "repository": "aubio/aubio",
+      "revision": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "pin_sha256": "34b0abcb6a119d52253100005f8b5b86fbcd7bbe702293937fad205cb137c4fb"
+    },
+    "gist": {
+      "repository": "adamstark/Gist",
+      "revision": "d6a921b3cd3a642123767a7c27699ac160fe8fd1",
+      "pin_sha256": "337c8b81ec26332198ac1dfa712916959d8f6aae85445b431a048a035b0071e4"
+    },
+    "libxtract": {
+      "repository": "jamiebullock/LibXtract",
+      "revision": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "pin_sha256": "bc1382654cd69a8065a9bf53659ab65c2481688f0bb814b1c5726552e043dda7"
+    },
+    "rubber_band": {
+      "repository": "breakfastquay/rubberband",
+      "revision": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "pin_sha256": "8a5e8903afffe3d0fc1f9ef121c82e860cdaa6dc04b46b02288c0d2dc84bc94e"
+    }
+  },
+  "source_ports": [
+    {
+      "destination": "libs/mir_classical_ports/bindings/include/mir_classical_bindings/factories.h",
+      "role": "local_protocol_composition",
+      "family": "binding",
+      "origins": [],
+      "local_sha256": "ccc77219ac400995208eda0d95cb5faf26b98de05cf47f4915497769abe9c371"
+    },
+    {
+      "destination": "libs/mir_classical_ports/bindings/src/aubio.cpp",
+      "role": "local_protocol_composition",
+      "family": "binding",
+      "origins": [],
+      "local_sha256": "7b954068fbd63850ddb8afba4f16d2dee5d56402e8126729be045785ae4ce59c"
+    },
+    {
+      "destination": "libs/mir_classical_ports/bindings/src/gist.cpp",
+      "role": "local_protocol_composition",
+      "family": "binding",
+      "origins": [],
+      "local_sha256": "a0442f3a5df8be798d0ed63fdc4efeea9f1bf242275d54cbfdd79cdd5d760b13"
+    },
+    {
+      "destination": "libs/mir_classical_ports/bindings/src/libxtract.cpp",
+      "role": "local_protocol_composition",
+      "family": "binding",
+      "origins": [],
+      "local_sha256": "830ee5714346ea913bba492eb9635a45e5fa398e770c8d641f14db6de27cb219"
+    },
+    {
+      "destination": "libs/mir_classical_ports/bindings/src/parameters.h",
+      "role": "local_protocol_composition",
+      "family": "binding",
+      "origins": [],
+      "local_sha256": "c801c64d97caa9ba6e08513a34149ba51cfe7f91c38f736268dbabe7549cbecf"
+    },
+    {
+      "destination": "libs/mir_classical_ports/bindings/src/rubber_band.cpp",
+      "role": "local_protocol_composition",
+      "family": "binding",
+      "origins": [],
+      "local_sha256": "94c11112c0992dbd2a762d1bb106c44c0aeb013310438c3bb9b624fab7a05f93"
+    },
+    {
+      "destination": "libs/mir_classical_ports/include/mir_classical_ports/aubio/fourier.h",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/spectral/fft.c",
+          "git_blob_sha1": "598fe22dfaa01bd5860e28f178023499951a0c18",
+          "sha256": "adbc3ba1835c33ad49137ddb9a1bc6742001513abda5d04f7a2a9e3c3ffa293f"
+        },
+        {
+          "path": "src/fvec.c",
+          "git_blob_sha1": "6b5681f5e4fca310db903260d2df806717983ac8",
+          "sha256": "bdded95042359bd03f000fc519d7b618bd097599b2c4007fa2d1b076ef660abc"
+        },
+        {
+          "path": "src/cvec.c",
+          "git_blob_sha1": "00c43bee97dd1c171ef3b433627d379722c7df4d",
+          "sha256": "fe6edbdef0e2b9797e76520d702cb19725883b98a176e11118cf8f6b5b0a6ef2"
+        },
+        {
+          "path": "src/mathutils.c",
+          "git_blob_sha1": "35755fe49750b370af9c9cde152f13a52095a99f",
+          "sha256": "25b49aa7bc471869bb5590ba810af1304fac09619ddc0a8519b57d61bb458b1b"
+        },
+        {
+          "path": "src/spectral/ooura_fft8g.c",
+          "git_blob_sha1": "394bea084cd45b22dd5ce82e85f09561ef47ddca",
+          "sha256": "da70d1cd4cc9bd1ba387cdf2c3409cdcd4cc0af7e65917896a08b9b3e128c109"
+        }
+      ],
+      "local_sha256": "ee11b37dd81ef5222d78d63855cbfcfaa2e2332fb8604574efcf903af6d4a801"
+    },
+    {
+      "destination": "libs/mir_classical_ports/include/mir_classical_ports/aubio/notes.h",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/notes/notes.c",
+          "git_blob_sha1": "fab3f833527e69f0390ec6c38b0384849fdab919",
+          "sha256": "7b43a2ebe6ad41676e51a094b419c2c7b30b1cf4ddf074115db1ed354f7e3629"
+        }
+      ],
+      "local_sha256": "476093a8e3be88169330da4400553b5084d7123b127f5ccc99261b4cd60229c0"
+    },
+    {
+      "destination": "libs/mir_classical_ports/include/mir_classical_ports/aubio/onset.h",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/onset/onset.c",
+          "git_blob_sha1": "6123d51ae1cc2c80174fa62dd8d7eb2ad0df7139",
+          "sha256": "c792d92e2de9eae9c2f642cb4dbc90228ac269930596c7b6946a3d633411ca63"
+        },
+        {
+          "path": "src/spectral/specdesc.c",
+          "git_blob_sha1": "cc1665a3ce1853dc7afbd0ab3731d9c7ba50fb73",
+          "sha256": "5daf0b194ee36ddfd8bc7d3a28ac825ac95c34727977c0e0c1eb604bfaae3db2"
+        },
+        {
+          "path": "src/onset/peakpicker.c",
+          "git_blob_sha1": "fa1ee38eaf2bfb365655220bf6bf1ed751a6f043",
+          "sha256": "03d797024a4ede311ecfb626d8347994bc4b85104abbabe1249e908733e499bb"
+        },
+        {
+          "path": "src/spectral/awhitening.c",
+          "git_blob_sha1": "1543544ca8ab02b1a41377f3520f98c84e78703a",
+          "sha256": "e1eae70a001850fb9db4bc986dc80d74a514cd49cc2225cf75a33eee6159f042"
+        }
+      ],
+      "local_sha256": "e83c2c8f3bcbceb2061f0b1f13848c4997eb3861bec4f71be6c0cff3b0f5c828"
+    },
+    {
+      "destination": "libs/mir_classical_ports/include/mir_classical_ports/aubio/pitch.h",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/pitch/pitch.c",
+          "git_blob_sha1": "40cd7fc85add38fb1aee345aa7840a6b00477886",
+          "sha256": "7ba4ce519c9a9081e384dd8076de5c01700a5999cb1f4b41788a0f2038344980"
+        }
+      ],
+      "local_sha256": "db407f1090cc1d7a7f20769d5f241e3f4e2baa2360ce6cd46cf180b0c784a634"
+    },
+    {
+      "destination": "libs/mir_classical_ports/include/mir_classical_ports/aubio/spectral.h",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/spectral/tss.c",
+          "git_blob_sha1": "8b57bf321d206001e583fae5b45800096c0c78cc",
+          "sha256": "1aba9ab02fa9aba442b990e9183c838f7ba6bfe45d1176dd84cf021c2eb22c2c"
+        },
+        {
+          "path": "src/spectral/statistics.c",
+          "git_blob_sha1": "d303364377e6b721b08f68fba5cc9f96e066f66b",
+          "sha256": "4de5d69e443a159aa0b873ede32fb0a3ac371dca75e18ba38431c0de39dcdbed"
+        }
+      ],
+      "local_sha256": "95bda99dfba9e5344a46feb4f447fabcb9fef8e1b61f8fc43db0ae548cfe5fd0"
+    },
+    {
+      "destination": "libs/mir_classical_ports/include/mir_classical_ports/gist/CoreFrequencyDomainFeatures.h",
+      "role": "local_C++_decomposition",
+      "family": "gist",
+      "origins": [
+        {
+          "path": "src/CoreFrequencyDomainFeatures.h",
+          "git_blob_sha1": "99db215d8b1860c69a82013f5994f9c5736ea081",
+          "sha256": "24701a88e178038372a33b92ee2f9ad063abbf6ea68575771a35cb1ea4b688b9"
+        }
+      ],
+      "local_sha256": "cc92a6f6d01401e37084b63caedc3500ac6344513df57fd0714312e454065195"
+    },
+    {
+      "destination": "libs/mir_classical_ports/include/mir_classical_ports/gist/CoreTimeDomainFeatures.h",
+      "role": "local_C++_decomposition",
+      "family": "gist",
+      "origins": [
+        {
+          "path": "src/CoreTimeDomainFeatures.h",
+          "git_blob_sha1": "958cd3a7ca19cfaa01326f183c7fe5d20cc595ad",
+          "sha256": "a7eab624f69b41def9a0018134e5a42576de8bcec1c207d7504d45ff0d55f047"
+        }
+      ],
+      "local_sha256": "2f8adf641222fdc1e200b1d4cdea28ca3f061ca59251c89a399f9fac40f29530"
+    },
+    {
+      "destination": "libs/mir_classical_ports/include/mir_classical_ports/gist/OnsetDetectionFunction.h",
+      "role": "local_C++_decomposition",
+      "family": "gist",
+      "origins": [
+        {
+          "path": "src/OnsetDetectionFunction.h",
+          "git_blob_sha1": "4472db310f50440dfaa6ed8a6ba65152bba89824",
+          "sha256": "84fbfdcd8afa3e30a29a819c85507a3be9e89b87c0b7460524d1d8bec420e7c4"
+        }
+      ],
+      "local_sha256": "3b3c9f7cc7204b39ee1aaf6e841b7186d05927a7489c01422ea874f9fce65c92"
+    },
+    {
+      "destination": "libs/mir_classical_ports/include/mir_classical_ports/gist/pipeline.h",
+      "role": "local_C++_decomposition",
+      "family": "gist",
+      "origins": [
+        {
+          "path": "src/Gist.h",
+          "git_blob_sha1": "8ad2ca141bcfcc88604ed27e985fb9b6d8ed6a08",
+          "sha256": "a9d2dda45bc71d226a9fbee56cdae095a7a55ba176383025fe9d2e267cff6978"
+        },
+        {
+          "path": "src/Gist.cpp",
+          "git_blob_sha1": "d33ad40bac711105bf23187ba9cb1a1d66e24099",
+          "sha256": "3a4c15822f1691e9e392d9d8fbbd5e06fc0b87c1703daeed3a38531c96d7555f"
+        }
+      ],
+      "local_sha256": "b2ee11333f8b13d032311148dfac7c7a0ed3b0c90edeb4a3d30fa03e98672911"
+    },
+    {
+      "destination": "libs/mir_classical_ports/include/mir_classical_ports/gist/WindowFunctions.h",
+      "role": "local_C++_decomposition",
+      "family": "gist",
+      "origins": [
+        {
+          "path": "src/WindowFunctions.h",
+          "git_blob_sha1": "c189c976a5182d8164900e3a84fa04ce8936b0d7",
+          "sha256": "fd6eb8c8471f43963a9f19e7c4bbb3e340ef41670511e836280c16f110944da6"
+        }
+      ],
+      "local_sha256": "5f08c81891dd78b07be572362718ac88aa8f93595f5c223a0fbdeae746a14c6f"
+    },
+    {
+      "destination": "libs/mir_classical_ports/include/mir_classical_ports/gist/Yin.h",
+      "role": "local_C++_decomposition",
+      "family": "gist",
+      "origins": [
+        {
+          "path": "src/Yin.h",
+          "git_blob_sha1": "12e9a3b67e5eb5edf0527a2d60633b25e3db473a",
+          "sha256": "08c223e61b5cdabb6de09ff34fe63e91a61ebde0b292debbbd998565850ab3b7"
+        }
+      ],
+      "local_sha256": "e6afc57dc7f3090f6f80b5503204bd14d0f36335fbf062408d838354786ccecc"
+    },
+    {
+      "destination": "libs/mir_classical_ports/include/mir_classical_ports/libxtract/features.h",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "05c93bce33f453f7da145c602c8bab9a22a171df10f304d1753b0ed3729be91a"
+    },
+    {
+      "destination": "libs/mir_classical_ports/include/mir_classical_ports/libxtract/pipeline.h",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "18a233e9974b239bdfc8282a8442457e0d7d1839754e0bd42cf175f3355ceffb"
+    },
+    {
+      "destination": "libs/mir_classical_ports/include/mir_classical_ports/libxtract/spectrum_plan.h",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/init.c",
+          "git_blob_sha1": "ec63c415b8fcbde42614ee18d1e30394a42d1143",
+          "sha256": "905072d84fab1a0407375734ef15d4e10e1438559b2424664e1df4ed00e475bb"
+        },
+        {
+          "path": "src/vector.c",
+          "git_blob_sha1": "3e323d5012b29b433105c259b7a5b7677a7667bd",
+          "sha256": "8f9b8e07cbd98a804b3d59fc1d9406d4b1e5064581ba60e9c76a8c493d4f07ca"
+        },
+        {
+          "path": "src/ooura/fftsg.c",
+          "git_blob_sha1": "0f3092bbc8581559239145aaaa69300916bfe625",
+          "sha256": "f5ce417f9dff353bc9b3b25711950a890f123b830f3d56f18020152fe828edf3"
+        }
+      ],
+      "local_sha256": "30ff9179d6c84c858950cea2d7e5ad5ceac362c8a73de0c01395b2dec44a3c66"
+    },
+    {
+      "destination": "libs/mir_classical_ports/include/mir_classical_ports/libxtract/wavelet.h",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/dywapitchtrack/dywapitchtrack.c",
+          "git_blob_sha1": "15b140fc354f55b42d0c2fe9790415805e03d6b3",
+          "sha256": "12e83ec525bbe77eaec1576eb78b5dde4646af935bfb90e94c86b55c18283d7d"
+        },
+        {
+          "path": "src/dywapitchtrack/dywapitchtrack.h",
+          "git_blob_sha1": "62d0252a3b2fab07ee1239a4abf8934de4e9d939",
+          "sha256": "1276e823fe643b8b21e354fe73c02035e1978778d564fc0350ac8ba61883571d"
+        },
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        }
+      ],
+      "local_sha256": "a367c1affbedcbbaee9454c6f0a57d371c3b19599ea083593df264207611039d"
+    },
+    {
+      "destination": "libs/mir_classical_ports/include/mir_classical_ports/libxtract/wavelet_workspace.h",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/dywapitchtrack/dywapitchtrack.c",
+          "git_blob_sha1": "15b140fc354f55b42d0c2fe9790415805e03d6b3",
+          "sha256": "12e83ec525bbe77eaec1576eb78b5dde4646af935bfb90e94c86b55c18283d7d"
+        },
+        {
+          "path": "src/dywapitchtrack/dywapitchtrack.h",
+          "git_blob_sha1": "62d0252a3b2fab07ee1239a4abf8934de4e9d939",
+          "sha256": "1276e823fe643b8b21e354fe73c02035e1978778d564fc0350ac8ba61883571d"
+        },
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        }
+      ],
+      "local_sha256": "9b7c1aabf835b248171252f7cbfb20e1577b6de93159e8ff5956fee0df8a14a0"
+    },
+    {
+      "destination": "libs/mir_classical_ports/include/mir_classical_ports/rubber_band/analysis.h",
+      "role": "local_C++_decomposition",
+      "family": "rubber_band",
+      "origins": [
+        {
+          "path": "src/faster/PercussiveAudioCurve.cpp",
+          "git_blob_sha1": "ce4bedf590432450357c5baad5c63fd98061cabf",
+          "sha256": "729d3cdb7ed0ba77ab3a1d76ae349e34f6904043efba7f15e682fb0199426f97"
+        },
+        {
+          "path": "src/faster/PercussiveAudioCurve.h",
+          "git_blob_sha1": "1f15295e17abcbd495004172c75515f916dd91c4",
+          "sha256": "774d16e564efd20313d7db07f0fdaef2944a96d487727e32ac4f2c6d408d0131"
+        },
+        {
+          "path": "src/finer/BinClassifier.h",
+          "git_blob_sha1": "64fd65c3fd9fc7168f929bd8310a69f8af87a14d",
+          "sha256": "ac46eee51c70c57288b3506a6f88b6bfaaf39a8455d5e1031cd6ac8465afeede"
+        },
+        {
+          "path": "src/common/MovingMedian.h",
+          "git_blob_sha1": "e1b9c85d981da53b2b68e11aff3411561263d08d",
+          "sha256": "335632d24b3854572e6126efb0414e8eb6834f55e1d1a6aeccdc45742b866d68"
+        },
+        {
+          "path": "src/common/RingBuffer.h",
+          "git_blob_sha1": "15bfb678a7e0dbdcf39a4eb89221773643c32723",
+          "sha256": "288997402d3bfc7af8792fac2f0cc7559735eea330a17c54d96ab1dbfd3d02d8"
+        }
+      ],
+      "local_sha256": "af9e3e815247af35e11d68681227074de20fda8012acef429a37436f6f05700b"
+    },
+    {
+      "destination": "libs/mir_classical_ports/include/mir_classical_ports/rubber_band/moving_median.h",
+      "role": "local_C++_decomposition",
+      "family": "rubber_band",
+      "origins": [
+        {
+          "path": "src/common/MovingMedian.h",
+          "git_blob_sha1": "e1b9c85d981da53b2b68e11aff3411561263d08d",
+          "sha256": "335632d24b3854572e6126efb0414e8eb6834f55e1d1a6aeccdc45742b866d68"
+        }
+      ],
+      "local_sha256": "b794cfda32b8a3c6c908f0c3059bf9cb6dd60bbbae7ee091eb87fb4d565db977"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/aubio_level_lin.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/mathutils.c",
+          "git_blob_sha1": "35755fe49750b370af9c9cde152f13a52095a99f",
+          "sha256": "25b49aa7bc471869bb5590ba810af1304fac09619ddc0a8519b57d61bb458b1b"
+        }
+      ],
+      "local_sha256": "816e611a1eea1f17f59187fabc706282e9e7e176825ecf1e60896bb8af0c290b"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/aubio_miditofreq.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/musicutils.c",
+          "git_blob_sha1": "14ef849e024ef34588f363eee12825158e591bb8",
+          "sha256": "c0f0053780d539faa6d142be63306088a97c7f3e93d6637d596ae990c28e0373"
+        }
+      ],
+      "local_sha256": "81e5d50b8e8f228198eefd25004cedad8a85f13d60fb5326fe7a841bc07aebbe"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/aubio_unwrap2pi.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/mathutils.c",
+          "git_blob_sha1": "35755fe49750b370af9c9cde152f13a52095a99f",
+          "sha256": "25b49aa7bc471869bb5590ba810af1304fac09619ddc0a8519b57d61bb458b1b"
+        }
+      ],
+      "local_sha256": "954b500297f0443e342f621ec28510766fa0c650d49750ebce48c4e7e1697e4a"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/fourier.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/spectral/fft.c",
+          "git_blob_sha1": "598fe22dfaa01bd5860e28f178023499951a0c18",
+          "sha256": "adbc3ba1835c33ad49137ddb9a1bc6742001513abda5d04f7a2a9e3c3ffa293f"
+        },
+        {
+          "path": "src/fvec.c",
+          "git_blob_sha1": "6b5681f5e4fca310db903260d2df806717983ac8",
+          "sha256": "bdded95042359bd03f000fc519d7b618bd097599b2c4007fa2d1b076ef660abc"
+        },
+        {
+          "path": "src/cvec.c",
+          "git_blob_sha1": "00c43bee97dd1c171ef3b433627d379722c7df4d",
+          "sha256": "fe6edbdef0e2b9797e76520d702cb19725883b98a176e11118cf8f6b5b0a6ef2"
+        },
+        {
+          "path": "src/mathutils.c",
+          "git_blob_sha1": "35755fe49750b370af9c9cde152f13a52095a99f",
+          "sha256": "25b49aa7bc471869bb5590ba810af1304fac09619ddc0a8519b57d61bb458b1b"
+        },
+        {
+          "path": "src/spectral/ooura_fft8g.c",
+          "git_blob_sha1": "394bea084cd45b22dd5ce82e85f09561ef47ddca",
+          "sha256": "da70d1cd4cc9bd1ba387cdf2c3409cdcd4cc0af7e65917896a08b9b3e128c109"
+        }
+      ],
+      "local_sha256": "48382b602a06f94b7dafd54b059e0767746de38867a4bc81d3a10c0a40381fac"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/fvec_adapt_thres.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/mathutils.c",
+          "git_blob_sha1": "35755fe49750b370af9c9cde152f13a52095a99f",
+          "sha256": "25b49aa7bc471869bb5590ba810af1304fac09619ddc0a8519b57d61bb458b1b"
+        }
+      ],
+      "local_sha256": "d24ded19d90d935e8ceb5c2bbe626b2a8f62b68042d082cb89b4b3e898edbbb2"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/fvec_add.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/mathutils.c",
+          "git_blob_sha1": "35755fe49750b370af9c9cde152f13a52095a99f",
+          "sha256": "25b49aa7bc471869bb5590ba810af1304fac09619ddc0a8519b57d61bb458b1b"
+        }
+      ],
+      "local_sha256": "c8ee8d4f05dc4b9b4502f9bbbd550a9cf8d05bfd0a0a2f46ad232adcc5e939c3"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/fvec_alpha_norm.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/mathutils.c",
+          "git_blob_sha1": "35755fe49750b370af9c9cde152f13a52095a99f",
+          "sha256": "25b49aa7bc471869bb5590ba810af1304fac09619ddc0a8519b57d61bb458b1b"
+        }
+      ],
+      "local_sha256": "f666e151f4903acb170c2d5881b115190f2634cf8455a7f412e0ac4b354e9862"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/fvec_alpha_normalise.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/mathutils.c",
+          "git_blob_sha1": "35755fe49750b370af9c9cde152f13a52095a99f",
+          "sha256": "25b49aa7bc471869bb5590ba810af1304fac09619ddc0a8519b57d61bb458b1b"
+        }
+      ],
+      "local_sha256": "37b84f4abae96f2645cdee26750a1c3a011a6a05d6aa2823d2ec6eb3450a020c"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/fvec_copy.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/mathutils.c",
+          "git_blob_sha1": "35755fe49750b370af9c9cde152f13a52095a99f",
+          "sha256": "25b49aa7bc471869bb5590ba810af1304fac09619ddc0a8519b57d61bb458b1b"
+        }
+      ],
+      "local_sha256": "165db04368cf49ac1b222c615f0b858b56700d84ed2911de49b505bb772bfb3f"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/fvec_local_hfc.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/mathutils.c",
+          "git_blob_sha1": "35755fe49750b370af9c9cde152f13a52095a99f",
+          "sha256": "25b49aa7bc471869bb5590ba810af1304fac09619ddc0a8519b57d61bb458b1b"
+        }
+      ],
+      "local_sha256": "3b20d5864647a4c3436005d9288c40ae72615fac9f0596967d968af00860bdef"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/fvec_median.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/mathutils.c",
+          "git_blob_sha1": "35755fe49750b370af9c9cde152f13a52095a99f",
+          "sha256": "25b49aa7bc471869bb5590ba810af1304fac09619ddc0a8519b57d61bb458b1b"
+        }
+      ],
+      "local_sha256": "389821f7df639d268ad7757c45a23def982e6045ca0d07099551f48eebf292cf"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/fvec_min.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/mathutils.c",
+          "git_blob_sha1": "35755fe49750b370af9c9cde152f13a52095a99f",
+          "sha256": "25b49aa7bc471869bb5590ba810af1304fac09619ddc0a8519b57d61bb458b1b"
+        }
+      ],
+      "local_sha256": "0b1b7878552e6a825ee689a64b795ea1f1face338ee991c83296bc8629a00996"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/fvec_min_elem.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/mathutils.c",
+          "git_blob_sha1": "35755fe49750b370af9c9cde152f13a52095a99f",
+          "sha256": "25b49aa7bc471869bb5590ba810af1304fac09619ddc0a8519b57d61bb458b1b"
+        }
+      ],
+      "local_sha256": "2f68f9eaebc8c62f00f8d26c7ba44fa89b64784d770c0cdb591245dccb14600d"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/fvec_min_removal.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/mathutils.c",
+          "git_blob_sha1": "35755fe49750b370af9c9cde152f13a52095a99f",
+          "sha256": "25b49aa7bc471869bb5590ba810af1304fac09619ddc0a8519b57d61bb458b1b"
+        }
+      ],
+      "local_sha256": "c448c7bbde123b69c20d3ac9fc34d0efe57f9913aeb8ffd70967591dbdc85532"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/fvec_moving_thres.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/mathutils.c",
+          "git_blob_sha1": "35755fe49750b370af9c9cde152f13a52095a99f",
+          "sha256": "25b49aa7bc471869bb5590ba810af1304fac09619ddc0a8519b57d61bb458b1b"
+        }
+      ],
+      "local_sha256": "cc52bb2d87bd59c937680f67a2a1c8c7f6965250c38208661c59a5f0957153d2"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/fvec_peakpick.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/mathutils.c",
+          "git_blob_sha1": "35755fe49750b370af9c9cde152f13a52095a99f",
+          "sha256": "25b49aa7bc471869bb5590ba810af1304fac09619ddc0a8519b57d61bb458b1b"
+        }
+      ],
+      "local_sha256": "10df5b5a1882a785ab92b2f946859a74c4288d0111b080707e1075996f18ba89"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/fvec_quadratic_peak_pos.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/mathutils.c",
+          "git_blob_sha1": "35755fe49750b370af9c9cde152f13a52095a99f",
+          "sha256": "25b49aa7bc471869bb5590ba810af1304fac09619ddc0a8519b57d61bb458b1b"
+        }
+      ],
+      "local_sha256": "43469d75cc03eae3fc621ba91d15fa2a2a1ae0eeffe338c4fe2ce656e1fd6b17"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/fvec_rev.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/mathutils.c",
+          "git_blob_sha1": "35755fe49750b370af9c9cde152f13a52095a99f",
+          "sha256": "25b49aa7bc471869bb5590ba810af1304fac09619ddc0a8519b57d61bb458b1b"
+        }
+      ],
+      "local_sha256": "82f28b246e1b17fb2cc3d57975f3c0743c801be8ebe0a1ba4fc05a15af6c3229"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/fvec_set_all.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/mathutils.c",
+          "git_blob_sha1": "35755fe49750b370af9c9cde152f13a52095a99f",
+          "sha256": "25b49aa7bc471869bb5590ba810af1304fac09619ddc0a8519b57d61bb458b1b"
+        }
+      ],
+      "local_sha256": "9fdf9c9f4ebe09354079e1009f72e03cb7a56fc24314631fa606ca707cbf10f7"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/fvec_sum.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/mathutils.c",
+          "git_blob_sha1": "35755fe49750b370af9c9cde152f13a52095a99f",
+          "sha256": "25b49aa7bc471869bb5590ba810af1304fac09619ddc0a8519b57d61bb458b1b"
+        }
+      ],
+      "local_sha256": "6c0ff05c5b73f921e4fa26b3dac10e285cece19475d1f4f29d31c2e1580bdfb2"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/fvec_weighted_copy.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/mathutils.c",
+          "git_blob_sha1": "35755fe49750b370af9c9cde152f13a52095a99f",
+          "sha256": "25b49aa7bc471869bb5590ba810af1304fac09619ddc0a8519b57d61bb458b1b"
+        }
+      ],
+      "local_sha256": "589a00add7c4c419f874910fd23ad6ce2c41c2270e0f4b71f53e85562f482375"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/fvec_zeros.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/mathutils.c",
+          "git_blob_sha1": "35755fe49750b370af9c9cde152f13a52095a99f",
+          "sha256": "25b49aa7bc471869bb5590ba810af1304fac09619ddc0a8519b57d61bb458b1b"
+        }
+      ],
+      "local_sha256": "7e2a57aacca4354dbf9616299ff61153982a376ac0e4f34ad7eab1d0e7fe192d"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/native_buffers.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/spectral/fft.c",
+          "git_blob_sha1": "598fe22dfaa01bd5860e28f178023499951a0c18",
+          "sha256": "adbc3ba1835c33ad49137ddb9a1bc6742001513abda5d04f7a2a9e3c3ffa293f"
+        },
+        {
+          "path": "src/fvec.c",
+          "git_blob_sha1": "6b5681f5e4fca310db903260d2df806717983ac8",
+          "sha256": "bdded95042359bd03f000fc519d7b618bd097599b2c4007fa2d1b076ef660abc"
+        },
+        {
+          "path": "src/cvec.c",
+          "git_blob_sha1": "00c43bee97dd1c171ef3b433627d379722c7df4d",
+          "sha256": "fe6edbdef0e2b9797e76520d702cb19725883b98a176e11118cf8f6b5b0a6ef2"
+        },
+        {
+          "path": "src/mathutils.c",
+          "git_blob_sha1": "35755fe49750b370af9c9cde152f13a52095a99f",
+          "sha256": "25b49aa7bc471869bb5590ba810af1304fac09619ddc0a8519b57d61bb458b1b"
+        },
+        {
+          "path": "src/spectral/ooura_fft8g.c",
+          "git_blob_sha1": "394bea084cd45b22dd5ce82e85f09561ef47ddca",
+          "sha256": "da70d1cd4cc9bd1ba387cdf2c3409cdcd4cc0af7e65917896a08b9b3e128c109"
+        }
+      ],
+      "local_sha256": "6831e4addb30ae02ebe70b1a21a49e04f17df88931345886325406eed395ebb1"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/native_internal.h",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/spectral/fft.c",
+          "git_blob_sha1": "598fe22dfaa01bd5860e28f178023499951a0c18",
+          "sha256": "adbc3ba1835c33ad49137ddb9a1bc6742001513abda5d04f7a2a9e3c3ffa293f"
+        },
+        {
+          "path": "src/fvec.c",
+          "git_blob_sha1": "6b5681f5e4fca310db903260d2df806717983ac8",
+          "sha256": "bdded95042359bd03f000fc519d7b618bd097599b2c4007fa2d1b076ef660abc"
+        },
+        {
+          "path": "src/cvec.c",
+          "git_blob_sha1": "00c43bee97dd1c171ef3b433627d379722c7df4d",
+          "sha256": "fe6edbdef0e2b9797e76520d702cb19725883b98a176e11118cf8f6b5b0a6ef2"
+        },
+        {
+          "path": "src/mathutils.c",
+          "git_blob_sha1": "35755fe49750b370af9c9cde152f13a52095a99f",
+          "sha256": "25b49aa7bc471869bb5590ba810af1304fac09619ddc0a8519b57d61bb458b1b"
+        },
+        {
+          "path": "src/spectral/ooura_fft8g.c",
+          "git_blob_sha1": "394bea084cd45b22dd5ce82e85f09561ef47ddca",
+          "sha256": "da70d1cd4cc9bd1ba387cdf2c3409cdcd4cc0af7e65917896a08b9b3e128c109"
+        }
+      ],
+      "local_sha256": "720e2112f8e9511876f435fa5d76d1c3954a84185cebef0384d956e27e54a622"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/native_owners.h",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/spectral/fft.c",
+          "git_blob_sha1": "598fe22dfaa01bd5860e28f178023499951a0c18",
+          "sha256": "adbc3ba1835c33ad49137ddb9a1bc6742001513abda5d04f7a2a9e3c3ffa293f"
+        },
+        {
+          "path": "src/fvec.c",
+          "git_blob_sha1": "6b5681f5e4fca310db903260d2df806717983ac8",
+          "sha256": "bdded95042359bd03f000fc519d7b618bd097599b2c4007fa2d1b076ef660abc"
+        },
+        {
+          "path": "src/cvec.c",
+          "git_blob_sha1": "00c43bee97dd1c171ef3b433627d379722c7df4d",
+          "sha256": "fe6edbdef0e2b9797e76520d702cb19725883b98a176e11118cf8f6b5b0a6ef2"
+        },
+        {
+          "path": "src/mathutils.c",
+          "git_blob_sha1": "35755fe49750b370af9c9cde152f13a52095a99f",
+          "sha256": "25b49aa7bc471869bb5590ba810af1304fac09619ddc0a8519b57d61bb458b1b"
+        },
+        {
+          "path": "src/spectral/ooura_fft8g.c",
+          "git_blob_sha1": "394bea084cd45b22dd5ce82e85f09561ef47ddca",
+          "sha256": "da70d1cd4cc9bd1ba387cdf2c3409cdcd4cc0af7e65917896a08b9b3e128c109"
+        }
+      ],
+      "local_sha256": "0a6e77e131c092215294f1ddf1fb43ad519701f897e93621ceb563618a53cebf"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/notes.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/notes/notes.c",
+          "git_blob_sha1": "fab3f833527e69f0390ec6c38b0384849fdab919",
+          "sha256": "7b43a2ebe6ad41676e51a094b419c2c7b30b1cf4ddf074115db1ed354f7e3629"
+        }
+      ],
+      "local_sha256": "2596b32c113f8f11701dd701e64c5901bf4fb1d6d4041acaa6010bf7f364fe44"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/onset.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/onset/onset.c",
+          "git_blob_sha1": "6123d51ae1cc2c80174fa62dd8d7eb2ad0df7139",
+          "sha256": "c792d92e2de9eae9c2f642cb4dbc90228ac269930596c7b6946a3d633411ca63"
+        },
+        {
+          "path": "src/spectral/specdesc.c",
+          "git_blob_sha1": "cc1665a3ce1853dc7afbd0ab3731d9c7ba50fb73",
+          "sha256": "5daf0b194ee36ddfd8bc7d3a28ac825ac95c34727977c0e0c1eb604bfaae3db2"
+        },
+        {
+          "path": "src/onset/peakpicker.c",
+          "git_blob_sha1": "fa1ee38eaf2bfb365655220bf6bf1ed751a6f043",
+          "sha256": "03d797024a4ede311ecfb626d8347994bc4b85104abbabe1249e908733e499bb"
+        },
+        {
+          "path": "src/spectral/awhitening.c",
+          "git_blob_sha1": "1543544ca8ab02b1a41377f3520f98c84e78703a",
+          "sha256": "e1eae70a001850fb9db4bc986dc80d74a514cd49cc2225cf75a33eee6159f042"
+        }
+      ],
+      "local_sha256": "1d4862e5e19c31242ec80bc7425b1152d231686f0dc2c3cf8b14fd7d1fc5108f"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/pitch_kernel.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/pitch/pitch.c",
+          "git_blob_sha1": "40cd7fc85add38fb1aee345aa7840a6b00477886",
+          "sha256": "7ba4ce519c9a9081e384dd8076de5c01700a5999cb1f4b41788a0f2038344980"
+        }
+      ],
+      "local_sha256": "6b6730b015e7039954d5534321377144813a9cd4e020e09f4ddfb9bee59625fb"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/pitch_pipeline.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/pitch/pitch.c",
+          "git_blob_sha1": "40cd7fc85add38fb1aee345aa7840a6b00477886",
+          "sha256": "7ba4ce519c9a9081e384dd8076de5c01700a5999cb1f4b41788a0f2038344980"
+        }
+      ],
+      "local_sha256": "108c87efbec4ace197bb04eaa4a03f5629920480ab404c95329d39e337a4f31a"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/pitchfcomb.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/pitch/pitchfcomb.c",
+          "git_blob_sha1": "5cc49b9b7f048bddfadf8b783801f7e63aaf64d7",
+          "sha256": "ff36b3f0a71a71b341a734141bdc66d0ff57d2bca2518144ed51cf000c0bc322"
+        }
+      ],
+      "local_sha256": "d1eec4faf397eecc4ca4de3477d010f6bc89e83d84f9756a632f55cf0cfe31ea"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/pitchmcomb.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/pitch/pitchmcomb.c",
+          "git_blob_sha1": "9ce160ed3bc0034a02139c3878b8b93476cf475f",
+          "sha256": "01631e77b8d93661d2f2c35ccf5832354dacb2acd32142b77be6109d41cfa7a2"
+        }
+      ],
+      "local_sha256": "7c2f1460a65ab29ed193b3b0c44604a24e8f3e6d2a0e8df44198a4f8267ead6b"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/pitchschmitt.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/pitch/pitchschmitt.c",
+          "git_blob_sha1": "06a34e8e4ca0a179c86b7c954b2b4c16e8747260",
+          "sha256": "2fbebc9d41bffab054ce16bae0f11a23c6e9c2a79b125efb2fc9aa1d713ced91"
+        }
+      ],
+      "local_sha256": "29cbddf3562532bcca0d11edbd2ab61cf3a32cdc90a6fa48430be080504fa831"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/pitchspecacf.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/pitch/pitchspecacf.c",
+          "git_blob_sha1": "170cfa32f2b0247e0426db2228db6ea53e55dcdc",
+          "sha256": "811c5f9373227f2844e28cf68e648dcdba221fc940a74a10461dd61282ba50af"
+        }
+      ],
+      "local_sha256": "9440b56ae2a65257c9d7bf2c409f856a38800741799a494ea4647a935cec61cf"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/pitchyin.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/pitch/pitchyin.c",
+          "git_blob_sha1": "85b4566bc5240fea8ae8485c8e99a3c0414ba78f",
+          "sha256": "99fe4789c452f268366f1bd9d2bd4365732cdec9e16c5295b07233e3383c932f"
+        }
+      ],
+      "local_sha256": "01fb1df77b6dfd2ef838a677668bf983cd2de35d7eda213a23df7dabaf85b116"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/pitchyinfast.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/pitch/pitchyinfast.c",
+          "git_blob_sha1": "b2dcadcd7faa034df8ff8adf4aed62e58fafc98e",
+          "sha256": "31f3edfdea07656b189736850faff7d97317e3ea56789fc989004837f9e77718"
+        }
+      ],
+      "local_sha256": "b54bdee8d91832859965998c96b65bef957edec57e661d50bdf08828584aadb7"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/pitchyinfft.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/pitch/pitchyinfft.c",
+          "git_blob_sha1": "b613f60e45beb250f693cf5fd104e41cab8e75b4",
+          "sha256": "7606cbe919f83749f158fba71fa2253d72299ab448dc73b10642842ad9d8dda4"
+        }
+      ],
+      "local_sha256": "5daff0128b8e4eb8cedb637c1ee1561a1234e413aca41fb9d7f525f12e6b78c7"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/spectral.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/spectral/tss.c",
+          "git_blob_sha1": "8b57bf321d206001e583fae5b45800096c0c78cc",
+          "sha256": "1aba9ab02fa9aba442b990e9183c838f7ba6bfe45d1176dd84cf021c2eb22c2c"
+        },
+        {
+          "path": "src/spectral/statistics.c",
+          "git_blob_sha1": "d303364377e6b721b08f68fba5cc9f96e066f66b",
+          "sha256": "4de5d69e443a159aa0b873ede32fb0a3ac371dca75e18ba38431c0de39dcdbed"
+        }
+      ],
+      "local_sha256": "0cfd38e453127dba554de6aeca5cc5a60b8d3aacffaded4a4cb02cc909311588"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/statistics.cpp",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/spectral/statistics.c",
+          "git_blob_sha1": "d303364377e6b721b08f68fba5cc9f96e066f66b",
+          "sha256": "4de5d69e443a159aa0b873ede32fb0a3ac371dca75e18ba38431c0de39dcdbed"
+        }
+      ],
+      "local_sha256": "c7249e10a0376fefbd5274829866133516e1f195c9034aad8d7a162a9c093770"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/aubio/yin_search.h",
+      "role": "local_C++_decomposition",
+      "family": "aubio",
+      "origins": [
+        {
+          "path": "src/mathutils.c",
+          "git_blob_sha1": "35755fe49750b370af9c9cde152f13a52095a99f",
+          "sha256": "25b49aa7bc471869bb5590ba810af1304fac09619ddc0a8519b57d61bb458b1b"
+        },
+        {
+          "path": "src/pitch/pitchyin.c",
+          "git_blob_sha1": "85b4566bc5240fea8ae8485c8e99a3c0414ba78f",
+          "sha256": "99fe4789c452f268366f1bd9d2bd4365732cdec9e16c5295b07233e3383c932f"
+        },
+        {
+          "path": "src/pitch/pitchyinfast.c",
+          "git_blob_sha1": "b2dcadcd7faa034df8ff8adf4aed62e58fafc98e",
+          "sha256": "31f3edfdea07656b189736850faff7d97317e3ea56789fc989004837f9e77718"
+        }
+      ],
+      "local_sha256": "664b07c46f19934ff59df2b094b938d23361fabd5b3e543988e8dba5842c7887"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/gist/CoreFrequencyDomainFeatures.cpp",
+      "role": "local_C++_decomposition",
+      "family": "gist",
+      "origins": [
+        {
+          "path": "src/CoreFrequencyDomainFeatures.cpp",
+          "git_blob_sha1": "b03194e5f1dc8a15ff6faf839070a14e56c3cab5",
+          "sha256": "ce82ce04f50ba924e471c6d12f307ed2cd92e9d8f4a217f8e77cb3c661e187c8"
+        }
+      ],
+      "local_sha256": "45f2fac226d5af0d0f9863646881664bebec80ae8fedfbf597288215a9075670"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/gist/CoreTimeDomainFeatures.cpp",
+      "role": "local_C++_decomposition",
+      "family": "gist",
+      "origins": [
+        {
+          "path": "src/CoreTimeDomainFeatures.cpp",
+          "git_blob_sha1": "1dbeb8e5dfd60b3663e55f910ec9c1114ccc6acf",
+          "sha256": "d8586a80de7b7e6ea152bcad38738affa072c311329f5d6487be10d0cec7570c"
+        }
+      ],
+      "local_sha256": "972c73216a547337803be10ec78a01b04ef61ab29963918c996627d829bb15e3"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/gist/OnsetDetectionFunction.cpp",
+      "role": "local_C++_decomposition",
+      "family": "gist",
+      "origins": [
+        {
+          "path": "src/OnsetDetectionFunction.cpp",
+          "git_blob_sha1": "4eb92fccd53e6ae319d2f63e42b992c1a6bb7f91",
+          "sha256": "a7ccf1e7d7bfa2b20b84e45a1f432a48bdb30a273f5442014e0648ff27003c86"
+        }
+      ],
+      "local_sha256": "25d4c71f6361525a3ed2754dc98096b7c97bcfd64313a6f747d48d8632e9c256"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/gist/pipeline.cpp",
+      "role": "local_C++_decomposition",
+      "family": "gist",
+      "origins": [
+        {
+          "path": "src/Gist.h",
+          "git_blob_sha1": "8ad2ca141bcfcc88604ed27e985fb9b6d8ed6a08",
+          "sha256": "a9d2dda45bc71d226a9fbee56cdae095a7a55ba176383025fe9d2e267cff6978"
+        },
+        {
+          "path": "src/Gist.cpp",
+          "git_blob_sha1": "d33ad40bac711105bf23187ba9cb1a1d66e24099",
+          "sha256": "3a4c15822f1691e9e392d9d8fbbd5e06fc0b87c1703daeed3a38531c96d7555f"
+        }
+      ],
+      "local_sha256": "121c8355d4ea958d136656115ad515189b6eda89f4ed40fe1126e00b0dcd4552"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/gist/WindowFunctions.cpp",
+      "role": "local_C++_decomposition",
+      "family": "gist",
+      "origins": [
+        {
+          "path": "src/WindowFunctions.cpp",
+          "git_blob_sha1": "71838bebc08c3c2f9a77b31a8867838bb4b30fe8",
+          "sha256": "72fd8495f938fad5ee27e20a2cb9f603e781ca50bdbb351e7044edddc4ffba6e"
+        }
+      ],
+      "local_sha256": "bcf5ad198910488e9ef6a82d7248391118788305677bae40febdb5dffb1eeb6d"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/gist/Yin.cpp",
+      "role": "local_C++_decomposition",
+      "family": "gist",
+      "origins": [
+        {
+          "path": "src/Yin.cpp",
+          "git_blob_sha1": "a2df60c6024a96c8ba6cb987bb4fa2302d26264b",
+          "sha256": "7a15116b2e70a8715652b0166c75fbef40d78dcba3830d75a49de8b292d634d4"
+        }
+      ],
+      "local_sha256": "e2b7332af4f5478518baffd06a9965ee9f7f447d8321d36140866217f5bd0eeb"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/f0.cpp",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "79a6343abbd03db641e5650d82319f383ab7f55550bc8600e99ab9e8e18720ad"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/failsafe_f0.cpp",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "4a295d08888d09c1865e8433fa040159938759a6ef9c5dcb7befb6e02d25d6d3"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/flatness.cpp",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "63760ede80e91baa6e8be54c8423f135f8b87a87f5af68edabececa18b8ee311"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/flatness_db.cpp",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "6f6ca53f90ceeafd2a3488722b8329c23d090c6ae9e282e1094f8e26686670be"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/harmonic_spectrum.cpp",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/vector.c",
+          "git_blob_sha1": "3e323d5012b29b433105c259b7a5b7677a7667bd",
+          "sha256": "8f9b8e07cbd98a804b3d59fc1d9406d4b1e5064581ba60e9c76a8c493d4f07ca"
+        }
+      ],
+      "local_sha256": "1c36f99d73b0abd42b993e8d3ca4f4ea13a9f22231cb8bde09073ee389ff1f43"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/hps.cpp",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "66e0c44d4f957639c207f94cae017a7996f5080b0ced2f962f9145146aa1bd0c"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/lowest_value.cpp",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "7b72737c77de96ae48d59a60e94c456624bbd8f33662f92fde7e89ce27f5152a"
+    },
+    {
+      "destination": "libs/mir_reference_ports/vendor/libxtract_fftsg/fftsg.c",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/ooura/fftsg.c",
+          "git_blob_sha1": "0f3092bbc8581559239145aaaa69300916bfe625",
+          "sha256": "f5ce417f9dff353bc9b3b25711950a890f123b830f3d56f18020152fe828edf3"
+        }
+      ],
+      "local_sha256": "f5ce417f9dff353bc9b3b25711950a890f123b830f3d56f18020152fe828edf3"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/mcleod_f0.cpp",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "dfb6eaa5242d0f185bfb132ceff48d98c238df2054496373edba01d179cf8ab6"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/native_constants.h",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "d4e0d3104b70bb8e4ed940e2584d569dd17c99067787788ed42edf8fa2031fcd"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/noisiness.cpp",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "bd52f84da43b75b3ff746894577fc962689e02003d7db952dfe298d04e9a9d74"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/pcm_pitch_workspace.h",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "90d99249902d5b62bf59817180486e6d50cabef89fc206de3347a3240a803f68"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/peak_spectrum.cpp",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/vector.c",
+          "git_blob_sha1": "3e323d5012b29b433105c259b7a5b7677a7667bd",
+          "sha256": "8f9b8e07cbd98a804b3d59fc1d9406d4b1e5064581ba60e9c76a8c493d4f07ca"
+        }
+      ],
+      "local_sha256": "b5533bda949969d729f66ba64e2954c617cebc8630d2c97cc10b0fcb0c6fcd9d"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/pitch_helpers.cpp",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "17d2827288402c25e9a5049752c76ab99547a325e255d0b0354b81902574e0ff"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/private.h",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "926ae173f19d1745c9dfa53712e6a607c9550a289e799c87e750a17fcf84aef9"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/rolloff.cpp",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "ae17a46692fb2d3d4aa4f05654271b5532c86d9ccef14c00121e5b532603aa1a"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/smoothness.cpp",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "b7afcbb23f5a99e383fd9da36adecd394a5d7548896cf042596331d01790f4bc"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/spectral_accumulators.h",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "80ec76784783c1826ece3f44bc02300efc2baad7da21f676900c88800ddef5f0"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/spectral_centroid.cpp",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "38da953f67917e40f12c09b8731cdae1c8cf0a20512ec8b91d4bdf29d9cb5744"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/spectral_entropy.cpp",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "b7fb5185f49fd8da8ab6ae60de3c9ae3de4ee8257aebc0fa3d92652778578dbb"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/spectral_inharmonicity.cpp",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "f4d8fb678190fed662ad992cc1d969641e95d6bfd0a4fe534c1da03fefa7ffd5"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/spectral_selection.h",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/vector.c",
+          "git_blob_sha1": "3e323d5012b29b433105c259b7a5b7677a7667bd",
+          "sha256": "8f9b8e07cbd98a804b3d59fc1d9406d4b1e5064581ba60e9c76a8c493d4f07ca"
+        }
+      ],
+      "local_sha256": "ca4b0948f42efa3d65cbfcb458c5c6690843317ef76169fe2a19e64cab52c49f"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/spectral_slope.cpp",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "aa259231703085ee154bfc2d708e78583b569693e55c89bb2826338ec8878871"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/spectral_variance.cpp",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "f14c32b9132f7739bddd4ef92e99d234219132bfa690599cc977b40741f62ac7"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/spectrum_plan.cpp",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/init.c",
+          "git_blob_sha1": "ec63c415b8fcbde42614ee18d1e30394a42d1143",
+          "sha256": "905072d84fab1a0407375734ef15d4e10e1438559b2424664e1df4ed00e475bb"
+        },
+        {
+          "path": "src/vector.c",
+          "git_blob_sha1": "3e323d5012b29b433105c259b7a5b7677a7667bd",
+          "sha256": "8f9b8e07cbd98a804b3d59fc1d9406d4b1e5064581ba60e9c76a8c493d4f07ca"
+        },
+        {
+          "path": "src/ooura/fftsg.c",
+          "git_blob_sha1": "0f3092bbc8581559239145aaaa69300916bfe625",
+          "sha256": "f5ce417f9dff353bc9b3b25711950a890f123b830f3d56f18020152fe828edf3"
+        }
+      ],
+      "local_sha256": "4e44c2a10e8472e9b3148d8602ffd3b1059f7f2b7826da4233983f1cc965d604"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/spread.cpp",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "6be7d4c66a5d5d6f85b3947ab1d791493760c8c8336c867d2982bebecea2a3fa"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/tonality.cpp",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "ddd3ccb5a6fdd99971fea35af75d33ee32f9d322040b9bb49a524dfd2c8a53e6"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/tristimulus_1.cpp",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "8203c05f83a96d89e6b4977f3e4fea7ac7978d3b2ed275f44ba42c1df18a92db"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/tristimulus_2.cpp",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "28951653e68a7e26ebd1a1504e5f1f5574aecc34a02b812f468fd2761908835d"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/tristimulus_3.cpp",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        },
+        {
+          "path": "include/xtract/xtract_scalar.h",
+          "git_blob_sha1": "567a1a3cf225d06e2b0b3b91d403eff51399599a",
+          "sha256": "5609520f01dc22278d43a0686e3e585eaaf190c20678c4ff5e11701aaebe8c04"
+        },
+        {
+          "path": "include/xtract/libxtract.h",
+          "git_blob_sha1": "f3d0c7ec2e8b7c7800cc2a1c53101a42a257bcaa",
+          "sha256": "e845c7aa2394285aaf9fd6a8d69b315750a8e0b7afcdc928dc59a40432b71904"
+        }
+      ],
+      "local_sha256": "94cbe12be0ac3affbe9499d66b7fafff3913e7137c06a583f6afaaee264301b6"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/wavelet.cpp",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/dywapitchtrack/dywapitchtrack.c",
+          "git_blob_sha1": "15b140fc354f55b42d0c2fe9790415805e03d6b3",
+          "sha256": "12e83ec525bbe77eaec1576eb78b5dde4646af935bfb90e94c86b55c18283d7d"
+        },
+        {
+          "path": "src/dywapitchtrack/dywapitchtrack.h",
+          "git_blob_sha1": "62d0252a3b2fab07ee1239a4abf8934de4e9d939",
+          "sha256": "1276e823fe643b8b21e354fe73c02035e1978778d564fc0350ac8ba61883571d"
+        },
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        }
+      ],
+      "local_sha256": "b91a41a4bd52823eed62672d5a583df75a9dae8c4574cd3e0281f2da6ea76c8e"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/libxtract/wavelet_f0.cpp",
+      "role": "local_C++_decomposition",
+      "family": "libxtract",
+      "origins": [
+        {
+          "path": "src/dywapitchtrack/dywapitchtrack.c",
+          "git_blob_sha1": "15b140fc354f55b42d0c2fe9790415805e03d6b3",
+          "sha256": "12e83ec525bbe77eaec1576eb78b5dde4646af935bfb90e94c86b55c18283d7d"
+        },
+        {
+          "path": "src/dywapitchtrack/dywapitchtrack.h",
+          "git_blob_sha1": "62d0252a3b2fab07ee1239a4abf8934de4e9d939",
+          "sha256": "1276e823fe643b8b21e354fe73c02035e1978778d564fc0350ac8ba61883571d"
+        },
+        {
+          "path": "src/scalar.c",
+          "git_blob_sha1": "0d944b5edc030b919aa4178779f34cf6fcb4dac1",
+          "sha256": "b83b39f7313252c4461e9fc78013c953305dc6d19ba408b8af6ef599ed24b906"
+        }
+      ],
+      "local_sha256": "aad3edcc5f2be44c0ee954dec950eedb2405e3bd425f47fd2a095e9de71ef396"
+    },
+    {
+      "destination": "libs/mir_classical_ports/src/rubber_band/analysis.cpp",
+      "role": "local_C++_decomposition",
+      "family": "rubber_band",
+      "origins": [
+        {
+          "path": "src/faster/PercussiveAudioCurve.cpp",
+          "git_blob_sha1": "ce4bedf590432450357c5baad5c63fd98061cabf",
+          "sha256": "729d3cdb7ed0ba77ab3a1d76ae349e34f6904043efba7f15e682fb0199426f97"
+        },
+        {
+          "path": "src/faster/PercussiveAudioCurve.h",
+          "git_blob_sha1": "1f15295e17abcbd495004172c75515f916dd91c4",
+          "sha256": "774d16e564efd20313d7db07f0fdaef2944a96d487727e32ac4f2c6d408d0131"
+        },
+        {
+          "path": "src/finer/BinClassifier.h",
+          "git_blob_sha1": "64fd65c3fd9fc7168f929bd8310a69f8af87a14d",
+          "sha256": "ac46eee51c70c57288b3506a6f88b6bfaaf39a8455d5e1031cd6ac8465afeede"
+        },
+        {
+          "path": "src/common/MovingMedian.h",
+          "git_blob_sha1": "e1b9c85d981da53b2b68e11aff3411561263d08d",
+          "sha256": "335632d24b3854572e6126efb0414e8eb6834f55e1d1a6aeccdc45742b866d68"
+        },
+        {
+          "path": "src/common/RingBuffer.h",
+          "git_blob_sha1": "15bfb678a7e0dbdcf39a4eb89221773643c32723",
+          "sha256": "288997402d3bfc7af8792fac2f0cc7559735eea330a17c54d96ab1dbfd3d02d8"
+        }
+      ],
+      "local_sha256": "050def7c03dfa37b83a0954e95526e436c404d0b1dc44c73db243287ed5b8790"
+    },
+    {
+      "destination": "libs/mir_classical_ports/graph/include/mir_classical_graph/factory.h",
+      "role": "local_prepared_protocol_composition",
+      "family": "graph",
+      "origins": [],
+      "local_sha256": "e6b7075fdad3d5f154c63390e5392f2b207b33a86855e240d6b341668f9963f8"
+    },
+    {
+      "destination": "libs/mir_classical_ports/graph/src/factory.cpp",
+      "role": "local_prepared_protocol_composition",
+      "family": "graph",
+      "origins": [],
+      "local_sha256": "91cc4184523bae24fbe8a93d1adfdaba96e31f1240ddcd14285e58b71aef0650"
+    },
+    {
+      "destination": "libs/mir_classical_ports/graph/src/internal.h",
+      "role": "local_prepared_protocol_composition",
+      "family": "graph",
+      "origins": [],
+      "local_sha256": "6b74f72d69ae5006a4dfcf912bd1a8679b0611e509f4e1128531873b5d768fb3"
+    },
+    {
+      "destination": "libs/mir_classical_ports/graph/src/kernel.cpp",
+      "role": "local_prepared_protocol_composition",
+      "family": "graph",
+      "origins": [],
+      "local_sha256": "2170112463f0a80ef89c7eed60815f106937aec8e6df3003da698cde9289cb0e"
+    },
+    {
+      "destination": "libs/mir_classical_ports/graph/src/operation.cpp",
+      "role": "local_prepared_protocol_composition",
+      "family": "graph",
+      "origins": [],
+      "local_sha256": "80a2fc68f834b629f5ffbbcd278c16a5c4a020e90d89a94d1f58c425a01a67fa"
+    },
+    {
+      "destination": "libs/mir_classical_ports/graph/src/plan.cpp",
+      "role": "local_prepared_protocol_composition",
+      "family": "graph",
+      "origins": [],
+      "local_sha256": "d0875459f29fa6fdbda8fe526aa53e21d1941cf188a6db45ea0608e268286364"
+    }
+  ],
+  "production_original_dependency": "none; originals are read-only test oracle only",
+  "generic_math_reuse": {
+    "aubio_float32": "shared libs/mir_reference_ports/vendor/aubio_ooura/ooura_fft8g.c, exact include-only change proof in adjacent PIN.json",
+    "libxtract_float64": "Shared prepared Double provider at libs/mir_reference_ports/src/fftsg_backend.cpp; pinned vendor/libxtract_fftsg/fftsg.c raw bytes and private prefixes preserved"
+  },
+  "shared_algorithm_reuse": [
+    "Accepted A4 source-specific onset/specdesc/whitening/Double peakpicker/HopSpectrum/native UInt32 clock APIs; strict APIs remain separate",
+    "Static statistic-as-onset callbacks call exactly the existing seven source statistic implementations",
+    "Prepared49 Graph adapters reuse family source kernels; cold Registry77 stays separate"
+  ],
+  "license_files": [
+    "LICENSES/aubio.txt",
+    "LICENSES/gist.txt",
+    "LICENSES/libxtract.txt",
+    "LICENSES/rubber_band.txt"
+  ],
+  "compiled_native_runtime_dependency": {
+    "A4_manifest_sha256": "081626ac7eec9cc7b5d7bfaab0f50fdf818d76a093a89e8b22990c223e7b9da1",
+    "public_runtime37_manifest_sha256": "9a056355d3de5d0ccf2db9fee0368fe7f736fee40a00c9e41fd7b2ee175083eb",
+    "import": "scoped exact-hash immutable accepted A4; ownership remains A/shared, not B",
+    "D_union_overlay": "not needed by B outputs; G must rebuild descriptor/runtime consumers if importing accepted D union overlay"
+  }
+}

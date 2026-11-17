@@ -1,0 +1,337 @@
+{
+  "format": "mir-e-source-stage-cbor-cohort-v1",
+  "cohort": "silvet_stages",
+  "driver": "stage_registered_driver.py",
+  "cases": [
+    {
+      "id": "silvet-window-default",
+      "kind": "mir.silvet.window",
+      "source_pin": "830d348f8571749745040af1325409932fd25cb1",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "coefficients",
+        "samples"
+      ],
+      "original": {
+        "path": "mir-e-stage-parity-v1/original-captures/silvet-window-default/original.stdout.json",
+        "sha256": "5e87082715aff12cf40da3de9c0a8618bff5898ca9a99f86041ccc4ee9357881"
+      }
+    },
+    {
+      "id": "silvet-resampler-default",
+      "kind": "mir.silvet.resampler",
+      "source_pin": "830d348f8571749745040af1325409932fd25cb1",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "latency",
+        "samples"
+      ],
+      "original": {
+        "path": "mir-e-stage-parity-v1/original-captures/silvet-resampler-default/original.stdout.json",
+        "sha256": "c75f164dd246fc07449a4926177c54529658ed854402e5d255a72bd977ddcb40"
+      }
+    },
+    {
+      "id": "silvet-compressor-default",
+      "kind": "mir.silvet.compressor",
+      "source_pin": "830d348f8571749745040af1325409932fd25cb1",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "gain",
+        "samples"
+      ],
+      "original": {
+        "path": "mir-e-stage-parity-v1/original-captures/silvet-compressor-default/original.stdout.json",
+        "sha256": "2f25bf65c5e23a9e8d4689ef904151a630748b0e953ca609f55c06597fb76291"
+      }
+    },
+    {
+      "id": "silvet-cqt-live",
+      "kind": "mir.silvet.cqt",
+      "source_pin": "830d348f8571749745040af1325409932fd25cb1",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "spectrogram"
+      ],
+      "original": {
+        "path": "mir-e-stage-parity-v1/original-captures/silvet-cqt-live/original.stdout.json",
+        "sha256": "35375491989f2248ee8eb44183dd6bdf4773d33eec82e992a1aac76a2e8e68df"
+      }
+    },
+    {
+      "id": "silvet-templates-live",
+      "kind": "mir.silvet.templates",
+      "source_pin": "830d348f8571749745040af1325409932fd25cb1",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "models",
+        "name",
+        "noteBounds",
+        "polyphony",
+        "threshold"
+      ],
+      "original": {
+        "path": "mir-e-stage-parity-v1/original-captures/silvet-templates-live/original.stdout.json",
+        "sha256": "d3a7708fb70dc24d5becfde9620243a52d8faca97ca75a00f2582f08bfd9cd60"
+      }
+    },
+    {
+      "id": "silvet-em-live",
+      "kind": "mir.silvet.em",
+      "source_pin": "830d348f8571749745040af1325409932fd25cb1",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "estimate",
+        "pitches",
+        "shifts",
+        "sources"
+      ],
+      "original": {
+        "path": "mir-e-stage-parity-v1/original-captures/silvet-em-live/original.stdout.json",
+        "sha256": "52e5dba9d2ccb02a057c0b0e2692ebbfa9459c43dc9cbd4a4dbedff2357e4c67"
+      }
+    },
+    {
+      "id": "silvet-cqt-hq",
+      "kind": "mir.silvet.cqt",
+      "source_pin": "830d348f8571749745040af1325409932fd25cb1",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "spectrogram"
+      ],
+      "original": {
+        "path": "mir-e-stage-parity-v1/original-captures/silvet-cqt-hq/original.stdout.json",
+        "sha256": "62fe794a317048f30dd03ee044e51e60bcb450884059e4e7cd6570055f53738d"
+      }
+    },
+    {
+      "id": "silvet-templates-hq",
+      "kind": "mir.silvet.templates",
+      "source_pin": "830d348f8571749745040af1325409932fd25cb1",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "models",
+        "name",
+        "noteBounds",
+        "polyphony",
+        "threshold"
+      ],
+      "original": {
+        "path": "mir-e-stage-parity-v1/original-captures/silvet-templates-hq/original.stdout.json",
+        "sha256": "e36644f1c32bebc2beb5f841a6649bc7481df26ef1ab3e4789046bbcc4971ea2"
+      }
+    },
+    {
+      "id": "silvet-em-hq",
+      "kind": "mir.silvet.em",
+      "source_pin": "830d348f8571749745040af1325409932fd25cb1",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "estimate",
+        "pitches",
+        "shifts",
+        "sources"
+      ],
+      "original": {
+        "path": "mir-e-stage-parity-v1/original-captures/silvet-em-hq/original.stdout.json",
+        "sha256": "d7953bee4f8ce9405e790583960cddcf72b47515ebc888cbff28c6b6111bae75"
+      }
+    },
+    {
+      "id": "nnls_chroma-nnls-default",
+      "kind": "mir.nnls_chroma.nnls",
+      "source_pin": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "activation",
+        "dual",
+        "mode",
+        "residual"
+      ],
+      "original": {
+        "path": "mir-e-stage-parity-v1/original-captures/nnls_chroma-nnls-default/original.stdout.json",
+        "sha256": "16e1c85ade5f030244150a78ee370932213a94e3846671e9b2b90c96efac0ff4"
+      }
+    },
+    {
+      "id": "nnls_chroma-chord_decoder-default",
+      "kind": "mir.nnls_chroma.chord_decoder",
+      "source_pin": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "change",
+        "delta",
+        "logLikelihood",
+        "path",
+        "scale"
+      ],
+      "original": {
+        "path": "mir-e-stage-parity-v1/original-captures/nnls_chroma-chord_decoder-default/original.stdout.json",
+        "sha256": "38ca2aa3735dc8868a8609e1d1818b28c56ff9c9ab35406fe4c44e01945fabdb"
+      }
+    },
+    {
+      "id": "nnls_chroma-chord_dictionary-harte",
+      "kind": "mir.nnls_chroma.chord_dictionary",
+      "source_pin": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "labels",
+        "notes",
+        "profiles"
+      ],
+      "original": {
+        "path": "mir-e-stage-parity-v1/original-captures/nnls_chroma-chord_dictionary-harte/original.stdout.json",
+        "sha256": "bb7167020da71363141266eb008311435ab2141223d7af7343aae1d326171e2d"
+      }
+    },
+    {
+      "id": "nnls_chroma-chord_dictionary-plain",
+      "kind": "mir.nnls_chroma.chord_dictionary",
+      "source_pin": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "labels",
+        "notes",
+        "profiles"
+      ],
+      "original": {
+        "path": "mir-e-stage-parity-v1/original-captures/nnls_chroma-chord_dictionary-plain/original.stdout.json",
+        "sha256": "d07e6d2f2b4ce740981f6f65953a012036d7801c8f1357b58a6f6d96fea78d3c"
+      }
+    },
+    {
+      "id": "nnls_chroma-chord_salience-default",
+      "kind": "mir.nnls_chroma.chord_salience",
+      "source_pin": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "probability"
+      ],
+      "original": {
+        "path": "mir-e-stage-parity-v1/original-captures/nnls_chroma-chord_salience-default/original.stdout.json",
+        "sha256": "4616167b1927006803acf290bdb7189d40e18de5da6a86883d047c6f9ca7ed09"
+      }
+    },
+    {
+      "id": "nnls_chroma-log_spectrum-default",
+      "kind": "mir.nnls_chroma.log_spectrum",
+      "source_pin": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "globalTuning",
+        "localTuning",
+        "spectrum"
+      ],
+      "original": {
+        "path": "mir-e-stage-parity-v1/original-captures/nnls_chroma-log_spectrum-default/original.stdout.json",
+        "sha256": "e7c0c55b6e468135e775787993a9374f1bdf51a8304fd7bebb435562f4dfd270"
+      }
+    },
+    {
+      "id": "nnls_chroma-tune_whiten-default",
+      "kind": "mir.nnls_chroma.tune_whiten",
+      "source_pin": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "spectrum"
+      ],
+      "original": {
+        "path": "mir-e-stage-parity-v1/original-captures/nnls_chroma-tune_whiten-default/original.stdout.json",
+        "sha256": "63e1476320e52e56d1a1dc543166fa067f6fa1c7f9f0d7a3f7887d14f3426c6e"
+      }
+    },
+    {
+      "id": "nnls_chroma-chroma-direct",
+      "kind": "mir.nnls_chroma.chroma",
+      "source_pin": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "bass",
+        "both",
+        "semitone",
+        "treble"
+      ],
+      "original": {
+        "path": "mir-e-stage-parity-v1/original-captures/nnls_chroma-chroma-direct/original.stdout.json",
+        "sha256": "5d45f10e9a400bd786a6bdfd3cdbeb34b9185d5f5d440fd0d46a5577be87bd7d"
+      }
+    },
+    {
+      "id": "nnls_chroma-chroma-nnls",
+      "kind": "mir.nnls_chroma.chroma",
+      "source_pin": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "bass",
+        "both",
+        "semitone",
+        "treble"
+      ],
+      "original": {
+        "path": "mir-e-stage-parity-v1/original-captures/nnls_chroma-chroma-nnls/original.stdout.json",
+        "sha256": "4d0450f3267560b0a3dcd4e9658eff833c0695049fe820a8fcec03dfc70d8711"
+      }
+    },
+    {
+      "id": "nnls_chroma-pipeline-default",
+      "kind": "mir.nnls_chroma.pipeline",
+      "source_pin": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "features"
+      ],
+      "original": {
+        "path": "mir-e-stage-parity-v1/original-captures/nnls_chroma-pipeline-default/original.stdout.json",
+        "sha256": "dc88616f10db232b6bded98c81cb58bc4dfaf857ef0b85d17d80c65f041de888"
+      }
+    },
+    {
+      "id": "nnls_chroma-tuning-default",
+      "kind": "mir.nnls_chroma.tuning",
+      "source_pin": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "features"
+      ],
+      "original": {
+        "path": "mir-e-stage-parity-v1/original-captures/nnls_chroma-tuning-default/original.stdout.json",
+        "sha256": "65c82a29989ce263fd0611407567b6d57d6e2b18015450ea7373db87f9230187"
+      }
+    },
+    {
+      "id": "nnls_chroma-chordino-default",
+      "kind": "mir.nnls_chroma.chordino",
+      "source_pin": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+      "observer": "mir_reference_inspect.exe",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "features"
+      ],
+      "original": {
+        "path": "mir-e-stage-parity-v1/original-captures/nnls_chroma-chordino-default/original.stdout.json",
+        "sha256": "508af834e3a5284ebb22cb2110fa9cdad5d08c51eab77434fd2a4cabb5514e30"
+      }
+    }
+  ]
+}

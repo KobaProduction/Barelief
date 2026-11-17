@@ -18,6 +18,10 @@ struct FourierTempogramView {
 // yields the complete offline matrix, without an additional history or FFT copy.
 class PreparedFourierTempogram {
 public:
+    // No allocation: compatible prepared geometry only, atomic on mismatch.
+    // Retains destination static plans; copies semantic state and warm controls.
+    bool state_compatible(const PreparedFourierTempogram&) const noexcept;
+    bool copy_state_from(const PreparedFourierTempogram&) noexcept;
     bool prepare(TemporalWindowConfig={},std::span<const float> coefficients={},
                  std::size_t zero_padding=0,bool zero_phase=false,const FourierBackendFactory* =nullptr);
     // Explicit transform length, including source FFT truncation. Ordinary
@@ -32,6 +36,8 @@ public:
     // Additional explicit FFT-buffer rotation follows embedding, before FFT.
     bool process_at(std::span<const float>,std::ptrdiff_t first_sample,std::span<float> complex,std::ptrdiff_t rotation=0,
                     TemporalPadding=TemporalPadding::Constant) noexcept;
+    bool supports_ieee() const noexcept {return reference_input_.empty() && backend_.supports_ieee();}
+    bool process_at_ieee(std::span<const float>,std::ptrdiff_t,std::span<float>,std::ptrdiff_t rotation=0,TemporalPadding=TemporalPadding::Constant) noexcept;
     bool set_window_coefficients(std::span<const float> values) noexcept {ready_=false;return window_.set_coefficients(values);}
     const TemporalWindowConfig& config() const noexcept {return window_.config();}
     std::span<const float> window_coefficients() const noexcept {return window_.coefficients();}

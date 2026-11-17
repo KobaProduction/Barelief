@@ -6,6 +6,15 @@
 #include <cmath>
 #include <cstdint>
 namespace dsp_kernels {
+bool complete_frame_layout(std::size_t samples,std::size_t length,std::size_t hop,
+                           bool center,CompleteFrameLayout& layout) noexcept {
+    const auto pad=center?length/2:0;
+    const auto limit=std::size_t(PTRDIFF_MAX);
+    if(!length || !hop || length>limit || samples>limit-2*pad)return false;
+    const auto extent=samples+2*pad;
+    layout={length,hop,pad,extent<length?0:1+(extent-length)/hop};
+    return true;
+}
 bool PreparedFrameSampling::prepare(std::size_t maximum,FrameSamplingConfig c) noexcept {
     PreparedFrameSampling next;if(!next.configure(maximum,c))return false;
     *this=next;return true;

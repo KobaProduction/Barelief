@@ -1,0 +1,4956 @@
+{
+  "format": "mir-numeric-equivalence-cases-v1",
+  "driver": "registered_comparisons.py",
+  "source_pins": {
+    "librosa": "51a1c911c2305eba3411f9f80137d5b09d8f139f",
+    "libfmp": "ed057ba7f884e0fb267809707b2657ca034359a6"
+  },
+  "cases": [
+    {
+      "id": "template-f32-None",
+      "kind": "mir.libfmp.chord_recognition_template",
+      "observer": "mir_d_runtime_observer.exe",
+      "source_pin": "ed057ba7f884e0fb267809707b2657ca034359a6",
+      "family": "libfmp",
+      "mode": "registered_cold_batch",
+      "prepared": false,
+      "driver_case": "archived_variant",
+      "original": {
+        "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v1/template-f32-None/original.json",
+        "sha256": "6edc77507344663aa238c8ed3c5a1ee5bb6b9a91d8392363dcf2c299544a62dd"
+      },
+      "authority": {
+        "cohort": "original-libfmp-variants-v1",
+        "execution": {
+          "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v1.execution.json",
+          "sha256": "06a3df300d7f6ddecd619e268c664b283188069267b91b9d8eb5692589ff5a38"
+        },
+        "complete_prefix": {
+          "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v1-prefix-seal.json",
+          "sha256": "62f86142da3b0577fc1f2ed6b57f6b52b0c6d305b4d28ee9f1369365b4db6d0a"
+        }
+      },
+      "configuration": {
+        "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/variant-inputs-libfmp-v1/template-f32-None/case.json",
+        "sha256": "7415c26b7270e11067fc40590bbb7f61d4c6513122b6795045c39816964da4fb"
+      },
+      "original_status": "available",
+      "settings": {
+        "input_dtype": {
+          "dtype": "utf8",
+          "value": "float32"
+        },
+        "norm_sim": {
+          "dtype": "None",
+          "value": null
+        },
+        "nonchord": {
+          "dtype": "bool",
+          "value": true
+        }
+      },
+      "input_records": {
+        "X": {
+          "dtype": "float32-le",
+          "real": {
+            "path": "input-X.bin",
+            "dtype": "float32-le",
+            "shape": [
+              12,
+              21
+            ],
+            "sha256": "ea4a8736c4ca0c8edbde332714a3401b394946b07d6822b51075cd58dd44306c",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        }
+      },
+      "expected_fields": {
+        "chord_sim": {
+          "dtype": "float64-le",
+          "shape": [
+            25,
+            21
+          ]
+        },
+        "chord_max": {
+          "dtype": "int32-le",
+          "shape": [
+            25,
+            21
+          ]
+        }
+      },
+      "source_outputs": {
+        "chord_sim": {
+          "path": "output-chord_sim.bin",
+          "dtype": "float64-le",
+          "shape": [
+            25,
+            21
+          ],
+          "sha256": "d21c1c8b472781692f6c4199ce75228b5f4c905a32d979b88c85a9c265b25708",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "chord_max": {
+          "path": "output-chord_max.bin",
+          "dtype": "int32-le",
+          "shape": [
+            25,
+            21
+          ],
+          "sha256": "d8df17b0106e379d341bf17ec04a4ef431542ad2104910b557211afbebcd6436",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        }
+      },
+      "policies": {
+        "chord_sim": {
+          "mode": "absolute_relative",
+          "absolute": 2e-10,
+          "relative": 1e-08,
+          "rationale": "Pre-output Float64 arithmetic budget, preserving source Float32 intermediate operations where specified"
+        },
+        "chord_max": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        }
+      },
+      "exact_additional_checks": {},
+      "historical_original_namespace": "C:\\Users\\Koba\\.codex\\worktrees\\mir-native-librosa-fmp\\shared-frontend-source\\.agent-workspace\\mir-d\\original-libfmp-variants-v1\\template-f32-None\\original.json",
+      "result_state": "AWAITING_CURRENT_EXECUTION"
+    },
+    {
+      "id": "template-f32-1",
+      "kind": "mir.libfmp.chord_recognition_template",
+      "observer": "mir_d_runtime_observer.exe",
+      "source_pin": "ed057ba7f884e0fb267809707b2657ca034359a6",
+      "family": "libfmp",
+      "mode": "registered_cold_batch",
+      "prepared": false,
+      "driver_case": "archived_variant",
+      "original": {
+        "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v1/template-f32-1/original.json",
+        "sha256": "fe620e3e1b377b5a32ff16dbc1df0a973eb2a8def45e4dcab33d45cdfa663d8d"
+      },
+      "authority": {
+        "cohort": "original-libfmp-variants-v1",
+        "execution": {
+          "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v1.execution.json",
+          "sha256": "06a3df300d7f6ddecd619e268c664b283188069267b91b9d8eb5692589ff5a38"
+        },
+        "complete_prefix": {
+          "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v1-prefix-seal.json",
+          "sha256": "62f86142da3b0577fc1f2ed6b57f6b52b0c6d305b4d28ee9f1369365b4db6d0a"
+        }
+      },
+      "configuration": {
+        "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/variant-inputs-libfmp-v1/template-f32-1/case.json",
+        "sha256": "c5ead7d9231ed3ad23f645d83e5e984f402161d7de6bc621046960c50f04c7d7"
+      },
+      "original_status": "available",
+      "settings": {
+        "input_dtype": {
+          "dtype": "utf8",
+          "value": "float32"
+        },
+        "norm_sim": {
+          "dtype": "utf8",
+          "value": "1"
+        },
+        "nonchord": {
+          "dtype": "bool",
+          "value": true
+        }
+      },
+      "input_records": {
+        "X": {
+          "dtype": "float32-le",
+          "real": {
+            "path": "input-X.bin",
+            "dtype": "float32-le",
+            "shape": [
+              12,
+              21
+            ],
+            "sha256": "ea4a8736c4ca0c8edbde332714a3401b394946b07d6822b51075cd58dd44306c",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        }
+      },
+      "expected_fields": {
+        "chord_sim": {
+          "dtype": "float64-le",
+          "shape": [
+            25,
+            21
+          ]
+        },
+        "chord_max": {
+          "dtype": "int32-le",
+          "shape": [
+            25,
+            21
+          ]
+        }
+      },
+      "source_outputs": {
+        "chord_sim": {
+          "path": "output-chord_sim.bin",
+          "dtype": "float64-le",
+          "shape": [
+            25,
+            21
+          ],
+          "sha256": "d2af81b2e28a712302cc92d7975a6904b4ee6569127a0274eb456a68ff1420b7",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "chord_max": {
+          "path": "output-chord_max.bin",
+          "dtype": "int32-le",
+          "shape": [
+            25,
+            21
+          ],
+          "sha256": "d8df17b0106e379d341bf17ec04a4ef431542ad2104910b557211afbebcd6436",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        }
+      },
+      "policies": {
+        "chord_sim": {
+          "mode": "absolute_relative",
+          "absolute": 2e-10,
+          "relative": 1e-08,
+          "rationale": "Pre-output Float64 arithmetic budget, preserving source Float32 intermediate operations where specified"
+        },
+        "chord_max": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        }
+      },
+      "exact_additional_checks": {},
+      "historical_original_namespace": "C:\\Users\\Koba\\.codex\\worktrees\\mir-native-librosa-fmp\\shared-frontend-source\\.agent-workspace\\mir-d\\original-libfmp-variants-v1\\template-f32-1\\original.json",
+      "result_state": "AWAITING_CURRENT_EXECUTION"
+    },
+    {
+      "id": "template-f32-z",
+      "kind": "mir.libfmp.chord_recognition_template",
+      "observer": "mir_d_runtime_observer.exe",
+      "source_pin": "ed057ba7f884e0fb267809707b2657ca034359a6",
+      "family": "libfmp",
+      "mode": "registered_cold_batch",
+      "prepared": false,
+      "driver_case": "archived_variant",
+      "original": {
+        "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v1/template-f32-z/original.json",
+        "sha256": "2618bf654a7cb5c0f0c4e06ae8355feb2d46f0cdbebde2cac3d57eb8c3e3f27d"
+      },
+      "authority": {
+        "cohort": "original-libfmp-variants-v1",
+        "execution": {
+          "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v1.execution.json",
+          "sha256": "06a3df300d7f6ddecd619e268c664b283188069267b91b9d8eb5692589ff5a38"
+        },
+        "complete_prefix": {
+          "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v1-prefix-seal.json",
+          "sha256": "62f86142da3b0577fc1f2ed6b57f6b52b0c6d305b4d28ee9f1369365b4db6d0a"
+        }
+      },
+      "configuration": {
+        "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/variant-inputs-libfmp-v1/template-f32-z/case.json",
+        "sha256": "eb3f3b46c68a3c7de022f26a2919f73bd92ee026024600541b0b18ffe7cb3fca"
+      },
+      "original_status": "available",
+      "settings": {
+        "input_dtype": {
+          "dtype": "utf8",
+          "value": "float32"
+        },
+        "norm_sim": {
+          "dtype": "utf8",
+          "value": "z"
+        },
+        "nonchord": {
+          "dtype": "bool",
+          "value": true
+        }
+      },
+      "input_records": {
+        "X": {
+          "dtype": "float32-le",
+          "real": {
+            "path": "input-X.bin",
+            "dtype": "float32-le",
+            "shape": [
+              12,
+              21
+            ],
+            "sha256": "ea4a8736c4ca0c8edbde332714a3401b394946b07d6822b51075cd58dd44306c",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        }
+      },
+      "expected_fields": {
+        "chord_sim": {
+          "dtype": "float64-le",
+          "shape": [
+            25,
+            21
+          ]
+        },
+        "chord_max": {
+          "dtype": "int32-le",
+          "shape": [
+            25,
+            21
+          ]
+        }
+      },
+      "source_outputs": {
+        "chord_sim": {
+          "path": "output-chord_sim.bin",
+          "dtype": "float64-le",
+          "shape": [
+            25,
+            21
+          ],
+          "sha256": "69925022fca11e146afc74f5798cff5d6dda7b345f16c35506a8997252c392da",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "chord_max": {
+          "path": "output-chord_max.bin",
+          "dtype": "int32-le",
+          "shape": [
+            25,
+            21
+          ],
+          "sha256": "d8df17b0106e379d341bf17ec04a4ef431542ad2104910b557211afbebcd6436",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        }
+      },
+      "policies": {
+        "chord_sim": {
+          "mode": "absolute_relative",
+          "absolute": 2e-10,
+          "relative": 1e-08,
+          "rationale": "Pre-output Float64 arithmetic budget, preserving source Float32 intermediate operations where specified"
+        },
+        "chord_max": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        }
+      },
+      "exact_additional_checks": {},
+      "historical_original_namespace": "C:\\Users\\Koba\\.codex\\worktrees\\mir-native-librosa-fmp\\shared-frontend-source\\.agent-workspace\\mir-d\\original-libfmp-variants-v1\\template-f32-z\\original.json",
+      "result_state": "AWAITING_CURRENT_EXECUTION"
+    },
+    {
+      "id": "labels-custom-minor",
+      "kind": "mir.libfmp.get_chord_labels",
+      "observer": "mir_d_runtime_observer.exe",
+      "source_pin": "ed057ba7f884e0fb267809707b2657ca034359a6",
+      "family": "libfmp",
+      "mode": "registered_cold_batch",
+      "prepared": false,
+      "driver_case": "archived_variant",
+      "original": {
+        "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v1/labels-custom-minor/original.json",
+        "sha256": "836af5349ef8939955361031dbee553287f9632f9bb14efb415de4cbd14560d6"
+      },
+      "authority": {
+        "cohort": "original-libfmp-variants-v1",
+        "execution": {
+          "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v1.execution.json",
+          "sha256": "06a3df300d7f6ddecd619e268c664b283188069267b91b9d8eb5692589ff5a38"
+        },
+        "complete_prefix": {
+          "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v1-prefix-seal.json",
+          "sha256": "62f86142da3b0577fc1f2ed6b57f6b52b0c6d305b4d28ee9f1369365b4db6d0a"
+        }
+      },
+      "configuration": {
+        "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/variant-inputs-libfmp-v1/labels-custom-minor/case.json",
+        "sha256": "4b7efc66712ae5bc84d34ecef530f8d62f3b702955bc65b45bf0966d75201e83"
+      },
+      "original_status": "available",
+      "settings": {
+        "ext_minor": {
+          "dtype": "utf8",
+          "value": "min"
+        },
+        "nonchord": {
+          "dtype": "bool",
+          "value": true
+        }
+      },
+      "input_records": {},
+      "expected_fields": {
+        "chord_labels": {
+          "dtype": "utf8",
+          "shape": [
+            25
+          ]
+        }
+      },
+      "source_outputs": {
+        "chord_labels": {
+          "layout": "utf8_strings",
+          "scalar": false,
+          "data": {
+            "layout": "ragged",
+            "values": {
+              "path": "output-chord_labels.values.bin",
+              "dtype": "uint8",
+              "shape": [
+                71
+              ],
+              "sha256": "86f35879a9a1521878b0058d656376dd892beb571d99747dfd4655b790d0997a",
+              "axes": [
+                {
+                  "name": "element",
+                  "unit": "byte",
+                  "coordinates": null
+                }
+              ],
+              "order": "C"
+            },
+            "offsets": {
+              "path": "output-chord_labels.offsets.bin",
+              "dtype": "uint64-le",
+              "shape": [
+                26
+              ],
+              "sha256": "54150c576332592b7747ef0f1614422ee5d89369f482a8eab2c64b709467f2ab",
+              "axes": [
+                {
+                  "name": "row_boundary",
+                  "unit": "element_offset",
+                  "coordinates": null
+                }
+              ],
+              "order": "C"
+            },
+            "row_axis": {
+              "name": "string",
+              "unit": "dimensionless",
+              "coordinates": null
+            }
+          }
+        }
+      },
+      "policies": {
+        "chord_labels": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        }
+      },
+      "exact_additional_checks": {},
+      "historical_original_namespace": "C:\\Users\\Koba\\.codex\\worktrees\\mir-native-librosa-fmp\\shared-frontend-source\\.agent-workspace\\mir-d\\original-libfmp-variants-v1\\labels-custom-minor\\original.json",
+      "result_state": "AWAITING_CURRENT_EXECUTION"
+    },
+    {
+      "id": "viterbi-mixed-native",
+      "kind": "mir.libfmp.viterbi",
+      "observer": "mir_d_runtime_observer.exe",
+      "source_pin": "ed057ba7f884e0fb267809707b2657ca034359a6",
+      "family": "libfmp",
+      "mode": "registered_cold_batch",
+      "prepared": false,
+      "driver_case": "archived_variant",
+      "original": {
+        "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v1/viterbi-mixed-native/original.json",
+        "sha256": "bd8dab9001398bf0e057e92f29a058f74aa7f39577790a12882e52b96eb56d86"
+      },
+      "authority": {
+        "cohort": "original-libfmp-variants-v1",
+        "execution": {
+          "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v1.execution.json",
+          "sha256": "06a3df300d7f6ddecd619e268c664b283188069267b91b9d8eb5692589ff5a38"
+        },
+        "complete_prefix": {
+          "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v1-prefix-seal.json",
+          "sha256": "62f86142da3b0577fc1f2ed6b57f6b52b0c6d305b4d28ee9f1369365b4db6d0a"
+        }
+      },
+      "configuration": {
+        "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/variant-inputs-libfmp-v1/viterbi-mixed-native/case.json",
+        "sha256": "16f7591e9ef425d07f92a2cc69780f2aa75b51a087b5e038e8ecf60189de287e"
+      },
+      "original_status": "available",
+      "settings": {
+        "input_dtype": {
+          "dtype": "utf8",
+          "value": "float32"
+        },
+        "A_dtype": {
+          "dtype": "utf8",
+          "value": "float64"
+        }
+      },
+      "input_records": {
+        "A": {
+          "dtype": "float64-le",
+          "real": {
+            "path": "input-A.bin",
+            "dtype": "float64-le",
+            "shape": [
+              3,
+              3
+            ],
+            "sha256": "89199cafa208f814b1db3e86ca789537fc5da4870032be4238ba745731668ce9",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "C": {
+          "dtype": "float32-le",
+          "real": {
+            "path": "input-C.bin",
+            "dtype": "float32-le",
+            "shape": [
+              1,
+              3
+            ],
+            "sha256": "7f4909b3e91165e0b20bf48416cb0a1ef87fd670276bea6a352b2022fdef4b6f",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "B": {
+          "dtype": "float32-le",
+          "real": {
+            "path": "input-B.bin",
+            "dtype": "float32-le",
+            "shape": [
+              3,
+              3
+            ],
+            "sha256": "29bc3acf7633613cda28c5437bb61f3a5debeebdc904c2e3adbd3a39812595e9",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "O": {
+          "dtype": "int64-le",
+          "real": {
+            "path": "input-O.bin",
+            "dtype": "int64-le",
+            "shape": [
+              7
+            ],
+            "sha256": "642220a639c59abde0b3f324c1a198e630bfd3a9805d685bd1b63e0d3dc29fe0",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        }
+      },
+      "expected_fields": {
+        "S_opt": {
+          "dtype": "int32-le",
+          "shape": [
+            7
+          ]
+        },
+        "D": {
+          "dtype": "float64-le",
+          "shape": [
+            3,
+            7
+          ]
+        },
+        "E": {
+          "dtype": "int32-le",
+          "shape": [
+            3,
+            6
+          ]
+        }
+      },
+      "source_outputs": {
+        "S_opt": {
+          "path": "output-S_opt.bin",
+          "dtype": "int32-le",
+          "shape": [
+            7
+          ],
+          "sha256": "6e12e08429365fe86d0f3b96ca78d07653a81de9e2f2b2dee58caa18c7c28295",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "D": {
+          "path": "output-D.bin",
+          "dtype": "float64-le",
+          "shape": [
+            3,
+            7
+          ],
+          "sha256": "375c671585c58970e1378a20b5f453d205c76cc04650f4c956dfcdf5565cab45",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "E": {
+          "path": "output-E.bin",
+          "dtype": "int32-le",
+          "shape": [
+            3,
+            6
+          ],
+          "sha256": "ef67db8a13e3ce61a01268e911313279fb61b018db51dcc15090e1f3b8b59be6",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        }
+      },
+      "policies": {
+        "S_opt": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "E": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "D": {
+          "mode": "absolute_relative",
+          "absolute": 2e-10,
+          "relative": 1e-08,
+          "rationale": "Pre-output Float64 arithmetic budget, preserving source Float32 intermediate operations where specified"
+        }
+      },
+      "exact_additional_checks": {},
+      "historical_original_namespace": "C:\\Users\\Koba\\.codex\\worktrees\\mir-native-librosa-fmp\\shared-frontend-source\\.agent-workspace\\mir-d\\original-libfmp-variants-v1\\viterbi-mixed-native\\original.json",
+      "result_state": "AWAITING_CURRENT_EXECUTION"
+    },
+    {
+      "id": "viterbi_log-mixed-native",
+      "kind": "mir.libfmp.viterbi_log",
+      "observer": "mir_d_runtime_observer.exe",
+      "source_pin": "ed057ba7f884e0fb267809707b2657ca034359a6",
+      "family": "libfmp",
+      "mode": "registered_cold_batch",
+      "prepared": false,
+      "driver_case": "archived_variant",
+      "original": {
+        "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v1/viterbi_log-mixed-native/original.json",
+        "sha256": "b0f28833ec7ce36b87bc9beb36552c63c096026095968b38a9e7a5c5593da0bc"
+      },
+      "authority": {
+        "cohort": "original-libfmp-variants-v1",
+        "execution": {
+          "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v1.execution.json",
+          "sha256": "06a3df300d7f6ddecd619e268c664b283188069267b91b9d8eb5692589ff5a38"
+        },
+        "complete_prefix": {
+          "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v1-prefix-seal.json",
+          "sha256": "62f86142da3b0577fc1f2ed6b57f6b52b0c6d305b4d28ee9f1369365b4db6d0a"
+        }
+      },
+      "configuration": {
+        "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/variant-inputs-libfmp-v1/viterbi_log-mixed-native/case.json",
+        "sha256": "2ad06ccf13d081c42c4ecbc29981b101ec1f2bd2b7fd74fc9e025f167dde5123"
+      },
+      "original_status": "available",
+      "settings": {
+        "input_dtype": {
+          "dtype": "utf8",
+          "value": "float32"
+        },
+        "A_dtype": {
+          "dtype": "utf8",
+          "value": "float64"
+        }
+      },
+      "input_records": {
+        "A": {
+          "dtype": "float64-le",
+          "real": {
+            "path": "input-A.bin",
+            "dtype": "float64-le",
+            "shape": [
+              3,
+              3
+            ],
+            "sha256": "89199cafa208f814b1db3e86ca789537fc5da4870032be4238ba745731668ce9",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "C": {
+          "dtype": "float32-le",
+          "real": {
+            "path": "input-C.bin",
+            "dtype": "float32-le",
+            "shape": [
+              1,
+              3
+            ],
+            "sha256": "7f4909b3e91165e0b20bf48416cb0a1ef87fd670276bea6a352b2022fdef4b6f",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "B": {
+          "dtype": "float32-le",
+          "real": {
+            "path": "input-B.bin",
+            "dtype": "float32-le",
+            "shape": [
+              3,
+              3
+            ],
+            "sha256": "29bc3acf7633613cda28c5437bb61f3a5debeebdc904c2e3adbd3a39812595e9",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "O": {
+          "dtype": "int64-le",
+          "real": {
+            "path": "input-O.bin",
+            "dtype": "int64-le",
+            "shape": [
+              7
+            ],
+            "sha256": "642220a639c59abde0b3f324c1a198e630bfd3a9805d685bd1b63e0d3dc29fe0",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        }
+      },
+      "expected_fields": {
+        "S_opt": {
+          "dtype": "int32-le",
+          "shape": [
+            7
+          ]
+        },
+        "D_log": {
+          "dtype": "float64-le",
+          "shape": [
+            3,
+            7
+          ]
+        },
+        "E": {
+          "dtype": "int32-le",
+          "shape": [
+            3,
+            6
+          ]
+        }
+      },
+      "source_outputs": {
+        "S_opt": {
+          "path": "output-S_opt.bin",
+          "dtype": "int32-le",
+          "shape": [
+            7
+          ],
+          "sha256": "6e12e08429365fe86d0f3b96ca78d07653a81de9e2f2b2dee58caa18c7c28295",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "D_log": {
+          "path": "output-D_log.bin",
+          "dtype": "float64-le",
+          "shape": [
+            3,
+            7
+          ],
+          "sha256": "e29da390e97013cf514c124a9d25d0c5d6214651d9e4edc6574d20f31dab682a",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "E": {
+          "path": "output-E.bin",
+          "dtype": "int32-le",
+          "shape": [
+            3,
+            6
+          ],
+          "sha256": "ef67db8a13e3ce61a01268e911313279fb61b018db51dcc15090e1f3b8b59be6",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        }
+      },
+      "policies": {
+        "S_opt": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "E": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "D_log": {
+          "mode": "absolute_relative",
+          "absolute": 2e-10,
+          "relative": 1e-08,
+          "rationale": "Pre-output Float64 arithmetic budget, preserving source Float32 intermediate operations where specified"
+        }
+      },
+      "exact_additional_checks": {},
+      "historical_original_namespace": "C:\\Users\\Koba\\.codex\\worktrees\\mir-native-librosa-fmp\\shared-frontend-source\\.agent-workspace\\mir-d\\original-libfmp-variants-v1\\viterbi_log-mixed-native\\original.json",
+      "result_state": "AWAITING_CURRENT_EXECUTION"
+    },
+    {
+      "id": "viterbi_log_likelihood-mixed-native",
+      "kind": "mir.libfmp.viterbi_log_likelihood",
+      "observer": "mir_d_runtime_observer.exe",
+      "source_pin": "ed057ba7f884e0fb267809707b2657ca034359a6",
+      "family": "libfmp",
+      "mode": "registered_cold_batch",
+      "prepared": false,
+      "driver_case": "archived_variant",
+      "original": {
+        "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v1/viterbi_log_likelihood-mixed-native/original.json",
+        "sha256": "c0ff8924cbc208e2c4bd8760e7132579211da757d816bbbd8610aa958ea1d2a4"
+      },
+      "authority": {
+        "cohort": "original-libfmp-variants-v1",
+        "execution": {
+          "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v1.execution.json",
+          "sha256": "06a3df300d7f6ddecd619e268c664b283188069267b91b9d8eb5692589ff5a38"
+        },
+        "complete_prefix": {
+          "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v1-prefix-seal.json",
+          "sha256": "62f86142da3b0577fc1f2ed6b57f6b52b0c6d305b4d28ee9f1369365b4db6d0a"
+        }
+      },
+      "configuration": {
+        "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/variant-inputs-libfmp-v1/viterbi_log_likelihood-mixed-native/case.json",
+        "sha256": "ec7769c18a6bf8a628c9a5e4adec596cd428fa838c8bd88053557211fcc84053"
+      },
+      "original_status": "available",
+      "settings": {
+        "input_dtype": {
+          "dtype": "utf8",
+          "value": "float32"
+        },
+        "A_dtype": {
+          "dtype": "utf8",
+          "value": "float64"
+        }
+      },
+      "input_records": {
+        "A": {
+          "dtype": "float64-le",
+          "real": {
+            "path": "input-A.bin",
+            "dtype": "float64-le",
+            "shape": [
+              3,
+              3
+            ],
+            "sha256": "89199cafa208f814b1db3e86ca789537fc5da4870032be4238ba745731668ce9",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "C": {
+          "dtype": "float32-le",
+          "real": {
+            "path": "input-C.bin",
+            "dtype": "float32-le",
+            "shape": [
+              1,
+              3
+            ],
+            "sha256": "7f4909b3e91165e0b20bf48416cb0a1ef87fd670276bea6a352b2022fdef4b6f",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "B_O": {
+          "dtype": "float32-le",
+          "real": {
+            "path": "input-B_O.bin",
+            "dtype": "float32-le",
+            "shape": [
+              3,
+              7
+            ],
+            "sha256": "119de00cde1fbcefc417550a193b3349ebc5f2d066e17d3dd203c6a7b9b9d86d",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        }
+      },
+      "expected_fields": {
+        "S_mat": {
+          "dtype": "int32-le",
+          "shape": [
+            3,
+            7
+          ]
+        },
+        "S_opt": {
+          "dtype": "int32-le",
+          "shape": [
+            7
+          ]
+        },
+        "D_log": {
+          "dtype": "float64-le",
+          "shape": [
+            3,
+            7
+          ]
+        },
+        "E": {
+          "dtype": "int32-le",
+          "shape": [
+            3,
+            6
+          ]
+        }
+      },
+      "source_outputs": {
+        "S_mat": {
+          "path": "output-S_mat.bin",
+          "dtype": "int32-le",
+          "shape": [
+            3,
+            7
+          ],
+          "sha256": "bbf9213a690c56cff726a0b4f085f5e63b37572b3d8462bfc3ed3efdb1a60b1f",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "S_opt": {
+          "path": "output-S_opt.bin",
+          "dtype": "int32-le",
+          "shape": [
+            7
+          ],
+          "sha256": "6e12e08429365fe86d0f3b96ca78d07653a81de9e2f2b2dee58caa18c7c28295",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "D_log": {
+          "path": "output-D_log.bin",
+          "dtype": "float64-le",
+          "shape": [
+            3,
+            7
+          ],
+          "sha256": "e29da390e97013cf514c124a9d25d0c5d6214651d9e4edc6574d20f31dab682a",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "E": {
+          "path": "output-E.bin",
+          "dtype": "int32-le",
+          "shape": [
+            3,
+            6
+          ],
+          "sha256": "ef67db8a13e3ce61a01268e911313279fb61b018db51dcc15090e1f3b8b59be6",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        }
+      },
+      "policies": {
+        "S_opt": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "E": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "D_log": {
+          "mode": "absolute_relative",
+          "absolute": 2e-10,
+          "relative": 1e-08,
+          "rationale": "Pre-output Float64 arithmetic budget, preserving source Float32 intermediate operations where specified"
+        },
+        "S_mat": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        }
+      },
+      "exact_additional_checks": {},
+      "historical_original_namespace": "C:\\Users\\Koba\\.codex\\worktrees\\mir-native-librosa-fmp\\shared-frontend-source\\.agent-workspace\\mir-d\\original-libfmp-variants-v1\\viterbi_log_likelihood-mixed-native\\original.json",
+      "result_state": "AWAITING_CURRENT_EXECUTION"
+    },
+    {
+      "id": "chord-all-f32-None",
+      "kind": "mir.libfmp.chord_recognition_all",
+      "observer": "mir_d_runtime_observer.exe",
+      "source_pin": "ed057ba7f884e0fb267809707b2657ca034359a6",
+      "family": "libfmp",
+      "mode": "registered_cold_batch",
+      "prepared": false,
+      "driver_case": "archived_variant",
+      "original": {
+        "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v2-subset/chord-all-f32-None/original.json",
+        "sha256": "f67d66ea296529ec4352a06cbcf74434b06b7edd9c930fcce8a53dc4abb229ce"
+      },
+      "authority": {
+        "cohort": "original-libfmp-variants-v2-subset",
+        "execution": {
+          "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v2-subset.execution.json",
+          "sha256": "38bdad396e9a4d40f98863e224695b4cd6125de83cf4be4dc235c8ceddfc36ec"
+        },
+        "policy_backup": {
+          "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/variant-inputs-libfmp-v1/pre-output-policy.json",
+          "sha256": "e36d4b14c932ef4c7aca40b4da07eff2abf3cd0613b2499b3caceb0a7e609e0e"
+        }
+      },
+      "configuration": {
+        "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/variant-inputs-libfmp-v1/chord-all-f32-None/case-output-union-v2.json",
+        "sha256": "e2ecf893682b80d0799e1e0afb0b531920f9248a891c4149a121e4f5ec3bf435"
+      },
+      "original_status": "available",
+      "settings": {
+        "input_dtype": {
+          "dtype": "utf8",
+          "value": "float32"
+        }
+      },
+      "input_records": {
+        "X": {
+          "dtype": "float32-le",
+          "real": {
+            "path": "input-X.bin",
+            "dtype": "float32-le",
+            "shape": [
+              12,
+              21
+            ],
+            "sha256": "ea4a8736c4ca0c8edbde332714a3401b394946b07d6822b51075cd58dd44306c",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "ann_matrix": {
+          "dtype": "float32-le",
+          "real": {
+            "path": "input-ann_matrix.bin",
+            "dtype": "float32-le",
+            "shape": [
+              24,
+              21
+            ],
+            "sha256": "f265d738e43f2faa885b080f8af27470cc132fe7aeb2584d822288bbda06c052",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        }
+      },
+      "expected_fields": {
+        "result_Tem_P": {
+          "dtype": "float64-le",
+          "shape": []
+        },
+        "result_Tem_R": {
+          "dtype": "float64-le",
+          "shape": []
+        },
+        "result_Tem_F": {
+          "dtype": "float64-le",
+          "shape": []
+        },
+        "result_Tem_TP": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_Tem_FP": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_Tem_FN": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_HMM_P": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_HMM_R": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_HMM_F": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_HMM_TP": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_HMM_FP": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_HMM_FN": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "chord_Tem": {
+          "dtype": "int32-le",
+          "shape": [
+            24,
+            21
+          ]
+        },
+        "chord_HMM": {
+          "dtype": "int32-le",
+          "shape": [
+            24,
+            21
+          ]
+        },
+        "chord_sim": {
+          "dtype": "float64-le",
+          "shape": [
+            24,
+            21
+          ]
+        }
+      },
+      "source_outputs": {
+        "result_Tem_P": {
+          "path": "output-result_Tem_P.bin",
+          "dtype": "float64-le",
+          "shape": [],
+          "sha256": "b145f8e08eba5c644267956f5511194399ec30b278320f82e58a46f226069a99",
+          "axes": [],
+          "order": "C"
+        },
+        "result_Tem_R": {
+          "path": "output-result_Tem_R.bin",
+          "dtype": "float64-le",
+          "shape": [],
+          "sha256": "b145f8e08eba5c644267956f5511194399ec30b278320f82e58a46f226069a99",
+          "axes": [],
+          "order": "C"
+        },
+        "result_Tem_F": {
+          "path": "output-result_Tem_F.bin",
+          "dtype": "float64-le",
+          "shape": [],
+          "sha256": "b145f8e08eba5c644267956f5511194399ec30b278320f82e58a46f226069a99",
+          "axes": [],
+          "order": "C"
+        },
+        "result_Tem_TP": {
+          "path": "output-result_Tem_TP.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "35be322d094f9d154a8aba4733b8497f180353bd7ae7b0a15f90b586b549f28b",
+          "axes": [],
+          "order": "C"
+        },
+        "result_Tem_FP": {
+          "path": "output-result_Tem_FP.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "e48d939f60d90eb530fe27e3605e548e51c7232e13baddfdfeaa4e04fb478319",
+          "axes": [],
+          "order": "C"
+        },
+        "result_Tem_FN": {
+          "path": "output-result_Tem_FN.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "e48d939f60d90eb530fe27e3605e548e51c7232e13baddfdfeaa4e04fb478319",
+          "axes": [],
+          "order": "C"
+        },
+        "result_HMM_P": {
+          "path": "output-result_HMM_P.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc",
+          "axes": [],
+          "order": "C"
+        },
+        "result_HMM_R": {
+          "path": "output-result_HMM_R.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc",
+          "axes": [],
+          "order": "C"
+        },
+        "result_HMM_F": {
+          "path": "output-result_HMM_F.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc",
+          "axes": [],
+          "order": "C"
+        },
+        "result_HMM_TP": {
+          "path": "output-result_HMM_TP.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc",
+          "axes": [],
+          "order": "C"
+        },
+        "result_HMM_FP": {
+          "path": "output-result_HMM_FP.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "debcea1f166010e428df48387304e45c0bf7843a1fa7f1beb38f852228df789b",
+          "axes": [],
+          "order": "C"
+        },
+        "result_HMM_FN": {
+          "path": "output-result_HMM_FN.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "debcea1f166010e428df48387304e45c0bf7843a1fa7f1beb38f852228df789b",
+          "axes": [],
+          "order": "C"
+        },
+        "chord_Tem": {
+          "path": "output-chord_Tem.bin",
+          "dtype": "int32-le",
+          "shape": [
+            24,
+            21
+          ],
+          "sha256": "fbbc85297d40193adb74272aa4a0716f3701ad3287e062a708989356ab825735",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "chord_HMM": {
+          "path": "output-chord_HMM.bin",
+          "dtype": "int32-le",
+          "shape": [
+            24,
+            21
+          ],
+          "sha256": "6618598f19032289d75fa79f1d283f7c9097219652eb611092ec06015f5ca259",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "chord_sim": {
+          "path": "output-chord_sim.bin",
+          "dtype": "float64-le",
+          "shape": [
+            24,
+            21
+          ],
+          "sha256": "0833b0e6e7a4756b9c4ab375bd77635c2a2ad2a807e9709acf564d12b7a5c931",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        }
+      },
+      "policies": {
+        "chord_Tem": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "chord_HMM": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "chord_sim": {
+          "mode": "absolute_relative",
+          "absolute": 2e-10,
+          "relative": 1e-08,
+          "rationale": "Pre-output Float64 arithmetic budget, preserving source Float32 intermediate operations where specified"
+        },
+        "result_Tem_P": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_Tem_R": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_Tem_F": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_Tem_TP": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_Tem_FP": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_Tem_FN": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_HMM_P": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_HMM_R": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_HMM_F": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_HMM_TP": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_HMM_FP": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_HMM_FN": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        }
+      },
+      "exact_additional_checks": {},
+      "historical_original_namespace": "C:\\Users\\Koba\\.codex\\worktrees\\mir-native-librosa-fmp\\shared-frontend-source\\.agent-workspace\\mir-d\\original-libfmp-variants-v2-subset\\chord-all-f32-None\\original.json",
+      "result_state": "AWAITING_CURRENT_EXECUTION"
+    },
+    {
+      "id": "chord-all-f32-mean",
+      "kind": "mir.libfmp.chord_recognition_all",
+      "observer": "mir_d_runtime_observer.exe",
+      "source_pin": "ed057ba7f884e0fb267809707b2657ca034359a6",
+      "family": "libfmp",
+      "mode": "registered_cold_batch",
+      "prepared": false,
+      "driver_case": "archived_variant",
+      "original": {
+        "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v2-subset/chord-all-f32-mean/original.json",
+        "sha256": "6d14b0e577642767bbee122363f88477ce6d26952e7e4891e9171ddc90f54873"
+      },
+      "authority": {
+        "cohort": "original-libfmp-variants-v2-subset",
+        "execution": {
+          "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v2-subset.execution.json",
+          "sha256": "38bdad396e9a4d40f98863e224695b4cd6125de83cf4be4dc235c8ceddfc36ec"
+        },
+        "policy_backup": {
+          "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/variant-inputs-libfmp-v1/pre-output-policy.json",
+          "sha256": "e36d4b14c932ef4c7aca40b4da07eff2abf3cd0613b2499b3caceb0a7e609e0e"
+        }
+      },
+      "configuration": {
+        "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/variant-inputs-libfmp-v1/chord-all-f32-mean/case-output-union-v2.json",
+        "sha256": "4947bec75593a59b904aaa445c3adc99673d1aabcbcd68befa08503a1289cfb1"
+      },
+      "original_status": "available",
+      "settings": {
+        "input_dtype": {
+          "dtype": "utf8",
+          "value": "float32"
+        },
+        "filt_len": {
+          "dtype": "int64",
+          "value": 3
+        },
+        "filt_type": {
+          "dtype": "utf8",
+          "value": "mean"
+        }
+      },
+      "input_records": {
+        "X": {
+          "dtype": "float32-le",
+          "real": {
+            "path": "input-X.bin",
+            "dtype": "float32-le",
+            "shape": [
+              12,
+              21
+            ],
+            "sha256": "ea4a8736c4ca0c8edbde332714a3401b394946b07d6822b51075cd58dd44306c",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "ann_matrix": {
+          "dtype": "float32-le",
+          "real": {
+            "path": "input-ann_matrix.bin",
+            "dtype": "float32-le",
+            "shape": [
+              24,
+              21
+            ],
+            "sha256": "f265d738e43f2faa885b080f8af27470cc132fe7aeb2584d822288bbda06c052",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        }
+      },
+      "expected_fields": {
+        "result_Tem_P": {
+          "dtype": "float64-le",
+          "shape": []
+        },
+        "result_Tem_R": {
+          "dtype": "float64-le",
+          "shape": []
+        },
+        "result_Tem_F": {
+          "dtype": "float64-le",
+          "shape": []
+        },
+        "result_Tem_TP": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_Tem_FP": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_Tem_FN": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_HMM_P": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_HMM_R": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_HMM_F": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_HMM_TP": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_HMM_FP": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_HMM_FN": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "chord_Tem": {
+          "dtype": "int32-le",
+          "shape": [
+            24,
+            21
+          ]
+        },
+        "chord_HMM": {
+          "dtype": "int32-le",
+          "shape": [
+            24,
+            21
+          ]
+        },
+        "chord_sim": {
+          "dtype": "float64-le",
+          "shape": [
+            24,
+            21
+          ]
+        }
+      },
+      "source_outputs": {
+        "result_Tem_P": {
+          "path": "output-result_Tem_P.bin",
+          "dtype": "float64-le",
+          "shape": [],
+          "sha256": "ee6d38a4a42df34ab68128f87a8d76848b168dbad22b47fe04382563390ed469",
+          "axes": [],
+          "order": "C"
+        },
+        "result_Tem_R": {
+          "path": "output-result_Tem_R.bin",
+          "dtype": "float64-le",
+          "shape": [],
+          "sha256": "ee6d38a4a42df34ab68128f87a8d76848b168dbad22b47fe04382563390ed469",
+          "axes": [],
+          "order": "C"
+        },
+        "result_Tem_F": {
+          "path": "output-result_Tem_F.bin",
+          "dtype": "float64-le",
+          "shape": [],
+          "sha256": "ee6d38a4a42df34ab68128f87a8d76848b168dbad22b47fe04382563390ed469",
+          "axes": [],
+          "order": "C"
+        },
+        "result_Tem_TP": {
+          "path": "output-result_Tem_TP.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "d86e8112f3c4c4442126f8e9f44f16867da487f29052bf91b810457db34209a4",
+          "axes": [],
+          "order": "C"
+        },
+        "result_Tem_FP": {
+          "path": "output-result_Tem_FP.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "1023cd53096fa66c8a605b9cd21f77cb3f8cd12f855482b27c01e85c95b9515f",
+          "axes": [],
+          "order": "C"
+        },
+        "result_Tem_FN": {
+          "path": "output-result_Tem_FN.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "1023cd53096fa66c8a605b9cd21f77cb3f8cd12f855482b27c01e85c95b9515f",
+          "axes": [],
+          "order": "C"
+        },
+        "result_HMM_P": {
+          "path": "output-result_HMM_P.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc",
+          "axes": [],
+          "order": "C"
+        },
+        "result_HMM_R": {
+          "path": "output-result_HMM_R.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc",
+          "axes": [],
+          "order": "C"
+        },
+        "result_HMM_F": {
+          "path": "output-result_HMM_F.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc",
+          "axes": [],
+          "order": "C"
+        },
+        "result_HMM_TP": {
+          "path": "output-result_HMM_TP.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc",
+          "axes": [],
+          "order": "C"
+        },
+        "result_HMM_FP": {
+          "path": "output-result_HMM_FP.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "debcea1f166010e428df48387304e45c0bf7843a1fa7f1beb38f852228df789b",
+          "axes": [],
+          "order": "C"
+        },
+        "result_HMM_FN": {
+          "path": "output-result_HMM_FN.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "debcea1f166010e428df48387304e45c0bf7843a1fa7f1beb38f852228df789b",
+          "axes": [],
+          "order": "C"
+        },
+        "chord_Tem": {
+          "path": "output-chord_Tem.bin",
+          "dtype": "int32-le",
+          "shape": [
+            24,
+            21
+          ],
+          "sha256": "3ddbb722d144b60ff922320ccb60e6e03c0aafb90a889d7776d504239986c842",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "chord_HMM": {
+          "path": "output-chord_HMM.bin",
+          "dtype": "int32-le",
+          "shape": [
+            24,
+            21
+          ],
+          "sha256": "6618598f19032289d75fa79f1d283f7c9097219652eb611092ec06015f5ca259",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "chord_sim": {
+          "path": "output-chord_sim.bin",
+          "dtype": "float64-le",
+          "shape": [
+            24,
+            21
+          ],
+          "sha256": "80bb929802a31910e66cda843bb0b4d1917bc3561820e4d38b092c9873cccd80",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        }
+      },
+      "policies": {
+        "chord_Tem": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "chord_HMM": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "chord_sim": {
+          "mode": "absolute_relative",
+          "absolute": 2e-10,
+          "relative": 1e-08,
+          "rationale": "Pre-output Float64 arithmetic budget, preserving source Float32 intermediate operations where specified"
+        },
+        "result_Tem_P": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_Tem_R": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_Tem_F": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_Tem_TP": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_Tem_FP": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_Tem_FN": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_HMM_P": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_HMM_R": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_HMM_F": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_HMM_TP": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_HMM_FP": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_HMM_FN": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        }
+      },
+      "exact_additional_checks": {},
+      "historical_original_namespace": "C:\\Users\\Koba\\.codex\\worktrees\\mir-native-librosa-fmp\\shared-frontend-source\\.agent-workspace\\mir-d\\original-libfmp-variants-v2-subset\\chord-all-f32-mean\\original.json",
+      "result_state": "AWAITING_CURRENT_EXECUTION"
+    },
+    {
+      "id": "chord-all-f32-median",
+      "kind": "mir.libfmp.chord_recognition_all",
+      "observer": "mir_d_runtime_observer.exe",
+      "source_pin": "ed057ba7f884e0fb267809707b2657ca034359a6",
+      "family": "libfmp",
+      "mode": "registered_cold_batch",
+      "prepared": false,
+      "driver_case": "archived_variant",
+      "original": {
+        "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v2-subset/chord-all-f32-median/original.json",
+        "sha256": "e98286b5648aa7e33bf76897126c069932a86c52d15ab706f0e60ac3b08751da"
+      },
+      "authority": {
+        "cohort": "original-libfmp-variants-v2-subset",
+        "execution": {
+          "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/original-libfmp-variants-v2-subset.execution.json",
+          "sha256": "38bdad396e9a4d40f98863e224695b4cd6125de83cf4be4dc235c8ceddfc36ec"
+        },
+        "policy_backup": {
+          "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/variant-inputs-libfmp-v1/pre-output-policy.json",
+          "sha256": "e36d4b14c932ef4c7aca40b4da07eff2abf3cd0613b2499b3caceb0a7e609e0e"
+        }
+      },
+      "configuration": {
+        "path": "mir-retired-worktrees-2026-11-16/librosa-fmp/.agent-workspace/mir-d/variant-inputs-libfmp-v1/chord-all-f32-median/case-output-union-v2.json",
+        "sha256": "82e9e96e75f75b8c4507eee4b56393376e792ddfb6f014519ebe81b3b798bd29"
+      },
+      "original_status": "available",
+      "settings": {
+        "input_dtype": {
+          "dtype": "utf8",
+          "value": "float32"
+        },
+        "filt_len": {
+          "dtype": "int64",
+          "value": 3
+        },
+        "filt_type": {
+          "dtype": "utf8",
+          "value": "median"
+        }
+      },
+      "input_records": {
+        "X": {
+          "dtype": "float32-le",
+          "real": {
+            "path": "input-X.bin",
+            "dtype": "float32-le",
+            "shape": [
+              12,
+              21
+            ],
+            "sha256": "ea4a8736c4ca0c8edbde332714a3401b394946b07d6822b51075cd58dd44306c",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "ann_matrix": {
+          "dtype": "float32-le",
+          "real": {
+            "path": "input-ann_matrix.bin",
+            "dtype": "float32-le",
+            "shape": [
+              24,
+              21
+            ],
+            "sha256": "f265d738e43f2faa885b080f8af27470cc132fe7aeb2584d822288bbda06c052",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        }
+      },
+      "expected_fields": {
+        "result_Tem_P": {
+          "dtype": "float64-le",
+          "shape": []
+        },
+        "result_Tem_R": {
+          "dtype": "float64-le",
+          "shape": []
+        },
+        "result_Tem_F": {
+          "dtype": "float64-le",
+          "shape": []
+        },
+        "result_Tem_TP": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_Tem_FP": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_Tem_FN": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_HMM_P": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_HMM_R": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_HMM_F": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_HMM_TP": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_HMM_FP": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_HMM_FN": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "chord_Tem": {
+          "dtype": "int32-le",
+          "shape": [
+            24,
+            21
+          ]
+        },
+        "chord_HMM": {
+          "dtype": "int32-le",
+          "shape": [
+            24,
+            21
+          ]
+        },
+        "chord_sim": {
+          "dtype": "float64-le",
+          "shape": [
+            24,
+            21
+          ]
+        }
+      },
+      "source_outputs": {
+        "result_Tem_P": {
+          "path": "output-result_Tem_P.bin",
+          "dtype": "float64-le",
+          "shape": [],
+          "sha256": "ee6d38a4a42df34ab68128f87a8d76848b168dbad22b47fe04382563390ed469",
+          "axes": [],
+          "order": "C"
+        },
+        "result_Tem_R": {
+          "path": "output-result_Tem_R.bin",
+          "dtype": "float64-le",
+          "shape": [],
+          "sha256": "ee6d38a4a42df34ab68128f87a8d76848b168dbad22b47fe04382563390ed469",
+          "axes": [],
+          "order": "C"
+        },
+        "result_Tem_F": {
+          "path": "output-result_Tem_F.bin",
+          "dtype": "float64-le",
+          "shape": [],
+          "sha256": "ee6d38a4a42df34ab68128f87a8d76848b168dbad22b47fe04382563390ed469",
+          "axes": [],
+          "order": "C"
+        },
+        "result_Tem_TP": {
+          "path": "output-result_Tem_TP.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "d86e8112f3c4c4442126f8e9f44f16867da487f29052bf91b810457db34209a4",
+          "axes": [],
+          "order": "C"
+        },
+        "result_Tem_FP": {
+          "path": "output-result_Tem_FP.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "1023cd53096fa66c8a605b9cd21f77cb3f8cd12f855482b27c01e85c95b9515f",
+          "axes": [],
+          "order": "C"
+        },
+        "result_Tem_FN": {
+          "path": "output-result_Tem_FN.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "1023cd53096fa66c8a605b9cd21f77cb3f8cd12f855482b27c01e85c95b9515f",
+          "axes": [],
+          "order": "C"
+        },
+        "result_HMM_P": {
+          "path": "output-result_HMM_P.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc",
+          "axes": [],
+          "order": "C"
+        },
+        "result_HMM_R": {
+          "path": "output-result_HMM_R.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc",
+          "axes": [],
+          "order": "C"
+        },
+        "result_HMM_F": {
+          "path": "output-result_HMM_F.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc",
+          "axes": [],
+          "order": "C"
+        },
+        "result_HMM_TP": {
+          "path": "output-result_HMM_TP.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc",
+          "axes": [],
+          "order": "C"
+        },
+        "result_HMM_FP": {
+          "path": "output-result_HMM_FP.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "debcea1f166010e428df48387304e45c0bf7843a1fa7f1beb38f852228df789b",
+          "axes": [],
+          "order": "C"
+        },
+        "result_HMM_FN": {
+          "path": "output-result_HMM_FN.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "debcea1f166010e428df48387304e45c0bf7843a1fa7f1beb38f852228df789b",
+          "axes": [],
+          "order": "C"
+        },
+        "chord_Tem": {
+          "path": "output-chord_Tem.bin",
+          "dtype": "int32-le",
+          "shape": [
+            24,
+            21
+          ],
+          "sha256": "3ddbb722d144b60ff922320ccb60e6e03c0aafb90a889d7776d504239986c842",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "chord_HMM": {
+          "path": "output-chord_HMM.bin",
+          "dtype": "int32-le",
+          "shape": [
+            24,
+            21
+          ],
+          "sha256": "b28c4d12e099ae3868a67f62d68fce2b1a9869d35490a124054998eb7b24729f",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "chord_sim": {
+          "path": "output-chord_sim.bin",
+          "dtype": "float64-le",
+          "shape": [
+            24,
+            21
+          ],
+          "sha256": "05395afa9d1f49e4b4d459b897eb138269d8381a80d1a945caf2c28cb555c5c3",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        }
+      },
+      "policies": {
+        "chord_Tem": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "chord_HMM": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "chord_sim": {
+          "mode": "absolute_relative",
+          "absolute": 2e-10,
+          "relative": 1e-08,
+          "rationale": "Pre-output Float64 arithmetic budget, preserving source Float32 intermediate operations where specified"
+        },
+        "result_Tem_P": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_Tem_R": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_Tem_F": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_Tem_TP": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_Tem_FP": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_Tem_FN": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_HMM_P": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_HMM_R": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_HMM_F": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_HMM_TP": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_HMM_FP": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_HMM_FN": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        }
+      },
+      "exact_additional_checks": {},
+      "historical_original_namespace": "C:\\Users\\Koba\\.codex\\worktrees\\mir-native-librosa-fmp\\shared-frontend-source\\.agent-workspace\\mir-d\\original-libfmp-variants-v2-subset\\chord-all-f32-median\\original.json",
+      "result_state": "AWAITING_CURRENT_EXECUTION"
+    },
+    {
+      "id": "generate_chord_templates-False",
+      "kind": "mir.libfmp.generate_chord_templates",
+      "observer": "mir_d_runtime_observer.exe",
+      "source_pin": "ed057ba7f884e0fb267809707b2657ca034359a6",
+      "family": "libfmp",
+      "mode": "registered_cold_batch",
+      "prepared": false,
+      "driver_case": "f_chord_templates",
+      "original": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-cases/libfmp-v1/generate_chord_templates-False/original.json",
+        "sha256": "fbbbb5e29ea7c8f61e9b3ddac973b01e86785104cf503e9975495a453e4c8cd5"
+      },
+      "authority": {
+        "summary": {
+          "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-cases/libfmp-v1/summary.json",
+          "sha256": "1d2af6324ebe2bd73ad778b34746c2233143bf363e74bf2e73094a9a25788058"
+        },
+        "producer_history": {
+          "path": "mir-f-review-v4/sources/tests/tools/mir_originals/run_python_originals.py",
+          "sha256": "f07bf95d999ce94c23d09f36c0fb9188118cc1453dcd67849645e0cbbdc49f8e"
+        }
+      },
+      "original_status": "available",
+      "settings": {
+        "nonchord": {
+          "dtype": "bool",
+          "value": false
+        }
+      },
+      "input_records": {},
+      "source_outputs": {
+        "chord_templates": {
+          "path": "output-chord_templates.bin",
+          "dtype": "float64-le",
+          "shape": [
+            12,
+            24
+          ],
+          "sha256": "7d3e3352aedb37dbfd45bdee140e61e0990f959fa651bf54811c29fd1e1658d1",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        }
+      },
+      "policies": {
+        "chord_templates": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        }
+      },
+      "expected_fields": {
+        "chord_templates": {
+          "dtype": "float64-le",
+          "shape": [
+            12,
+            24
+          ]
+        }
+      },
+      "historical_original_namespace": "C:\\Users\\Koba\\.codex\\worktrees\\mir-native-oracles\\shared-frontend-source\\.agent-workspace\\mir-original-cases\\libfmp-v1\\generate_chord_templates-False\\original.json",
+      "result_state": "AWAITING_CURRENT_EXECUTION",
+      "policy_basis": "Pinned source constructs and rolls binary-valued triads, with an optional exact nonchord column."
+    },
+    {
+      "id": "generate_chord_templates-True",
+      "kind": "mir.libfmp.generate_chord_templates",
+      "observer": "mir_d_runtime_observer.exe",
+      "source_pin": "ed057ba7f884e0fb267809707b2657ca034359a6",
+      "family": "libfmp",
+      "mode": "registered_cold_batch",
+      "prepared": false,
+      "driver_case": "f_chord_templates",
+      "original": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-cases/libfmp-v1/generate_chord_templates-True/original.json",
+        "sha256": "952390bac6487d580a682e91cba10382b983bb10e73d0633b85095a94ddb8ee7"
+      },
+      "authority": {
+        "summary": {
+          "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-cases/libfmp-v1/summary.json",
+          "sha256": "1d2af6324ebe2bd73ad778b34746c2233143bf363e74bf2e73094a9a25788058"
+        },
+        "producer_history": {
+          "path": "mir-f-review-v4/sources/tests/tools/mir_originals/run_python_originals.py",
+          "sha256": "f07bf95d999ce94c23d09f36c0fb9188118cc1453dcd67849645e0cbbdc49f8e"
+        }
+      },
+      "original_status": "available",
+      "settings": {
+        "nonchord": {
+          "dtype": "bool",
+          "value": true
+        }
+      },
+      "input_records": {},
+      "source_outputs": {
+        "chord_templates": {
+          "path": "output-chord_templates.bin",
+          "dtype": "float64-le",
+          "shape": [
+            12,
+            25
+          ],
+          "sha256": "eb26e0c10a0f40267e90d382db854972dffd0cb77a6d590a9b90c8762a8f35bc",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        }
+      },
+      "policies": {
+        "chord_templates": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        }
+      },
+      "expected_fields": {
+        "chord_templates": {
+          "dtype": "float64-le",
+          "shape": [
+            12,
+            25
+          ]
+        }
+      },
+      "historical_original_namespace": "C:\\Users\\Koba\\.codex\\worktrees\\mir-native-oracles\\shared-frontend-source\\.agent-workspace\\mir-original-cases\\libfmp-v1\\generate_chord_templates-True\\original.json",
+      "result_state": "AWAITING_CURRENT_EXECUTION",
+      "policy_basis": "Pinned source constructs and rolls binary-valued triads, with an optional exact nonchord column."
+    },
+    {
+      "id": "chord_recognition_template-2",
+      "kind": "mir.libfmp.chord_recognition_template",
+      "observer": "mir_d_runtime_observer.exe",
+      "source_pin": "ed057ba7f884e0fb267809707b2657ca034359a6",
+      "family": "libfmp",
+      "mode": "registered_cold_batch",
+      "prepared": false,
+      "driver_case": "f_batch",
+      "original": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-cases/libfmp-v1/chord_recognition_template-2/original.json",
+        "sha256": "e04cac4013b96f4461bf97210a21d17f7bdb68cc78969810bd647e17ceac56fb"
+      },
+      "authority": {
+        "summary": {
+          "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-cases/libfmp-v1/summary.json",
+          "sha256": "1d2af6324ebe2bd73ad778b34746c2233143bf363e74bf2e73094a9a25788058"
+        },
+        "producer_history": {
+          "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-source-history/run_python_originals-v1.py",
+          "sha256": "f07bf95d999ce94c23d09f36c0fb9188118cc1453dcd67849645e0cbbdc49f8e"
+        }
+      },
+      "original_status": "available",
+      "settings": {
+        "norm_sim": {
+          "dtype": "utf8",
+          "value": "2"
+        },
+        "nonchord": {
+          "dtype": "bool",
+          "value": false
+        },
+        "input_dtype": {
+          "dtype": "utf8",
+          "value": "float64"
+        }
+      },
+      "input_records": {
+        "X": {
+          "dtype": "float64-le",
+          "real": {
+            "path": "input-X.bin",
+            "dtype": "float64-le",
+            "shape": [
+              12,
+              9
+            ],
+            "sha256": "5b3360667294d65d1f6fd0650c20290542a60c064adef7d27d4d817c1b2888a2",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        }
+      },
+      "expected_fields": {
+        "chord_sim": {
+          "dtype": "float64-le",
+          "shape": [
+            24,
+            9
+          ]
+        },
+        "chord_max": {
+          "dtype": "int32-le",
+          "shape": [
+            24,
+            9
+          ]
+        }
+      },
+      "source_outputs": {
+        "chord_sim": {
+          "path": "output-chord_sim.bin",
+          "dtype": "float64-le",
+          "shape": [
+            24,
+            9
+          ],
+          "sha256": "eaf80ebd1ed37d1b82eeab3c9b069a7fbf7503e954c2e27e4e694f62473d037e",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "chord_max": {
+          "path": "output-chord_max.bin",
+          "dtype": "int32-le",
+          "shape": [
+            24,
+            9
+          ],
+          "sha256": "df05f4a9bbec0b91b3743a936983663e2c2ae06fe7937b375ec2951e5973a8cf",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        }
+      },
+      "history": {
+        "kind": "sealed_api_observation",
+        "exact_original_subprocess_argv": false
+      },
+      "policies": {
+        "chord_sim": {
+          "mode": "absolute_relative",
+          "absolute": 2e-10,
+          "relative": 1e-08,
+          "rationale": "Pre-output Float64 arithmetic budget, preserving source Float32 intermediate operations where specified"
+        },
+        "chord_max": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        }
+      },
+      "exact_additional_checks": {},
+      "historical_original_namespace": "C:\\Users\\Koba\\.codex\\worktrees\\mir-native-oracles\\shared-frontend-source\\.agent-workspace\\mir-original-cases\\libfmp-v1\\chord_recognition_template-2\\original.json",
+      "result_state": "AWAITING_CURRENT_EXECUTION"
+    },
+    {
+      "id": "chord_recognition_template-max",
+      "kind": "mir.libfmp.chord_recognition_template",
+      "observer": "mir_d_runtime_observer.exe",
+      "source_pin": "ed057ba7f884e0fb267809707b2657ca034359a6",
+      "family": "libfmp",
+      "mode": "registered_cold_batch",
+      "prepared": false,
+      "driver_case": "f_batch",
+      "original": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-cases/libfmp-v1/chord_recognition_template-max/original.json",
+        "sha256": "57016322910e03ff5e69465cd0776043164cd0b05aeec46676c98a2ca42f8def"
+      },
+      "authority": {
+        "summary": {
+          "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-cases/libfmp-v1/summary.json",
+          "sha256": "1d2af6324ebe2bd73ad778b34746c2233143bf363e74bf2e73094a9a25788058"
+        },
+        "producer_history": {
+          "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-source-history/run_python_originals-v1.py",
+          "sha256": "f07bf95d999ce94c23d09f36c0fb9188118cc1453dcd67849645e0cbbdc49f8e"
+        }
+      },
+      "original_status": "available",
+      "settings": {
+        "norm_sim": {
+          "dtype": "utf8",
+          "value": "max"
+        },
+        "nonchord": {
+          "dtype": "bool",
+          "value": false
+        },
+        "input_dtype": {
+          "dtype": "utf8",
+          "value": "float64"
+        }
+      },
+      "input_records": {
+        "X": {
+          "dtype": "float64-le",
+          "real": {
+            "path": "input-X.bin",
+            "dtype": "float64-le",
+            "shape": [
+              12,
+              9
+            ],
+            "sha256": "5b3360667294d65d1f6fd0650c20290542a60c064adef7d27d4d817c1b2888a2",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        }
+      },
+      "expected_fields": {
+        "chord_sim": {
+          "dtype": "float64-le",
+          "shape": [
+            24,
+            9
+          ]
+        },
+        "chord_max": {
+          "dtype": "int32-le",
+          "shape": [
+            24,
+            9
+          ]
+        }
+      },
+      "source_outputs": {
+        "chord_sim": {
+          "path": "output-chord_sim.bin",
+          "dtype": "float64-le",
+          "shape": [
+            24,
+            9
+          ],
+          "sha256": "f8299d6c47ac555e81abe6ef9eaee038de2e7d82457e462a42973372e519c739",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "chord_max": {
+          "path": "output-chord_max.bin",
+          "dtype": "int32-le",
+          "shape": [
+            24,
+            9
+          ],
+          "sha256": "df05f4a9bbec0b91b3743a936983663e2c2ae06fe7937b375ec2951e5973a8cf",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        }
+      },
+      "history": {
+        "kind": "sealed_api_observation",
+        "exact_original_subprocess_argv": false
+      },
+      "policies": {
+        "chord_sim": {
+          "mode": "absolute_relative",
+          "absolute": 2e-10,
+          "relative": 1e-08,
+          "rationale": "Pre-output Float64 arithmetic budget, preserving source Float32 intermediate operations where specified"
+        },
+        "chord_max": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        }
+      },
+      "exact_additional_checks": {},
+      "historical_original_namespace": "C:\\Users\\Koba\\.codex\\worktrees\\mir-native-oracles\\shared-frontend-source\\.agent-workspace\\mir-original-cases\\libfmp-v1\\chord_recognition_template-max\\original.json",
+      "result_state": "AWAITING_CURRENT_EXECUTION"
+    },
+    {
+      "id": "viterbi-two_state",
+      "kind": "mir.libfmp.viterbi",
+      "observer": "mir_d_runtime_observer.exe",
+      "source_pin": "ed057ba7f884e0fb267809707b2657ca034359a6",
+      "family": "libfmp",
+      "mode": "registered_cold_batch",
+      "prepared": false,
+      "driver_case": "f_batch",
+      "original": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-cases/libfmp-v1/viterbi-two_state/original.json",
+        "sha256": "137c6bb68a335a808930006564ede101400ddc3d067cab2853a653b71957cb22"
+      },
+      "authority": {
+        "summary": {
+          "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-cases/libfmp-v1/summary.json",
+          "sha256": "1d2af6324ebe2bd73ad778b34746c2233143bf363e74bf2e73094a9a25788058"
+        },
+        "producer_history": {
+          "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-source-history/run_python_originals-v1.py",
+          "sha256": "f07bf95d999ce94c23d09f36c0fb9188118cc1453dcd67849645e0cbbdc49f8e"
+        }
+      },
+      "original_status": "available",
+      "settings": {
+        "input_dtype": {
+          "dtype": "utf8",
+          "value": "float64"
+        }
+      },
+      "input_records": {
+        "A": {
+          "dtype": "float64-le",
+          "real": {
+            "path": "input-A.bin",
+            "dtype": "float64-le",
+            "shape": [
+              2,
+              2
+            ],
+            "sha256": "ebd748ae3cf407c9621349dd617c48edffe1f5c2f78315f5e0d6e45634e3f0d9",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "C": {
+          "dtype": "float64-le",
+          "real": {
+            "path": "input-C.bin",
+            "dtype": "float64-le",
+            "shape": [
+              2
+            ],
+            "sha256": "0b2da2ec1eccae41f0083ffe06c6a7cee5be399cab2a9e484de911b6498ba4ca",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "B": {
+          "dtype": "float64-le",
+          "real": {
+            "path": "input-B.bin",
+            "dtype": "float64-le",
+            "shape": [
+              2,
+              3
+            ],
+            "sha256": "f20ece4426b41e6896993316c424aa03962827aae5c0c75664a78b2ba886d3cb",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "O": {
+          "dtype": "int64-le",
+          "real": {
+            "path": "input-O.bin",
+            "dtype": "int64-le",
+            "shape": [
+              6
+            ],
+            "sha256": "e8b32bf8c86c57dea0d99b33e3fddc805d682dbe2f75385aead5e4ead81646cf",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        }
+      },
+      "expected_fields": {
+        "S_opt": {
+          "dtype": "int32-le",
+          "shape": [
+            6
+          ]
+        },
+        "D": {
+          "dtype": "float64-le",
+          "shape": [
+            2,
+            6
+          ]
+        },
+        "E": {
+          "dtype": "int32-le",
+          "shape": [
+            2,
+            5
+          ]
+        }
+      },
+      "source_outputs": {
+        "S_opt": {
+          "path": "output-S_opt.bin",
+          "dtype": "int32-le",
+          "shape": [
+            6
+          ],
+          "sha256": "6f41d4a24dd2719209d3dd25a5d831a255073243eda7ee70755c45f52659d423",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "D": {
+          "path": "output-D.bin",
+          "dtype": "float64-le",
+          "shape": [
+            2,
+            6
+          ],
+          "sha256": "0424d392ea1d2aa76fc4fe46bf3c4ce9b649ad002da58492d00c58a3ead928bb",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "E": {
+          "path": "output-E.bin",
+          "dtype": "int32-le",
+          "shape": [
+            2,
+            5
+          ],
+          "sha256": "b9a38aa0f6eec53e5d6ca93bb00a536740a312f7f21822f2d1e140e4989dde1e",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        }
+      },
+      "history": {
+        "kind": "sealed_api_observation",
+        "exact_original_subprocess_argv": false
+      },
+      "policies": {
+        "S_opt": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "D": {
+          "mode": "absolute_relative",
+          "absolute": 2e-10,
+          "relative": 1e-08,
+          "rationale": "Pre-output Float64 arithmetic budget, preserving source Float32 intermediate operations where specified"
+        },
+        "E": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        }
+      },
+      "exact_additional_checks": {},
+      "historical_original_namespace": "C:\\Users\\Koba\\.codex\\worktrees\\mir-native-oracles\\shared-frontend-source\\.agent-workspace\\mir-original-cases\\libfmp-v1\\viterbi-two_state\\original.json",
+      "result_state": "AWAITING_CURRENT_EXECUTION"
+    },
+    {
+      "id": "viterbi_log-two_state",
+      "kind": "mir.libfmp.viterbi_log",
+      "observer": "mir_d_runtime_observer.exe",
+      "source_pin": "ed057ba7f884e0fb267809707b2657ca034359a6",
+      "family": "libfmp",
+      "mode": "registered_cold_batch",
+      "prepared": false,
+      "driver_case": "f_batch",
+      "original": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-cases/libfmp-v1/viterbi_log-two_state/original.json",
+        "sha256": "0b5bfe9e5a6236feb8df4fba628564822ebb6c9b848c4cad3748368285be48d1"
+      },
+      "authority": {
+        "summary": {
+          "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-cases/libfmp-v1/summary.json",
+          "sha256": "1d2af6324ebe2bd73ad778b34746c2233143bf363e74bf2e73094a9a25788058"
+        },
+        "producer_history": {
+          "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-source-history/run_python_originals-v1.py",
+          "sha256": "f07bf95d999ce94c23d09f36c0fb9188118cc1453dcd67849645e0cbbdc49f8e"
+        }
+      },
+      "original_status": "available",
+      "settings": {
+        "input_dtype": {
+          "dtype": "utf8",
+          "value": "float64"
+        }
+      },
+      "input_records": {
+        "A": {
+          "dtype": "float64-le",
+          "real": {
+            "path": "input-A.bin",
+            "dtype": "float64-le",
+            "shape": [
+              2,
+              2
+            ],
+            "sha256": "ebd748ae3cf407c9621349dd617c48edffe1f5c2f78315f5e0d6e45634e3f0d9",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "C": {
+          "dtype": "float64-le",
+          "real": {
+            "path": "input-C.bin",
+            "dtype": "float64-le",
+            "shape": [
+              2
+            ],
+            "sha256": "0b2da2ec1eccae41f0083ffe06c6a7cee5be399cab2a9e484de911b6498ba4ca",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "B": {
+          "dtype": "float64-le",
+          "real": {
+            "path": "input-B.bin",
+            "dtype": "float64-le",
+            "shape": [
+              2,
+              3
+            ],
+            "sha256": "f20ece4426b41e6896993316c424aa03962827aae5c0c75664a78b2ba886d3cb",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "O": {
+          "dtype": "int64-le",
+          "real": {
+            "path": "input-O.bin",
+            "dtype": "int64-le",
+            "shape": [
+              6
+            ],
+            "sha256": "e8b32bf8c86c57dea0d99b33e3fddc805d682dbe2f75385aead5e4ead81646cf",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        }
+      },
+      "expected_fields": {
+        "S_opt": {
+          "dtype": "int32-le",
+          "shape": [
+            6
+          ]
+        },
+        "D_log": {
+          "dtype": "float64-le",
+          "shape": [
+            2,
+            6
+          ]
+        },
+        "E": {
+          "dtype": "int32-le",
+          "shape": [
+            2,
+            5
+          ]
+        }
+      },
+      "source_outputs": {
+        "S_opt": {
+          "path": "output-S_opt.bin",
+          "dtype": "int32-le",
+          "shape": [
+            6
+          ],
+          "sha256": "6f41d4a24dd2719209d3dd25a5d831a255073243eda7ee70755c45f52659d423",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "D_log": {
+          "path": "output-D_log.bin",
+          "dtype": "float64-le",
+          "shape": [
+            2,
+            6
+          ],
+          "sha256": "5b1c0f85521ca0a78401723b2eb80fa8f4039cdc95dea4b370dbff40c3a0f68b",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "E": {
+          "path": "output-E.bin",
+          "dtype": "int32-le",
+          "shape": [
+            2,
+            5
+          ],
+          "sha256": "b9a38aa0f6eec53e5d6ca93bb00a536740a312f7f21822f2d1e140e4989dde1e",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        }
+      },
+      "history": {
+        "kind": "sealed_api_observation",
+        "exact_original_subprocess_argv": false
+      },
+      "policies": {
+        "S_opt": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "D_log": {
+          "mode": "absolute_relative",
+          "absolute": 2e-10,
+          "relative": 1e-08,
+          "rationale": "Pre-output Float64 arithmetic budget, preserving source Float32 intermediate operations where specified"
+        },
+        "E": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        }
+      },
+      "exact_additional_checks": {},
+      "historical_original_namespace": "C:\\Users\\Koba\\.codex\\worktrees\\mir-native-oracles\\shared-frontend-source\\.agent-workspace\\mir-original-cases\\libfmp-v1\\viterbi_log-two_state\\original.json",
+      "result_state": "AWAITING_CURRENT_EXECUTION"
+    },
+    {
+      "id": "viterbi_log_likelihood-two_state",
+      "kind": "mir.libfmp.viterbi_log_likelihood",
+      "observer": "mir_d_runtime_observer.exe",
+      "source_pin": "ed057ba7f884e0fb267809707b2657ca034359a6",
+      "family": "libfmp",
+      "mode": "registered_cold_batch",
+      "prepared": false,
+      "driver_case": "f_batch",
+      "original": {
+        "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-cases/libfmp-v1/viterbi_log_likelihood-two_state/original.json",
+        "sha256": "e8d392f93f7e478f97a629113ebef6e64d572a726c7ee95a00d0042c27317308"
+      },
+      "authority": {
+        "summary": {
+          "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-original-cases/libfmp-v1/summary.json",
+          "sha256": "1d2af6324ebe2bd73ad778b34746c2233143bf363e74bf2e73094a9a25788058"
+        },
+        "producer_history": {
+          "path": "mir-retired-worktrees-2026-11-16/oracles/.agent-workspace/mir-source-history/run_python_originals-v1.py",
+          "sha256": "f07bf95d999ce94c23d09f36c0fb9188118cc1453dcd67849645e0cbbdc49f8e"
+        }
+      },
+      "original_status": "available",
+      "settings": {
+        "input_dtype": {
+          "dtype": "utf8",
+          "value": "float64"
+        }
+      },
+      "input_records": {
+        "A": {
+          "dtype": "float64-le",
+          "real": {
+            "path": "input-A.bin",
+            "dtype": "float64-le",
+            "shape": [
+              2,
+              2
+            ],
+            "sha256": "ebd748ae3cf407c9621349dd617c48edffe1f5c2f78315f5e0d6e45634e3f0d9",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "C": {
+          "dtype": "float64-le",
+          "real": {
+            "path": "input-C.bin",
+            "dtype": "float64-le",
+            "shape": [
+              2
+            ],
+            "sha256": "0b2da2ec1eccae41f0083ffe06c6a7cee5be399cab2a9e484de911b6498ba4ca",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "B_O": {
+          "dtype": "float64-le",
+          "real": {
+            "path": "input-B_O.bin",
+            "dtype": "float64-le",
+            "shape": [
+              2,
+              6
+            ],
+            "sha256": "2540d3beda4a857ea38e14565a25748db4fc117ed277196947f75b8dddae8bcb",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        }
+      },
+      "expected_fields": {
+        "S_mat": {
+          "dtype": "int32-le",
+          "shape": [
+            2,
+            6
+          ]
+        },
+        "S_opt": {
+          "dtype": "int32-le",
+          "shape": [
+            6
+          ]
+        },
+        "D_log": {
+          "dtype": "float64-le",
+          "shape": [
+            2,
+            6
+          ]
+        },
+        "E": {
+          "dtype": "int32-le",
+          "shape": [
+            2,
+            5
+          ]
+        }
+      },
+      "source_outputs": {
+        "S_mat": {
+          "path": "output-S_mat.bin",
+          "dtype": "int32-le",
+          "shape": [
+            2,
+            6
+          ],
+          "sha256": "c618eba1d039f534830ff89b8b961c0fe20bf0709d70e09c59bc0b2dbdb8ad3c",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "S_opt": {
+          "path": "output-S_opt.bin",
+          "dtype": "int32-le",
+          "shape": [
+            6
+          ],
+          "sha256": "6f41d4a24dd2719209d3dd25a5d831a255073243eda7ee70755c45f52659d423",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "D_log": {
+          "path": "output-D_log.bin",
+          "dtype": "float64-le",
+          "shape": [
+            2,
+            6
+          ],
+          "sha256": "5b1c0f85521ca0a78401723b2eb80fa8f4039cdc95dea4b370dbff40c3a0f68b",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "E": {
+          "path": "output-E.bin",
+          "dtype": "int32-le",
+          "shape": [
+            2,
+            5
+          ],
+          "sha256": "b9a38aa0f6eec53e5d6ca93bb00a536740a312f7f21822f2d1e140e4989dde1e",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        }
+      },
+      "history": {
+        "kind": "sealed_api_observation",
+        "exact_original_subprocess_argv": false
+      },
+      "policies": {
+        "S_mat": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "S_opt": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "D_log": {
+          "mode": "absolute_relative",
+          "absolute": 2e-10,
+          "relative": 1e-08,
+          "rationale": "Pre-output Float64 arithmetic budget, preserving source Float32 intermediate operations where specified"
+        },
+        "E": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        }
+      },
+      "exact_additional_checks": {},
+      "historical_original_namespace": "C:\\Users\\Koba\\.codex\\worktrees\\mir-native-oracles\\shared-frontend-source\\.agent-workspace\\mir-original-cases\\libfmp-v1\\viterbi_log_likelihood-two_state\\original.json",
+      "result_state": "AWAITING_CURRENT_EXECUTION"
+    },
+    {
+      "id": "libfmp-chord-labels-default",
+      "kind": "mir.libfmp.get_chord_labels",
+      "observer": "mir_d_runtime_observer.exe",
+      "source_pin": "ed057ba7f884e0fb267809707b2657ca034359a6",
+      "family": "libfmp",
+      "mode": "registered_cold_batch",
+      "prepared": false,
+      "driver_case": "archived_variant",
+      "original": {
+        "path": "mir-d-variant-new-originals-v1/original-libfmp/libfmp-chord-labels-default/original.json",
+        "sha256": "d8420e53f538ab1afb968004778c6f3ea0f6bbd6b814d03a1ce8ca59bc62c785"
+      },
+      "authority": {
+        "cohort": "mir-d-variant-new-originals-v1/original-libfmp",
+        "historical_workspace": "C:\\Users\\Koba\\Documents\\Codex\\2026-11-11\\ai-science-issue-owner-repo-issue\\work",
+        "execution": {
+          "path": "mir-d-variant-new-originals-v1/original-libfmp.execution.json",
+          "sha256": "cf4b0aac52da4a126af266358ef9bddd55498e1e0b8f9fedf51adafa25eb6cba"
+        }
+      },
+      "configuration": {
+        "path": "mir-d-variant-new-originals-v1/input/libfmp/libfmp-chord-labels-default/case.json",
+        "sha256": "b58bc1a02fe86a0b206517c4659af8f50c019e55d2bec69ba3007227ec2c7539"
+      },
+      "original_status": "available",
+      "settings": {},
+      "input_records": {},
+      "expected_fields": {
+        "chord_labels": {
+          "dtype": "utf8",
+          "shape": [
+            24
+          ]
+        }
+      },
+      "source_outputs": {
+        "chord_labels": {
+          "layout": "utf8_strings",
+          "scalar": false,
+          "data": {
+            "layout": "ragged",
+            "values": {
+              "path": "output-chord_labels.values.bin",
+              "dtype": "uint8",
+              "shape": [
+                46
+              ],
+              "sha256": "c773f59fadbb54dead937161994573bb9937a190a2f450dd099cf3111f7d43c0",
+              "axes": [
+                {
+                  "name": "element",
+                  "unit": "byte",
+                  "coordinates": null
+                }
+              ],
+              "order": "C"
+            },
+            "offsets": {
+              "path": "output-chord_labels.offsets.bin",
+              "dtype": "uint64-le",
+              "shape": [
+                25
+              ],
+              "sha256": "f65be09dbe18c76243011df18f6e1b14d67af66c19a344ed504e9ca557af4025",
+              "axes": [
+                {
+                  "name": "row_boundary",
+                  "unit": "element_offset",
+                  "coordinates": null
+                }
+              ],
+              "order": "C"
+            },
+            "row_axis": {
+              "name": "string",
+              "unit": "dimensionless",
+              "coordinates": null
+            }
+          }
+        }
+      },
+      "policies": {
+        "chord_labels": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        }
+      },
+      "exact_additional_checks": {},
+      "historical_original_namespace": "C:\\Users\\Koba\\Documents\\Codex\\2026-11-11\\ai-science-issue-owner-repo-issue\\work\\mir-d-variant-new-originals-v1\\original-libfmp\\libfmp-chord-labels-default\\original.json",
+      "policy_basis": "Source label order, ragged UTF-8 bytes and default minor suffix.",
+      "result_state": "AWAITING_CURRENT_EXECUTION"
+    },
+    {
+      "id": "libfmp-viterbi-f64-single-frame-tie",
+      "kind": "mir.libfmp.viterbi",
+      "observer": "mir_d_runtime_observer.exe",
+      "source_pin": "ed057ba7f884e0fb267809707b2657ca034359a6",
+      "family": "libfmp",
+      "mode": "registered_cold_batch",
+      "prepared": false,
+      "driver_case": "archived_variant",
+      "original": {
+        "path": "mir-d-variant-new-originals-v1/original-libfmp/libfmp-viterbi-f64-single-frame-tie/original.json",
+        "sha256": "374cb7c89f64d63006d566a6d5885d43d01480c3f0ceff04b279dd262b9cd319"
+      },
+      "authority": {
+        "cohort": "mir-d-variant-new-originals-v1/original-libfmp",
+        "historical_workspace": "C:\\Users\\Koba\\Documents\\Codex\\2026-11-11\\ai-science-issue-owner-repo-issue\\work",
+        "execution": {
+          "path": "mir-d-variant-new-originals-v1/original-libfmp.execution.json",
+          "sha256": "cf4b0aac52da4a126af266358ef9bddd55498e1e0b8f9fedf51adafa25eb6cba"
+        }
+      },
+      "configuration": {
+        "path": "mir-d-variant-new-originals-v1/input/libfmp/libfmp-viterbi-f64-single-frame-tie/case.json",
+        "sha256": "181df1461ada6ab3851ba25f231a07851684e5e116de513e342cf936acedaea8"
+      },
+      "original_status": "available",
+      "settings": {},
+      "input_records": {
+        "A": {
+          "dtype": "float64-le",
+          "real": {
+            "path": "input-A.bin",
+            "dtype": "float64-le",
+            "shape": [
+              2,
+              2
+            ],
+            "sha256": "5e5c794534608bdcc5f3c19fd8d94ad66ab3aedaeb79694b00adab9d1df8e25f",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "C": {
+          "dtype": "float64-le",
+          "real": {
+            "path": "input-C.bin",
+            "dtype": "float64-le",
+            "shape": [
+              2
+            ],
+            "sha256": "606e5166986dd9f186277d16e3d18bae3887a944a829487b59fd8672bbb20251",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "B": {
+          "dtype": "float64-le",
+          "real": {
+            "path": "input-B.bin",
+            "dtype": "float64-le",
+            "shape": [
+              2,
+              2
+            ],
+            "sha256": "5e5c794534608bdcc5f3c19fd8d94ad66ab3aedaeb79694b00adab9d1df8e25f",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "O": {
+          "dtype": "int64-le",
+          "real": {
+            "path": "input-O.bin",
+            "dtype": "int64-le",
+            "shape": [
+              1
+            ],
+            "sha256": "7c9fa136d4413fa6173637e883b6998d32e1d675f88cddff9dcbcf331820f4b8",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        }
+      },
+      "expected_fields": {
+        "S_opt": {
+          "dtype": "int32-le",
+          "shape": [
+            1
+          ]
+        },
+        "D": {
+          "dtype": "float64-le",
+          "shape": [
+            2,
+            1
+          ]
+        },
+        "E": {
+          "dtype": "int32-le",
+          "shape": [
+            2,
+            0
+          ]
+        }
+      },
+      "source_outputs": {
+        "S_opt": {
+          "path": "output-S_opt.bin",
+          "dtype": "int32-le",
+          "shape": [
+            1
+          ],
+          "sha256": "df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "D": {
+          "path": "output-D.bin",
+          "dtype": "float64-le",
+          "shape": [
+            2,
+            1
+          ],
+          "sha256": "feb4ad974416de637c3c58b0bf53f7f6078fb242eb9364b87f8a4d11719b8e16",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "E": {
+          "path": "output-E.bin",
+          "dtype": "int32-le",
+          "shape": [
+            2,
+            0
+          ],
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        }
+      },
+      "policies": {
+        "S_opt": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "D": {
+          "mode": "absolute_relative",
+          "absolute": 2e-10,
+          "relative": 1e-08,
+          "rationale": "Pre-output Float64 arithmetic budget, preserving source Float32 intermediate operations where specified"
+        },
+        "E": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        }
+      },
+      "exact_additional_checks": {},
+      "historical_original_namespace": "C:\\Users\\Koba\\Documents\\Codex\\2026-11-11\\ai-science-issue-owner-repo-issue\\work\\mir-d-variant-new-originals-v1\\original-libfmp\\libfmp-viterbi-f64-single-frame-tie\\original.json",
+      "policy_basis": "Positive valid Markov input, N=1 output lattice, empty backpointer time extent, exact first-winning state.",
+      "result_state": "AWAITING_CURRENT_EXECUTION"
+    },
+    {
+      "id": "libfmp-viterbi-log-f64-zero-emission-tie",
+      "kind": "mir.libfmp.viterbi_log",
+      "observer": "mir_d_runtime_observer.exe",
+      "source_pin": "ed057ba7f884e0fb267809707b2657ca034359a6",
+      "family": "libfmp",
+      "mode": "registered_cold_batch",
+      "prepared": false,
+      "driver_case": "archived_variant",
+      "original": {
+        "path": "mir-d-variant-new-originals-v1/original-libfmp/libfmp-viterbi-log-f64-zero-emission-tie/original.json",
+        "sha256": "f8c1ebd35ffc6b23ec0bea1a6fe3f95a2cb92cc3fb7092abe61e0cbec9ce82bb"
+      },
+      "authority": {
+        "cohort": "mir-d-variant-new-originals-v1/original-libfmp",
+        "historical_workspace": "C:\\Users\\Koba\\Documents\\Codex\\2026-11-11\\ai-science-issue-owner-repo-issue\\work",
+        "execution": {
+          "path": "mir-d-variant-new-originals-v1/original-libfmp.execution.json",
+          "sha256": "cf4b0aac52da4a126af266358ef9bddd55498e1e0b8f9fedf51adafa25eb6cba"
+        }
+      },
+      "configuration": {
+        "path": "mir-d-variant-new-originals-v1/input/libfmp/libfmp-viterbi-log-f64-zero-emission-tie/case.json",
+        "sha256": "1c3ad797598ec33d9c9b72f10eb6ed3d72055803910be0c12e9a467de15bbd4a"
+      },
+      "original_status": "available",
+      "settings": {},
+      "input_records": {
+        "A": {
+          "dtype": "float64-le",
+          "real": {
+            "path": "input-A.bin",
+            "dtype": "float64-le",
+            "shape": [
+              2,
+              2
+            ],
+            "sha256": "5e5c794534608bdcc5f3c19fd8d94ad66ab3aedaeb79694b00adab9d1df8e25f",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "C": {
+          "dtype": "float64-le",
+          "real": {
+            "path": "input-C.bin",
+            "dtype": "float64-le",
+            "shape": [
+              2
+            ],
+            "sha256": "606e5166986dd9f186277d16e3d18bae3887a944a829487b59fd8672bbb20251",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "B": {
+          "dtype": "float64-le",
+          "real": {
+            "path": "input-B.bin",
+            "dtype": "float64-le",
+            "shape": [
+              2,
+              2
+            ],
+            "sha256": "f192dc7d8f8e51b5782248598724a065ac9cf30d5ae200fd886c79b0940c2fc6",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "O": {
+          "dtype": "int64-le",
+          "real": {
+            "path": "input-O.bin",
+            "dtype": "int64-le",
+            "shape": [
+              3
+            ],
+            "sha256": "ccb1ac866b7d8de3db4992f9c5da769f92cd86385176a657eb30053355c72732",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        }
+      },
+      "expected_fields": {
+        "S_opt": {
+          "dtype": "int32-le",
+          "shape": [
+            3
+          ]
+        },
+        "D_log": {
+          "dtype": "float64-le",
+          "shape": [
+            2,
+            3
+          ]
+        },
+        "E": {
+          "dtype": "int32-le",
+          "shape": [
+            2,
+            2
+          ]
+        }
+      },
+      "source_outputs": {
+        "S_opt": {
+          "path": "output-S_opt.bin",
+          "dtype": "int32-le",
+          "shape": [
+            3
+          ],
+          "sha256": "15ec7bf0b50732b49f8228e07d24365338f9e3ab994b00af08e5a3bffe55fd8b",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "D_log": {
+          "path": "output-D_log.bin",
+          "dtype": "float64-le",
+          "shape": [
+            2,
+            3
+          ],
+          "sha256": "ffd1cc228238147180de11e251440b566274897d7df4cf93c9f656b4f02e213c",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "E": {
+          "path": "output-E.bin",
+          "dtype": "int32-le",
+          "shape": [
+            2,
+            2
+          ],
+          "sha256": "374708fff7719dd5979ec875d56cd2286f6d3cf7ec317a3b25632aab28ec37bb",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        }
+      },
+      "policies": {
+        "S_opt": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "D_log": {
+          "mode": "absolute_relative",
+          "absolute": 2e-10,
+          "relative": 1e-08,
+          "rationale": "Pre-output Float64 arithmetic budget, preserving source Float32 intermediate operations where specified"
+        },
+        "E": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        }
+      },
+      "exact_additional_checks": {},
+      "historical_original_namespace": "C:\\Users\\Koba\\Documents\\Codex\\2026-11-11\\ai-science-issue-owner-repo-issue\\work\\mir-d-variant-new-originals-v1\\original-libfmp\\libfmp-viterbi-log-f64-zero-emission-tie\\original.json",
+      "policy_basis": "Zero emission followed by valid observations; source log tiny and deterministic first-winner with full backpointer lattice.",
+      "result_state": "AWAITING_CURRENT_EXECUTION"
+    },
+    {
+      "id": "libfmp-viterbi-log-likelihood-f64-single-frame-tie",
+      "kind": "mir.libfmp.viterbi_log_likelihood",
+      "observer": "mir_d_runtime_observer.exe",
+      "source_pin": "ed057ba7f884e0fb267809707b2657ca034359a6",
+      "family": "libfmp",
+      "mode": "registered_cold_batch",
+      "prepared": false,
+      "driver_case": "archived_variant",
+      "original": {
+        "path": "mir-d-variant-new-originals-v1/original-libfmp/libfmp-viterbi-log-likelihood-f64-single-frame-tie/original.json",
+        "sha256": "1bc9ed843474071dbfccf7f067975a40a6ab345f41e214637c12d9442bcd547d"
+      },
+      "authority": {
+        "cohort": "mir-d-variant-new-originals-v1/original-libfmp",
+        "historical_workspace": "C:\\Users\\Koba\\Documents\\Codex\\2026-11-11\\ai-science-issue-owner-repo-issue\\work",
+        "execution": {
+          "path": "mir-d-variant-new-originals-v1/original-libfmp.execution.json",
+          "sha256": "cf4b0aac52da4a126af266358ef9bddd55498e1e0b8f9fedf51adafa25eb6cba"
+        }
+      },
+      "configuration": {
+        "path": "mir-d-variant-new-originals-v1/input/libfmp/libfmp-viterbi-log-likelihood-f64-single-frame-tie/case.json",
+        "sha256": "001c366f8efcebbd95505105a55c9d0a5522ba7d39dc3bfdf502f0104e5bd815"
+      },
+      "original_status": "available",
+      "settings": {},
+      "input_records": {
+        "A": {
+          "dtype": "float64-le",
+          "real": {
+            "path": "input-A.bin",
+            "dtype": "float64-le",
+            "shape": [
+              2,
+              2
+            ],
+            "sha256": "5e5c794534608bdcc5f3c19fd8d94ad66ab3aedaeb79694b00adab9d1df8e25f",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "C": {
+          "dtype": "float64-le",
+          "real": {
+            "path": "input-C.bin",
+            "dtype": "float64-le",
+            "shape": [
+              2
+            ],
+            "sha256": "606e5166986dd9f186277d16e3d18bae3887a944a829487b59fd8672bbb20251",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "B_O": {
+          "dtype": "float64-le",
+          "real": {
+            "path": "input-B_O.bin",
+            "dtype": "float64-le",
+            "shape": [
+              2,
+              1
+            ],
+            "sha256": "606e5166986dd9f186277d16e3d18bae3887a944a829487b59fd8672bbb20251",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        }
+      },
+      "expected_fields": {
+        "S_mat": {
+          "dtype": "int32-le",
+          "shape": [
+            2,
+            1
+          ]
+        },
+        "S_opt": {
+          "dtype": "int32-le",
+          "shape": [
+            1
+          ]
+        },
+        "D_log": {
+          "dtype": "float64-le",
+          "shape": [
+            2,
+            1
+          ]
+        },
+        "E": {
+          "dtype": "int32-le",
+          "shape": [
+            2,
+            0
+          ]
+        }
+      },
+      "source_outputs": {
+        "S_mat": {
+          "path": "output-S_mat.bin",
+          "dtype": "int32-le",
+          "shape": [
+            2,
+            1
+          ],
+          "sha256": "7c9fa136d4413fa6173637e883b6998d32e1d675f88cddff9dcbcf331820f4b8",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "S_opt": {
+          "path": "output-S_opt.bin",
+          "dtype": "int32-le",
+          "shape": [
+            1
+          ],
+          "sha256": "df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "D_log": {
+          "path": "output-D_log.bin",
+          "dtype": "float64-le",
+          "shape": [
+            2,
+            1
+          ],
+          "sha256": "2e57c31e6aa106db2c0c8543c963f6c727a5a054a13e1b8d7de904807d2d3ba8",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "E": {
+          "path": "output-E.bin",
+          "dtype": "int32-le",
+          "shape": [
+            2,
+            0
+          ],
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        }
+      },
+      "policies": {
+        "S_mat": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "S_opt": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "D_log": {
+          "mode": "absolute_relative",
+          "absolute": 2e-10,
+          "relative": 1e-08,
+          "rationale": "Pre-output Float64 arithmetic budget, preserving source Float32 intermediate operations where specified"
+        },
+        "E": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        }
+      },
+      "exact_additional_checks": {},
+      "historical_original_namespace": "C:\\Users\\Koba\\Documents\\Codex\\2026-11-11\\ai-science-issue-owner-repo-issue\\work\\mir-d-variant-new-originals-v1\\original-libfmp\\libfmp-viterbi-log-likelihood-f64-single-frame-tie\\original.json",
+      "policy_basis": "Explicit valid N=1 likelihood (no symbol lookup), ties, one-hot output and zero time backpointer extent.",
+      "result_state": "AWAITING_CURRENT_EXECUTION"
+    },
+    {
+      "id": "libfmp-chord-all-f64-positive",
+      "kind": "mir.libfmp.chord_recognition_all",
+      "observer": "mir_d_runtime_observer.exe",
+      "source_pin": "ed057ba7f884e0fb267809707b2657ca034359a6",
+      "family": "libfmp",
+      "mode": "registered_cold_batch",
+      "prepared": false,
+      "driver_case": "archived_variant",
+      "original": {
+        "path": "mir-d-variant-new-originals-v1/original-libfmp/libfmp-chord-all-f64-positive/original.json",
+        "sha256": "2b7c6741ada39e3dbc16bc7c8bdf875eb629b185b34b7569528b584b99a6887e"
+      },
+      "authority": {
+        "cohort": "mir-d-variant-new-originals-v1/original-libfmp",
+        "historical_workspace": "C:\\Users\\Koba\\Documents\\Codex\\2026-11-11\\ai-science-issue-owner-repo-issue\\work",
+        "execution": {
+          "path": "mir-d-variant-new-originals-v1/original-libfmp.execution.json",
+          "sha256": "cf4b0aac52da4a126af266358ef9bddd55498e1e0b8f9fedf51adafa25eb6cba"
+        }
+      },
+      "configuration": {
+        "path": "mir-d-variant-new-originals-v1/input/libfmp/libfmp-chord-all-f64-positive/case.json",
+        "sha256": "25c5d8964f569bca7ecf6aaa077b16a146bfd19fb29d32463beedbf87aceb75c"
+      },
+      "original_status": "available",
+      "settings": {
+        "p": {
+          "dtype": "float64",
+          "value": 0.85
+        },
+        "filt_len": {
+          "dtype": "int64",
+          "value": 3
+        },
+        "filt_type": {
+          "dtype": "utf8",
+          "value": "mean"
+        }
+      },
+      "input_records": {
+        "X": {
+          "dtype": "float64-le",
+          "real": {
+            "path": "input-X.bin",
+            "dtype": "float64-le",
+            "shape": [
+              12,
+              7
+            ],
+            "sha256": "845251139155850926397d1a211bbf30655a3791477e7c7dc8d5097dd665ce24",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        },
+        "ann_matrix": {
+          "dtype": "float64-le",
+          "real": {
+            "path": "input-ann_matrix.bin",
+            "dtype": "float64-le",
+            "shape": [
+              24,
+              7
+            ],
+            "sha256": "5dcb63d4d02ec0ea78ea15d450241c1ba5a13f156002a836d7c58964aae47d81",
+            "axes": [
+              {
+                "name": "axis_0",
+                "unit": "index",
+                "coordinates": null
+              },
+              {
+                "name": "axis_1",
+                "unit": "index",
+                "coordinates": null
+              }
+            ],
+            "order": "C"
+          }
+        }
+      },
+      "expected_fields": {
+        "result_Tem_P": {
+          "dtype": "float64-le",
+          "shape": []
+        },
+        "result_Tem_R": {
+          "dtype": "float64-le",
+          "shape": []
+        },
+        "result_Tem_F": {
+          "dtype": "float64-le",
+          "shape": []
+        },
+        "result_Tem_TP": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_Tem_FP": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_Tem_FN": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_HMM_P": {
+          "dtype": "float64-le",
+          "shape": []
+        },
+        "result_HMM_R": {
+          "dtype": "float64-le",
+          "shape": []
+        },
+        "result_HMM_F": {
+          "dtype": "float64-le",
+          "shape": []
+        },
+        "result_HMM_TP": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_HMM_FP": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "result_HMM_FN": {
+          "dtype": "int64-le",
+          "shape": []
+        },
+        "chord_Tem": {
+          "dtype": "int32-le",
+          "shape": [
+            24,
+            7
+          ]
+        },
+        "chord_HMM": {
+          "dtype": "int32-le",
+          "shape": [
+            24,
+            7
+          ]
+        },
+        "chord_sim": {
+          "dtype": "float64-le",
+          "shape": [
+            24,
+            7
+          ]
+        }
+      },
+      "source_outputs": {
+        "result_Tem_P": {
+          "path": "output-result_Tem_P.bin",
+          "dtype": "float64-le",
+          "shape": [],
+          "sha256": "c80f2dbda74379e9329861b3af31bafaa752e997ece8b571725f0abffcdf57fb",
+          "axes": [],
+          "order": "C"
+        },
+        "result_Tem_R": {
+          "path": "output-result_Tem_R.bin",
+          "dtype": "float64-le",
+          "shape": [],
+          "sha256": "c80f2dbda74379e9329861b3af31bafaa752e997ece8b571725f0abffcdf57fb",
+          "axes": [],
+          "order": "C"
+        },
+        "result_Tem_F": {
+          "path": "output-result_Tem_F.bin",
+          "dtype": "float64-le",
+          "shape": [],
+          "sha256": "c80f2dbda74379e9329861b3af31bafaa752e997ece8b571725f0abffcdf57fb",
+          "axes": [],
+          "order": "C"
+        },
+        "result_Tem_TP": {
+          "path": "output-result_Tem_TP.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "23d7f42b1cdc1f0d492ebd756ed0fe8003995dda554d99418d47a81813650207",
+          "axes": [],
+          "order": "C"
+        },
+        "result_Tem_FP": {
+          "path": "output-result_Tem_FP.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "7c9fa136d4413fa6173637e883b6998d32e1d675f88cddff9dcbcf331820f4b8",
+          "axes": [],
+          "order": "C"
+        },
+        "result_Tem_FN": {
+          "path": "output-result_Tem_FN.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "7c9fa136d4413fa6173637e883b6998d32e1d675f88cddff9dcbcf331820f4b8",
+          "axes": [],
+          "order": "C"
+        },
+        "result_HMM_P": {
+          "path": "output-result_HMM_P.bin",
+          "dtype": "float64-le",
+          "shape": [],
+          "sha256": "c80f2dbda74379e9329861b3af31bafaa752e997ece8b571725f0abffcdf57fb",
+          "axes": [],
+          "order": "C"
+        },
+        "result_HMM_R": {
+          "path": "output-result_HMM_R.bin",
+          "dtype": "float64-le",
+          "shape": [],
+          "sha256": "c80f2dbda74379e9329861b3af31bafaa752e997ece8b571725f0abffcdf57fb",
+          "axes": [],
+          "order": "C"
+        },
+        "result_HMM_F": {
+          "path": "output-result_HMM_F.bin",
+          "dtype": "float64-le",
+          "shape": [],
+          "sha256": "c80f2dbda74379e9329861b3af31bafaa752e997ece8b571725f0abffcdf57fb",
+          "axes": [],
+          "order": "C"
+        },
+        "result_HMM_TP": {
+          "path": "output-result_HMM_TP.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "23d7f42b1cdc1f0d492ebd756ed0fe8003995dda554d99418d47a81813650207",
+          "axes": [],
+          "order": "C"
+        },
+        "result_HMM_FP": {
+          "path": "output-result_HMM_FP.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "7c9fa136d4413fa6173637e883b6998d32e1d675f88cddff9dcbcf331820f4b8",
+          "axes": [],
+          "order": "C"
+        },
+        "result_HMM_FN": {
+          "path": "output-result_HMM_FN.bin",
+          "dtype": "int64-le",
+          "shape": [],
+          "sha256": "7c9fa136d4413fa6173637e883b6998d32e1d675f88cddff9dcbcf331820f4b8",
+          "axes": [],
+          "order": "C"
+        },
+        "chord_Tem": {
+          "path": "output-chord_Tem.bin",
+          "dtype": "int32-le",
+          "shape": [
+            24,
+            7
+          ],
+          "sha256": "002094d2d08ae27b08d1cce9a9f52cabe34e44f4263459c87ea59c32b4e484ed",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "chord_HMM": {
+          "path": "output-chord_HMM.bin",
+          "dtype": "int32-le",
+          "shape": [
+            24,
+            7
+          ],
+          "sha256": "002094d2d08ae27b08d1cce9a9f52cabe34e44f4263459c87ea59c32b4e484ed",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        },
+        "chord_sim": {
+          "path": "output-chord_sim.bin",
+          "dtype": "float64-le",
+          "shape": [
+            24,
+            7
+          ],
+          "sha256": "e29e7dcdc08aeeaf4ed98bde0f19e4d74ef507d4faf6fc06ba3be13e1f00c6e6",
+          "axes": [
+            {
+              "name": "axis_0",
+              "unit": "index",
+              "coordinates": null
+            },
+            {
+              "name": "axis_1",
+              "unit": "index",
+              "coordinates": null
+            }
+          ],
+          "order": "C"
+        }
+      },
+      "policies": {
+        "result_Tem_P": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_Tem_R": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_Tem_F": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_Tem_TP": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_Tem_FP": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_Tem_FN": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_HMM_P": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_HMM_R": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_HMM_F": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_HMM_TP": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_HMM_FP": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "result_HMM_FN": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "chord_Tem": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "chord_HMM": {
+          "mode": "exact",
+          "absolute": 0.0,
+          "relative": 0.0,
+          "rationale": "Source category/label/count/ratio field"
+        },
+        "chord_sim": {
+          "mode": "absolute_relative",
+          "absolute": 2e-10,
+          "relative": 1e-08,
+          "rationale": "Pre-output Float64 arithmetic budget, preserving source Float32 intermediate operations where specified"
+        }
+      },
+      "exact_additional_checks": {},
+      "historical_original_namespace": "C:\\Users\\Koba\\Documents\\Codex\\2026-11-11\\ai-science-issue-owner-repo-issue\\work\\mir-d-variant-new-originals-v1\\original-libfmp\\libfmp-chord-all-f64-positive\\original.json",
+      "policy_basis": "Strong C major chroma and independently assigned annotations produce nonzero counts with precision/recall fractions, distinct from integer-zero dtype. Exact P/R/F per sealed policy.",
+      "result_state": "AWAITING_CURRENT_EXECUTION"
+    }
+  ]
+}

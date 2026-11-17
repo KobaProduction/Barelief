@@ -1,11 +1,34 @@
 #pragma once
 #include <cstddef>
+#include <limits>
 #include <span>
 #include <vector>
 
 namespace dsp_kernels {
 enum class OverlapNormalization {WindowSquared,None};
 enum class OverlapSampleSelection {All,Positive};
+
+// Shared arithmetic for a prepared owner or an explicit caller-owned span.
+// Each completed product is stored in the accumulator type before addition.
+template<class T,class W>
+void accumulate_overlap_sample(T& sum,T& weight,T weighted,W window,OverlapNormalization normalization) noexcept {
+    sum+=weighted;
+    if(normalization==OverlapNormalization::WindowSquared)weight+=static_cast<T>(window*window);
+}
+template<class T>
+T normalized_overlap_sample(T sum,T weight,OverlapNormalization normalization) noexcept {
+    return normalization==OverlapNormalization::WindowSquared && weight>std::numeric_limits<T>::min()?sum/weight:sum;
+}
+// sum and weights are disjoint input-frame-aligned accumulator slices.
+// All three supporting spans cover at least frame.size() entries; the
+// caller chooses and validates the destination offset before making slices.
+template<class T,class W>
+void accumulate_overlap_frame(std::span<T> sum,std::span<T> weights,std::span<const T> frame,
+                              std::span<const W> window) noexcept {
+    for(std::size_t i=0;i<frame.size();++i)
+        accumulate_overlap_sample(sum[i],weights[i],static_cast<T>(frame[i]*window[i]),window[i],OverlapNormalization::WindowSquared);
+}
+
 // Explicit windowed overlap/add, optionally with sum-of-squared-window
 // compensation (ISTFT default) or raw summation. Optional positive selection
 // is applied after window multiplication, before summation.

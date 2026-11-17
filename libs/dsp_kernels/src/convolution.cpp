@@ -44,10 +44,6 @@ template<typename Scalar> bool overlap(std::span<const Scalar> input,std::span<S
     const std::less<const Scalar*> less;
     return less(input.data(),output.data()+output.size()) && less(output.data(),input.data()+input.size());
 }
-template<typename Scalar> std::size_t term_index(std::size_t term,std::size_t input,std::size_t kernel) noexcept {
-    if constexpr(std::is_same_v<Scalar,double>)return input>=kernel?kernel-1-term:term;
-    return term;
-}
 // Double reduction order adapted from OpenBLAS c2f4bdbbb43a1d20a7342f40122e18e573ce436a,
 // kernel/x86_64/ddot.c and ddot_microk_haswell-2.c. Copyright (c) 2014,
 // The OpenBLAS Project. BSD-3-Clause notice: packaging/licenses/openblas.txt.
@@ -90,13 +86,7 @@ double reference_ordered_dot(ReferenceDot dot,detail::ReferenceConvolutionFma fu
 }
 template<typename Scalar> Scalar coefficient(std::span<const Scalar> input,std::span<const Scalar> kernel,std::ptrdiff_t at,detail::ReferenceConvolutionFma fused) noexcept {
     if constexpr(std::is_same_v<Scalar,double>)return reference_ordered_dot(reference_overlap(input,kernel,at),fused);
-    Scalar value=0;
-    for(std::size_t term=0;term<kernel.size();++term){
-        const auto k=term_index<Scalar>(term,input.size(),kernel.size());
-        const auto source=at-std::ptrdiff_t(k);
-        if(source>=0 && std::size_t(source)<input.size())value+=input[std::size_t(source)]*kernel[k];
-    }
-    return value;
+    return zero_padded_convolution_sample<Scalar>(input,kernel,at);
 }
 template<typename Scalar> bool render_convolution(std::span<const Scalar> input,std::span<const Scalar> kernel,std::span<Scalar> output,SameConvolutionCrop crop,detail::ReferenceConvolutionFma fused) noexcept {
     const auto center=crop==SameConvolutionCrop::Input?kernel.size():std::min(input.size(),kernel.size());

@@ -1,0 +1,7 @@
+include_rules = [
+    '+mir_reference_ports', '+dsp_kernels',
+    '-rhythm_reference_ports', '-rhythm_graph_adapters', '-dataflow_runtime',
+    '-application', '-adapters', '-desktop', '-ui', '-Qt',
+    '+rhythm_reference_ports/interpolated_peaks.h', '+mir_nnls_math/nnls.h',
+]
+skip_child_includes = ['vendor']

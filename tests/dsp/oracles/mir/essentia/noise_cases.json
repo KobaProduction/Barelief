@@ -1,0 +1,702 @@
+{
+  "format": "mir-equivalence-cohort-v1",
+  "cohort": "essentia_noise",
+  "driver": "noise_registered_driver.py",
+  "cases": [
+    {
+      "id": "frame-noise-aligned-seed4562967",
+      "kind": "mir.essentia.frame_cutter_native_noise",
+      "method": "FrameCutter.native_noise",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_noise_observer.exe",
+      "mode": "seeded-source",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-noise/frame-noise-aligned-seed4562967/original.json",
+        "sha256": "21f8c27b631a82f136fdb669b6f7b5cad0b5948ca030089c65a717c521c92142"
+      },
+      "request": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-noise/frame-noise-aligned-seed4562967/case.json",
+        "sha256": "8606e0b792b1dbcc37164d8443c23520be3bedff5bb9358e87899f1ce4c7fcba"
+      },
+      "source_build": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-noise/build.json",
+        "sha256": "fccdf7b3ff0b54f895c1e922d64b1ac05faf68b71635df1f4e71afb1a9f65da1"
+      },
+      "source_binary": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-noise/essentia-noise-reference.exe",
+        "sha256": "813cef6f741335a869edb4e2b34ba63425d8068270bb8986299aae394092765e"
+      },
+      "expected_fields": [
+        "frame"
+      ],
+      "authorities": [
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/capture_observers.py",
+          "sha256": "c6c089cb99a5be5e35db12755ea3b4209f94e7070d4556a4ec8c879875583d06"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/build_observers.py",
+          "sha256": "fc8a50ee63a9ed102626a1c4be215aeffa87c91df2029bb1d994f73b0253e794"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/registered_noise.json",
+          "sha256": "a10ab9bb5547024f031e19708b4a99cc96be56d89b1f32cbd38c9a2be191f72d"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-noise/summary.json",
+          "sha256": "179169a2ed02d18f012abe854097d9b3a47205b6ef0dc81a633244e239e2c9d2"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/test_entropy_words.cpp",
+          "sha256": "b749a344056f77bd235428079f99c145fdbb7e77544544a830e0b8a0b95eca32"
+        }
+      ],
+      "independent_checks": {
+        "valid": true,
+        "observed_rows": 4,
+        "expected_rows": 4,
+        "frames_with_noise": [
+          0,
+          2,
+          3
+        ],
+        "unchanged_active_frames": [
+          1
+        ],
+        "frame_width": 16,
+        "entropy_word": 4562967,
+        "amplitude_bound": 1.0000002e-10,
+        "noisy_rows_match_by_bits_when_seed_is_controlled": true
+      },
+      "source_method": "FrameCutter.streaming",
+      "entropy_word": 4562967,
+      "clock_hook": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/test_entropy_words.cpp",
+        "sha256": "b749a344056f77bd235428079f99c145fdbb7e77544544a830e0b8a0b95eca32"
+      },
+      "check_lifecycle": false
+    },
+    {
+      "id": "frame-noise-centered-seed4562967",
+      "kind": "mir.essentia.frame_cutter_native_noise",
+      "method": "FrameCutter.native_noise",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_noise_observer.exe",
+      "mode": "seeded-source",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-noise/frame-noise-centered-seed4562967/original.json",
+        "sha256": "65c6d64787ab543b8007d48c0203fd36346dddd2b9072289eab22af67cb97d58"
+      },
+      "request": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-noise/frame-noise-centered-seed4562967/case.json",
+        "sha256": "68177e66b869534192f8f02008b15d9cc9d43b78283b007dcf12b99c79bf8b9e"
+      },
+      "source_build": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-noise/build.json",
+        "sha256": "fccdf7b3ff0b54f895c1e922d64b1ac05faf68b71635df1f4e71afb1a9f65da1"
+      },
+      "source_binary": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-noise/essentia-noise-reference.exe",
+        "sha256": "813cef6f741335a869edb4e2b34ba63425d8068270bb8986299aae394092765e"
+      },
+      "expected_fields": [
+        "frame"
+      ],
+      "authorities": [
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/capture_observers.py",
+          "sha256": "c6c089cb99a5be5e35db12755ea3b4209f94e7070d4556a4ec8c879875583d06"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/build_observers.py",
+          "sha256": "fc8a50ee63a9ed102626a1c4be215aeffa87c91df2029bb1d994f73b0253e794"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/registered_noise.json",
+          "sha256": "a10ab9bb5547024f031e19708b4a99cc96be56d89b1f32cbd38c9a2be191f72d"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-noise/summary.json",
+          "sha256": "179169a2ed02d18f012abe854097d9b3a47205b6ef0dc81a633244e239e2c9d2"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/test_entropy_words.cpp",
+          "sha256": "b749a344056f77bd235428079f99c145fdbb7e77544544a830e0b8a0b95eca32"
+        }
+      ],
+      "independent_checks": {
+        "valid": true,
+        "observed_rows": 6,
+        "expected_rows": 6,
+        "frames_with_noise": [
+          0,
+          1,
+          4,
+          5
+        ],
+        "unchanged_active_frames": [
+          2,
+          3
+        ],
+        "frame_width": 16,
+        "entropy_word": 4562967,
+        "amplitude_bound": 1.0000002e-10,
+        "noisy_rows_match_by_bits_when_seed_is_controlled": true
+      },
+      "source_method": "FrameCutter.streaming",
+      "entropy_word": 4562967,
+      "clock_hook": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/test_entropy_words.cpp",
+        "sha256": "b749a344056f77bd235428079f99c145fdbb7e77544544a830e0b8a0b95eca32"
+      },
+      "check_lifecycle": false
+    },
+    {
+      "id": "frame-noise-pure-seed4562967",
+      "kind": "mir.essentia.frame_cutter_native_noise",
+      "method": "FrameCutter.native_noise",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_noise_observer.exe",
+      "mode": "seeded-source",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-noise/frame-noise-pure-seed4562967/original.json",
+        "sha256": "2d6b357ed39773e18fc3006b04f964562a705fae064e5acbe4f01c7815fee3b1"
+      },
+      "request": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-noise/frame-noise-pure-seed4562967/case.json",
+        "sha256": "e8f3a77aefb043376f85b54d0bcd7bc28afe8c7a3d5093362801eba2e52371a9"
+      },
+      "source_build": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-noise/build.json",
+        "sha256": "fccdf7b3ff0b54f895c1e922d64b1ac05faf68b71635df1f4e71afb1a9f65da1"
+      },
+      "source_binary": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-noise/essentia-noise-reference.exe",
+        "sha256": "813cef6f741335a869edb4e2b34ba63425d8068270bb8986299aae394092765e"
+      },
+      "expected_fields": [
+        "frame"
+      ],
+      "authorities": [
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/capture_observers.py",
+          "sha256": "c6c089cb99a5be5e35db12755ea3b4209f94e7070d4556a4ec8c879875583d06"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/build_observers.py",
+          "sha256": "fc8a50ee63a9ed102626a1c4be215aeffa87c91df2029bb1d994f73b0253e794"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/registered_noise.json",
+          "sha256": "a10ab9bb5547024f031e19708b4a99cc96be56d89b1f32cbd38c9a2be191f72d"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-noise/summary.json",
+          "sha256": "179169a2ed02d18f012abe854097d9b3a47205b6ef0dc81a633244e239e2c9d2"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/test_entropy_words.cpp",
+          "sha256": "b749a344056f77bd235428079f99c145fdbb7e77544544a830e0b8a0b95eca32"
+        }
+      ],
+      "independent_checks": {
+        "valid": true,
+        "observed_rows": 128,
+        "expected_rows": 128,
+        "frames_with_noise": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          58,
+          59,
+          60,
+          61,
+          62,
+          63,
+          64,
+          65,
+          66,
+          67,
+          68,
+          69,
+          70,
+          71,
+          72,
+          73,
+          74,
+          75,
+          76,
+          77,
+          78,
+          79,
+          80,
+          81,
+          82,
+          83,
+          84,
+          85,
+          86,
+          87,
+          88,
+          89,
+          90,
+          91,
+          92,
+          93,
+          94,
+          95,
+          96,
+          97,
+          98,
+          99,
+          100,
+          101,
+          102,
+          103,
+          104,
+          105,
+          106,
+          107,
+          108,
+          109,
+          110,
+          111,
+          112,
+          113,
+          114,
+          115,
+          116,
+          117,
+          118,
+          119,
+          120,
+          121,
+          122,
+          123,
+          124,
+          125,
+          126,
+          127
+        ],
+        "unchanged_active_frames": [],
+        "frame_width": 16,
+        "entropy_word": 4562967,
+        "amplitude_bound": 1.0000002e-10,
+        "noisy_rows_match_by_bits_when_seed_is_controlled": true
+      },
+      "source_method": "FrameCutter.streaming",
+      "entropy_word": 4562967,
+      "clock_hook": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/test_entropy_words.cpp",
+        "sha256": "b749a344056f77bd235428079f99c145fdbb7e77544544a830e0b8a0b95eca32"
+      },
+      "check_lifecycle": true,
+      "unwrapped_observer": "mir_essentia_typed_observer.exe"
+    },
+    {
+      "id": "frame-noise-aligned-seed79217",
+      "kind": "mir.essentia.frame_cutter_native_noise",
+      "method": "FrameCutter.native_noise",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_noise_observer.exe",
+      "mode": "seeded-source",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-noise/frame-noise-aligned-seed79217/original.json",
+        "sha256": "00f5237862abec9d393ba861e4fb36800a6623dc003ab43f92bbf4fb553b659f"
+      },
+      "request": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-noise/frame-noise-aligned-seed79217/case.json",
+        "sha256": "0b3658b67a75e3627f4239fafc19229b6c02aeb3681f4a1ae0b2284f3e01bb34"
+      },
+      "source_build": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-noise/build.json",
+        "sha256": "fccdf7b3ff0b54f895c1e922d64b1ac05faf68b71635df1f4e71afb1a9f65da1"
+      },
+      "source_binary": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-noise/essentia-noise-reference.exe",
+        "sha256": "813cef6f741335a869edb4e2b34ba63425d8068270bb8986299aae394092765e"
+      },
+      "expected_fields": [
+        "frame"
+      ],
+      "authorities": [
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/capture_observers.py",
+          "sha256": "c6c089cb99a5be5e35db12755ea3b4209f94e7070d4556a4ec8c879875583d06"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/build_observers.py",
+          "sha256": "fc8a50ee63a9ed102626a1c4be215aeffa87c91df2029bb1d994f73b0253e794"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/registered_noise.json",
+          "sha256": "a10ab9bb5547024f031e19708b4a99cc96be56d89b1f32cbd38c9a2be191f72d"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-noise/summary.json",
+          "sha256": "179169a2ed02d18f012abe854097d9b3a47205b6ef0dc81a633244e239e2c9d2"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/test_entropy_words.cpp",
+          "sha256": "b749a344056f77bd235428079f99c145fdbb7e77544544a830e0b8a0b95eca32"
+        }
+      ],
+      "independent_checks": {
+        "valid": true,
+        "observed_rows": 4,
+        "expected_rows": 4,
+        "frames_with_noise": [
+          0,
+          2,
+          3
+        ],
+        "unchanged_active_frames": [
+          1
+        ],
+        "frame_width": 16,
+        "entropy_word": 79217,
+        "amplitude_bound": 1.0000002e-10,
+        "noisy_rows_match_by_bits_when_seed_is_controlled": true
+      },
+      "source_method": "FrameCutter.streaming",
+      "entropy_word": 79217,
+      "clock_hook": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/test_entropy_words.cpp",
+        "sha256": "b749a344056f77bd235428079f99c145fdbb7e77544544a830e0b8a0b95eca32"
+      },
+      "check_lifecycle": false
+    },
+    {
+      "id": "frame-noise-centered-seed79217",
+      "kind": "mir.essentia.frame_cutter_native_noise",
+      "method": "FrameCutter.native_noise",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_noise_observer.exe",
+      "mode": "seeded-source",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-noise/frame-noise-centered-seed79217/original.json",
+        "sha256": "a8e71503c545a53440c5d3e149e9b8c24ab1ade6f53e6d8aa5680488d9ece7d3"
+      },
+      "request": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-noise/frame-noise-centered-seed79217/case.json",
+        "sha256": "1e8bf094c773ac8b1fd13bfa99f906649a0022cfc4a4d05affce516c39ea1a2d"
+      },
+      "source_build": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-noise/build.json",
+        "sha256": "fccdf7b3ff0b54f895c1e922d64b1ac05faf68b71635df1f4e71afb1a9f65da1"
+      },
+      "source_binary": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-noise/essentia-noise-reference.exe",
+        "sha256": "813cef6f741335a869edb4e2b34ba63425d8068270bb8986299aae394092765e"
+      },
+      "expected_fields": [
+        "frame"
+      ],
+      "authorities": [
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/capture_observers.py",
+          "sha256": "c6c089cb99a5be5e35db12755ea3b4209f94e7070d4556a4ec8c879875583d06"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/build_observers.py",
+          "sha256": "fc8a50ee63a9ed102626a1c4be215aeffa87c91df2029bb1d994f73b0253e794"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/registered_noise.json",
+          "sha256": "a10ab9bb5547024f031e19708b4a99cc96be56d89b1f32cbd38c9a2be191f72d"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-noise/summary.json",
+          "sha256": "179169a2ed02d18f012abe854097d9b3a47205b6ef0dc81a633244e239e2c9d2"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/test_entropy_words.cpp",
+          "sha256": "b749a344056f77bd235428079f99c145fdbb7e77544544a830e0b8a0b95eca32"
+        }
+      ],
+      "independent_checks": {
+        "valid": true,
+        "observed_rows": 6,
+        "expected_rows": 6,
+        "frames_with_noise": [
+          0,
+          1,
+          4,
+          5
+        ],
+        "unchanged_active_frames": [
+          2,
+          3
+        ],
+        "frame_width": 16,
+        "entropy_word": 79217,
+        "amplitude_bound": 1.0000002e-10,
+        "noisy_rows_match_by_bits_when_seed_is_controlled": true
+      },
+      "source_method": "FrameCutter.streaming",
+      "entropy_word": 79217,
+      "clock_hook": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/test_entropy_words.cpp",
+        "sha256": "b749a344056f77bd235428079f99c145fdbb7e77544544a830e0b8a0b95eca32"
+      },
+      "check_lifecycle": false
+    },
+    {
+      "id": "frame-noise-pure-seed79217",
+      "kind": "mir.essentia.frame_cutter_native_noise",
+      "method": "FrameCutter.native_noise",
+      "source_pin": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+      "observer": "mir_essentia_noise_observer.exe",
+      "mode": "seeded-source",
+      "format": "full",
+      "original": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-noise/frame-noise-pure-seed79217/original.json",
+        "sha256": "c54a382ba8e29aa01a780dcda6aecd6f5055be4dacd6fb65fe13e53545f345b3"
+      },
+      "request": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-noise/frame-noise-pure-seed79217/case.json",
+        "sha256": "66abd6e3108b22af0b89645f76b86be8e1987ea6f68eeb8e30f9c88bbbbccf25"
+      },
+      "source_build": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-noise/build.json",
+        "sha256": "fccdf7b3ff0b54f895c1e922d64b1ac05faf68b71635df1f4e71afb1a9f65da1"
+      },
+      "source_binary": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/build-noise/essentia-noise-reference.exe",
+        "sha256": "813cef6f741335a869edb4e2b34ba63425d8068270bb8986299aae394092765e"
+      },
+      "expected_fields": [
+        "frame"
+      ],
+      "authorities": [
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/capture_observers.py",
+          "sha256": "c6c089cb99a5be5e35db12755ea3b4209f94e7070d4556a4ec8c879875583d06"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/build_observers.py",
+          "sha256": "fc8a50ee63a9ed102626a1c4be215aeffa87c91df2029bb1d994f73b0253e794"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/registered_noise.json",
+          "sha256": "a10ab9bb5547024f031e19708b4a99cc96be56d89b1f32cbd38c9a2be191f72d"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/captures-noise/summary.json",
+          "sha256": "179169a2ed02d18f012abe854097d9b3a47205b6ef0dc81a633244e239e2c9d2"
+        },
+        {
+          "path": "mir-essentia-klapuri-frame-noise-reference-v1/test_entropy_words.cpp",
+          "sha256": "b749a344056f77bd235428079f99c145fdbb7e77544544a830e0b8a0b95eca32"
+        }
+      ],
+      "independent_checks": {
+        "valid": true,
+        "observed_rows": 128,
+        "expected_rows": 128,
+        "frames_with_noise": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          58,
+          59,
+          60,
+          61,
+          62,
+          63,
+          64,
+          65,
+          66,
+          67,
+          68,
+          69,
+          70,
+          71,
+          72,
+          73,
+          74,
+          75,
+          76,
+          77,
+          78,
+          79,
+          80,
+          81,
+          82,
+          83,
+          84,
+          85,
+          86,
+          87,
+          88,
+          89,
+          90,
+          91,
+          92,
+          93,
+          94,
+          95,
+          96,
+          97,
+          98,
+          99,
+          100,
+          101,
+          102,
+          103,
+          104,
+          105,
+          106,
+          107,
+          108,
+          109,
+          110,
+          111,
+          112,
+          113,
+          114,
+          115,
+          116,
+          117,
+          118,
+          119,
+          120,
+          121,
+          122,
+          123,
+          124,
+          125,
+          126,
+          127
+        ],
+        "unchanged_active_frames": [],
+        "frame_width": 16,
+        "entropy_word": 79217,
+        "amplitude_bound": 1.0000002e-10,
+        "noisy_rows_match_by_bits_when_seed_is_controlled": true
+      },
+      "source_method": "FrameCutter.streaming",
+      "entropy_word": 79217,
+      "clock_hook": {
+        "path": "mir-essentia-klapuri-frame-noise-reference-v1/test_entropy_words.cpp",
+        "sha256": "b749a344056f77bd235428079f99c145fdbb7e77544544a830e0b8a0b95eca32"
+      },
+      "check_lifecycle": false
+    }
+  ]
+}

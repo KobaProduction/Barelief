@@ -59,9 +59,15 @@ float phase_value(float re,float im,ComplexPolarOptions options) noexcept {
     return (options.zero_phase==ZeroMagnitudePhase::Atan2 || re!=0 || im!=0)?std::atan2(im,re):0.f;
 }
 bool convert_polar_bin(std::span<const float> input,std::span<float> magnitude,std::span<float> phase,
-    std::size_t i,ZeroMagnitudePhase zero,ComplexMagnitudeNorm norm,std::size_t real_fft_size) noexcept {
+    std::size_t i,ZeroMagnitudePhase zero,ComplexMagnitudeNorm norm,std::size_t real_fft_size,bool ieee=false) noexcept {
     const auto bins=input.size()/2;
     const bool real=real_fft_size && (!i || (!(real_fft_size%2) && i+1==bins));
+    const ComplexPolarOptions options{zero,norm,real};
+    if(ieee){
+        if(!magnitude.empty())magnitude[i]=magnitude_value(input[2*i],input[2*i+1],options);
+        if(!phase.empty())phase[i]=phase_value(input[2*i],input[2*i+1],options);
+        return true;
+    }
     return complex_polar_value(input[2*i],input[2*i+1],magnitude.empty()?nullptr:&magnitude[i],
         phase.empty()?nullptr:&phase[i],{zero,norm,real});
 }
@@ -89,18 +95,24 @@ bool magnitude_power(std::span<const float> values,float exponent,std::span<floa
     for(std::size_t i=0;i<values.size();++i)if(!magnitude_power(values[i],exponent,output[i]))return false;
     return true;
 }
-bool cartesian_to_polar(std::span<const float> input,std::span<float> magnitude,std::span<float> phase,
-    ZeroMagnitudePhase zero,ComplexMagnitudeNorm norm,std::size_t real_fft_size) noexcept {
+namespace {
+bool polar_frame(std::span<const float> input,std::span<float> magnitude,std::span<float> phase,
+    ZeroMagnitudePhase zero,ComplexMagnitudeNorm norm,std::size_t real_fft_size,bool ieee) noexcept {
     if(input.empty() || input.size()%2 || (magnitude.empty() && phase.empty()) || !valid({zero,norm,false}))return false;
     const auto bins=input.size()/2;
     if((!magnitude.empty() && magnitude.size()!=bins) || (!phase.empty() && phase.size()!=bins) ||
         (real_fft_size && bins!=real_fft_size/2+1))return false;
     if(overlaps(input,magnitude) || overlaps(input,phase) || overlaps(magnitude,phase))return false;
     for(std::size_t i=0;i<bins;++i){
-        if(!convert_polar_bin(input,magnitude,phase,i,zero,norm,real_fft_size))return false;
+        if(!convert_polar_bin(input,magnitude,phase,i,zero,norm,real_fft_size,ieee))return false;
     }
     return true;
 }
+}
+bool cartesian_to_polar(std::span<const float> input,std::span<float> magnitude,std::span<float> phase,
+    ZeroMagnitudePhase zero,ComplexMagnitudeNorm norm,std::size_t size) noexcept {return polar_frame(input,magnitude,phase,zero,norm,size,false);}
+bool cartesian_to_polar_ieee(std::span<const float> input,std::span<float> magnitude,std::span<float> phase,
+    ZeroMagnitudePhase zero,ComplexMagnitudeNorm norm,std::size_t size) noexcept {return polar_frame(input,magnitude,phase,zero,norm,size,true);}
 bool expand_real_spectrum(std::span<const float> half,std::size_t n,std::span<float> full) noexcept {
     if(n<2 || n>SIZE_MAX/2 || half.size()!=2*(n/2+1) || full.size()!=2*n || overlaps(half,full))return false;
     if(!std::all_of(half.begin(),half.end(),[](float x){return std::isfinite(x);}))return false;

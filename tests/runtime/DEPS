@@ -1,0 +1,9 @@
+specific_include_rules = {
+    r'^mir_foundation_tests\.cpp$': ['+mir_graph_adapters', '+mir_reference_ports/source_catalogue.h'],
+    r'^mir_native_(runtime|typed|settings)_tests\.cpp$': ['+mir_native_runtime', '+mir_reference_ports'],
+    r'^mir_native_(essentia_runtime|publication)_tests\.cpp$': ['+mir_native_execution'],
+    r'^mir_classical_(native|graph)_tests\.cpp$': ['+mir_classical_ports', '+mir_classical_bindings',
+        '+mir_graph_adapters', '+mir_native_binding_support', '+mir_native_execution/reference_registry.h'],
+    r'^mir_silvet_chordino_binding_tests\.cpp$': ['+mir_native_execution/reference_registry.h',
+        '+mir_chordino_ports', '+mir_silvet_ports', '+mir_native_runtime', '+mir_source_time', '+mir_nnls_math'],
+}

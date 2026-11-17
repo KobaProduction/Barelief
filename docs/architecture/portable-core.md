@@ -359,12 +359,11 @@ E=sum(w²) один раз при подготовке и кэширует ма�
 scalar транслируется по всем значениям, vector — по строкам матрицы.
 Смешанные Float32/Float64 входы дают Float64 результат и владеющее Double
 хранилище множителей; чистая Float32 цепь сохраняет прежнее исполнение.
-`RealFourier` с Float64 входом использует существующий подготовленный
-PocketFFT Double и округляет Re/Im/DC в Float32 на границе публикации.
-Компактные порты, координаты и время сохраняются. Именованный Float32 backend
-с таким входом отклоняется; поддержка Double плана и его cold/scratch память
-проверяются до исполнения. Эти возможности включены только явно в whole-CRF;
-параметры остальных rhythm recipes сохраняются.
+`RealFourier` с Float64 входом использует подготовленный PocketFFT Double
+при пустом `backend_id` или подготовленный Float64 план явно выбранной фабрики.
+Подготовка проверяет поддержку Double и учитывает память плана и scratch.
+Узел округляет Re/Im/DC в Float32 на границе публикации. Компактные порты,
+координаты и время сохраняются.
 Явный `frame_input` задаёт время, координаты и выпуск результата; остальные
 множители удерживаются в заранее подготовленных владеющих буферах. Обновление
 множителя само по себе не повторяет уже обработанный ведущий кадр. FFT, Fs/N
@@ -486,6 +485,15 @@ Explicit reset доставляет unavailable/discontinuity downstream и obse
 Недоступные отдельные выходы получают contract-minimum extents и пустые
 coordinate views; непроверенные размеры не попадают в сохранённую публикацию.
 
+Опциональный host-профиль может установить prepared-фабрики нативного MIR
+через `install_reference_graph_operations`. Квалифицированный KIND `mir.*`
+хранится в описании численной операции вместе с её параметрами и портами.
+Ядро проверяет структуру явно заданных контрактов и выбирает тот же
+`NumericExtension` в `PreparedGraph`. Фабрика выбранного профиля подтверждает
+точный KIND, допустимость параметров и ресурсы. Без поддерживающей фабрики
+подготовка отклоняет операцию. Пакет и состав операций описаны в
+[справочнике MIR](../reference/mir-reference-capabilities.md).
+
 Отдельный AGPL target `rhythm_graph_adapters` предоставляет optional source
 bindings `BeatIntervalHistogram`, `HarmonicTempoCandidates`,
 `TempoChangeSections`, `DetrendedFluctuation`. Main/SDK не линкуют его неявно;
@@ -533,6 +541,72 @@ Desktop real FFT использует подготовленный PocketFFT с 
 общие операции размещения поддерживают нечётные и чётные размеры.
 Hybrid поддерживает linear interpolation.
 Остальные существующие режимы доступны через PortableFloat32.
+
+Source-рецепты могут явно подключать `FourierBackendFactory` на холодной
+подготовке. `PreparedFourierBackend` владеет планом; копирование вызывает
+независимый `clone`, фабрика не сохраняется. Контракт содержит real/complex
+forward/inverse: forward без нормировки, inverse с одним множителем `1/N`.
+Real-вход требует чётного N; half-spectrum содержит N+2 interleaved значений,
+для inverse мнимые компоненты DC/Nyquist равны нулю. Входы конечны, выходные
+буферы не пересекаются с входами; ошибочный вызов не публикует часть результата.
+Query отдельно учитывает owned/cold peak/shared/stack; планы и scratch готовятся
+до обработки. Нулевой выбор провайдера сохраняет существующий FFT backend.
+Опциональный `adapters/desktop/fourier` подключает pinned KISS с приватными
+символами; target не включается автоматически в приложение или SDK.
+Провайдер не меняет окно, частоту дискретизации и геометрию ради доступного FFT.
+KISS-план допускает real-преобразования положительной чётной длины и complex
+положительной длины в пределах настроенного лимита. Холодная факторизация
+определяет максимальный radix; plan-owned scratch учитывается в запросе памяти
+и заново привязывается при clone. Generic butterfly использует этот scratch,
+сохраняя исходную арифметику без горячего malloc, padding и скрытого fallback.
+Нестепенные размеры, включая real2206 с простым под-планом1103, не требуют
+изменения исходной геометрии рецепта.
+Отдельный `desktop_fourier::ooura_backend_factory()` предоставляет pinned
+aubio Float32 RDFT через ту же границу: real forward/inverse для степеней двойки,
+собственные заранее материализованные таблицы и scratch. Упаковка и нормировка
+inverse адаптированы к общему контракту; комплексные запросы отклоняются явно.
+У обоих профилей Ooura и у aubio pitch один GPL-компонент
+`mir_aubio_ooura_math` под `libs/mir_reference_ports`. Он владеет таблицами,
+scratch, RDFT и inverse-нормировкой. Портативные aubio-рецепты связываются
+с этим компонентом напрямую, а desktop-адаптер возвращает конечный профиль
+на существующей фабричной границе. По умолчанию SDK не включает компонент.
+В SDK с отключёнными C++ exceptions профиль `DesktopReference` с PocketFFT/Double
+недоступен: его storage/
+prepare явно возвращают отказ, а прежний Float32 backend сохраняется.
+Поддержаны фиксированные/динамические частоты, native/custom reducers и
+синхронные batch ports. `PreparedEnvelopeTempoRatios` соединяет ACF с ratio,
+а `PreparedPcmTempoRatios` переиспользует общий PCM-onset envelope.
+Обе композиции принимают явные batch channel inputs: отдельные PCM/envelope,
+supplied BPM, log-prior, frequency reader и reducer. Каналы обрабатываются
+независимо; общий `FloatMatrixBatchChannel` передаёт результат синхронно,
+а scalar onset workspace используется повторно без batch history clone.
+
+`PreparedActivationPeakMatrix` принимает явную матрицу `[time][channel]`
+через общий row reader и вызывает существующий `PreparedActivationPeaks`
+по отдельным каналам. Общая `convolve_same` различает Largest crop
+(прежняя1D длина max(input,kernel)) и Input crop (2D same, длина time axis).
+Матрица, в том числе одноканальная, использует Input crop. Результат —
+собственные пары frame/channel в порядке времени, затем канала. Читатель
+должен быть стабильным для повторных поканальных проходов; сохраняются
+только row/column/mask scratch и массив выходных координат, без копии
+входной матрицы. Вычисления остаются Float32, индексы — целыми.
+
+`PreparedTempogramSequence` соединяет общие ACF/Fourier/interpolation kernels
+в отдельные temporal recipes с явной BPM-сеткой и row/batch sinks.
+ACF использует linear-ramp padding и нормировку, Fourier сохраняет комплексные
+коэффициенты с constant padding, hybrid интерполирует конечные ACF-координаты
+и обрезает две временные последовательности до общей длины.
+`PreparedEnvelopeTempo` строит исходное ACF-окно из явных Fs/hop/ac_size
+и вызывает общий tempo estimator; внешняя tempogram передаётся непосредственно
+в `PreparedTempoEstimator`, без повторного вычисления PCM.
+Опциональный `FloatMatrixReductionPort` явно задаёт внешнюю агрегацию по времени.
+
+`PreparedPcmOnsetEnvelope` переиспользует scalar PCM-onset composition
+и хранит только необходимую временным алгоритмам огибающую.
+`PreparedPcmTempogram` и `PreparedPcmTempo` подключают её к temporal recipes;
+каждый batch-канал вычисляется независимо, borrowed rows передаются синхронно.
+Численная обработка остаётся Float32, Double используется только для cold
+перевода длительности окна в точные sample/frame coordinates.
 
 Диагностический `RhythmFeatures` выдаёт Float32 полосы без квантования;
 `input_representation` явно связывает комплексный RFFT4096 либо положительные
@@ -695,3 +769,18 @@ Fs/N/hop и частотный шаг передаются явными порт
 [lifecycle](../../application/include/application/graph_lifecycle.h),
 [executor](../../libs/dataflow_runtime/include/dataflow_runtime/runtime.h),
 [DSP](../../libs/dsp_kernels/include/dsp_kernels/dsp.h).
+
+
+### Музыкальный анализ в исследовательском профиле
+
+`BARELIEF_RHYTHM_REFERENCE_GUI` вместе с `BARELIEF_MIR_NATIVE_REFERENCES`
+подключают поддержанные подготовленные операции MIR к существующему
+`GraphExecutor` приложения. Редактор предлагает узел для вставки только
+при наличии контракта размещения из регистрации его фабрики. Схемы с
+явными настройками и портами проходят те же правила допуска профиля.
+
+Фабрика видит физический буфер и явно заданные параметры. Подготовленный
+граф проверяет clock, смысл и координаты по объявленным требованиям.
+Публикация использует предоставленные графом origin и coordinate writer.
+Независимые аналитические методы остаются в отдельном `Registry`;
+см. [справочник по запуску MIR](../reference/mir-reference-runner.md).

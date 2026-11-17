@@ -1,0 +1,84 @@
+{
+  "upstream": "MTG/essentia@23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+  "status": "AUTHOR_CORRECTION_REQUIRES_INDEPENDENT_REVIEW_NOT_ORIGINAL_UNDEFINED_NUMERICAL_PARITY",
+  "entries": [
+    {
+      "method": "PitchContourSegmentation",
+      "source": "src/algorithms/tonal/pitchcontoursegmentation.cpp",
+      "local": "kernels/pitchcontoursegmentation.cpp",
+      "original_canary_evidence": "F ownroot/.agent-workspace/mir-original-cases/essentia-seg-canary-v1/evidence.json",
+      "original_canary_sha256": "b2104b8bf7e2ef58258710bf31f8b491b3d1c73481b99da22d28c60b9568704f",
+      "original_reachability": [
+        "unchanged original empty pitch assertion/exit3",
+        "unchanged original default160-frame440Hz+20480PCM assertion/exit3",
+        "defined short40-frame440Hz+5120PCM exit0"
+      ],
+      "correction": [
+        "empty pitch returns empty source onset/duration/MIDIpitch vectors",
+        "empty reSegment clears island arrays and returns before pitch[0]",
+        "cents conversion iterates all real contourH samples0..N-1, never N; no valid final sample dropped"
+      ],
+      "unchanged": [
+        "source parameters/defaults",
+        "native frame/RMS extraction",
+        "pitch-distance and RMS segmentation rules",
+        "final voiced island closure at pitch.size()-1",
+        "native onset/duration/MIDI formulas",
+        "nonempty output append/lifecycle semantics"
+      ],
+      "validation_plan": [
+        "exact source-defined short cases compare to original",
+        "empty/single/short/long160/two-note final voiced endpoint analytic contracts",
+        "source-undefined empty/long outputs never labeled original numerical parity"
+      ],
+      "original_debug_sha256": "c184e37ef1084edcb8b4b221e260bbf78b40d5806e055ce7144a2270b698a626",
+      "author_contract_evidence": {
+        "release_binary_sha256": "2fa15ffde46de03f71fe5e5a867ed61435f59dba20196520d02127d491e3ed53",
+        "release_result": "PASS after retaining original one-frame nonfinite convention",
+        "checked_closure_units": 8,
+        "checked_macro": "_GLIBCXX_ASSERTIONS on every closure unit",
+        "checked_evidence": "cmake-build-mir-essentia-author/segmentation-checked/evidence.json",
+        "checked_evidence_sha256": "b154a1f3a38f9bb1f69c17adee84ffcb81651db0ae7741cdbee3a12e7228a40d",
+        "checked_result": "PASS five contract scenarios; not undefined-original numerical parity"
+      }
+    },
+    {
+      "method": "PitchYinProbabilities",
+      "source": "src/algorithms/tonal/pitchyinprobabilities.cpp",
+      "local": "kernels/pitchyinprobabilities.cpp",
+      "correction": [
+        "Use W=N/2 and lags 0..W for the fast difference, inside the proven bounds.",
+        "Clip the slow centered interval at N-tau; retain each previously defined source term.",
+        "Use the existing normalized native ComplexInverse plan for the private convolution.",
+        "Check the beta-prior index before reading it. Retain descending summation and the in-place best-lag mass order.",
+        "Reject candidate frequencies whose actual Float32 ratio to 440 Hz is not finite and positive before its MIDI integer conversion.",
+        "Public even frame geometry and documented defaults are preserved."
+      ],
+      "provenance": "MIR pYIN proposal v2, SHA256 6a33da83267dc090e5c2613d126b3c85f3b469d9334a19c21d9cc811a105e642.",
+      "status": "SOURCE_REVISED_REQUIRES_INTEGRATED_VERIFICATION"
+    },
+    {
+      "method": "MultiPitchKlapuri",
+      "source": "src/algorithms/tonal/multipitchklapuri.cpp",
+      "local": "kernels/multipitchklapuri.cpp",
+      "correction": [
+        "Skip DC before log-to-integer conversion.",
+        "Reject unrepresentable cent indexes and clip harmonic neighborhoods in wide integer arithmetic.",
+        "Keep the source argmax-relative -1 shift for valid indexes. Map only the invalid -1 result to bin zero.",
+        "Preserve the source-defined empty-neighborhood rejection and shared frontend."
+      ],
+      "status": "SOURCE_REVISED_REQUIRES_INTEGRATED_VERIFICATION"
+    },
+    {
+      "method": "NNLSChroma",
+      "source": "src/algorithms/tonal/nnlschroma.cpp",
+      "local": "kernels/nnlschroma.cpp",
+      "correction": [
+        "Validate every 256-bin row, the three mean-tuning entries, local coverage when used, and actual two-tap interpolation indexes.",
+        "Keep the configured zero dictionary and empty kernel observed from the pinned by-value helpers.",
+        "Reuse the shared Lawson/Hanson solver and the shared tap-order convolution; retain clamped valid-core endpoints."
+      ],
+      "status": "SOURCE_REVISED_REQUIRES_INTEGRATED_VERIFICATION"
+    }
+  ]
+}

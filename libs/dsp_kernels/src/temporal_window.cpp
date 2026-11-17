@@ -1,4 +1,5 @@
 #include <dsp_kernels/temporal_window.h>
+#include <dsp_kernels/frame_sampling.h>
 #include <dsp_kernels/prepared_storage.h>
 #include <dsp_kernels/detail/float_publication.h>
 #include <algorithm>
@@ -28,13 +29,7 @@ void prepare_coefficients(std::span<float> window,TemporalWindowConfig config,st
     else for(std::size_t i=0;i<config.length;++i)
         window[i]=window_coefficient(i,config.length,config.function,config.periodic);
 }
-std::size_t reflected_index(std::ptrdiff_t at,std::size_t size,bool symmetric) noexcept {
-    if(size==1)return 0;
-    const auto period=2*std::uint64_t(size-std::size_t(!symmetric));
-    const auto magnitude=at<0?std::uint64_t(-(at+1))+1:std::uint64_t(at);
-    const auto index=at<0?(period-magnitude%period)%period:magnitude%period;
-    return std::size_t(index<size?index:period-index-std::size_t(symmetric));
-}
+
 }
 bool PreparedTemporalWindow::storage_bytes(TemporalWindowConfig config,std::span<const float> coefficients,std::size_t& bytes) noexcept {
     std::size_t required=0;
@@ -85,24 +80,25 @@ std::size_t PreparedTemporalWindow::center_cover_frames(std::size_t count) const
 std::size_t PreparedTemporalWindow::frames(std::size_t count) const noexcept {
     return window_.empty()?0:geometry_frames(count);
 }
+static std::size_t cover_end_frames(std::size_t count,const TemporalWindowConfig& config) noexcept {
+    const auto cover=count<=config.length?1:2+(count-config.length-1)/config.hop;
+    return std::min(cover,1+(count-1)/config.hop);
+}
 std::size_t PreparedTemporalWindow::geometry_frames(std::size_t count) const noexcept {
     if(count>std::size_t(std::numeric_limits<std::ptrdiff_t>::max())-config_.length)return 0;
     if(!count)return config_.empty_centered_frame && config_.center && config_.tail==TemporalTail::Drop && config_.length%2==0?1:0;
     if(config_.tail==TemporalTail::OriginInside)return 1+(count-1)/config_.hop;
     if(config_.tail==TemporalTail::CenterCoverEnd)return center_cover_frames(count);
-    if(config_.tail==TemporalTail::CoverEnd){
-        const auto cover=count<=config_.length?1:2+(count-config_.length-1)/config_.hop;
-        return std::min(cover,1+(count-1)/config_.hop);
-    }
-    const auto padded=count+(config_.center?center_offset()+config_.length/2:0);
-    return padded<config_.length?0:1+(padded-config_.length)/config_.hop;
+    if(config_.tail==TemporalTail::CoverEnd)return cover_end_frames(count,config_);
+    if(config_.center && config_.odd_center_ceil && config_.length%2)
+        return 1+count/config_.hop;
+    CompleteFrameLayout layout;
+    return complete_frame_layout(count,config_.length,config_.hop,config_.center,layout)?layout.count:0;
 }
 float PreparedTemporalWindow::sample(std::span<const float> input,std::ptrdiff_t at,TemporalPadding padding) const noexcept {
     if(at>=0 && std::size_t(at)<input.size())return input[std::size_t(at)];
     if(padding==TemporalPadding::Constant || !config_.center || input.empty())return 0;
-    if(padding==TemporalPadding::Edge)return at<0?input.front():input.back();
-    if(padding==TemporalPadding::Reflect || padding==TemporalPadding::Symmetric)
-        return input[reflected_index(at,input.size(),padding==TemporalPadding::Symmetric)];
+    if(padding!=TemporalPadding::LinearRamp)return boundary_sample(input,at,padding);
     const auto half=std::ptrdiff_t(config_.length/2);if(!half)return 0;
     if(at<0)return input.front()*float(at+half)/float(half);
     return input.back()*float(std::ptrdiff_t(input.size())+half-1-at)/float(half);
@@ -113,11 +109,19 @@ bool PreparedTemporalWindow::read(std::span<const float> input,std::size_t frame
     return read_at(input,start,output,padding);
 }
 bool PreparedTemporalWindow::read_at(std::span<const float> input,std::ptrdiff_t first,std::span<float> output,TemporalPadding padding) const noexcept {
+    return read_at_impl(input,first,output,padding,false);
+}
+bool PreparedTemporalWindow::read_at_ieee(std::span<const float> input,std::ptrdiff_t first,std::span<float> output,TemporalPadding padding) const noexcept {
+    return read_at_impl(input,first,output,padding,true);
+}
+bool PreparedTemporalWindow::read_at_impl(std::span<const float> input,std::ptrdiff_t first,std::span<float> output,TemporalPadding padding,bool ieee) const noexcept {
     const auto limit=std::numeric_limits<std::ptrdiff_t>::max();
     if(window_.empty() || output.size()!=config_.length || input.size()>std::size_t(limit)-config_.length ||
         first>limit-std::ptrdiff_t(config_.length) || unsigned(padding)>unsigned(TemporalPadding::Symmetric))return false;
-    for(std::size_t i=0;i<output.size();++i)output[i]=sample(input,first+std::ptrdiff_t(i),padding)*window_[i];
-    return std::all_of(output.begin(),output.end(),[](float value){return std::isfinite(value);});
+    render_windowed_frame(output,std::span<const float>(window_),[&](std::size_t i){
+        return sample(input,first+std::ptrdiff_t(i),padding);
+    });
+    return ieee || std::all_of(output.begin(),output.end(),[](float value){return std::isfinite(value);});
 }
 bool PreparedTemporalWindow::read_double(std::span<const float> input,std::size_t frame,std::span<double> output,TemporalPadding padding) const noexcept {
     if(frame>=frames(input.size()))return false;
@@ -128,7 +132,9 @@ bool PreparedTemporalWindow::read_double_at(std::span<const float> input,std::pt
     const auto limit=std::numeric_limits<std::ptrdiff_t>::max();
     if(reference_window_.empty() || output.size()!=config_.length || input.size()>std::size_t(limit)-config_.length ||
        first>limit-std::ptrdiff_t(config_.length) || unsigned(padding)>unsigned(TemporalPadding::Symmetric))return false;
-    for(std::size_t i=0;i<output.size();++i)output[i]=double(sample(input,first+std::ptrdiff_t(i),padding))*reference_window_[i];
+    render_windowed_frame(output,std::span<const double>(reference_window_),[&](std::size_t i){
+        return sample(input,first+std::ptrdiff_t(i),padding);
+    });
     return std::all_of(output.begin(),output.end(),[](double x){return std::isfinite(x);});
 }
 }

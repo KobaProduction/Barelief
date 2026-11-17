@@ -9,9 +9,18 @@ struct OnsetMagnitudeConfig {SpectralWhiteningConfig whitening;bool whiten=false
 // bypass controls are warm and preserve peak history; reset_whitening is separate.
 class PreparedOnsetMagnitude {
 public:
+    // No allocation: compatible prepared geometry only, atomic on mismatch.
+    // Retains destination static plans; copies semantic state and warm controls.
+    bool state_compatible(const PreparedOnsetMagnitude&) const noexcept;
+    bool copy_state_from(const PreparedOnsetMagnitude&) noexcept;
     bool prepare(std::size_t bins,OnsetMagnitudeConfig={});
     static bool storage_bytes(std::size_t bins,OnsetMagnitudeConfig,std::size_t&) noexcept;
     std::size_t workspace_bytes() const noexcept {return whitening_.workspace_bytes();}
+    bool process_source(std::span<float>) noexcept;
+    bool set_compression_source(float) noexcept;
+    float compression_source() const noexcept {return config_.compression>0?config_.compression:0;}
+    bool set_whitening_floor_source(float x) noexcept {return whitening_.set_floor_source(x); }
+    bool set_whitening_relax_time_source(float x) noexcept {return whitening_.set_relax_time_source(x); }
     bool process(std::span<float> magnitude) noexcept;
     void reset_whitening() noexcept {whitening_.reset();}
     bool set_whitening(bool) noexcept;

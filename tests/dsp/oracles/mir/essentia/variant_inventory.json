@@ -1,0 +1,2731 @@
+{
+  "format": "mir-variant-inventory-v1",
+  "registrations": {
+    "mir.essentia.audio2_midi": {
+      "variants": [
+        {
+          "id": "note-lifecycle",
+          "boundary": "registry",
+          "contract": "Ordered source events, reset, recreate and a transport close without a source flush.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "audio2midi-ordered5"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/audio2midi.cpp"
+          ]
+        },
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "audio2midi-one"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.audio2_pitch": {
+      "variants": [
+        {
+          "id": "pitchyin",
+          "boundary": "registry",
+          "contract": "Pitch detector selected by pitchAlgorithm with its own frontend and confidence semantics.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "audio2pitch-pitchyin"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/audio2pitch.cpp"
+          ]
+        },
+        {
+          "id": "pitchyinfft",
+          "boundary": "registry",
+          "contract": "Pitch detector selected by pitchAlgorithm with its own frontend and confidence semantics.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "audio2pitch-pitchyinfft"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/audio2pitch.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.cartesian_to_polar": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "cartesian-quadrants"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.chords_descriptors": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "chords-descriptors"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.chords_detection": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "chords"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.chords_detection_beats": {
+      "variants": [
+        {
+          "id": "interbeat-median",
+          "boundary": "registry",
+          "contract": "Different beat-window chroma selector and exact chord labels.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "chords-beats-interbeat_median"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/chordsdetectionbeats.cpp"
+          ]
+        },
+        {
+          "id": "starting-beat",
+          "boundary": "registry",
+          "contract": "Different beat-window chroma selector and exact chord labels.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "chords-beats-starting_beat"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/chordsdetectionbeats.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.dissonance": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "dissonance.empty"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "dissonance.harmonics"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.fft": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFT.finite.10"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFT.finite.14"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFT.finite.2"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFT.finite.22"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFT.finite.24000"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFT.finite.6"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFT.minus_inf"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFT.nan"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFT.plus_inf"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.fftc": {
+      "variants": [
+        {
+          "id": "negative-frequency-bins-false",
+          "boundary": "registry",
+          "contract": "Positive bins versus full complex transform spectrum.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFTC.finite.10.False"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFTC.finite.14.False"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFTC.finite.2.False"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFTC.finite.22.False"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFTC.finite.24000.False"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFTC.finite.6.False"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFTC.minus_inf.False"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFTC.nan.False"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFTC.plus_inf.False"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/support/native_fft.cpp"
+          ]
+        },
+        {
+          "id": "negative-frequency-bins-true",
+          "boundary": "registry",
+          "contract": "Positive bins versus full complex transform spectrum.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFTC.finite.10.True"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFTC.finite.14.True"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFTC.finite.2.True"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFTC.finite.22.True"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFTC.finite.24000.True"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFTC.finite.6.True"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFTC.minus_inf.True"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFTC.nan.True"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "FFTC.plus_inf.True"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/support/native_fft.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.frame_buffer": {
+      "variants": [
+        {
+          "id": "state-reset",
+          "boundary": "registry",
+          "contract": "Repeated inputs exercise maintained history, then reset and an independent instance.",
+          "cases": [
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "framebuffer-ordered-state-reset"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/framebuffer.cpp"
+          ]
+        },
+        {
+          "id": "warmup-output",
+          "boundary": "registry",
+          "contract": "Warm-up emits a padded frame or an empty frame according to zeroPadding.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "buffer-zero-padding"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "buffer-wait-full"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/framebuffer.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.frame_cutter": {
+      "variants": [
+        {
+          "id": "center-start-and-tail",
+          "boundary": "registry",
+          "contract": "Centered startup origin versus zero-based framing and ownership of the terminal partial frame.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "cut-centered"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "cut-start-zero"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/framecutter.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.frame_cutter_native_noise": {
+      "variants": [
+        {
+          "id": "seeded-aligned",
+          "boundary": "registry",
+          "contract": "Silent frames add bounded noise; non-silent frames preserve exact samples.",
+          "cases": [
+            {
+              "manifest": "essentia/noise_cases.json",
+              "id": "frame-noise-aligned-seed4562967"
+            },
+            {
+              "manifest": "essentia/noise_cases.json",
+              "id": "frame-noise-aligned-seed79217"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/framecutternoise.cpp"
+          ]
+        },
+        {
+          "id": "seeded-centered",
+          "boundary": "registry",
+          "contract": "Silent frames add bounded noise; non-silent frames preserve exact samples.",
+          "cases": [
+            {
+              "manifest": "essentia/noise_cases.json",
+              "id": "frame-noise-centered-seed4562967"
+            },
+            {
+              "manifest": "essentia/noise_cases.json",
+              "id": "frame-noise-centered-seed79217"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/framecutternoise.cpp"
+          ]
+        },
+        {
+          "id": "seeded-pure",
+          "boundary": "registry",
+          "contract": "Silent frames add bounded noise; non-silent frames preserve exact samples.",
+          "cases": [
+            {
+              "manifest": "essentia/noise_cases.json",
+              "id": "frame-noise-pure-seed4562967"
+            },
+            {
+              "manifest": "essentia/noise_cases.json",
+              "id": "frame-noise-pure-seed79217"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/framecutternoise.cpp"
+          ]
+        },
+        {
+          "id": "active-bypass",
+          "boundary": "registry",
+          "contract": "Active frame bypasses RNG and preserves ordinary frame samples.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "cut-noise-bypass"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/framecutternoise.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.harmonic_peaks": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "HarmonicPeaks.empty"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "HarmonicPeaks.harmonics"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "harmonics.unvoiced"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.high_resolution_features": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "high-resolution"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.hpcp": {
+      "variants": [
+        {
+          "id": "bins-12-cosine-none",
+          "boundary": "registry",
+          "contract": "Declared output bins, spectral weighting and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "hpcp-12-cosine-none"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/hpcp.cpp"
+          ]
+        },
+        {
+          "id": "bins-12-cosine-unitsum",
+          "boundary": "registry",
+          "contract": "Declared output bins, spectral weighting and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "hpcp-12-cosine-unitSum"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/hpcp.cpp"
+          ]
+        },
+        {
+          "id": "bins-12-cosine-unitmax",
+          "boundary": "registry",
+          "contract": "Declared output bins, spectral weighting and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "hpcp-12-cosine-unitMax"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/hpcp.cpp"
+          ]
+        },
+        {
+          "id": "bins-12-squaredcosine-none",
+          "boundary": "registry",
+          "contract": "Declared output bins, spectral weighting and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "hpcp-12-squaredCosine-none"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/hpcp.cpp"
+          ]
+        },
+        {
+          "id": "bins-12-squaredcosine-unitsum",
+          "boundary": "registry",
+          "contract": "Declared output bins, spectral weighting and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "hpcp-12-squaredCosine-unitSum"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/hpcp.cpp"
+          ]
+        },
+        {
+          "id": "bins-12-squaredcosine-unitmax",
+          "boundary": "registry",
+          "contract": "Declared output bins, spectral weighting and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "hpcp-12-squaredCosine-unitMax"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/hpcp.cpp"
+          ]
+        },
+        {
+          "id": "bins-12-none-none",
+          "boundary": "registry",
+          "contract": "Declared output bins, spectral weighting and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "hpcp-12-none-none"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/hpcp.cpp"
+          ]
+        },
+        {
+          "id": "bins-12-none-unitsum",
+          "boundary": "registry",
+          "contract": "Declared output bins, spectral weighting and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "hpcp-12-none-unitSum"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/hpcp.cpp"
+          ]
+        },
+        {
+          "id": "bins-12-none-unitmax",
+          "boundary": "registry",
+          "contract": "Declared output bins, spectral weighting and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "hpcp-12-none-unitMax"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/hpcp.cpp"
+          ]
+        },
+        {
+          "id": "bins-36-cosine-none",
+          "boundary": "registry",
+          "contract": "Declared output bins, spectral weighting and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "hpcp-36-cosine-none"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/hpcp.cpp"
+          ]
+        },
+        {
+          "id": "bins-36-cosine-unitsum",
+          "boundary": "registry",
+          "contract": "Declared output bins, spectral weighting and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "hpcp-36-cosine-unitSum"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/hpcp.cpp"
+          ]
+        },
+        {
+          "id": "bins-36-cosine-unitmax",
+          "boundary": "registry",
+          "contract": "Declared output bins, spectral weighting and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "hpcp-36-cosine-unitMax"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/hpcp.cpp"
+          ]
+        },
+        {
+          "id": "bins-36-squaredcosine-none",
+          "boundary": "registry",
+          "contract": "Declared output bins, spectral weighting and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "hpcp-36-squaredCosine-none"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/hpcp.cpp"
+          ]
+        },
+        {
+          "id": "bins-36-squaredcosine-unitsum",
+          "boundary": "registry",
+          "contract": "Declared output bins, spectral weighting and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "hpcp-36-squaredCosine-unitSum"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/hpcp.cpp"
+          ]
+        },
+        {
+          "id": "bins-36-squaredcosine-unitmax",
+          "boundary": "registry",
+          "contract": "Declared output bins, spectral weighting and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "hpcp-36-squaredCosine-unitMax"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/hpcp.cpp"
+          ]
+        },
+        {
+          "id": "bins-36-none-none",
+          "boundary": "registry",
+          "contract": "Declared output bins, spectral weighting and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "hpcp-36-none-none"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/hpcp.cpp"
+          ]
+        },
+        {
+          "id": "bins-36-none-unitsum",
+          "boundary": "registry",
+          "contract": "Declared output bins, spectral weighting and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "hpcp-36-none-unitSum"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/hpcp.cpp"
+          ]
+        },
+        {
+          "id": "bins-36-none-unitmax",
+          "boundary": "registry",
+          "contract": "Declared output bins, spectral weighting and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "hpcp-36-none-unitMax"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/hpcp.cpp"
+          ]
+        },
+        {
+          "id": "single-band",
+          "boundary": "registry",
+          "contract": "Alternate band aggregation, harmonic accumulation or peak-relative nonlinear output.",
+          "cases": [
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "hpcp-single-band"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/hpcp.cpp"
+          ]
+        },
+        {
+          "id": "nonlinear-peak-shift",
+          "boundary": "registry",
+          "contract": "Alternate band aggregation, harmonic accumulation or peak-relative nonlinear output.",
+          "cases": [
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "hpcp-nonlinear-peak-shift"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/hpcp.cpp"
+          ]
+        },
+        {
+          "id": "harmonic-contribution",
+          "boundary": "registry",
+          "contract": "Alternate band aggregation, harmonic accumulation or peak-relative nonlinear output.",
+          "cases": [
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "hpcp-harmonic-contribution"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/hpcp.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.iir": {
+      "variants": [
+        {
+          "id": "state-reset",
+          "boundary": "registry",
+          "contract": "Repeated inputs exercise maintained history, then reset and an independent instance.",
+          "cases": [
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "iir-ordered-state-reset"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/iir.cpp"
+          ]
+        },
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "iir-feedback"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.inharmonicity": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "Inharmonicity.empty"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "Inharmonicity.harmonics"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.key": {
+      "variants": [
+        {
+          "id": "bgate",
+          "boundary": "registry",
+          "contract": "Independent profile construction and exact labels plus continuous correlation.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "key-bgate"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/key.cpp"
+          ]
+        },
+        {
+          "id": "braw",
+          "boundary": "registry",
+          "contract": "Independent profile construction and exact labels plus continuous correlation.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "key-braw"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/key.cpp"
+          ]
+        },
+        {
+          "id": "diatonic",
+          "boundary": "registry",
+          "contract": "Independent profile construction and exact labels plus continuous correlation.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "key-diatonic"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/key.cpp"
+          ]
+        },
+        {
+          "id": "edma",
+          "boundary": "registry",
+          "contract": "Independent profile construction and exact labels plus continuous correlation.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "key-edma"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/key.cpp"
+          ]
+        },
+        {
+          "id": "edmm",
+          "boundary": "registry",
+          "contract": "Independent profile construction and exact labels plus continuous correlation.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "key-edmm"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/key.cpp"
+          ]
+        },
+        {
+          "id": "gomez",
+          "boundary": "registry",
+          "contract": "Independent profile construction and exact labels plus continuous correlation.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "key-gomez"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/key.cpp"
+          ]
+        },
+        {
+          "id": "krumhansl",
+          "boundary": "registry",
+          "contract": "Independent profile construction and exact labels plus continuous correlation.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "key-krumhansl"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/key.cpp"
+          ]
+        },
+        {
+          "id": "noland",
+          "boundary": "registry",
+          "contract": "Independent profile construction and exact labels plus continuous correlation.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "key-noland"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/key.cpp"
+          ]
+        },
+        {
+          "id": "shaath",
+          "boundary": "registry",
+          "contract": "Independent profile construction and exact labels plus continuous correlation.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "key-shaath"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/key.cpp"
+          ]
+        },
+        {
+          "id": "temperley",
+          "boundary": "registry",
+          "contract": "Independent profile construction and exact labels plus continuous correlation.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "key-temperley"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/key.cpp"
+          ]
+        },
+        {
+          "id": "temperley2005",
+          "boundary": "registry",
+          "contract": "Independent profile construction and exact labels plus continuous correlation.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "key-temperley2005"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/key.cpp"
+          ]
+        },
+        {
+          "id": "thpcp",
+          "boundary": "registry",
+          "contract": "Independent profile construction and exact labels plus continuous correlation.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "key-thpcp"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/key.cpp"
+          ]
+        },
+        {
+          "id": "tonictriad",
+          "boundary": "registry",
+          "contract": "Independent profile construction and exact labels plus continuous correlation.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "key-tonictriad"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/key.cpp"
+          ]
+        },
+        {
+          "id": "weichai",
+          "boundary": "registry",
+          "contract": "Independent profile construction and exact labels plus continuous correlation.",
+          "cases": [
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "key-weichai-fifth-equals-size"
+            },
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "key-weichai-sixth-equals-size"
+            },
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "key-weichai-rotated-defined"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/key.cpp"
+          ]
+        },
+        {
+          "id": "monophonic",
+          "boundary": "registry",
+          "contract": "Independent profile construction and exact labels plus continuous correlation.",
+          "cases": [
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "key-monophonic"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/key.cpp"
+          ]
+        },
+        {
+          "id": "all-triads",
+          "boundary": "registry",
+          "contract": "Independent profile construction and exact labels plus continuous correlation.",
+          "cases": [
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "key-all-triads"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/key.cpp"
+          ]
+        },
+        {
+          "id": "majmin",
+          "boundary": "registry",
+          "contract": "Independent profile construction and exact labels plus continuous correlation.",
+          "cases": [
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "key-majmin"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/key.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.key_extractor": {
+      "variants": [
+        {
+          "id": "fft-1024",
+          "boundary": "registry",
+          "contract": "Whole key extraction with separately verified source-noise bypass and FFT geometry.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "keyextractor-1024"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/keyextractor.cpp"
+          ]
+        },
+        {
+          "id": "fft-4096",
+          "boundary": "registry",
+          "contract": "Whole key extraction with separately verified source-noise bypass and FFT geometry.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "keyextractor-4096"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/keyextractor.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.key_streaming": {
+      "variants": [
+        {
+          "id": "average-detune-false",
+          "boundary": "registry",
+          "contract": "Stream-average key with optional detuning compensation.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "key-streaming-False"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/key.cpp"
+          ]
+        },
+        {
+          "id": "average-detune-true",
+          "boundary": "registry",
+          "contract": "Stream-average key with optional detuning compensation.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "key-streaming-True"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/key.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.log_spectrum": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "logspectrum"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.low_pass": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "low-pass-nondefault-clock"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.magnitude": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "magnitude-quadrants"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.moving_average": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "moving-average-three"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.multi_pitch_klapuri": {
+      "variants": [
+        {
+          "id": "active-polyphony",
+          "boundary": "registry",
+          "contract": "Active finite ragged pitch output with centered frame positions and changing simultaneous tones.",
+          "cases": [
+            {
+              "manifest": "essentia/klapuri_cases.json",
+              "id": "klapuri-active-steady-duet"
+            },
+            {
+              "manifest": "essentia/klapuri_cases.json",
+              "id": "klapuri-active-six-duets"
+            },
+            {
+              "manifest": "essentia/klapuri_cases.json",
+              "id": "klapuri-active-six-simultaneous-moving-fundamentals"
+            },
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "klapuri-active-32k-1024"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/multipitchklapuri.cpp"
+          ]
+        },
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "klapuri-empty-source-defined"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.multi_pitch_melodia": {
+      "variants": [
+        {
+          "id": "simultaneous-voices-alternate-clock",
+          "boundary": "registry",
+          "contract": "Full PCM route on alternate even frame clock and separated fundamentals.",
+          "cases": [
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "melodia-multi-polyphonic-32k"
+            },
+            {
+              "manifest": "essentia/variant_adversarial_cases.json",
+              "id": "adversarial-melodia-multi-equal-voices-32k"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/multipitchmelodia.cpp"
+          ]
+        },
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "MultiPitchMelodia-changing5"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "MultiPitchMelodia-short"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "MultiPitchMelodia-silence"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.nnls_chroma": {
+      "variants": [
+        {
+          "id": "solver-true-local-l1",
+          "boundary": "registry",
+          "contract": "Direct or NNLS solver, local or global tuning, and source chroma normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "nnls-True-local-L1"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/nnlschroma.cpp"
+          ]
+        },
+        {
+          "id": "solver-true-local-l2",
+          "boundary": "registry",
+          "contract": "Direct or NNLS solver, local or global tuning, and source chroma normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "nnls-True-local-L2"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/nnlschroma.cpp"
+          ]
+        },
+        {
+          "id": "solver-true-local-maximum",
+          "boundary": "registry",
+          "contract": "Direct or NNLS solver, local or global tuning, and source chroma normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "nnls-True-local-maximum"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/nnlschroma.cpp"
+          ]
+        },
+        {
+          "id": "solver-true-local-none",
+          "boundary": "registry",
+          "contract": "Direct or NNLS solver, local or global tuning, and source chroma normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "nnls-True-local-none"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/nnlschroma.cpp"
+          ]
+        },
+        {
+          "id": "solver-true-global-l1",
+          "boundary": "registry",
+          "contract": "Direct or NNLS solver, local or global tuning, and source chroma normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "nnls-True-global-L1"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/nnlschroma.cpp"
+          ]
+        },
+        {
+          "id": "solver-true-global-l2",
+          "boundary": "registry",
+          "contract": "Direct or NNLS solver, local or global tuning, and source chroma normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "nnls-True-global-L2"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/nnlschroma.cpp"
+          ]
+        },
+        {
+          "id": "solver-true-global-maximum",
+          "boundary": "registry",
+          "contract": "Direct or NNLS solver, local or global tuning, and source chroma normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "nnls-True-global-maximum"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/nnlschroma.cpp"
+          ]
+        },
+        {
+          "id": "solver-true-global-none",
+          "boundary": "registry",
+          "contract": "Direct or NNLS solver, local or global tuning, and source chroma normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "nnls-True-global-none"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/nnlschroma.cpp"
+          ]
+        },
+        {
+          "id": "solver-false-local-l1",
+          "boundary": "registry",
+          "contract": "Direct or NNLS solver, local or global tuning, and source chroma normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "nnls-False-local-L1"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/nnlschroma.cpp"
+          ]
+        },
+        {
+          "id": "solver-false-local-l2",
+          "boundary": "registry",
+          "contract": "Direct or NNLS solver, local or global tuning, and source chroma normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "nnls-False-local-L2"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/nnlschroma.cpp"
+          ]
+        },
+        {
+          "id": "solver-false-local-maximum",
+          "boundary": "registry",
+          "contract": "Direct or NNLS solver, local or global tuning, and source chroma normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "nnls-False-local-maximum"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/nnlschroma.cpp"
+          ]
+        },
+        {
+          "id": "solver-false-local-none",
+          "boundary": "registry",
+          "contract": "Direct or NNLS solver, local or global tuning, and source chroma normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "nnls-False-local-none"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/nnlschroma.cpp"
+          ]
+        },
+        {
+          "id": "solver-false-global-l1",
+          "boundary": "registry",
+          "contract": "Direct or NNLS solver, local or global tuning, and source chroma normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "nnls-False-global-L1"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/nnlschroma.cpp"
+          ]
+        },
+        {
+          "id": "solver-false-global-l2",
+          "boundary": "registry",
+          "contract": "Direct or NNLS solver, local or global tuning, and source chroma normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "nnls-False-global-L2"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/nnlschroma.cpp"
+          ]
+        },
+        {
+          "id": "solver-false-global-maximum",
+          "boundary": "registry",
+          "contract": "Direct or NNLS solver, local or global tuning, and source chroma normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "nnls-False-global-maximum"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/nnlschroma.cpp"
+          ]
+        },
+        {
+          "id": "solver-false-global-none",
+          "boundary": "registry",
+          "contract": "Direct or NNLS solver, local or global tuning, and source chroma normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "nnls-False-global-none"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/nnlschroma.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.noise_adder": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "noise-adder-seed-zero"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.odd_to_even_harmonic_energy_ratio": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "OddToEvenHarmonicEnergyRatio.empty"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "OddToEvenHarmonicEnergyRatio.harmonics"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.peak_detection": {
+      "variants": [
+        {
+          "id": "position-interpolation-true",
+          "boundary": "registry",
+          "contract": "Peak ordering and interpolation, with plateau and distance controls.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "peak-plateau-position-true"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/peakdetection.cpp"
+          ]
+        },
+        {
+          "id": "position-interpolation-false",
+          "boundary": "registry",
+          "contract": "Peak ordering and interpolation, with plateau and distance controls.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "peak-plateau-position-false"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/peakdetection.cpp"
+          ]
+        },
+        {
+          "id": "amplitude-interpolation-true",
+          "boundary": "registry",
+          "contract": "Peak ordering and interpolation, with plateau and distance controls.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "peak-plateau-amplitude-true"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/peakdetection.cpp"
+          ]
+        },
+        {
+          "id": "amplitude-interpolation-false",
+          "boundary": "registry",
+          "contract": "Peak ordering and interpolation, with plateau and distance controls.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "peak-plateau-amplitude-false"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/peakdetection.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.pitch2_midi": {
+      "variants": [
+        {
+          "id": "note-lifecycle",
+          "boundary": "registry",
+          "contract": "Ordered source events, reset, recreate and a transport close without a source flush.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "pitch2midi-ordered5"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/pitch2midi.cpp"
+          ]
+        },
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "pitch2midi-one-0"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "pitch2midi-one-1"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.pitch_contour_segmentation": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "seg-defined-1"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "seg-defined-60"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "seg-defined-unvoiced60"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.pitch_contours": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "contours-three"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.pitch_contours_melody": {
+      "variants": [
+        {
+          "id": "vibrato-admission",
+          "boundary": "registry",
+          "contract": "Identical weak 6.25-Hz contour with source vibrato detection toggled.",
+          "cases": [
+            {
+              "manifest": "essentia/variant_adversarial_cases.json",
+              "id": "adversarial-contour-vibrato-false"
+            },
+            {
+              "manifest": "essentia/variant_adversarial_cases.json",
+              "id": "adversarial-contour-vibrato-true"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/pitchcontoursmelody.cpp"
+          ]
+        },
+        {
+          "id": "voicing-tolerance",
+          "boundary": "registry",
+          "contract": "Low salience threshold mode alters exact voiced mask.",
+          "cases": [
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "contour-predominant-voicing-strict"
+            },
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "contour-predominant-voicing-permissive"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/pitchcontoursmelody.cpp"
+          ]
+        },
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "PitchContoursMelody-three"
+            },
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "contour-predominant-vibrato-disabled"
+            },
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "contour-predominant-vibrato-enabled"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.pitch_contours_mono_melody": {
+      "variants": [
+        {
+          "id": "guess-unvoiced-tail",
+          "boundary": "registry",
+          "contract": "Optional fallback onto a discarded octave tail with negative confidence.",
+          "cases": [
+            {
+              "manifest": "essentia/variant_adversarial_cases.json",
+              "id": "adversarial-mono-guess-false"
+            },
+            {
+              "manifest": "essentia/variant_adversarial_cases.json",
+              "id": "adversarial-mono-guess-true"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/pitchcontoursmonomelody.cpp"
+          ]
+        },
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "PitchContoursMonoMelody-three"
+            },
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "contour-mono-guess-disabled"
+            },
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "contour-mono-guess-enabled"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.pitch_contours_multi_melody": {
+      "variants": [
+        {
+          "id": "polyphonic-overlap",
+          "boundary": "registry",
+          "contract": "Multiple retained contour rows per frame; accepted guess flag is a source no-op in active multi-selection.",
+          "cases": [
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "contour-multi-polyphonic-32k"
+            },
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "contour-multi-guess-compatibility"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/pitchcontoursmultimelody.cpp"
+          ]
+        },
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "PitchContoursMultiMelody-three"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.pitch_filter": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "filter"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.pitch_melodia": {
+      "variants": [
+        {
+          "id": "alternate-clock-and-guess-configuration",
+          "boundary": "registry",
+          "contract": "Full source pipeline with 32 kHz/1024/160 and both accepted guess settings.",
+          "cases": [
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "melodia-mono-no-guess-32k"
+            },
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "melodia-mono-guess-32k"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/pitchmelodia.cpp"
+          ]
+        },
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "PitchMelodia-changing5"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "PitchMelodia-short"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "PitchMelodia-silence"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        },
+        {
+          "id": "guess-unvoiced-discriminating-pcm",
+          "boundary": "registry",
+          "contract": "An admitted subdominant true octave emits 82 positive-frequency frames with negative confidence.",
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/pitchmelodia.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "full-melodia-mono-guess-octave-fundamentals"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.essentia.pitch_salience_function": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "PitchSalienceFunction.empty"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "PitchSalienceFunction.harmonics"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "salience.bin_resolution50"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "salience.harmonic_weight_zero"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.pitch_salience_function_peaks": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "salience_peaks.separated"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "salience_peaks.silence"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.pitch_yin": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "yin-1024-32000"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "yin-2048-44100"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "yin-32-8000"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "yin-silence"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.pitch_yin_fft": {
+      "variants": [
+        {
+          "id": "weight-a",
+          "boundary": "registry",
+          "contract": "Distinct auditory/spectral weighting for the same typed spectrum input.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "yinfft-A"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/pitchyinfft.cpp"
+          ]
+        },
+        {
+          "id": "weight-b",
+          "boundary": "registry",
+          "contract": "Distinct auditory/spectral weighting for the same typed spectrum input.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "yinfft-B"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/pitchyinfft.cpp"
+          ]
+        },
+        {
+          "id": "weight-c",
+          "boundary": "registry",
+          "contract": "Distinct auditory/spectral weighting for the same typed spectrum input.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "yinfft-C"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/pitchyinfft.cpp"
+          ]
+        },
+        {
+          "id": "weight-d",
+          "boundary": "registry",
+          "contract": "Distinct auditory/spectral weighting for the same typed spectrum input.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "yinfft-D"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/pitchyinfft.cpp"
+          ]
+        },
+        {
+          "id": "weight-z",
+          "boundary": "registry",
+          "contract": "Distinct auditory/spectral weighting for the same typed spectrum input.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "yinfft-Z"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/pitchyinfft.cpp"
+          ]
+        },
+        {
+          "id": "weight-custom",
+          "boundary": "registry",
+          "contract": "Distinct auditory/spectral weighting for the same typed spectrum input.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "yinfft-custom"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/pitchyinfft.cpp"
+          ]
+        },
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "yinfft-silence"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.pitch_yin_probabilistic": {
+      "variants": [
+        {
+          "id": "fast-difference",
+          "boundary": "registry",
+          "contract": "Distinct corrected difference window, supported even FFT geometry and output typing.",
+          "cases": [
+            {
+              "manifest": "essentia/pyin_cases.json",
+              "id": "probabilistic-fast-quiet-negative"
+            },
+            {
+              "manifest": "essentia/pyin_cases.json",
+              "id": "probabilistic-fast-transition-negative"
+            },
+            {
+              "manifest": "essentia/pyin_cases.json",
+              "id": "probabilistic-fast-transition-zero"
+            },
+            {
+              "manifest": "essentia/pyin_cases.json",
+              "id": "probabilistic-fast-transition-abs"
+            },
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "pyin-full-fast-32k-1536"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/pitchyinprobabilistic.cpp"
+          ]
+        },
+        {
+          "id": "precise-difference",
+          "boundary": "registry",
+          "contract": "Distinct corrected difference window, supported even FFT geometry and output typing.",
+          "cases": [
+            {
+              "manifest": "essentia/pyin_cases.json",
+              "id": "probabilistic-precise-quiet-negative"
+            },
+            {
+              "manifest": "essentia/pyin_cases.json",
+              "id": "probabilistic-precise-transition-negative"
+            },
+            {
+              "manifest": "essentia/pyin_cases.json",
+              "id": "probabilistic-precise-transition-zero"
+            },
+            {
+              "manifest": "essentia/pyin_cases.json",
+              "id": "probabilistic-precise-transition-abs"
+            },
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "pyin-full-precise-32k-1536"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/pitchyinprobabilistic.cpp"
+          ]
+        },
+        {
+          "id": "omitted-defaults",
+          "boundary": "registry",
+          "contract": "Default dispatch through public creation with no numerical settings provided.",
+          "cases": [
+            {
+              "manifest": "essentia/pyin_cases.json",
+              "id": "probabilistic-omitted-default-transition"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/pitchyinprobabilistic.cpp"
+          ]
+        },
+        {
+          "id": "unvoiced-negative",
+          "boundary": "registry",
+          "contract": "Source outputUnvoiced policy on same input, exact zero/sign decisions and matched frame clock.",
+          "cases": [
+            {
+              "manifest": "essentia/pyin_cases.json",
+              "id": "probabilistic-fast-transition-negative"
+            },
+            {
+              "manifest": "essentia/pyin_cases.json",
+              "id": "probabilistic-precise-transition-negative"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/pitchyinprobabilistic.cpp"
+          ]
+        },
+        {
+          "id": "unvoiced-abs",
+          "boundary": "registry",
+          "contract": "Source outputUnvoiced policy on same input, exact zero/sign decisions and matched frame clock.",
+          "cases": [
+            {
+              "manifest": "essentia/pyin_cases.json",
+              "id": "probabilistic-fast-transition-abs"
+            },
+            {
+              "manifest": "essentia/pyin_cases.json",
+              "id": "probabilistic-precise-transition-abs"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/pitchyinprobabilistic.cpp"
+          ]
+        },
+        {
+          "id": "unvoiced-zero",
+          "boundary": "registry",
+          "contract": "Source outputUnvoiced policy on same input, exact zero/sign decisions and matched frame clock.",
+          "cases": [
+            {
+              "manifest": "essentia/pyin_cases.json",
+              "id": "probabilistic-fast-transition-zero"
+            },
+            {
+              "manifest": "essentia/pyin_cases.json",
+              "id": "probabilistic-precise-transition-zero"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/pitchyinprobabilistic.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.pitch_yin_probabilities": {
+      "variants": [
+        {
+          "id": "fast-difference",
+          "boundary": "registry",
+          "contract": "Distinct corrected difference window, supported even FFT geometry and output typing.",
+          "cases": [
+            {
+              "manifest": "essentia/pyin_cases.json",
+              "id": "probability-fast-quiet"
+            },
+            {
+              "manifest": "essentia/pyin_cases.json",
+              "id": "probability-fast-tone"
+            },
+            {
+              "manifest": "essentia/pyin_cases.json",
+              "id": "probability-fast-low-amplitude"
+            },
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "pyin-probability-fast-32k-1536"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/pitchyinprobabilities.cpp"
+          ]
+        },
+        {
+          "id": "precise-difference",
+          "boundary": "registry",
+          "contract": "Distinct corrected difference window, supported even FFT geometry and output typing.",
+          "cases": [
+            {
+              "manifest": "essentia/pyin_cases.json",
+              "id": "probability-precise-quiet"
+            },
+            {
+              "manifest": "essentia/pyin_cases.json",
+              "id": "probability-precise-tone"
+            },
+            {
+              "manifest": "essentia/pyin_cases.json",
+              "id": "probability-precise-low-amplitude"
+            },
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "pyin-probability-precise-32k-1536"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/pitchyinprobabilities.cpp"
+          ]
+        },
+        {
+          "id": "omitted-defaults",
+          "boundary": "registry",
+          "contract": "Default dispatch through public creation with no numerical settings provided.",
+          "cases": [
+            {
+              "manifest": "essentia/pyin_cases.json",
+              "id": "probability-omitted-default-tone"
+            },
+            {
+              "manifest": "essentia/pyin_cases.json",
+              "id": "probability-omitted-default-lifecycle"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/pitchyinprobabilities.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.pitch_yin_probabilities_hmm": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "yin-hmm"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.predominant_pitch_melodia": {
+      "variants": [
+        {
+          "id": "alternate-clock-and-guess-configuration",
+          "boundary": "registry",
+          "contract": "Full source pipeline with 32 kHz/1024/160 and both accepted guess settings.",
+          "cases": [
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "melodia-predominant-no-guess-32k"
+            },
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "melodia-predominant-guess-32k"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/predominantpitchmelodia.cpp"
+          ]
+        },
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "PredominantPitchMelodia-changing5"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "PredominantPitchMelodia-short"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "PredominantPitchMelodia-silence"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        },
+        {
+          "id": "vibrato-discriminating-pcm",
+          "boundary": "registry",
+          "contract": "The same PCM gives 158 voiced frames only with voiceVibrato enabled.",
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/predominantpitchmelodia.cpp"
+          ],
+          "cases": [
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "full-melodia-predominant-vibrato-admitted-false"
+            },
+            {
+              "manifest": "essentia/variant_cases.json",
+              "id": "full-melodia-predominant-vibrato-admitted-true"
+            }
+          ]
+        }
+      ]
+    },
+    "mir.essentia.rms": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "rms-balanced"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.spectral_peaks": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "peaks.fs48000"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "peaks.order_magnitude"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "peaks.plateau"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "peaks.separated"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "peaks.silence"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.spectral_whitening": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "whitening-finite-spectrum"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.spectrum": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "spectrum-even"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.tristimulus": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "Tristimulus.empty"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "Tristimulus.harmonics"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.tuning_frequency": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "TuningFrequency.empty"
+            },
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "TuningFrequency.harmonics"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.vibrato": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "vibrato"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.viterbi": {
+      "variants": [
+        {
+          "id": "finite-and-boundary-controls",
+          "boundary": "registry",
+          "contract": "Registered typed outputs and source lifecycle for the retained fixtures.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "viterbi-two-states-three-frames"
+            }
+          ],
+          "authority": [
+            "adapters/desktop/mir_native_execution/src/essentia_methods.cpp"
+          ]
+        }
+      ]
+    },
+    "mir.essentia.windowing": {
+      "variants": [
+        {
+          "id": "blackmanharris62",
+          "boundary": "registry",
+          "contract": "Configured window shape, placement and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "window-blackmanharris62"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/windowing.cpp"
+          ]
+        },
+        {
+          "id": "blackmanharris70",
+          "boundary": "registry",
+          "contract": "Configured window shape, placement and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "window-blackmanharris70"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/windowing.cpp"
+          ]
+        },
+        {
+          "id": "blackmanharris74",
+          "boundary": "registry",
+          "contract": "Configured window shape, placement and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "window-blackmanharris74"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/windowing.cpp"
+          ]
+        },
+        {
+          "id": "blackmanharris92",
+          "boundary": "registry",
+          "contract": "Configured window shape, placement and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "window-blackmanharris92"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/windowing.cpp"
+          ]
+        },
+        {
+          "id": "hamming",
+          "boundary": "registry",
+          "contract": "Configured window shape, placement and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "window-hamming"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/windowing.cpp"
+          ]
+        },
+        {
+          "id": "hann",
+          "boundary": "registry",
+          "contract": "Configured window shape, placement and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "window-hann"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/windowing.cpp"
+          ]
+        },
+        {
+          "id": "hann-periodic-splitpad",
+          "boundary": "registry",
+          "contract": "Configured window shape, placement and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "window-hann-periodic-splitpad"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/windowing.cpp"
+          ]
+        },
+        {
+          "id": "hannnsgcq",
+          "boundary": "registry",
+          "contract": "Configured window shape, placement and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "window-hannnsgcq"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/windowing.cpp"
+          ]
+        },
+        {
+          "id": "square",
+          "boundary": "registry",
+          "contract": "Configured window shape, placement and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "window-square"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/windowing.cpp"
+          ]
+        },
+        {
+          "id": "triangular",
+          "boundary": "registry",
+          "contract": "Configured window shape, placement and normalization.",
+          "cases": [
+            {
+              "manifest": "essentia/registered_cases.json",
+              "id": "window-triangular"
+            }
+          ],
+          "authority": [
+            "libs/mir_reference_ports/src/essentia/kernels/windowing.cpp"
+          ]
+        }
+      ]
+    }
+  }
+}

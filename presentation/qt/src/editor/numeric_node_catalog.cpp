@@ -74,18 +74,18 @@ constexpr std::array operation_groups{
     OperationGroup{"ArrayLength","Numeric operations","Arrays and matrices"},
     OperationGroup{"IndexExtract","Numeric operations","Arrays and matrices"},
     OperationGroup{"Converter","Numeric operations","Conversion"},
-    OperationGroup{"NoteSpectrum","Music analysis","Features"},
-    OperationGroup{"NoteSalience","Music analysis","Features"},
-    OperationGroup{"MusicalSpectrogram","Music analysis","Features"},
-    OperationGroup{"SpectralQuantize","Music analysis","Features"},
-    OperationGroup{"RhythmFeatures","Music analysis","Features"},
-    OperationGroup{"RhythmAnalyzer","Music analysis","Features"},
-    OperationGroup{"TempoEvidence","Music analysis","Features"},
-    OperationGroup{"OnsetStrength","Music analysis","Features"},
-    OperationGroup{"SpectralFlux","Music analysis","Features"},
-    OperationGroup{"ComplexSpectralDifference","Music analysis","Features"},
-    OperationGroup{"PhaseDeviation","Music analysis","Features"},
-    OperationGroup{"HighFrequencyContent","Music analysis","Features"},
+    OperationGroup{"NoteSpectrum","Musical analysis","Features"},
+    OperationGroup{"NoteSalience","Musical analysis","Features"},
+    OperationGroup{"MusicalSpectrogram","Musical analysis","Features"},
+    OperationGroup{"SpectralQuantize","Musical analysis","Features"},
+    OperationGroup{"RhythmFeatures","Musical analysis","Features"},
+    OperationGroup{"RhythmAnalyzer","Musical analysis","Features"},
+    OperationGroup{"TempoEvidence","Musical analysis","Features"},
+    OperationGroup{"OnsetStrength","Musical analysis","Features"},
+    OperationGroup{"SpectralFlux","Musical analysis","Features"},
+    OperationGroup{"ComplexSpectralDifference","Musical analysis","Features"},
+    OperationGroup{"PhaseDeviation","Musical analysis","Features"},
+    OperationGroup{"HighFrequencyContent","Musical analysis","Features"},
     OperationGroup{"PowerToDb","Signal analysis","Spectrum and scaling"},
     OperationGroup{"ScalarReduce","Signal analysis","Measurements"},
     OperationGroup{"ChannelComparison","Signal analysis","Measurements"},
@@ -145,19 +145,57 @@ QTreeWidgetItem* catalog_parent(QTreeWidget* tree,QMap<QString,QTreeWidgetItem*>
     }
     return parent;
 }
-void populate_catalog(QTreeWidget* tree) {
+QString research_node_caption(const QString& kind,const QString& name_key,const QString& source_library) {
+    auto title=name_key.isEmpty()?kind:ui::text(name_key.toUtf8().constData());
+    if(title.contains(QStringLiteral("%1"))) {
+        const auto prefix=QStringLiteral("mir.")+source_library+QChar('.');
+        const auto method=kind.startsWith(prefix)?kind.sliced(prefix.size()):kind;
+        title=title.arg(name_key==QStringLiteral("Aubio pitch (%1)")?method.section(QChar('.'),-1):method);
+    }
+    if(title.contains(source_library,Qt::CaseInsensitive))return title;
+    return title+QStringLiteral(" · ")+source_library;
+}
+namespace {
+void add_catalog_leaf(QTreeWidget* tree,QMap<QString,QTreeWidgetItem*>& groups,
+                      const QStringList& path,const QString& kind,const QString& caption) {
+    auto* item=new QTreeWidgetItem(catalog_parent(tree,groups,path));
+    item->setText(0,caption);
+    item->setData(0,Qt::UserRole,kind);
+}
+void add_research_catalogue(QTreeWidget* tree,QMap<QString,QTreeWidgetItem*>& groups,
+                            std::span<const ResearchNodeDescriptor> research) {
+    for(const auto& entry:research) {
+        if(!entry.default_node)continue;
+        const auto group=entry.musical_analysis?QStringLiteral("Musical analysis"):QStringLiteral("Research processing");
+        add_catalog_leaf(tree,groups,{QStringLiteral("Processors"),group,entry.source_library},entry.kind,
+                         research_node_caption(entry.kind,entry.display_name_key,entry.source_library));
+    }
+}
+bool filter_catalog_item(QTreeWidgetItem* item,const QString& query,bool parent_matches) {
+    const auto kind=item->data(0,Qt::UserRole).toString();
+    const bool own=parent_matches || item->text(0).contains(query,Qt::CaseInsensitive) ||
+                   kind.contains(query,Qt::CaseInsensitive);
+    bool show=own;
+    for(int i=0;i<item->childCount();++i)show=filter_catalog_item(item->child(i),query,own) || show;
+    item->setHidden(!show);
+    return show;
+}
+}
+void populate_catalog(QTreeWidget* tree,std::span<const ResearchNodeDescriptor> research) {
     tree->clear();QMap<QString,QTreeWidgetItem*> groups;
     const auto available=visible_catalog();
     for(const auto& kind:available) {
         const auto path=is_graph_view(kind)?presentation::plot_category_path(plot_descriptor_for_kind(kind)):catalog_path(kind);
-        auto* item=new QTreeWidgetItem(catalog_parent(tree,groups,path));
-        item->setText(0,AudioNodeModel::default_caption(kind));item->setData(0,Qt::UserRole,kind);
+        add_catalog_leaf(tree,groups,path,kind,AudioNodeModel::default_caption(kind));
     }
+    add_research_catalogue(tree,groups,research);
     tree->expandAll();
 }
 void filter_catalog(QTreeWidget* tree,const QString& query) {
-    std::function<bool(QTreeWidgetItem*,bool)> show=[&](QTreeWidgetItem* item,bool parent_match){const bool own=parent_match || item->text(0).contains(query,Qt::CaseInsensitive);bool match=own;for(int i=0;i<item->childCount();++i)match=show(item->child(i),own) || match;item->setHidden(!match);return match;};
-    for(int i=0;i<tree->topLevelItemCount();++i)show(tree->topLevelItem(i),false);
+    for(int i=0;i<tree->topLevelItemCount();++i)filter_catalog_item(tree->topLevelItem(i),query,false);
+}
+bool registered_model(const QtNodes::NodeDelegateModelRegistry& registry,const QString& kind) {
+    return registry.registeredModelCreators().contains(kind);
 }
 using namespace domain;
 using namespace signal_contracts;

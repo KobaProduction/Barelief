@@ -1,0 +1,3218 @@
+{
+  "upstream": "MTG/essentia",
+  "commit": "23ae7baddecfc3227ba23ad69fa11f73ac5293a4",
+  "real_dtype": "float32",
+  "scope": [
+    "spectralpeaks",
+    "harmonicpeaks",
+    "tuningfrequency",
+    "pitchsaliencefunction",
+    "pitchsaliencefunctionpeaks",
+    "dissonance",
+    "inharmonicity",
+    "oddtoevenharmonicenergyratio",
+    "tristimulus",
+    "pitchyin",
+    "pitchyinfft",
+    "pitchyinprobabilistic",
+    "audio2pitch",
+    "pitch2midi",
+    "audio2midi",
+    "multipitchklapuri",
+    "multipitchmelodia",
+    "pitchmelodia",
+    "predominantpitchmelodia",
+    "pitchcontours",
+    "pitchcontoursmelody",
+    "pitchcontoursmonomelody",
+    "pitchcontoursmultimelody",
+    "pitchcontoursegmentation",
+    "pitchfilter",
+    "vibrato",
+    "hpcp",
+    "highresolutionfeatures",
+    "key",
+    "keyextractor",
+    "nnlschroma",
+    "chordsdetection",
+    "chordsdetectionbeats",
+    "chordsdescriptors"
+  ],
+  "source_closure": [
+    {
+      "name": "audio2midi",
+      "source_header": "algorithms/tonal/audio2midi.h",
+      "source_cpp": "algorithms/tonal/audio2midi.cpp",
+      "sha256_header": "6eb772b8915d89812766feeb62b6e46a06b7b2f2e7f7f381cf97b35071f9d328",
+      "sha256_cpp": "2f24fe439a05deb42e3602aae563e4d7f900c73d2b613e81103cad5c5ae84169",
+      "top_level": true,
+      "inputs": [
+        "frame"
+      ],
+      "outputs": [
+        "pitch",
+        "loudness",
+        "messageType",
+        "midiNoteNumber",
+        "timeCompensation"
+      ],
+      "local_header": "kernels/audio2midi.h",
+      "local_cpp": "kernels/audio2midi.cpp",
+      "execution_route": "native_cold_continuing_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "Audio2Midi"
+      ],
+      "graph_ids": [
+        "mir.essentia.audio2_midi"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "sampleRate",
+          "source_declaration": "declareParameter(\"sampleRate\", \"sample rate of incoming audio frames\", \"[8000,inf)\", 44100);"
+        },
+        {
+          "name": "hopSize",
+          "source_declaration": "declareParameter(\"hopSize\", \"equivalent to I/O buffer size\", \"[1,inf)\", 32);"
+        },
+        {
+          "name": "minFrequency",
+          "source_declaration": "declareParameter(\"minFrequency\", \"minimum frequency to detect in Hz\", \"[10,20000]\", 60.0);"
+        },
+        {
+          "name": "maxFrequency",
+          "source_declaration": "declareParameter(\"maxFrequency\", \"maximum frequency to detect in Hz\", \"[10,20000]\", 2300.0);"
+        },
+        {
+          "name": "tuningFrequency",
+          "source_declaration": "declareParameter(\"tuningFrequency\", \"tuning frequency for semitone index calculation, corresponding to A3 [Hz]\", \"{432,440}\", 440);"
+        },
+        {
+          "name": "pitchConfidenceThreshold",
+          "source_declaration": "declareParameter(\"pitchConfidenceThreshold\", \"level of pitch confidence above which note ON/OFF start to be considered\", \"[0,1]\", 0.25);"
+        },
+        {
+          "name": "loudnessThreshold",
+          "source_declaration": "declareParameter(\"loudnessThreshold\", \"loudness level above/below which note ON/OFF start to be considered, in decibels\", \"[-inf,0]\", -51.0);"
+        },
+        {
+          "name": "transpositionAmount",
+          "source_declaration": "declareParameter(\"transpositionAmount\", \"Apply transposition (in semitones) to the detected MIDI notes.\", \"(-69,50)\", 0);"
+        },
+        {
+          "name": "minOccurrenceRate",
+          "source_declaration": "declareParameter(\"minOccurrenceRate\", \"rate of predominant pitch occurrence in MidiPool buffer to consider note ON event\", \"[0,1]\", 0.5);"
+        },
+        {
+          "name": "midiBufferDuration",
+          "source_declaration": "declareParameter(\"midiBufferDuration\", \"duration in seconds of buffer used for voting in MidiPool algorithm\", \"[0.005,0.5]\", 0.05);"
+        },
+        {
+          "name": "minNoteChangePeriod",
+          "source_declaration": "declareParameter(\"minNoteChangePeriod\", \"minimum time to wait until a note change is detected (testing only)\", \"(0,1]\", 0.030);"
+        },
+        {
+          "name": "minOnsetCheckPeriod",
+          "source_declaration": "declareParameter(\"minOnsetCheckPeriod\", \"minimum time to wait until an onset is detected (testing only)\", \"(0,1]\", 0.075);"
+        },
+        {
+          "name": "minOffsetCheckPeriod",
+          "source_declaration": "declareParameter(\"minOffsetCheckPeriod\", \"minimum time to wait until an offset is detected (testing only)\", \"(0,1]\", 0.2);"
+        },
+        {
+          "name": "applyTimeCompensation",
+          "source_declaration": "declareParameter(\"applyTimeCompensation\", \"whether to apply time compensation correction to MIDI note detection\", \"{true,false}\", true);"
+        }
+      ],
+      "dependency_stages": [
+        "Audio2Pitch",
+        "FrameBuffer",
+        "LowPass",
+        "Pitch2Midi"
+      ],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "audio2pitch",
+      "source_header": "algorithms/tonal/audio2pitch.h",
+      "source_cpp": "algorithms/tonal/audio2pitch.cpp",
+      "sha256_header": "d75c9f8e5539778a1587861285bad304661e980fe396dbfe373a4339037aa482",
+      "sha256_cpp": "31059cf270829733fdcfc9cd707862e8e3a03e32713536aaa947bc60af9479ff",
+      "top_level": true,
+      "inputs": [
+        "frame"
+      ],
+      "outputs": [
+        "pitch",
+        "pitchConfidence",
+        "loudness",
+        "voiced"
+      ],
+      "local_header": "kernels/audio2pitch.h",
+      "local_cpp": "kernels/audio2pitch.cpp",
+      "execution_route": "native_cold_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "Audio2Pitch"
+      ],
+      "graph_ids": [
+        "mir.essentia.audio2_pitch"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "sampleRate",
+          "source_declaration": "declareParameter(\"sampleRate\", \"sample rate of incoming audio frames\", \"[8000,inf)\", 44100);"
+        },
+        {
+          "name": "frameSize",
+          "source_declaration": "declareParameter(\"frameSize\", \"size of input frame in samples\", \"[1,inf)\", 1024);"
+        },
+        {
+          "name": "minFrequency",
+          "source_declaration": "declareParameter(\"minFrequency\", \"minimum frequency to detect in Hz\", \"[10,20000]\", 60.0);"
+        },
+        {
+          "name": "maxFrequency",
+          "source_declaration": "declareParameter(\"maxFrequency\", \"maximum frequency to detect in Hz\", \"[10,20000]\", 2300.0);"
+        },
+        {
+          "name": "pitchAlgorithm",
+          "source_declaration": "declareParameter(\"pitchAlgorithm\", \"pitch algorithm to use\", \"{pitchyin,pitchyinfft}\", \"pitchyinfft\");"
+        },
+        {
+          "name": "weighting",
+          "source_declaration": "declareParameter(\"weighting\", \"string to assign a weighting function\", \"{custom,A,B,C,D,Z}\", \"custom\");"
+        },
+        {
+          "name": "tolerance",
+          "source_declaration": "declareParameter(\"tolerance\", \"sets tolerance for peak detection on pitch algorithm\", \"[0,1]\", 1.0);"
+        },
+        {
+          "name": "pitchConfidenceThreshold",
+          "source_declaration": "declareParameter(\"pitchConfidenceThreshold\", \"level of pitch confidence above/below which note ON/OFF start to be considered\", \"[0,1]\", 0.25);"
+        },
+        {
+          "name": "loudnessThreshold",
+          "source_declaration": "declareParameter(\"loudnessThreshold\", \"loudness level above/below which note ON/OFF start to be considered, in decibels\", \"[-inf,0]\", -51.0);"
+        }
+      ],
+      "dependency_stages": [
+        "PitchYin",
+        "PitchYinFFT",
+        "RMS",
+        "Spectrum",
+        "Windowing"
+      ],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "cartesiantopolar",
+      "source_header": "algorithms/complex/cartesiantopolar.h",
+      "source_cpp": "algorithms/complex/cartesiantopolar.cpp",
+      "sha256_header": "f2f8eb1dea867b3530da3603405c2d7e79c2003a5f3f6e280f379895d85c18ad",
+      "sha256_cpp": "651ae238463e2ea24d8cf9990bcfdc0699a52302e94ffc749ead35352d1d90d9",
+      "top_level": false,
+      "inputs": [
+        "complex"
+      ],
+      "outputs": [
+        "magnitude",
+        "phase"
+      ],
+      "local_header": "kernels/cartesiantopolar.h",
+      "local_cpp": "kernels/cartesiantopolar.cpp",
+      "execution_route": "native_cold_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "CartesianToPolar"
+      ],
+      "graph_ids": [
+        "mir.essentia.cartesian_to_polar"
+      ],
+      "parameter_declarations": [],
+      "dependency_stages": [],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "chordsdescriptors",
+      "source_header": "algorithms/tonal/chordsdescriptors.h",
+      "source_cpp": "algorithms/tonal/chordsdescriptors.cpp",
+      "sha256_header": "e210fb6a33d6607675f92fd8a0d2c722c36d641875678b4eb47c48c9b30998ed",
+      "sha256_cpp": "f04d950488d9c2da9aa95b40693ee5a55889b3e58f0800db9c3b3f495ed158b8",
+      "top_level": true,
+      "inputs": [
+        "chords",
+        "key",
+        "scale"
+      ],
+      "outputs": [
+        "chordsHistogram",
+        "chordsNumberRate",
+        "chordsChangesRate",
+        "chordsKey",
+        "chordsScale"
+      ],
+      "local_header": "kernels/chordsdescriptors.h",
+      "local_cpp": "kernels/chordsdescriptors.cpp",
+      "execution_route": "native_batch_eof",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "ChordsDescriptors"
+      ],
+      "graph_ids": [
+        "mir.essentia.chords_descriptors"
+      ],
+      "parameter_declarations": [],
+      "dependency_stages": [],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "chordsdetection",
+      "source_header": "algorithms/tonal/chordsdetection.h",
+      "source_cpp": "algorithms/tonal/chordsdetection.cpp",
+      "sha256_header": "26a13543f5e803de4813f423256566ef7bea759280a1285cb4e9ccf4a30f0ab0",
+      "sha256_cpp": "a51424ef84b7fe60c92e5df250766655ff81019abe4b46d9449c0a8cc4e56979",
+      "top_level": true,
+      "inputs": [
+        "pcp"
+      ],
+      "outputs": [
+        "chords",
+        "strength"
+      ],
+      "local_header": "kernels/chordsdetection.h",
+      "local_cpp": "kernels/chordsdetection.cpp",
+      "execution_route": "native_batch_eof",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "ChordsDetection"
+      ],
+      "graph_ids": [
+        "mir.essentia.chords_detection"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "sampleRate",
+          "source_declaration": "declareParameter(\"sampleRate\", \"the sampling rate of the audio signal [Hz]\", \"(0,inf)\", 44100.);"
+        },
+        {
+          "name": "windowSize",
+          "source_declaration": "declareParameter(\"windowSize\", \"the size of the window on which to estimate the chords [s]\", \"(0,inf)\", 2.0);"
+        },
+        {
+          "name": "hopSize",
+          "source_declaration": "declareParameter(\"hopSize\", \"the hop size with which the input PCPs were computed\", \"(0,inf)\", 2048);"
+        }
+      ],
+      "dependency_stages": [
+        "Key"
+      ],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "chordsdetectionbeats",
+      "source_header": "algorithms/tonal/chordsdetectionbeats.h",
+      "source_cpp": "algorithms/tonal/chordsdetectionbeats.cpp",
+      "sha256_header": "f85a5abb5b119e769009973dbb255f34498eaf4f4bf46888c1ef960ee77c8c94",
+      "sha256_cpp": "8dcd6139ad8176b57ddeb7c5b5b320caf25720aaec92a49794c30a135ca479bf",
+      "top_level": true,
+      "inputs": [
+        "pcp",
+        "ticks"
+      ],
+      "outputs": [
+        "chords",
+        "strength"
+      ],
+      "local_header": "kernels/chordsdetectionbeats.h",
+      "local_cpp": "kernels/chordsdetectionbeats.cpp",
+      "execution_route": "native_batch_eof",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "ChordsDetectionBeats"
+      ],
+      "graph_ids": [
+        "mir.essentia.chords_detection_beats"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "sampleRate",
+          "source_declaration": "declareParameter(\"sampleRate\", \"the sampling rate of the audio signal [Hz]\", \"(0,inf)\", 44100.);"
+        },
+        {
+          "name": "hopSize",
+          "source_declaration": "declareParameter(\"hopSize\", \"the hop size with which the input PCPs were computed\", \"(0,inf)\", 2048);"
+        },
+        {
+          "name": "chromaPick",
+          "source_declaration": "declareParameter(\"chromaPick\", \"method of calculating singleton chroma for interbeat interval\", \"{starting_beat,interbeat_median}\", \"interbeat_median\");"
+        }
+      ],
+      "dependency_stages": [
+        "Key"
+      ],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "dissonance",
+      "source_header": "algorithms/tonal/dissonance.h",
+      "source_cpp": "algorithms/tonal/dissonance.cpp",
+      "sha256_header": "c44398b410df4663107b47ad8070bbcb28303fd67d35ad16c5a7229351078cfb",
+      "sha256_cpp": "c960af5b14e5b6a69e2ab1f64b0f52eb7dd8aec4c846c04f8714580040582ab8",
+      "top_level": true,
+      "inputs": [
+        "frequencies",
+        "magnitudes"
+      ],
+      "outputs": [
+        "dissonance"
+      ],
+      "local_header": "kernels/dissonance.h",
+      "local_cpp": "kernels/dissonance.cpp",
+      "execution_route": "native_cold_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "Dissonance"
+      ],
+      "graph_ids": [
+        "mir.essentia.dissonance"
+      ],
+      "parameter_declarations": [],
+      "dependency_stages": [],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "framebuffer",
+      "source_header": "algorithms/standard/framebuffer.h",
+      "source_cpp": "algorithms/standard/framebuffer.cpp",
+      "sha256_header": "01a700b4846dad6c677f4039739d18bc79626ccc6d9c9dec2705dc6813682118",
+      "sha256_cpp": "655645db5d9040acf39626d7503d6992576ee5cfcb2efc4d777df0cea2301107",
+      "top_level": false,
+      "inputs": [
+        "frame"
+      ],
+      "outputs": [
+        "frame"
+      ],
+      "local_header": "kernels/framebuffer.h",
+      "local_cpp": "kernels/framebuffer.cpp",
+      "execution_route": "native_cold_continuing_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "FrameBuffer"
+      ],
+      "graph_ids": [
+        "mir.essentia.frame_buffer"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "bufferSize",
+          "source_declaration": "declareParameter(\"bufferSize\", \"the buffer size\", \"(0,inf)\", 2048);"
+        },
+        {
+          "name": "zeroPadding",
+          "source_declaration": "declareParameter(\"zeroPadding\", \"initialize the buffer with zeros (output zero-padded buffer frames if `true`, otherwise output empty frames until a full buffer is accumulated)\", \"{true,false}\", true);"
+        }
+      ],
+      "dependency_stages": [],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "framecutter",
+      "source_header": "algorithms/standard/framecutter.h",
+      "source_cpp": "algorithms/standard/framecutter.cpp",
+      "sha256_header": "24d001a5cf946e098d767a2373167d53c3434efb1258b074ef0c33fdd03ecf73",
+      "sha256_cpp": "634fd34a8d4da1b5d82f90ee8f2d8961ea64ebe5beadec1f0181442a5f8ad63f",
+      "top_level": false,
+      "inputs": [
+        "signal"
+      ],
+      "outputs": [
+        "frame"
+      ],
+      "local_header": "kernels/framecutter.h",
+      "local_cpp": "kernels/framecutter.cpp",
+      "execution_route": "native_cold_continuing_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "FrameCutter"
+      ],
+      "graph_ids": [
+        "mir.essentia.frame_cutter"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "frameSize",
+          "source_declaration": "declareParameter(\"frameSize\", \"the output frame size\", \"[1,inf)\", 1024);"
+        },
+        {
+          "name": "hopSize",
+          "source_declaration": "declareParameter(\"hopSize\", \"the hop size between frames\", \"[1,inf)\", 512);"
+        },
+        {
+          "name": "validFrameThresholdRatio",
+          "source_declaration": "declareParameter(\"validFrameThresholdRatio\", \"frames smaller than this ratio will be discarded, those larger will be zero-padded to a full frame \"\n                                                 \"(i.e. a value of 0 will never discard frames and a value of 1 will only keep frames that are of length 'frameSize')\",\n                     \"[0,1]\", 0.);"
+        },
+        {
+          "name": "startFromZero",
+          "source_declaration": "declareParameter(\"startFromZero\", \"whether to start the first frame at time 0 (centered at frameSize/2) if true, or -frameSize/2 otherwise (zero-centered)\",\n                     \"{true,false}\", false);"
+        },
+        {
+          "name": "lastFrameToEndOfFile",
+          "source_declaration": "declareParameter(\"lastFrameToEndOfFile\", \"whether the beginning of the last frame should reach the end of file. Only applicable if startFromZero is true\",\n                     \"{true,false}\", false);"
+        }
+      ],
+      "dependency_stages": [],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "harmonicpeaks",
+      "source_header": "algorithms/tonal/harmonicpeaks.h",
+      "source_cpp": "algorithms/tonal/harmonicpeaks.cpp",
+      "sha256_header": "b29bd968c78072dc1915a9090414403ceddc874a6003c537f73d8582ebb1f4d2",
+      "sha256_cpp": "fdcceb770c4710006766731076593e3d4e1f0d4cdd54e210c2eba9bfef0f3f5a",
+      "top_level": true,
+      "inputs": [
+        "frequencies",
+        "magnitudes",
+        "pitch"
+      ],
+      "outputs": [
+        "harmonicFrequencies",
+        "harmonicMagnitudes"
+      ],
+      "local_header": "kernels/harmonicpeaks.h",
+      "local_cpp": "kernels/harmonicpeaks.cpp",
+      "execution_route": "native_cold_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "HarmonicPeaks"
+      ],
+      "graph_ids": [
+        "mir.essentia.harmonic_peaks"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "maxHarmonics",
+          "source_declaration": "declareParameter(\"maxHarmonics\", \"the number of harmonics to return including F0\", \"[1,inf)\", 20);"
+        },
+        {
+          "name": "tolerance",
+          "source_declaration": "declareParameter(\"tolerance\", \"the allowed ratio deviation from ideal harmonics\", \"(0,0.5)\", 0.2);"
+        }
+      ],
+      "dependency_stages": [],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "highresolutionfeatures",
+      "source_header": "algorithms/tonal/highresolutionfeatures.h",
+      "source_cpp": "algorithms/tonal/highresolutionfeatures.cpp",
+      "sha256_header": "0c7a10a7a4bd3538d034118c89a365a8080a10841f130a79cfdf15886edbf290",
+      "sha256_cpp": "f6dfac39a7f2a5ccbb237a9b6734fb9010006e03f05d702fb3a9d504a29373a4",
+      "top_level": true,
+      "inputs": [
+        "hpcp"
+      ],
+      "outputs": [
+        "equalTemperedDeviation",
+        "nonTemperedEnergyRatio",
+        "nonTemperedPeaksEnergyRatio"
+      ],
+      "local_header": "kernels/highresolutionfeatures.h",
+      "local_cpp": "kernels/highresolutionfeatures.cpp",
+      "execution_route": "native_batch_eof",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "HighResolutionFeatures"
+      ],
+      "graph_ids": [
+        "mir.essentia.high_resolution_features"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "maxPeaks",
+          "source_declaration": "declareParameter(\"maxPeaks\", \"maximum number of HPCP peaks to consider when calculating outputs\", \"[1,inf)\", 24);"
+        }
+      ],
+      "dependency_stages": [],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "hpcp",
+      "source_header": "algorithms/spectral/hpcp.h",
+      "source_cpp": "algorithms/spectral/hpcp.cpp",
+      "sha256_header": "d844d6b78a5269d3bf75b04ab33172e31e752376225995215c0334c8e9829281",
+      "sha256_cpp": "7a44e2479b5618e0ade2b3e82961742058571729e73a1a8bb4b6d73d20b4bfc8",
+      "top_level": true,
+      "inputs": [
+        "frequencies",
+        "magnitudes"
+      ],
+      "outputs": [
+        "hpcp"
+      ],
+      "local_header": "kernels/hpcp.h",
+      "local_cpp": "kernels/hpcp.cpp",
+      "execution_route": "native_cold_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "HPCP"
+      ],
+      "graph_ids": [
+        "mir.essentia.hpcp"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "size",
+          "source_declaration": "declareParameter(\"size\", \"the size of the output HPCP (defines bin resolution, must be a positive nonzero multiple of 12)\", \"[12,inf)\", 12);"
+        },
+        {
+          "name": "referenceFrequency",
+          "source_declaration": "declareParameter(\"referenceFrequency\", \"the reference frequency for semitone index calculation, corresponding to A3 [Hz]\", \"(0,inf)\", 440.0);"
+        },
+        {
+          "name": "harmonics",
+          "source_declaration": "declareParameter(\"harmonics\", \"number of harmonics for frequency contribution, 0 indicates exclusive fundamental frequency contribution\", \"[0,inf)\", 0);"
+        },
+        {
+          "name": "bandPreset",
+          "source_declaration": "declareParameter(\"bandPreset\", \"enables whether to use a band preset\", \"{true,false}\", true);"
+        },
+        {
+          "name": "bandSplitFrequency",
+          "source_declaration": "declareParameter(\"bandSplitFrequency\", \"the split frequency for low and high bands, not used if bandPreset is false [Hz]\", \"(0,inf)\", 500.0);"
+        },
+        {
+          "name": "minFrequency",
+          "source_declaration": "declareParameter(\"minFrequency\", \"the minimum frequency that contributes to the HPCP [Hz] (the difference between the min and split frequencies must not be less than 200.0 Hz)\", \"(0,inf)\", 40.0);"
+        },
+        {
+          "name": "maxFrequency",
+          "source_declaration": "declareParameter(\"maxFrequency\", \"the maximum frequency that contributes to the HPCP [Hz] (the difference between the max and split frequencies must not be less than 200.0 Hz)\", \"(0,inf)\", 5000.0);"
+        },
+        {
+          "name": "weightType",
+          "source_declaration": "declareParameter(\"weightType\", \"type of weighting function for determining frequency contribution\", \"{none,cosine,squaredCosine}\", \"squaredCosine\");"
+        },
+        {
+          "name": "nonLinear",
+          "source_declaration": "declareParameter(\"nonLinear\", \"apply non-linear post-processing to the output (use with normalized='unitMax'). Boosts values close to 1, decreases values close to 0.\", \"{true,false}\", false);"
+        },
+        {
+          "name": "windowSize",
+          "source_declaration": "declareParameter(\"windowSize\", \"the size, in semitones, of the window used for the weighting\", \"(0,12]\", 1.0);"
+        },
+        {
+          "name": "sampleRate",
+          "source_declaration": "declareParameter(\"sampleRate\", \"the sampling rate of the audio signal [Hz]\", \"(0,inf)\", 44100.);"
+        },
+        {
+          "name": "maxShifted",
+          "source_declaration": "declareParameter(\"maxShifted\", \"whether to shift the HPCP vector so that the maximum peak is at index 0\", \"{true,false}\", false);"
+        },
+        {
+          "name": "normalized",
+          "source_declaration": "declareParameter(\"normalized\", \"whether to normalize the HPCP vector\", \"{none,unitSum,unitMax}\", \"unitMax\");"
+        }
+      ],
+      "dependency_stages": [],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "iir",
+      "source_header": "algorithms/filters/iir.h",
+      "source_cpp": "algorithms/filters/iir.cpp",
+      "sha256_header": "138febf0aa410a1b20c5a9744ce466b87f58cbc2dac13c5c4cf2fb2e04bf91ee",
+      "sha256_cpp": "393c6e440a8412381611eac51946e07ed91df0eeab420a09c4019fa77ad17836",
+      "top_level": false,
+      "inputs": [
+        "signal"
+      ],
+      "outputs": [
+        "signal"
+      ],
+      "local_header": "kernels/iir.h",
+      "local_cpp": "kernels/iir.cpp",
+      "execution_route": "native_cold_continuing_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "IIR"
+      ],
+      "graph_ids": [
+        "mir.essentia.iir"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "numerator",
+          "source_declaration": "declareParameter(\"numerator\", \"the list of coefficients of the numerator. Often referred to as the B coefficient vector.\", \"\", defaultParam);"
+        },
+        {
+          "name": "denominator",
+          "source_declaration": "declareParameter(\"denominator\", \"the list of coefficients of the denominator. Often referred to as the A coefficient vector.\", \"\", defaultParam);"
+        }
+      ],
+      "dependency_stages": [],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "inharmonicity",
+      "source_header": "algorithms/tonal/inharmonicity.h",
+      "source_cpp": "algorithms/tonal/inharmonicity.cpp",
+      "sha256_header": "731435f53b0ddc7dca22073b7332fad67e0deabcb7712a0cfe923edf5eaf3988",
+      "sha256_cpp": "0971f94dcfeec74c51dce142e2e67795c4c66aba36e811101fd5d6e326b9999b",
+      "top_level": true,
+      "inputs": [
+        "frequencies",
+        "magnitudes"
+      ],
+      "outputs": [
+        "inharmonicity"
+      ],
+      "local_header": "kernels/inharmonicity.h",
+      "local_cpp": "kernels/inharmonicity.cpp",
+      "execution_route": "native_cold_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "Inharmonicity"
+      ],
+      "graph_ids": [
+        "mir.essentia.inharmonicity"
+      ],
+      "parameter_declarations": [],
+      "dependency_stages": [],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "key",
+      "source_header": "algorithms/tonal/key.h",
+      "source_cpp": "algorithms/tonal/key.cpp",
+      "sha256_header": "9899a7fbb8f50faa79d1c2764c4415f872258d3e629c8c20b41532982fbe9f2e",
+      "sha256_cpp": "68c4ec833dacc80f852c4eff99980f703d696c4f23ad47fb815caf50437a29a1",
+      "top_level": true,
+      "inputs": [
+        "pcp"
+      ],
+      "outputs": [
+        "key",
+        "scale",
+        "strength",
+        "firstToSecondRelativeStrength"
+      ],
+      "local_header": "kernels/key.h",
+      "local_cpp": "kernels/key.cpp",
+      "execution_route": "native_cold_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "Key"
+      ],
+      "graph_ids": [
+        "mir.essentia.key"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "usePolyphony",
+          "source_declaration": "declareParameter(\"usePolyphony\", \"enables the use of polyphonic profiles to define key profiles (this includes the contributions from triads as well as pitch harmonics)\", \"{true,false}\", true);"
+        },
+        {
+          "name": "useThreeChords",
+          "source_declaration": "declareParameter(\"useThreeChords\", \"consider only the 3 main triad chords of the key (T, D, SD) to build the polyphonic profiles\", \"{true,false}\", true);"
+        },
+        {
+          "name": "numHarmonics",
+          "source_declaration": "declareParameter(\"numHarmonics\", \"number of harmonics that should contribute to the polyphonic profile (1 only considers the fundamental harmonic)\", \"[1,inf)\", 4);"
+        },
+        {
+          "name": "slope",
+          "source_declaration": "declareParameter(\"slope\", \"value of the slope of the exponential harmonic contribution to the polyphonic profile\", \"[0,inf)\", 0.6);"
+        },
+        {
+          "name": "profileType",
+          "source_declaration": "declareParameter(\"profileType\", \"the type of polyphic profile to use for correlation calculation\", \"{diatonic,krumhansl,temperley,weichai,tonictriad,temperley2005,thpcp,shaath,gomez,noland,edmm,edma,bgate,braw}\", \"bgate\");"
+        },
+        {
+          "name": "pcpSize",
+          "source_declaration": "declareParameter(\"pcpSize\", \"number of array elements used to represent a semitone times 12 (this parameter is only a hint, during computation, the size of the input PCP is used instead)\", \"[12,inf)\", 36);"
+        },
+        {
+          "name": "useMajMin",
+          "source_declaration": "declareParameter(\"useMajMin\", \"use a third profile called 'majmin' for ambiguous tracks [4]. Only avalable for the edma, bgate and braw profiles\", \"{true,false}\", false);"
+        }
+      ],
+      "dependency_stages": [],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "keyextractor",
+      "source_header": "algorithms/extractor/keyextractor.h",
+      "source_cpp": "algorithms/extractor/keyextractor.cpp",
+      "sha256_header": "61bfec7350c56b78f115fec399c5286a8b23aa0671bdb47c9e766b65eedce878",
+      "sha256_cpp": "26f17d13a83b420f90b9ba35b6927308b5380eb10574fa047df1cfd1e3d282a6",
+      "top_level": true,
+      "inputs": [
+        "audio"
+      ],
+      "outputs": [
+        "key",
+        "scale",
+        "strength"
+      ],
+      "local_header": "kernels/keyextractor.h",
+      "local_cpp": "kernels/keyextractor.cpp",
+      "execution_route": "native_batch_eof",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "StreamingKeyNative",
+        "KeyExtractor"
+      ],
+      "graph_ids": [
+        "mir.essentia.streaming_key_native",
+        "mir.essentia.key_extractor"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "sampleRate",
+          "source_declaration": "declareParameter(\"sampleRate\", \"the sampling rate of the audio signal [Hz]\", \"(0,inf)\", 44100.);"
+        },
+        {
+          "name": "frameSize",
+          "source_declaration": "declareParameter(\"frameSize\", \"the framesize for computing tonal features\", \"(0,inf)\", 4096);"
+        },
+        {
+          "name": "hopSize",
+          "source_declaration": "declareParameter(\"hopSize\", \"the hopsize for computing tonal features\", \"(0,inf)\", 4096);"
+        },
+        {
+          "name": "windowType",
+          "source_declaration": "declareParameter(\"windowType\", \"the window type\", \"{hamming,hann,hannnsgcq,triangular,square,blackmanharris62,blackmanharris70,blackmanharris74,blackmanharris92}\", \"hann\");"
+        },
+        {
+          "name": "minFrequency",
+          "source_declaration": "declareParameter(\"minFrequency\", \"min frequency to apply whitening to [Hz]\", \"(0,inf)\", 25.0);"
+        },
+        {
+          "name": "maxFrequency",
+          "source_declaration": "declareParameter(\"maxFrequency\", \"max frequency to apply whitening to [Hz]\", \"(0,inf)\", 3500.0);"
+        },
+        {
+          "name": "spectralPeaksThreshold",
+          "source_declaration": "declareParameter(\"spectralPeaksThreshold\", \"the threshold for the spectral peaks\", \"(0,inf)\", 0.0001);"
+        },
+        {
+          "name": "maximumSpectralPeaks",
+          "source_declaration": "declareParameter(\"maximumSpectralPeaks\", \"the maximum number of spectral peaks\", \"(0,inf)\", 60);"
+        },
+        {
+          "name": "hpcpSize",
+          "source_declaration": "declareParameter(\"hpcpSize\", \"the size of the output HPCP (must be a positive nonzero multiple of 12)\", \"[12,inf)\", 12);"
+        },
+        {
+          "name": "weightType",
+          "source_declaration": "declareParameter(\"weightType\", \"type of weighting function for determining frequency contribution\", \"{none,cosine,squaredCosine}\", \"cosine\");"
+        },
+        {
+          "name": "tuningFrequency",
+          "source_declaration": "declareParameter(\"tuningFrequency\", \"the tuning frequency of the input signal\", \"(0,inf)\", 440.0);"
+        },
+        {
+          "name": "pcpThreshold",
+          "source_declaration": "declareParameter(\"pcpThreshold\", \"pcp bins below this value are set to 0\", \"[0,1]\", 0.2);"
+        },
+        {
+          "name": "averageDetuningCorrection",
+          "source_declaration": "declareParameter(\"averageDetuningCorrection\", \"shifts a pcp to the nearest tempered bin\", \"{true,false}\", true);"
+        },
+        {
+          "name": "profileType",
+          "source_declaration": "declareParameter(\"profileType\", \"the type of polyphic profile to use for correlation calculation\", \"{diatonic,krumhansl,temperley,weichai,tonictriad,temperley2005,thpcp,shaath,gomez,noland,faraldo,pentatonic,edmm,edma,bgate,braw}\", \"bgate\");"
+        }
+      ],
+      "dependency_stages": [
+        "FrameCutter.native_noise",
+        "Windowing",
+        "Spectrum",
+        "SpectralPeaks",
+        "SpectralWhitening",
+        "HPCP",
+        "Key.streaming"
+      ],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "logspectrum",
+      "source_header": "algorithms/spectral/logspectrum.h",
+      "source_cpp": "algorithms/spectral/logspectrum.cpp",
+      "sha256_header": "64c76ea3834f0bcb05c1f927245891c50363b6646c7d85945fb30b805facc613",
+      "sha256_cpp": "0731e94b88cbfc5990b4521fd1b7c894349a2aaeea4dd66a35aa9391cfd1ad8c",
+      "top_level": false,
+      "inputs": [
+        "spectrum"
+      ],
+      "outputs": [
+        "logFreqSpectrum",
+        "meanTuning",
+        "localTuning"
+      ],
+      "local_header": "kernels/logspectrum.h",
+      "local_cpp": "kernels/logspectrum.cpp",
+      "execution_route": "native_cold_continuing_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "LogSpectrum"
+      ],
+      "graph_ids": [
+        "mir.essentia.log_spectrum"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "frameSize",
+          "source_declaration": "declareParameter(\"frameSize\", \"the input frame size of the spectrum vector\", \"(1,inf)\", 1025);"
+        },
+        {
+          "name": "sampleRate",
+          "source_declaration": "declareParameter(\"sampleRate\", \"the input sample rate\", \"(0,inf)\", 44100.);"
+        },
+        {
+          "name": "rollOn",
+          "source_declaration": "declareParameter(\"rollOn\", \"this removes low-frequency noise - useful in quiet recordings\", \"[0,5]\", 0.f);"
+        },
+        {
+          "name": "binsPerSemitone",
+          "source_declaration": "declareParameter(\"binsPerSemitone\", \" bins per semitone\", \"(0,inf)\", 3.0);"
+        },
+        {
+          "name": "nOctave",
+          "source_declaration": "declareParameter(\"nOctave\", \"the number of octave of the output vector\", \"(0,10)\", 7);"
+        }
+      ],
+      "dependency_stages": [],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "lowpass",
+      "source_header": "algorithms/filters/lowpass.h",
+      "source_cpp": "algorithms/filters/lowpass.cpp",
+      "sha256_header": "5d02c5f9970985205da806d0485edf228bfed40e5530bd6d7377a327fe2cb3cb",
+      "sha256_cpp": "cf503ccfe704f3dff648b56f982896a6244fb63fa6e2e741bfcbed81e0db51a4",
+      "top_level": false,
+      "inputs": [
+        "signal"
+      ],
+      "outputs": [
+        "signal"
+      ],
+      "local_header": "kernels/lowpass.h",
+      "local_cpp": "kernels/lowpass.cpp",
+      "execution_route": "native_cold_continuing_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "LowPass"
+      ],
+      "graph_ids": [
+        "mir.essentia.low_pass"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "sampleRate",
+          "source_declaration": "declareParameter(\"sampleRate\", \"the sampling rate of the audio signal [Hz]\", \"(0,inf)\", 44100.);"
+        },
+        {
+          "name": "cutoffFrequency",
+          "source_declaration": "declareParameter(\"cutoffFrequency\", \"the cutoff frequency for the filter [Hz]\", \"(0,inf)\", 1500.);"
+        }
+      ],
+      "dependency_stages": [
+        "IIR"
+      ],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "magnitude",
+      "source_header": "algorithms/complex/magnitude.h",
+      "source_cpp": "algorithms/complex/magnitude.cpp",
+      "sha256_header": "bc894d62ad0efbb27e508a16a996f39520a5578a5b4e3f8f3e8c25a522e863d5",
+      "sha256_cpp": "4a82240f0a0d7d36c4a83042d97e3ef42c16760a0e9b0cc892141bad050008f0",
+      "top_level": false,
+      "inputs": [
+        "complex"
+      ],
+      "outputs": [
+        "magnitude"
+      ],
+      "local_header": "kernels/magnitude.h",
+      "local_cpp": "kernels/magnitude.cpp",
+      "execution_route": "native_cold_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "Magnitude"
+      ],
+      "graph_ids": [
+        "mir.essentia.magnitude"
+      ],
+      "parameter_declarations": [],
+      "dependency_stages": [],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "movingaverage",
+      "source_header": "algorithms/filters/movingaverage.h",
+      "source_cpp": "algorithms/filters/movingaverage.cpp",
+      "sha256_header": "b1db744b9b23ea00462edf8265c0145f31b48ab1e8c244d82de32ea611da80c9",
+      "sha256_cpp": "ca05ea3fc96ba44f39802093ef01db06fd2d3d7b9f303d715cd264d05af067a2",
+      "top_level": false,
+      "inputs": [
+        "signal"
+      ],
+      "outputs": [
+        "signal"
+      ],
+      "local_header": "kernels/movingaverage.h",
+      "local_cpp": "kernels/movingaverage.cpp",
+      "execution_route": "native_cold_continuing_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "MovingAverage"
+      ],
+      "graph_ids": [
+        "mir.essentia.moving_average"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "size",
+          "source_declaration": "declareParameter(\"size\", \"the size of the window [audio samples]\", \"(1,inf)\", 6);"
+        }
+      ],
+      "dependency_stages": [
+        "IIR"
+      ],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "multipitchklapuri",
+      "source_header": "algorithms/tonal/multipitchklapuri.h",
+      "source_cpp": "algorithms/tonal/multipitchklapuri.cpp",
+      "sha256_header": "d0cdd7c9417d770f3e068c06df12d0cb32b5459848be65f06065596115e5094d",
+      "sha256_cpp": "063ed0b8eb86e41daec51a443775710b29baeeb288a037f61afaa8fecf08a7f7",
+      "top_level": true,
+      "inputs": [
+        "signal"
+      ],
+      "outputs": [
+        "pitch"
+      ],
+      "local_header": "kernels/multipitchklapuri.h",
+      "local_cpp": "kernels/multipitchklapuri.cpp",
+      "execution_route": "native_batch_eof",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "MultiPitchKlapuri"
+      ],
+      "graph_ids": [
+        "mir.essentia.multi_pitch_klapuri"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "sampleRate",
+          "source_declaration": "declareParameter(\"sampleRate\", \"the sampling rate of the audio signal [Hz]\", \"(0,inf)\", 44100.);"
+        },
+        {
+          "name": "frameSize",
+          "source_declaration": "declareParameter(\"frameSize\", \"the frame size for computing pitch saliecnce\", \"(0,inf)\", 2048);"
+        },
+        {
+          "name": "hopSize",
+          "source_declaration": "declareParameter(\"hopSize\", \"the hop size with which the pitch salience function was computed\", \"(0,inf)\", 128);"
+        },
+        {
+          "name": "binResolution",
+          "source_declaration": "declareParameter(\"binResolution\", \"salience function bin resolution [cents]\", \"(0,inf)\", 10.0);"
+        },
+        {
+          "name": "referenceFrequency",
+          "source_declaration": "declareParameter(\"referenceFrequency\", \"the reference frequency for Hertz to cent convertion [Hz], corresponding to the 0th cent bin\", \"(0,inf)\", 55.0);"
+        },
+        {
+          "name": "magnitudeThreshold",
+          "source_declaration": "declareParameter(\"magnitudeThreshold\", \"spectral peak magnitude threshold (maximum allowed difference from the highest peak in dBs)\", \"[0,inf)\",  40);"
+        },
+        {
+          "name": "magnitudeCompression",
+          "source_declaration": "declareParameter(\"magnitudeCompression\", \"magnitude compression parameter for the salience function (=0 for maximum compression, =1 for no compression)\", \"(0,1]\", 1.0);"
+        },
+        {
+          "name": "numberHarmonics",
+          "source_declaration": "declareParameter(\"numberHarmonics\", \"number of considered harmonics\", \"[1,inf)\", 10);"
+        },
+        {
+          "name": "harmonicWeight",
+          "source_declaration": "declareParameter(\"harmonicWeight\", \"harmonic weighting parameter (weight decay ratio between two consequent harmonics, =1 for no decay)\", \"(0,1)\", 0.8);"
+        },
+        {
+          "name": "minFrequency",
+          "source_declaration": "declareParameter(\"minFrequency\", \"the minimum allowed frequency for salience function peaks (ignore peaks below) [Hz]\", \"[0,inf)\", 80.0);"
+        },
+        {
+          "name": "maxFrequency",
+          "source_declaration": "declareParameter(\"maxFrequency\", \"the maximum allowed frequency for salience function peaks (ignore peaks above) [Hz]\", \"[0,inf)\", 1760.0);"
+        }
+      ],
+      "dependency_stages": [
+        "FrameCutter",
+        "PitchSalienceFunction",
+        "PitchSalienceFunctionPeaks",
+        "SpectralPeaks",
+        "SpectralWhitening",
+        "Spectrum",
+        "Windowing"
+      ],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "multipitchmelodia",
+      "source_header": "algorithms/tonal/multipitchmelodia.h",
+      "source_cpp": "algorithms/tonal/multipitchmelodia.cpp",
+      "sha256_header": "68b53f526f67017ec6dd2d89e29bb38752c65156eed469b6fd9aac86b9b2b873",
+      "sha256_cpp": "69525d440b44b126b311ebe3e9a8f82a17f793ee1505d347cab2e4f67ee3caa2",
+      "top_level": true,
+      "inputs": [
+        "signal"
+      ],
+      "outputs": [
+        "pitch"
+      ],
+      "local_header": "kernels/multipitchmelodia.h",
+      "local_cpp": "kernels/multipitchmelodia.cpp",
+      "execution_route": "native_batch_eof",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "MultiPitchMelodia"
+      ],
+      "graph_ids": [
+        "mir.essentia.multi_pitch_melodia"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "sampleRate",
+          "source_declaration": "declareParameter(\"sampleRate\", \"the sampling rate of the audio signal [Hz]\", \"(0,inf)\", 44100.);"
+        },
+        {
+          "name": "frameSize",
+          "source_declaration": "declareParameter(\"frameSize\", \"the frame size for computing pitch saliecnce\", \"(0,inf)\", 2048);"
+        },
+        {
+          "name": "hopSize",
+          "source_declaration": "declareParameter(\"hopSize\", \"the hop size with which the pitch salience function was computed\", \"(0,inf)\", 128);"
+        },
+        {
+          "name": "binResolution",
+          "source_declaration": "declareParameter(\"binResolution\", \"salience function bin resolution [cents]\", \"(0,inf)\", 10.0);"
+        },
+        {
+          "name": "referenceFrequency",
+          "source_declaration": "declareParameter(\"referenceFrequency\", \"the reference frequency for Hertz to cent convertion [Hz], corresponding to the 0th cent bin\", \"(0,inf)\", 55.0);"
+        },
+        {
+          "name": "magnitudeThreshold",
+          "source_declaration": "declareParameter(\"magnitudeThreshold\", \"spectral peak magnitude threshold (maximum allowed difference from the highest peak in dBs)\", \"[0,inf)\",  40);"
+        },
+        {
+          "name": "magnitudeCompression",
+          "source_declaration": "declareParameter(\"magnitudeCompression\", \"magnitude compression parameter for the salience function (=0 for maximum compression, =1 for no compression)\", \"(0,1]\", 1.0);"
+        },
+        {
+          "name": "numberHarmonics",
+          "source_declaration": "declareParameter(\"numberHarmonics\", \"number of considered harmonics\", \"[1,inf)\", 20);"
+        },
+        {
+          "name": "harmonicWeight",
+          "source_declaration": "declareParameter(\"harmonicWeight\", \"harmonic weighting parameter (weight decay ratio between two consequent harmonics, =1 for no decay)\", \"(0,1)\", 0.8);"
+        },
+        {
+          "name": "peakFrameThreshold",
+          "source_declaration": "declareParameter(\"peakFrameThreshold\", \"per-frame salience threshold factor (fraction of the highest peak salience in a frame)\", \"[0,1]\", 0.9);"
+        },
+        {
+          "name": "peakDistributionThreshold",
+          "source_declaration": "declareParameter(\"peakDistributionThreshold\", \"allowed deviation below the peak salience mean over all frames (fraction of the standard deviation)\", \"[0,2]\", 0.9);"
+        },
+        {
+          "name": "pitchContinuity",
+          "source_declaration": "declareParameter(\"pitchContinuity\", \"pitch continuity cue (maximum allowed pitch change during 1 ms time period) [cents]\", \"[0,inf)\", 27.5625);"
+        },
+        {
+          "name": "timeContinuity",
+          "source_declaration": "declareParameter(\"timeContinuity\", \"time continuity cue (the maximum allowed gap duration for a pitch contour) [ms]\", \"(0,inf)\", 100);"
+        },
+        {
+          "name": "minDuration",
+          "source_declaration": "declareParameter(\"minDuration\", \"the minimum allowed contour duration [ms]\", \"(0,inf)\", 100);"
+        },
+        {
+          "name": "filterIterations",
+          "source_declaration": "declareParameter(\"filterIterations\", \"number of iterations for the octave errors / pitch outlier filtering process\", \"[1,inf)\", 3);"
+        },
+        {
+          "name": "guessUnvoiced",
+          "source_declaration": "declareParameter(\"guessUnvoiced\", \"estimate pitch for non-voiced segments by using non-salient contours when no salient ones are present in a frame\", \"{false,true}\", false);"
+        },
+        {
+          "name": "minFrequency",
+          "source_declaration": "declareParameter(\"minFrequency\", \"the minimum allowed frequency for salience function peaks (ignore contours with peaks below) [Hz]\", \"[0,inf)\", 40.0);"
+        },
+        {
+          "name": "maxFrequency",
+          "source_declaration": "declareParameter(\"maxFrequency\", \"the maximum allowed frequency for salience function peaks (ignore contours with peaks above) [Hz]\", \"[0,inf)\", 20000.0);"
+        }
+      ],
+      "dependency_stages": [
+        "FrameCutter",
+        "PitchContours",
+        "PitchContoursMultiMelody",
+        "PitchSalienceFunction",
+        "PitchSalienceFunctionPeaks",
+        "SpectralPeaks",
+        "Spectrum",
+        "Windowing"
+      ],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "nnlschroma",
+      "source_header": "algorithms/tonal/nnlschroma.h",
+      "source_cpp": "algorithms/tonal/nnlschroma.cpp",
+      "sha256_header": "11eedddc0dac9977e06a0162db7ee971b5836d57f1d2da80f27ba0f0eeda4c41",
+      "sha256_cpp": "1275f7825df49d02ddebb05175e89e7e8e4610bfd4384f231f53f293651a93d1",
+      "top_level": true,
+      "inputs": [
+        "logSpectrogram",
+        "meanTuning",
+        "localTuning"
+      ],
+      "outputs": [
+        "tunedLogfreqSpectrum",
+        "semitoneSpectrum",
+        "bassChromagram",
+        "chromagram"
+      ],
+      "local_header": "kernels/nnlschroma.h",
+      "local_cpp": "kernels/nnlschroma.cpp",
+      "execution_route": "native_batch_eof",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "NNLSChroma"
+      ],
+      "graph_ids": [
+        "mir.essentia.nnls_chroma"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "frameSize",
+          "source_declaration": "declareParameter(\"frameSize\", \"the input frame size of the spectrum vector\", \"(1,inf)\", 1025);"
+        },
+        {
+          "name": "sampleRate",
+          "source_declaration": "declareParameter(\"sampleRate\", \"the input sample rate\", \"(0,inf)\", 44100.);"
+        },
+        {
+          "name": "useNNLS",
+          "source_declaration": "declareParameter(\"useNNLS\", \"toggle between NNLS approximate transcription and linear spectral mapping\", \"{true,false}\", true);"
+        },
+        {
+          "name": "tuningMode",
+          "source_declaration": "declareParameter(\"tuningMode\", \"local uses a local average for tuning, global uses all audio frames. Local tuning is only advisable when the tuning is likely to change over the audio\", \"{global,local}\", \"global\");"
+        },
+        {
+          "name": "spectralWhitening",
+          "source_declaration": "declareParameter(\"spectralWhitening\", \"determines how much the log-frequency spectrum is whitened\", \"[0,1.0]\", 1.0);"
+        },
+        {
+          "name": "spectralShape",
+          "source_declaration": "declareParameter(\"spectralShape\", \" the shape of the notes in the NNLS dictionary\", \"(0.5,0.9)\", 0.7);"
+        },
+        {
+          "name": "chromaNormalization",
+          "source_declaration": "declareParameter(\"chromaNormalization\", \"determines whether or how the chromagrams are normalised\", \"{none,maximum,L1,L2}\", \"none\");"
+        }
+      ],
+      "dependency_stages": [],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "noiseadder",
+      "source_header": "algorithms/standard/noiseadder.h",
+      "source_cpp": "algorithms/standard/noiseadder.cpp",
+      "sha256_header": "87018bd193c8ae4780542308b8eb9f256c2a07ddf8a1a142dab34610648889c2",
+      "sha256_cpp": "f25d2bf604f5363c5fd2c2435d5f8c2d12a77a5c60348c6d885c000d2408c8ae",
+      "top_level": false,
+      "inputs": [
+        "signal"
+      ],
+      "outputs": [
+        "signal"
+      ],
+      "local_header": "kernels/noiseadder.h",
+      "local_cpp": "kernels/noiseadder.cpp",
+      "execution_route": "native_cold_continuing_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "NoiseAdder"
+      ],
+      "graph_ids": [
+        "mir.essentia.noise_adder"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "level",
+          "source_declaration": "declareParameter(\"level\", \"power level of the noise generator [dB]\", \"(-inf,0]\", -100);"
+        },
+        {
+          "name": "fixSeed",
+          "source_declaration": "declareParameter(\"fixSeed\", \"if true, 0 is used as the seed for generating random values\", \"{true,false}\", false);"
+        }
+      ],
+      "dependency_stages": [],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "oddtoevenharmonicenergyratio",
+      "source_header": "algorithms/tonal/oddtoevenharmonicenergyratio.h",
+      "source_cpp": "algorithms/tonal/oddtoevenharmonicenergyratio.cpp",
+      "sha256_header": "14df8581bb8e5be53782a69a6c22a9a578a0717beec7912df90129f2ee585f02",
+      "sha256_cpp": "9a0d3318054738fdd9f7c8ceab0f5b5188a8f8b838a4aa2e304b362bdb1e0ef8",
+      "top_level": true,
+      "inputs": [
+        "frequencies",
+        "magnitudes"
+      ],
+      "outputs": [
+        "oddToEvenHarmonicEnergyRatio"
+      ],
+      "local_header": "kernels/oddtoevenharmonicenergyratio.h",
+      "local_cpp": "kernels/oddtoevenharmonicenergyratio.cpp",
+      "execution_route": "native_cold_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "OddToEvenHarmonicEnergyRatio"
+      ],
+      "graph_ids": [
+        "mir.essentia.odd_to_even_harmonic_energy_ratio"
+      ],
+      "parameter_declarations": [],
+      "dependency_stages": [],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "peakdetection",
+      "source_header": "algorithms/standard/peakdetection.h",
+      "source_cpp": "algorithms/standard/peakdetection.cpp",
+      "sha256_header": "ea54cd4645dd3917db0a1010dbc635591a3f6e293932da480c368c10048e9df2",
+      "sha256_cpp": "fa4df645b906f1b922e42a81861ebf5a5121c8b5d2e5f7a2ee15a26977716ab5",
+      "top_level": false,
+      "inputs": [
+        "array"
+      ],
+      "outputs": [
+        "positions",
+        "amplitudes"
+      ],
+      "local_header": "kernels/peakdetection.h",
+      "local_cpp": "kernels/peakdetection.cpp",
+      "execution_route": "native_cold_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "PeakDetection"
+      ],
+      "graph_ids": [
+        "mir.essentia.peak_detection"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "range",
+          "source_declaration": "declareParameter(\"range\", \"the input range\", \"(0,inf)\", 1.0);"
+        },
+        {
+          "name": "maxPeaks",
+          "source_declaration": "declareParameter(\"maxPeaks\", \"the maximum number of returned peaks\", \"[1,inf)\", 100);"
+        },
+        {
+          "name": "maxPosition",
+          "source_declaration": "declareParameter(\"maxPosition\", \"the maximum value of the range to evaluate\", \"(0,inf)\", 1.0);"
+        },
+        {
+          "name": "minPosition",
+          "source_declaration": "declareParameter(\"minPosition\", \"the minimum value of the range to evaluate\", \"[0,inf)\", 0.0);"
+        },
+        {
+          "name": "threshold",
+          "source_declaration": "declareParameter(\"threshold\", \"peaks below this given threshold are not output\", \"(-inf,inf)\", -1e6);"
+        },
+        {
+          "name": "orderBy",
+          "source_declaration": "declareParameter(\"orderBy\", \"the ordering type of the output peaks (ascending by position or descending by value)\", \"{position,amplitude}\", \"position\");"
+        },
+        {
+          "name": "interpolate",
+          "source_declaration": "declareParameter(\"interpolate\", \"boolean flag to enable interpolation\", \"{true,false}\", true);"
+        },
+        {
+          "name": "minPeakDistance",
+          "source_declaration": "declareParameter(\"minPeakDistance\", \"minimum distance between consecutive peaks (0 to bypass this feature)\", \"[0,inf)\", 0.0);"
+        }
+      ],
+      "dependency_stages": [],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "pitch2midi",
+      "source_header": "algorithms/tonal/pitch2midi.h",
+      "source_cpp": "algorithms/tonal/pitch2midi.cpp",
+      "sha256_header": "66889806fc35b81fc5274ebda0f781ff12bbc133a52de0f85075ddac940a1691",
+      "sha256_cpp": "845295965b2168db7738fd556f81f234836a0068e17064aae9dd94a9fa27877e",
+      "top_level": true,
+      "inputs": [
+        "pitch",
+        "voiced"
+      ],
+      "outputs": [
+        "messageType",
+        "midiNoteNumber",
+        "timeCompensation"
+      ],
+      "local_header": "kernels/pitch2midi.h",
+      "local_cpp": "kernels/pitch2midi.cpp",
+      "execution_route": "native_cold_continuing_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "Pitch2Midi"
+      ],
+      "graph_ids": [
+        "mir.essentia.pitch2_midi"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "sampleRate",
+          "source_declaration": "declareParameter(\"sampleRate\", \"Audio sample rate\", \"[8000,inf)\", 44100);"
+        },
+        {
+          "name": "hopSize",
+          "source_declaration": "declareParameter(\"hopSize\", \"Pitch Detection analysis hop size in samples, equivalent to I/O buffer size\", \"[1,inf)\", 128);"
+        },
+        {
+          "name": "minFrequency",
+          "source_declaration": "declareParameter(\"minFrequency\", \"minimum detectable frequency\", \"[20,20000]\", 60.0);"
+        },
+        {
+          "name": "minOccurrenceRate",
+          "source_declaration": "declareParameter(\"minOccurrenceRate\", \"minimum number of times a midi note has to ocur compared to total capacity\", \"[0,1]\", 0.5);"
+        },
+        {
+          "name": "midiBufferDuration",
+          "source_declaration": "declareParameter(\"midiBufferDuration\", \"duration in seconds of buffer used for voting in the note toggle detection algorithm\", \"[0.005,0.5]\", 0.015);"
+        },
+        {
+          "name": "minNoteChangePeriod",
+          "source_declaration": "declareParameter(\"minNoteChangePeriod\", \"minimum time to wait until a note change is detected (s)\", \"(0,1]\", 0.030);"
+        },
+        {
+          "name": "minOnsetCheckPeriod",
+          "source_declaration": "declareParameter(\"minOnsetCheckPeriod\", \"minimum time to wait until an onset is detected (s)\", \"(0,1]\", 0.075);"
+        },
+        {
+          "name": "minOffsetCheckPeriod",
+          "source_declaration": "declareParameter(\"minOffsetCheckPeriod\", \"minimum time to wait until an offset is detected (s)\", \"(0,1]\", 0.2);"
+        },
+        {
+          "name": "applyTimeCompensation",
+          "source_declaration": "declareParameter(\"applyTimeCompensation\", \"whether to apply time compensation in the timestamp of the note toggle messages.\", \"{true,false}\", true);"
+        },
+        {
+          "name": "tuningFrequency",
+          "source_declaration": "declareParameter(\"tuningFrequency\", \"reference tuning frequency in Hz\", \"{432,440}\", 440);"
+        },
+        {
+          "name": "transpositionAmount",
+          "source_declaration": "declareParameter(\"transpositionAmount\", \"Apply transposition (in semitones) to the detected MIDI notes.\", \"(-69,50)\", 0);"
+        }
+      ],
+      "dependency_stages": [
+        "FrameBuffer"
+      ],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "pitchcontours",
+      "source_header": "algorithms/tonal/pitchcontours.h",
+      "source_cpp": "algorithms/tonal/pitchcontours.cpp",
+      "sha256_header": "d016eda95b11f963f3e5e6cf7378a31f683325278aa789f0f57d988957e6f508",
+      "sha256_cpp": "bb5c6f4f6034030bbcd554ffafa6df0dcaee898fd3285a5d34987ea179d4ef54",
+      "top_level": true,
+      "inputs": [
+        "peakBins",
+        "peakSaliences"
+      ],
+      "outputs": [
+        "contoursBins",
+        "contoursSaliences",
+        "contoursStartTimes",
+        "duration"
+      ],
+      "local_header": "kernels/pitchcontours.h",
+      "local_cpp": "kernels/pitchcontours.cpp",
+      "execution_route": "native_batch_eof",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "PitchContours"
+      ],
+      "graph_ids": [
+        "mir.essentia.pitch_contours"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "sampleRate",
+          "source_declaration": "declareParameter(\"sampleRate\", \"the sampling rate of the audio signal [Hz]\", \"(0,inf)\", 44100.);"
+        },
+        {
+          "name": "hopSize",
+          "source_declaration": "declareParameter(\"hopSize\", \"the hop size with which the pitch salience function was computed\", \"(0,inf)\", 128);"
+        },
+        {
+          "name": "binResolution",
+          "source_declaration": "declareParameter(\"binResolution\", \"salience function bin resolution [cents]\", \"(0,inf)\", 10.0);"
+        },
+        {
+          "name": "peakFrameThreshold",
+          "source_declaration": "declareParameter(\"peakFrameThreshold\", \"per-frame salience threshold factor (fraction of the highest peak salience in a frame)\", \"[0,1]\", 0.9);"
+        },
+        {
+          "name": "peakDistributionThreshold",
+          "source_declaration": "declareParameter(\"peakDistributionThreshold\", \"allowed deviation below the peak salience mean over all frames (fraction of the standard deviation)\", \"[0,2]\", 0.9);"
+        },
+        {
+          "name": "pitchContinuity",
+          "source_declaration": "declareParameter(\"pitchContinuity\", \"pitch continuity cue (maximum allowed pitch change durig 1 ms time period) [cents]\", \"[0,inf)\", 27.5625);"
+        },
+        {
+          "name": "timeContinuity",
+          "source_declaration": "declareParameter(\"timeContinuity\", \"time continuity cue (the maximum allowed gap duration for a pitch contour) [ms]\", \"(0,inf)\", 100.);"
+        },
+        {
+          "name": "minDuration",
+          "source_declaration": "declareParameter(\"minDuration\", \"the minimum allowed contour duration [ms]\", \"(0,inf)\", 100.);"
+        }
+      ],
+      "dependency_stages": [],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "pitchcontoursegmentation",
+      "source_header": "algorithms/tonal/pitchcontoursegmentation.h",
+      "source_cpp": "algorithms/tonal/pitchcontoursegmentation.cpp",
+      "sha256_header": "a33a10b68650866b8e1b452f4f498b2f09529f2cedf0f644740d8c4b0f558e69",
+      "sha256_cpp": "d264b59ae3d6369bc8f06fa354b89166e20637b91d9036cafac3fe69ff67ee47",
+      "top_level": true,
+      "inputs": [
+        "pitch",
+        "signal"
+      ],
+      "outputs": [
+        "onset",
+        "duration",
+        "MIDIpitch"
+      ],
+      "local_header": "kernels/pitchcontoursegmentation.h",
+      "local_cpp": "kernels/pitchcontoursegmentation.cpp",
+      "execution_route": "native_batch_eof",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_WITH_EXPLICIT_SOURCE_BOUNDS_EOF_CORRECTION_REVIEW_PENDING",
+      "local_stages": [
+        "PitchContourSegmentation"
+      ],
+      "graph_ids": [
+        "mir.essentia.pitch_contour_segmentation"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "minDuration",
+          "source_declaration": "declareParameter(\"minDuration\", \"minimum note duration [s]\", \"(0,inf)\", 0.1);"
+        },
+        {
+          "name": "tuningFrequency",
+          "source_declaration": "declareParameter(\"tuningFrequency\", \"tuning reference frequency  [Hz]\", \"(0,22000)\", 440);"
+        },
+        {
+          "name": "sampleRate",
+          "source_declaration": "declareParameter(\"sampleRate\", \"sample rate of the audio signal\", \"(0,inf)\", 44100);"
+        },
+        {
+          "name": "hopSize",
+          "source_declaration": "declareParameter(\"hopSize\", \"hop size of the extracted pitch\", \"(0,inf)\", 128);"
+        },
+        {
+          "name": "rmsThreshold",
+          "source_declaration": "declareParameter(\"rmsThreshold\", \"zscore threshold for note segmentation\", \"(-inf,0)\", -2);"
+        },
+        {
+          "name": "pitchDistanceThreshold",
+          "source_declaration": "declareParameter(\"pitchDistanceThreshold\", \"pitch threshold for note segmentation [cents]\", \"(0,inf)\", 60);"
+        }
+      ],
+      "dependency_stages": [
+        "FrameCutter",
+        "RMS"
+      ],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION",
+      "source_correction": "source_corrections.json"
+    },
+    {
+      "name": "pitchcontoursmelody",
+      "source_header": "algorithms/tonal/pitchcontoursmelody.h",
+      "source_cpp": "algorithms/tonal/pitchcontoursmelody.cpp",
+      "sha256_header": "b068da870a947b7064c1f88eafb8a51269a47843886f005745cd47fc47ae344e",
+      "sha256_cpp": "2ec5ed4b817b088601ba03b8202d42dafa3d4fdefd4de7b2ef84c77905ec674d",
+      "top_level": true,
+      "inputs": [
+        "contoursBins",
+        "contoursSaliences",
+        "contoursStartTimes",
+        "duration"
+      ],
+      "outputs": [
+        "pitch",
+        "pitchConfidence"
+      ],
+      "local_header": "kernels/pitchcontoursmelody.h",
+      "local_cpp": "kernels/pitchcontoursmelody.cpp",
+      "execution_route": "native_batch_eof",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "PitchContoursMelody"
+      ],
+      "graph_ids": [
+        "mir.essentia.pitch_contours_melody"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "referenceFrequency",
+          "source_declaration": "declareParameter(\"referenceFrequency\", \"the reference frequency for Hertz to cent convertion [Hz], corresponding to the 0th cent bin\", \"(0,inf)\", 55.0);"
+        },
+        {
+          "name": "binResolution",
+          "source_declaration": "declareParameter(\"binResolution\", \"salience function bin resolution [cents]\", \"(0,inf)\", 10.0);"
+        },
+        {
+          "name": "sampleRate",
+          "source_declaration": "declareParameter(\"sampleRate\", \"the sampling rate of the audio signal (Hz)\", \"(0,inf)\", 44100.);"
+        },
+        {
+          "name": "hopSize",
+          "source_declaration": "declareParameter(\"hopSize\", \"the hop size with which the pitch salience function was computed\", \"(0,inf)\", 128);"
+        },
+        {
+          "name": "voicingTolerance",
+          "source_declaration": "declareParameter(\"voicingTolerance\", \"allowed deviation below the average contour mean salience of all contours (fraction of the standard deviation)\", \"[-1.0,1.4]\", 0.2);"
+        },
+        {
+          "name": "voiceVibrato",
+          "source_declaration": "declareParameter(\"voiceVibrato\", \"detect voice vibrato\", \"{true,false}\", false);"
+        },
+        {
+          "name": "filterIterations",
+          "source_declaration": "declareParameter(\"filterIterations\", \"number of interations for the octave errors / pitch outlier filtering process\", \"[1,inf)\", 3);"
+        },
+        {
+          "name": "guessUnvoiced",
+          "source_declaration": "declareParameter(\"guessUnvoiced\", \"Estimate pitch for non-voiced segments by using non-salient contours when no salient ones are present in a frame\", \"{false,true}\", false);"
+        },
+        {
+          "name": "minFrequency",
+          "source_declaration": "declareParameter(\"minFrequency\", \"the minimum allowed frequency for salience function peaks (ignore contours with peaks below) [Hz]\", \"[0,inf)\", 80.0);"
+        },
+        {
+          "name": "maxFrequency",
+          "source_declaration": "declareParameter(\"maxFrequency\", \"the maximum allowed frequency for salience function peaks (ignore contours with peaks above) [Hz]\", \"[0,inf)\", 20000.0);"
+        }
+      ],
+      "dependency_stages": [
+        "FrameCutter",
+        "MovingAverage",
+        "SpectralPeaks",
+        "Spectrum",
+        "Windowing"
+      ],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "pitchcontoursmonomelody",
+      "source_header": "algorithms/tonal/pitchcontoursmonomelody.h",
+      "source_cpp": "algorithms/tonal/pitchcontoursmonomelody.cpp",
+      "sha256_header": "116ecb28ef5c283529a43639c3da033ec99e696a4a8124b30b236fbf2bc8668f",
+      "sha256_cpp": "1f15d5140a6db4b34975a2471743a62fe7f0feffbe0613655e48e2aa2917f0b7",
+      "top_level": true,
+      "inputs": [
+        "contoursBins",
+        "contoursSaliences",
+        "contoursStartTimes",
+        "duration"
+      ],
+      "outputs": [
+        "pitch",
+        "pitchConfidence"
+      ],
+      "local_header": "kernels/pitchcontoursmonomelody.h",
+      "local_cpp": "kernels/pitchcontoursmonomelody.cpp",
+      "execution_route": "native_batch_eof",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "PitchContoursMonoMelody"
+      ],
+      "graph_ids": [
+        "mir.essentia.pitch_contours_mono_melody"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "referenceFrequency",
+          "source_declaration": "declareParameter(\"referenceFrequency\", \"the reference frequency for Hertz to cent convertion [Hz], corresponding to the 0th cent bin\", \"(0,inf)\", 55.0);"
+        },
+        {
+          "name": "binResolution",
+          "source_declaration": "declareParameter(\"binResolution\", \"salience function bin resolution [cents]\", \"(0,inf)\", 10.0);"
+        },
+        {
+          "name": "sampleRate",
+          "source_declaration": "declareParameter(\"sampleRate\", \"the sampling rate of the audio signal (Hz)\", \"(0,inf)\", 44100.);"
+        },
+        {
+          "name": "hopSize",
+          "source_declaration": "declareParameter(\"hopSize\", \"the hop size with which the pitch salience function was computed\", \"(0,inf)\", 128);"
+        },
+        {
+          "name": "filterIterations",
+          "source_declaration": "declareParameter(\"filterIterations\", \"number of interations for the octave errors / pitch outlier filtering process\", \"[1,inf)\", 3);"
+        },
+        {
+          "name": "guessUnvoiced",
+          "source_declaration": "declareParameter(\"guessUnvoiced\", \"Estimate pitch for non-voiced segments by using non-salient contours when no salient ones are present in a frame\", \"{false,true}\", false);"
+        },
+        {
+          "name": "minFrequency",
+          "source_declaration": "declareParameter(\"minFrequency\", \"the minimum allowed frequency for salience function peaks (ignore contours with peaks below) [Hz]\", \"[0,inf)\", 80.0);"
+        },
+        {
+          "name": "maxFrequency",
+          "source_declaration": "declareParameter(\"maxFrequency\", \"the maximum allowed frequency for salience function peaks (ignore contours with peaks above) [Hz]\", \"[0,inf)\", 20000.0);"
+        }
+      ],
+      "dependency_stages": [
+        "MovingAverage"
+      ],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "pitchcontoursmultimelody",
+      "source_header": "algorithms/tonal/pitchcontoursmultimelody.h",
+      "source_cpp": "algorithms/tonal/pitchcontoursmultimelody.cpp",
+      "sha256_header": "9f4fc2cb083f08b26a294ce7a9b3dadb110a5608ec59a8782284460b077f2ea5",
+      "sha256_cpp": "fde929b7ce096877468c25f96e032f4494efc0de5c359b62f4ed09bde3370da9",
+      "top_level": true,
+      "inputs": [
+        "contoursBins",
+        "contoursSaliences",
+        "contoursStartTimes",
+        "duration"
+      ],
+      "outputs": [
+        "pitch"
+      ],
+      "local_header": "kernels/pitchcontoursmultimelody.h",
+      "local_cpp": "kernels/pitchcontoursmultimelody.cpp",
+      "execution_route": "native_batch_eof",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "PitchContoursMultiMelody"
+      ],
+      "graph_ids": [
+        "mir.essentia.pitch_contours_multi_melody"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "referenceFrequency",
+          "source_declaration": "declareParameter(\"referenceFrequency\", \"the reference frequency for Hertz to cent convertion [Hz], corresponding to the 0th cent bin\", \"(0,inf)\", 55.0);"
+        },
+        {
+          "name": "binResolution",
+          "source_declaration": "declareParameter(\"binResolution\", \"salience function bin resolution [cents]\", \"(0,inf)\", 10.0);"
+        },
+        {
+          "name": "sampleRate",
+          "source_declaration": "declareParameter(\"sampleRate\", \"the sampling rate of the audio signal (Hz)\", \"(0,inf)\", 44100.);"
+        },
+        {
+          "name": "hopSize",
+          "source_declaration": "declareParameter(\"hopSize\", \"the hop size with which the pitch salience function was computed\", \"(0,inf)\", 128);"
+        },
+        {
+          "name": "filterIterations",
+          "source_declaration": "declareParameter(\"filterIterations\", \"number of interations for the octave errors / pitch outlier filtering process\", \"[1,inf)\", 3);"
+        },
+        {
+          "name": "guessUnvoiced",
+          "source_declaration": "declareParameter(\"guessUnvoiced\", \"Estimate pitch for non-voiced segments by using non-salient contours when no salient ones are present in a frame\", \"{false,true}\", false);"
+        },
+        {
+          "name": "minFrequency",
+          "source_declaration": "declareParameter(\"minFrequency\", \"the minimum allowed frequency for salience function peaks (ignore contours with peaks below) [Hz]\", \"[0,inf)\", 80.0);"
+        },
+        {
+          "name": "maxFrequency",
+          "source_declaration": "declareParameter(\"maxFrequency\", \"the maximum allowed frequency for salience function peaks (ignore contours with peaks above) [Hz]\", \"[0,inf)\", 20000.0);"
+        }
+      ],
+      "dependency_stages": [
+        "MovingAverage"
+      ],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "pitchfilter",
+      "source_header": "algorithms/tonal/pitchfilter.h",
+      "source_cpp": "algorithms/tonal/pitchfilter.cpp",
+      "sha256_header": "63ef9b776b8ba8e4a4e742d6125233ee45583795d3423f6a8e9fe3d675cf64d7",
+      "sha256_cpp": "1b252f95541cb3da805f885e55860d5875fc008b57ba1eb5c81f61e904156c96",
+      "top_level": true,
+      "inputs": [
+        "pitch",
+        "pitchConfidence"
+      ],
+      "outputs": [
+        "pitchFiltered"
+      ],
+      "local_header": "kernels/pitchfilter.h",
+      "local_cpp": "kernels/pitchfilter.cpp",
+      "execution_route": "native_batch_eof",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "PitchFilter"
+      ],
+      "graph_ids": [
+        "mir.essentia.pitch_filter"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "minChunkSize",
+          "source_declaration": "declareParameter(\"minChunkSize\", \"minumum number of frames in non-zero pitch chunks\", \"[0,inf)\", 30);"
+        },
+        {
+          "name": "useAbsolutePitchConfidence",
+          "source_declaration": "declareParameter(\"useAbsolutePitchConfidence\", \"treat negative pitch confidence values as positive (use with melodia guessUnvoiced=True)\", \"{true,false}\", false);"
+        },
+        {
+          "name": "confidenceThreshold",
+          "source_declaration": "declareParameter(\"confidenceThreshold\", \"ratio between the average confidence of the most confident chunk and the minimum allowed average confidence of a chunk\", \"[0,inf)\", 36);"
+        }
+      ],
+      "dependency_stages": [],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "pitchmelodia",
+      "source_header": "algorithms/tonal/pitchmelodia.h",
+      "source_cpp": "algorithms/tonal/pitchmelodia.cpp",
+      "sha256_header": "e709dde1e8c6cb889d330aa5aa2178bdebacef9275bcbdfe15c66306c1ef78d4",
+      "sha256_cpp": "fb55027f8a6cf71d1c7d0908987bb05446a99d2406d2b6bec5b742c4774a2a28",
+      "top_level": true,
+      "inputs": [
+        "signal"
+      ],
+      "outputs": [
+        "pitch",
+        "pitchConfidence"
+      ],
+      "local_header": "kernels/pitchmelodia.h",
+      "local_cpp": "kernels/pitchmelodia.cpp",
+      "execution_route": "native_batch_eof",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "PitchMelodia"
+      ],
+      "graph_ids": [
+        "mir.essentia.pitch_melodia"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "sampleRate",
+          "source_declaration": "declareParameter(\"sampleRate\", \"the sampling rate of the audio signal [Hz]\", \"(0,inf)\", 44100.);"
+        },
+        {
+          "name": "frameSize",
+          "source_declaration": "declareParameter(\"frameSize\", \"the frame size for computing pitch saliecnce\", \"(0,inf)\", 2048);"
+        },
+        {
+          "name": "hopSize",
+          "source_declaration": "declareParameter(\"hopSize\", \"the hop size with which the pitch salience function was computed\", \"(0,inf)\", 128);"
+        },
+        {
+          "name": "binResolution",
+          "source_declaration": "declareParameter(\"binResolution\", \"salience function bin resolution [cents]\", \"(0,inf)\", 10.0);"
+        },
+        {
+          "name": "referenceFrequency",
+          "source_declaration": "declareParameter(\"referenceFrequency\", \"the reference frequency for Hertz to cent convertion [Hz], corresponding to the 0th cent bin\", \"(0,inf)\", 55.0);"
+        },
+        {
+          "name": "magnitudeThreshold",
+          "source_declaration": "declareParameter(\"magnitudeThreshold\", \"spectral peak magnitude threshold (maximum allowed difference from the highest peak in dBs)\", \"[0,inf)\",  40);"
+        },
+        {
+          "name": "magnitudeCompression",
+          "source_declaration": "declareParameter(\"magnitudeCompression\", \"magnitude compression parameter for the salience function (=0 for maximum compression, =1 for no compression)\", \"(0,1]\", 1.0);"
+        },
+        {
+          "name": "numberHarmonics",
+          "source_declaration": "declareParameter(\"numberHarmonics\", \"number of considered harmonics\", \"[1,inf)\", 20);"
+        },
+        {
+          "name": "harmonicWeight",
+          "source_declaration": "declareParameter(\"harmonicWeight\", \"harmonic weighting parameter (weight decay ratio between two consequent harmonics, =1 for no decay)\", \"(0,1)\", 0.8);"
+        },
+        {
+          "name": "peakFrameThreshold",
+          "source_declaration": "declareParameter(\"peakFrameThreshold\", \"per-frame salience threshold factor (fraction of the highest peak salience in a frame)\", \"[0,1]\", 0.9);"
+        },
+        {
+          "name": "peakDistributionThreshold",
+          "source_declaration": "declareParameter(\"peakDistributionThreshold\", \"allowed deviation below the peak salience mean over all frames (fraction of the standard deviation)\", \"[0,2]\", 0.9);"
+        },
+        {
+          "name": "pitchContinuity",
+          "source_declaration": "declareParameter(\"pitchContinuity\", \"pitch continuity cue (maximum allowed pitch change during 1 ms time period) [cents]\", \"[0,inf)\", 27.5625);"
+        },
+        {
+          "name": "timeContinuity",
+          "source_declaration": "declareParameter(\"timeContinuity\", \"time continuity cue (the maximum allowed gap duration for a pitch contour) [ms]\", \"(0,inf)\", 100);"
+        },
+        {
+          "name": "minDuration",
+          "source_declaration": "declareParameter(\"minDuration\", \"the minimum allowed contour duration [ms]\", \"(0,inf)\", 100);"
+        },
+        {
+          "name": "filterIterations",
+          "source_declaration": "declareParameter(\"filterIterations\", \"number of iterations for the octave errors / pitch outlier filtering process\", \"[1,inf)\", 3);"
+        },
+        {
+          "name": "guessUnvoiced",
+          "source_declaration": "declareParameter(\"guessUnvoiced\", \"estimate pitch for non-voiced segments by using non-salient contours when no salient ones are present in a frame\", \"{false,true}\", false);"
+        },
+        {
+          "name": "minFrequency",
+          "source_declaration": "declareParameter(\"minFrequency\", \"the minimum allowed frequency for salience function peaks (ignore contours with peaks below) [Hz]\", \"[0,inf)\", 40.0);"
+        },
+        {
+          "name": "maxFrequency",
+          "source_declaration": "declareParameter(\"maxFrequency\", \"the maximum allowed frequency for salience function peaks (ignore contours with peaks above) [Hz]\", \"[0,inf)\", 20000.0);"
+        }
+      ],
+      "dependency_stages": [
+        "FrameCutter",
+        "PitchContours",
+        "PitchContoursMonoMelody",
+        "PitchSalienceFunction",
+        "PitchSalienceFunctionPeaks",
+        "SpectralPeaks",
+        "Spectrum",
+        "Windowing"
+      ],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "pitchsaliencefunction",
+      "source_header": "algorithms/tonal/pitchsaliencefunction.h",
+      "source_cpp": "algorithms/tonal/pitchsaliencefunction.cpp",
+      "sha256_header": "f5f16f130dc8d3c36e6296bdf22520281e5bd49f64cd1e799978faff020819db",
+      "sha256_cpp": "b33651ca284a37e9fea46fef91b35c40d768fe307ded861b2d03125d7f6e9e5c",
+      "top_level": true,
+      "inputs": [
+        "frequencies",
+        "magnitudes"
+      ],
+      "outputs": [
+        "salienceFunction"
+      ],
+      "local_header": "kernels/pitchsaliencefunction.h",
+      "local_cpp": "kernels/pitchsaliencefunction.cpp",
+      "execution_route": "native_cold_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "PitchSalienceFunction"
+      ],
+      "graph_ids": [
+        "mir.essentia.pitch_salience_function"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "binResolution",
+          "source_declaration": "declareParameter(\"binResolution\", \"salience function bin resolution [cents]\", \"(0,100]\", 10.0);"
+        },
+        {
+          "name": "referenceFrequency",
+          "source_declaration": "declareParameter(\"referenceFrequency\", \"the reference frequency for Hertz to cent convertion [Hz], corresponding to the 0th cent bin\", \"(0,inf)\", 55.0);"
+        },
+        {
+          "name": "magnitudeThreshold",
+          "source_declaration": "declareParameter(\"magnitudeThreshold\", \"peak magnitude threshold (maximum allowed difference from the highest peak in dBs)\", \"[0,inf)\",  40.0);"
+        },
+        {
+          "name": "magnitudeCompression",
+          "source_declaration": "declareParameter(\"magnitudeCompression\", \"magnitude compression parameter (=0 for maximum compression, =1 for no compression)\", \"(0,1]\", 1.0);"
+        },
+        {
+          "name": "numberHarmonics",
+          "source_declaration": "declareParameter(\"numberHarmonics\", \"number of considered harmonics\", \"[1,inf)\", 20);"
+        },
+        {
+          "name": "harmonicWeight",
+          "source_declaration": "declareParameter(\"harmonicWeight\", \"harmonic weighting parameter (weight decay ratio between two consequent harmonics, =1 for no decay)\", \"[0,1]\", 0.8);"
+        }
+      ],
+      "dependency_stages": [],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "pitchsaliencefunctionpeaks",
+      "source_header": "algorithms/tonal/pitchsaliencefunctionpeaks.h",
+      "source_cpp": "algorithms/tonal/pitchsaliencefunctionpeaks.cpp",
+      "sha256_header": "8d9ee84716847e76dff8053942e5d937b468dc0aa6f24808fa1ddf4f2b6b2f7c",
+      "sha256_cpp": "a3c9653f621f6bd569db53b4f3015074dd63aa109f3ad3186eed2757a3e663db",
+      "top_level": true,
+      "inputs": [
+        "salienceFunction"
+      ],
+      "outputs": [
+        "salienceBins",
+        "salienceValues"
+      ],
+      "local_header": "kernels/pitchsaliencefunctionpeaks.h",
+      "local_cpp": "kernels/pitchsaliencefunctionpeaks.cpp",
+      "execution_route": "native_cold_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "PitchSalienceFunctionPeaks"
+      ],
+      "graph_ids": [
+        "mir.essentia.pitch_salience_function_peaks"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "binResolution",
+          "source_declaration": "declareParameter(\"binResolution\", \"salience function bin resolution [cents]\", \"(0,inf)\", 10.0);"
+        },
+        {
+          "name": "minFrequency",
+          "source_declaration": "declareParameter(\"minFrequency\", \"the minimum frequency to evaluate (ignore peaks below) [Hz]\", \"[0,inf)\", 55.0);"
+        },
+        {
+          "name": "maxFrequency",
+          "source_declaration": "declareParameter(\"maxFrequency\", \"the maximum frequency to evaluate (ignore peaks above) [Hz]\", \"[0,inf)\", 1760.0);"
+        },
+        {
+          "name": "referenceFrequency",
+          "source_declaration": "declareParameter(\"referenceFrequency\", \"the reference frequency for Hertz to cent convertion [Hz], corresponding to the 0th cent bin\", \"(0,inf)\", 55.0);"
+        }
+      ],
+      "dependency_stages": [
+        "PeakDetection"
+      ],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "pitchyin",
+      "source_header": "algorithms/tonal/pitchyin.h",
+      "source_cpp": "algorithms/tonal/pitchyin.cpp",
+      "sha256_header": "511374b6b6970964ac4856abc9a0c35be00861d3f1123733fdc5f23b443a269c",
+      "sha256_cpp": "0514d7115b321556b834906a7a9adfa54b3ae6b6f338c85c3642fcfb36ca8887",
+      "top_level": true,
+      "inputs": [
+        "signal"
+      ],
+      "outputs": [
+        "pitch",
+        "pitchConfidence"
+      ],
+      "local_header": "kernels/pitchyin.h",
+      "local_cpp": "kernels/pitchyin.cpp",
+      "execution_route": "native_cold_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "PitchYin"
+      ],
+      "graph_ids": [
+        "mir.essentia.pitch_yin"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "frameSize",
+          "source_declaration": "declareParameter(\"frameSize\", \"number of samples in the input frame (this is an optional parameter to optimize memory allocation)\", \"[2,inf)\", 2048);"
+        },
+        {
+          "name": "sampleRate",
+          "source_declaration": "declareParameter(\"sampleRate\", \"sampling rate of the input audio [Hz]\", \"(0,inf)\", 44100.);"
+        },
+        {
+          "name": "minFrequency",
+          "source_declaration": "declareParameter(\"minFrequency\", \"the minimum allowed frequency [Hz]\", \"(0,inf)\", 20.0);"
+        },
+        {
+          "name": "maxFrequency",
+          "source_declaration": "declareParameter(\"maxFrequency\", \"the maximum allowed frequency [Hz]\", \"(0,inf)\", 22050.0);"
+        },
+        {
+          "name": "interpolate",
+          "source_declaration": "declareParameter(\"interpolate\", \"enable interpolation\", \"{true,false}\", true);"
+        },
+        {
+          "name": "tolerance",
+          "source_declaration": "declareParameter(\"tolerance\", \"tolerance for peak detection\", \"[0,1]\", 0.15);"
+        }
+      ],
+      "dependency_stages": [
+        "PeakDetection"
+      ],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "pitchyinfft",
+      "source_header": "algorithms/tonal/pitchyinfft.h",
+      "source_cpp": "algorithms/tonal/pitchyinfft.cpp",
+      "sha256_header": "f48721dc864383b152e6cd89a5462fe24eb176d374d094aee3318c6b2d0c5888",
+      "sha256_cpp": "8f15a8b98d0e9cdc84640a3a579e4417626756806195481c31eabe1e1dae16a5",
+      "top_level": true,
+      "inputs": [
+        "spectrum"
+      ],
+      "outputs": [
+        "pitch",
+        "pitchConfidence"
+      ],
+      "local_header": "kernels/pitchyinfft.h",
+      "local_cpp": "kernels/pitchyinfft.cpp",
+      "execution_route": "native_cold_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "PitchYinFFT"
+      ],
+      "graph_ids": [
+        "mir.essentia.pitch_yin_fft"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "frameSize",
+          "source_declaration": "declareParameter(\"frameSize\", \"number of samples in the input spectrum\", \"[2,inf)\", 2048);"
+        },
+        {
+          "name": "sampleRate",
+          "source_declaration": "declareParameter(\"sampleRate\", \"sampling rate of the input spectrum [Hz]\", \"(0,inf)\", 44100.);"
+        },
+        {
+          "name": "minFrequency",
+          "source_declaration": "declareParameter(\"minFrequency\", \"the minimum allowed frequency [Hz]\", \"(0,inf)\", 20.0);"
+        },
+        {
+          "name": "maxFrequency",
+          "source_declaration": "declareParameter(\"maxFrequency\", \"the maximum allowed frequency [Hz]\", \"(0,inf)\", 22050.0);"
+        },
+        {
+          "name": "interpolate",
+          "source_declaration": "declareParameter(\"interpolate\", \"boolean flag to enable interpolation\", \"{true,false}\", true);"
+        },
+        {
+          "name": "tolerance",
+          "source_declaration": "declareParameter(\"tolerance\", \"tolerance for peak detection\", \"[0,1]\", 1.0);"
+        },
+        {
+          "name": "weighting",
+          "source_declaration": "declareParameter(\"weighting\", \"string to assign a weighting function\", \"{custom,A,B,C,D,Z}\", \"custom\");"
+        }
+      ],
+      "dependency_stages": [
+        "CartesianToPolar",
+        "FFT",
+        "PeakDetection"
+      ],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "pitchyinprobabilistic",
+      "source_header": "algorithms/tonal/pitchyinprobabilistic.h",
+      "source_cpp": "algorithms/tonal/pitchyinprobabilistic.cpp",
+      "sha256_header": "aa42e95c6004c7aaf85d2d1043ebb117a0927d417298c1ab9f574a413213a20e",
+      "sha256_cpp": "9f01ecf2907a0fad34447afc3708559a8bcd1ce124be940ff7b53083b5850a61",
+      "top_level": true,
+      "inputs": [
+        "signal"
+      ],
+      "outputs": [
+        "pitch",
+        "voicedProbabilities"
+      ],
+      "local_header": "kernels/pitchyinprobabilistic.h",
+      "local_cpp": "kernels/pitchyinprobabilistic.cpp",
+      "execution_route": "native_batch_eof",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "PitchYinProbabilistic"
+      ],
+      "graph_ids": [
+        "mir.essentia.pitch_yin_probabilistic"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "sampleRate",
+          "source_declaration": "declareParameter(\"sampleRate\", \"the sampling rate of the audio signal [Hz]\", \"(0,inf)\", 44100.);"
+        },
+        {
+          "name": "frameSize",
+          "source_declaration": "declareParameter(\"frameSize\", \"the frame size of FFT\", \"(0,inf)\", 2048);"
+        },
+        {
+          "name": "hopSize",
+          "source_declaration": "declareParameter(\"hopSize\", \"the hop size with which the pitch is computed\", \"[1,inf)\", 256);"
+        },
+        {
+          "name": "lowRMSThreshold",
+          "source_declaration": "declareParameter(\"lowRMSThreshold\", \"the low RMS amplitude threshold\", \"(0,1]\", 0.1);"
+        },
+        {
+          "name": "outputUnvoiced",
+          "source_declaration": "declareParameter(\"outputUnvoiced\", \"whether output unvoiced frame. zero: output non-voiced pitch as 0.; abs: output non-voiced pitch as absolute values; negative: output non-voiced pitch as negative values\", \"{zero,abs,negative}\", \"negative\");"
+        },
+        {
+          "name": "preciseTime",
+          "source_declaration": "declareParameter(\"preciseTime\", \"use non-standard precise YIN timing (slow).\", \"{true,false}\", false);"
+        }
+      ],
+      "dependency_stages": [
+        "FrameCutter",
+        "PitchYinProbabilities",
+        "PitchYinProbabilitiesHMM"
+      ],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "pitchyinprobabilities",
+      "source_header": "algorithms/tonal/pitchyinprobabilities.h",
+      "source_cpp": "algorithms/tonal/pitchyinprobabilities.cpp",
+      "sha256_header": "1ea43d0f38f3f60dc4ca17e92f139883577a0c683835aacc449b114ce54d7618",
+      "sha256_cpp": "debbd146c1b1c053798ebcd62770906029dd63a7855873b11a6f261ed6adc549",
+      "top_level": false,
+      "inputs": [
+        "signal"
+      ],
+      "outputs": [
+        "pitch",
+        "probabilities",
+        "RMS"
+      ],
+      "local_header": "kernels/pitchyinprobabilities.h",
+      "local_cpp": "kernels/pitchyinprobabilities.cpp",
+      "execution_route": "native_cold_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "PitchYinProbabilities"
+      ],
+      "graph_ids": [
+        "mir.essentia.pitch_yin_probabilities"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "frameSize",
+          "source_declaration": "declareParameter(\"frameSize\", \"number of samples in the input frame\", \"[2,inf)\", 2048);"
+        },
+        {
+          "name": "sampleRate",
+          "source_declaration": "declareParameter(\"sampleRate\", \"sampling rate of the input audio [Hz]\", \"(0,inf)\", 44100.);"
+        },
+        {
+          "name": "lowAmp",
+          "source_declaration": "declareParameter(\"lowAmp\", \"the low RMS amplitude threshold\", \"(0,1]\", 0.1);"
+        },
+        {
+          "name": "preciseTime",
+          "source_declaration": "declareParameter(\"preciseTime\", \"use non-standard precise YIN timing (slow).\", \"{true,false}\", false);"
+        }
+      ],
+      "dependency_stages": [
+        "FFTC",
+        "RMS"
+      ],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "pitchyinprobabilitieshmm",
+      "source_header": "algorithms/tonal/pitchyinprobabilitieshmm.h",
+      "source_cpp": "algorithms/tonal/pitchyinprobabilitieshmm.cpp",
+      "sha256_header": "e7de4db6976d4db4e9e7b1ccbce201fbfdafb46111a3c76ac182e3fd2890f556",
+      "sha256_cpp": "08fd4d4457d2f2f4e3cd4fe9e503ccd904673539e230f0677b7eee8a7cdbad07",
+      "top_level": false,
+      "inputs": [
+        "pitchCandidates",
+        "probabilities"
+      ],
+      "outputs": [
+        "pitch"
+      ],
+      "local_header": "kernels/pitchyinprobabilitieshmm.h",
+      "local_cpp": "kernels/pitchyinprobabilitieshmm.cpp",
+      "execution_route": "native_batch_eof",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "PitchYinProbabilitiesHMM"
+      ],
+      "graph_ids": [
+        "mir.essentia.pitch_yin_probabilities_hmm"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "minFrequency",
+          "source_declaration": "declareParameter(\"minFrequency\", \"minimum detected frequency\", \"(0,inf)\", 61.735);"
+        },
+        {
+          "name": "numberBinsPerSemitone",
+          "source_declaration": "declareParameter(\"numberBinsPerSemitone\", \"number of bins per semitone\", \"(1,inf)\", 5);"
+        },
+        {
+          "name": "selfTransition",
+          "source_declaration": "declareParameter(\"selfTransition\", \"the self transition probabilities\", \"(0,1)\", 0.99);"
+        },
+        {
+          "name": "yinTrust",
+          "source_declaration": "declareParameter(\"yinTrust\", \"the yin trust parameter\", \"(0,1)\", 0.5);"
+        }
+      ],
+      "dependency_stages": [
+        "Viterbi"
+      ],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "predominantpitchmelodia",
+      "source_header": "algorithms/tonal/predominantpitchmelodia.h",
+      "source_cpp": "algorithms/tonal/predominantpitchmelodia.cpp",
+      "sha256_header": "59ace93f7dd0ce39f5012029a23040d1a01951df1c6873329a89cf7d9201a569",
+      "sha256_cpp": "cf0af00014d7691d253e57c68ff1219475dc27e06cce138701c70e2d72c294a5",
+      "top_level": true,
+      "inputs": [
+        "signal"
+      ],
+      "outputs": [
+        "pitch",
+        "pitchConfidence"
+      ],
+      "local_header": "kernels/predominantpitchmelodia.h",
+      "local_cpp": "kernels/predominantpitchmelodia.cpp",
+      "execution_route": "native_batch_eof",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "PredominantPitchMelodia"
+      ],
+      "graph_ids": [
+        "mir.essentia.predominant_pitch_melodia"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "sampleRate",
+          "source_declaration": "declareParameter(\"sampleRate\", \"the sampling rate of the audio signal [Hz]\", \"(0,inf)\", 44100.);"
+        },
+        {
+          "name": "frameSize",
+          "source_declaration": "declareParameter(\"frameSize\", \"the frame size for computing pitch salience\", \"(0,inf)\", 2048);"
+        },
+        {
+          "name": "hopSize",
+          "source_declaration": "declareParameter(\"hopSize\", \"the hop size with which the pitch salience function was computed\", \"(0,inf)\", 128);"
+        },
+        {
+          "name": "binResolution",
+          "source_declaration": "declareParameter(\"binResolution\", \"salience function bin resolution [cents]\", \"(0,inf)\", 10.0);"
+        },
+        {
+          "name": "referenceFrequency",
+          "source_declaration": "declareParameter(\"referenceFrequency\", \"the reference frequency for Hertz to cent conversion [Hz], corresponding to the 0th cent bin\", \"(0,inf)\", 55.0);"
+        },
+        {
+          "name": "magnitudeThreshold",
+          "source_declaration": "declareParameter(\"magnitudeThreshold\", \"spectral peak magnitude threshold (maximum allowed difference from the highest peak in dBs)\", \"[0,inf)\",  40);"
+        },
+        {
+          "name": "magnitudeCompression",
+          "source_declaration": "declareParameter(\"magnitudeCompression\", \"magnitude compression parameter for the salience function (=0 for maximum compression, =1 for no compression)\", \"(0,1]\", 1.0);"
+        },
+        {
+          "name": "numberHarmonics",
+          "source_declaration": "declareParameter(\"numberHarmonics\", \"number of considered harmonics\", \"[1,inf)\", 20);"
+        },
+        {
+          "name": "harmonicWeight",
+          "source_declaration": "declareParameter(\"harmonicWeight\", \"harmonic weighting parameter (weight decay ratio between two consequent harmonics, =1 for no decay)\", \"(0,1)\", 0.8);"
+        },
+        {
+          "name": "peakFrameThreshold",
+          "source_declaration": "declareParameter(\"peakFrameThreshold\", \"per-frame salience threshold factor (fraction of the highest peak salience in a frame)\", \"[0,1]\", 0.9);"
+        },
+        {
+          "name": "peakDistributionThreshold",
+          "source_declaration": "declareParameter(\"peakDistributionThreshold\", \"allowed deviation below the peak salience mean over all frames (fraction of the standard deviation)\", \"[0,2]\", 0.9);"
+        },
+        {
+          "name": "pitchContinuity",
+          "source_declaration": "declareParameter(\"pitchContinuity\", \"pitch continuity cue (maximum allowed pitch change during 1 ms time period) [cents]\", \"[0,inf)\", 27.5625);"
+        },
+        {
+          "name": "timeContinuity",
+          "source_declaration": "declareParameter(\"timeContinuity\", \"time continuity cue (the maximum allowed gap duration for a pitch contour) [ms]\", \"(0,inf)\", 100);"
+        },
+        {
+          "name": "minDuration",
+          "source_declaration": "declareParameter(\"minDuration\", \"the minimum allowed contour duration [ms]\", \"(0,inf)\", 100);"
+        },
+        {
+          "name": "voicingTolerance",
+          "source_declaration": "declareParameter(\"voicingTolerance\", \"allowed deviation below the average contour mean salience of all contours (fraction of the standard deviation)\", \"[-1.0,1.4]\", 0.2);"
+        },
+        {
+          "name": "voiceVibrato",
+          "source_declaration": "declareParameter(\"voiceVibrato\", \"detect voice vibrato\", \"{true,false}\", false);"
+        },
+        {
+          "name": "filterIterations",
+          "source_declaration": "declareParameter(\"filterIterations\", \"number of iterations for the octave errors / pitch outlier filtering process\", \"[1,inf)\", 3);"
+        },
+        {
+          "name": "guessUnvoiced",
+          "source_declaration": "declareParameter(\"guessUnvoiced\", \"estimate pitch for non-voiced segments by using non-salient contours when no salient ones are present in a frame\", \"{false,true}\", false);"
+        },
+        {
+          "name": "minFrequency",
+          "source_declaration": "declareParameter(\"minFrequency\", \"the minimum allowed frequency for salience function peaks (ignore contours with peaks below) [Hz]\", \"[0,inf)\", 80.0);"
+        },
+        {
+          "name": "maxFrequency",
+          "source_declaration": "declareParameter(\"maxFrequency\", \"the maximum allowed frequency for salience function peaks (ignore contours with peaks above) [Hz]\", \"[0,inf)\", 20000.0);"
+        }
+      ],
+      "dependency_stages": [
+        "FrameCutter",
+        "PitchContours",
+        "PitchContoursMelody",
+        "PitchSalienceFunction",
+        "PitchSalienceFunctionPeaks",
+        "SpectralPeaks",
+        "Spectrum",
+        "Windowing"
+      ],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "rms",
+      "source_header": "algorithms/stats/rms.h",
+      "source_cpp": "algorithms/stats/rms.cpp",
+      "sha256_header": "cf5602c9fac6bf5f9ae4361959e4e7da86e1f164658c30aec31e4d8751576780",
+      "sha256_cpp": "d1f9dd340432caea917232fe8a822c78c91cf7bc3207066431a478328e80b003",
+      "top_level": false,
+      "inputs": [
+        "array"
+      ],
+      "outputs": [
+        "rms"
+      ],
+      "local_header": "kernels/rms.h",
+      "local_cpp": "kernels/rms.cpp",
+      "execution_route": "native_cold_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "RMS"
+      ],
+      "graph_ids": [
+        "mir.essentia.rms"
+      ],
+      "parameter_declarations": [],
+      "dependency_stages": [],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "spectralpeaks",
+      "source_header": "algorithms/spectral/spectralpeaks.h",
+      "source_cpp": "algorithms/spectral/spectralpeaks.cpp",
+      "sha256_header": "80a676ca8ad4ec49ee64df20421015a4c6a8419d29870994798e818da37f44bd",
+      "sha256_cpp": "1b2083ca9b13172fa15440a02ba1f71dcb1a182fdb1bed5571a86b21793dfc3d",
+      "top_level": true,
+      "inputs": [
+        "spectrum"
+      ],
+      "outputs": [
+        "frequencies",
+        "magnitudes"
+      ],
+      "local_header": "kernels/spectralpeaks.h",
+      "local_cpp": "kernels/spectralpeaks.cpp",
+      "execution_route": "native_cold_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "SpectralPeaks"
+      ],
+      "graph_ids": [
+        "mir.essentia.spectral_peaks"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "sampleRate",
+          "source_declaration": "declareParameter(\"sampleRate\", \"the sampling rate of the audio signal [Hz]\", \"(0,inf)\", 44100.);"
+        },
+        {
+          "name": "maxPeaks",
+          "source_declaration": "declareParameter(\"maxPeaks\", \"the maximum number of returned peaks\", \"[1,inf)\", 100);"
+        },
+        {
+          "name": "maxFrequency",
+          "source_declaration": "declareParameter(\"maxFrequency\", \"the maximum frequency of the range to evaluate [Hz]\", \"(0,inf)\", 5000.0);"
+        },
+        {
+          "name": "minFrequency",
+          "source_declaration": "declareParameter(\"minFrequency\", \"the minimum frequency of the range to evaluate [Hz]\", \"[0,inf)\", 0.0);"
+        },
+        {
+          "name": "magnitudeThreshold",
+          "source_declaration": "declareParameter(\"magnitudeThreshold\", \"peaks below this given threshold are not outputted\", \"(-inf,inf)\", 0.0);"
+        },
+        {
+          "name": "orderBy",
+          "source_declaration": "declareParameter(\"orderBy\", \"the ordering type of the outputted peaks (ascending by frequency or descending by magnitude)\", \"{frequency,magnitude}\", \"frequency\");"
+        }
+      ],
+      "dependency_stages": [
+        "PeakDetection"
+      ],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "spectralwhitening",
+      "source_header": "algorithms/spectral/spectralwhitening.h",
+      "source_cpp": "algorithms/spectral/spectralwhitening.cpp",
+      "sha256_header": "ed80c0d28b879073b7642d3dc6589343d9c8682334752cfaeb2b3e9ddce6562f",
+      "sha256_cpp": "fa6c89facd5066bae1ba099149d08e165a674bc9ffb386bedef387202a3747ba",
+      "top_level": false,
+      "inputs": [
+        "spectrum",
+        "frequencies",
+        "magnitudes"
+      ],
+      "outputs": [
+        "magnitudes"
+      ],
+      "local_header": "kernels/spectralwhitening.h",
+      "local_cpp": "kernels/spectralwhitening.cpp",
+      "execution_route": "native_cold_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "SpectralWhitening"
+      ],
+      "graph_ids": [
+        "mir.essentia.spectral_whitening"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "maxFrequency",
+          "source_declaration": "declareParameter(\"maxFrequency\", \"max frequency to apply whitening to [Hz]\", \"(0,inf)\", 5000.0);"
+        },
+        {
+          "name": "sampleRate",
+          "source_declaration": "declareParameter(\"sampleRate\", \"the sampling rate of the audio signal [Hz]\", \"(0,inf)\", 44100.);"
+        }
+      ],
+      "dependency_stages": [],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "spectrum",
+      "source_header": "algorithms/standard/spectrum.h",
+      "source_cpp": "algorithms/standard/spectrum.cpp",
+      "sha256_header": "7e5bd1df1ecc88dca7264d0d143d461ab6b979390b1e9586ed80ef0f5da799f9",
+      "sha256_cpp": "8e634159ebb2a20ae8b4010352f73efe1e200a44a0c5c5cff5362a04d345f5e6",
+      "top_level": false,
+      "inputs": [
+        "frame"
+      ],
+      "outputs": [
+        "spectrum"
+      ],
+      "local_header": "kernels/spectrum.h",
+      "local_cpp": "kernels/spectrum.cpp",
+      "execution_route": "native_cold_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "Spectrum"
+      ],
+      "graph_ids": [
+        "mir.essentia.spectrum"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "size",
+          "source_declaration": "declareParameter(\"size\", \"the expected size of the input audio signal (this is an optional parameter to optimize memory allocation)\", \"[1,inf)\", 2048);"
+        }
+      ],
+      "dependency_stages": [
+        "FFT",
+        "Magnitude"
+      ],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "tristimulus",
+      "source_header": "algorithms/tonal/tristimulus.h",
+      "source_cpp": "algorithms/tonal/tristimulus.cpp",
+      "sha256_header": "0177f25348678c43dae74472fa97300269136dad1ad6210387185252084ba259",
+      "sha256_cpp": "7c431aef6086ba547dabcd0846db8a31c9d937351114817be14b7f199cdf5f4a",
+      "top_level": true,
+      "inputs": [
+        "frequencies",
+        "magnitudes"
+      ],
+      "outputs": [
+        "tristimulus"
+      ],
+      "local_header": "kernels/tristimulus.h",
+      "local_cpp": "kernels/tristimulus.cpp",
+      "execution_route": "native_cold_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "Tristimulus"
+      ],
+      "graph_ids": [
+        "mir.essentia.tristimulus"
+      ],
+      "parameter_declarations": [],
+      "dependency_stages": [],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "tuningfrequency",
+      "source_header": "algorithms/tonal/tuningfrequency.h",
+      "source_cpp": "algorithms/tonal/tuningfrequency.cpp",
+      "sha256_header": "5b23ef2d2e1403a123e9b00656a4e35ece4d9b222a73c3691b4dab704475458b",
+      "sha256_cpp": "270f3f81c2c312f545289d83c5ad6dd3571e208a6ffecc48c90166f4ef6e7fc6",
+      "top_level": true,
+      "inputs": [
+        "frequencies",
+        "magnitudes"
+      ],
+      "outputs": [
+        "tuningFrequency",
+        "tuningCents"
+      ],
+      "local_header": "kernels/tuningfrequency.h",
+      "local_cpp": "kernels/tuningfrequency.cpp",
+      "execution_route": "native_cold_continuing_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "TuningFrequency"
+      ],
+      "graph_ids": [
+        "mir.essentia.tuning_frequency"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "resolution",
+          "source_declaration": "declareParameter(\"resolution\", \"resolution in cents (logarithmic scale, 100 cents = 1 semitone) for tuning frequency determination\", \"(0,inf)\", 1.0);"
+        }
+      ],
+      "dependency_stages": [],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "vibrato",
+      "source_header": "algorithms/tonal/vibrato.h",
+      "source_cpp": "algorithms/tonal/vibrato.cpp",
+      "sha256_header": "8d0a126865fad4b95926c08b902e3ac1eb9e4904b5516803eb77022ba21f8fd0",
+      "sha256_cpp": "fc3910ca1ec9d9682fb3e5e7f645f645eeae4c3ed3d8233758873ee39dee29fb",
+      "top_level": true,
+      "inputs": [
+        "pitch"
+      ],
+      "outputs": [
+        "vibratoFrequency",
+        "vibratoExtend"
+      ],
+      "local_header": "kernels/vibrato.h",
+      "local_cpp": "kernels/vibrato.cpp",
+      "execution_route": "native_batch_eof",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "Vibrato"
+      ],
+      "graph_ids": [
+        "mir.essentia.vibrato"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "minFrequency",
+          "source_declaration": "declareParameter(\"minFrequency\", \"minimum considered vibrato frequency [Hz]\", \"(0,inf)\", 4.0);"
+        },
+        {
+          "name": "maxFrequency",
+          "source_declaration": "declareParameter(\"maxFrequency\", \"maximum considered vibrato frequency [Hz]\", \"(0,inf)\", 8.0);"
+        },
+        {
+          "name": "minExtend",
+          "source_declaration": "declareParameter(\"minExtend\", \"minimum considered vibrato extent [cents]\", \"(0,inf)\", 50.0);"
+        },
+        {
+          "name": "maxExtend",
+          "source_declaration": "declareParameter(\"maxExtend\", \"maximum considered vibrato extent [cents]\", \"(0,inf)\", 250.0);"
+        },
+        {
+          "name": "sampleRate",
+          "source_declaration": "declareParameter(\"sampleRate\", \"sample rate of the input pitch contour\", \"(0,inf)\", 44100.0/128.0);"
+        }
+      ],
+      "dependency_stages": [
+        "FrameCutter",
+        "SpectralPeaks",
+        "Spectrum",
+        "Windowing"
+      ],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "viterbi",
+      "source_header": "algorithms/standard/viterbi.h",
+      "source_cpp": "algorithms/standard/viterbi.cpp",
+      "sha256_header": "16de97794ebea0264d7b1845327a9f882d8e083c537b3802043429a837a33586",
+      "sha256_cpp": "170a5392992674c1f7a49cc59cb415486b7b83e89b84a67a21618dfd8b9bce39",
+      "top_level": false,
+      "inputs": [
+        "observationProbabilities",
+        "initialization",
+        "fromIndex",
+        "toIndex",
+        "transitionProbabilities"
+      ],
+      "outputs": [
+        "path"
+      ],
+      "local_header": "kernels/viterbi.h",
+      "local_cpp": "kernels/viterbi.cpp",
+      "execution_route": "native_batch_eof",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "Viterbi"
+      ],
+      "graph_ids": [
+        "mir.essentia.viterbi"
+      ],
+      "parameter_declarations": [],
+      "dependency_stages": [],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "windowing",
+      "source_header": "algorithms/standard/windowing.h",
+      "source_cpp": "algorithms/standard/windowing.cpp",
+      "sha256_header": "7548c173de6f4a27620e822e512ff56cf77bd44aa40ec710882aa2d5727d074d",
+      "sha256_cpp": "71bfbcfcb0ceac91b2c478c56bb6c2686b766c3dfc6a29ca3af2fcadddf24f9e",
+      "top_level": false,
+      "inputs": [
+        "frame"
+      ],
+      "outputs": [
+        "frame"
+      ],
+      "local_header": "kernels/windowing.h",
+      "local_cpp": "kernels/windowing.cpp",
+      "execution_route": "native_cold_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_AUTHOR_BUILD_ORACLE_PENDING_CURRENT_MUTABLE_REVISION",
+      "local_stages": [
+        "Windowing"
+      ],
+      "graph_ids": [
+        "mir.essentia.windowing"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "size",
+          "source_declaration": "declareParameter(\"size\", \"the window size\", \"[2,inf)\", 1024);"
+        },
+        {
+          "name": "zeroPadding",
+          "source_declaration": "declareParameter(\"zeroPadding\", \"the size of the zero-padding\", \"[0,inf)\", 0);"
+        },
+        {
+          "name": "type",
+          "source_declaration": "declareParameter(\"type\", \"the window type\", \"{hamming,hann,hannnsgcq,triangular,square,blackmanharris62,blackmanharris70,blackmanharris74,blackmanharris92}\", \"hann\");"
+        },
+        {
+          "name": "zeroPhase",
+          "source_declaration": "declareParameter(\"zeroPhase\", \"a boolean value that enables zero-phase windowing\", \"{true,false}\", true);"
+        },
+        {
+          "name": "normalized",
+          "source_declaration": "declareParameter(\"normalized\", \"a boolean value to specify whether to normalize windows (to have an area of 1) and then scale by a factor of 2\", \"{true,false}\", true);"
+        },
+        {
+          "name": "splitPadding",
+          "source_declaration": "declareParameter(\"splitPadding\", \"whether to split the padding to the edges of the signal (_/\\\\_) or to add it to the right (/\\\\__). This option is ignored when zeroPhase (\\\\__/) is true\", \"{true,false}\", false);"
+        },
+        {
+          "name": "symmetric",
+          "source_declaration": "declareParameter(\"symmetric\", \"whether to create a symmetric or asymmetric window as implemented in SciPy\", \"{true,false}\", true);"
+        },
+        {
+          "name": "constantsDecimals",
+          "source_declaration": "declareParameter(\"constantsDecimals\", \"number of decimals considered in the constants for the formulation of the hamming and blackmanharris* windows \", \"[1,5]\", 5);"
+        }
+      ],
+      "dependency_stages": [],
+      "oracle_status": "PENDING_FOR_CURRENT_MUTABLE_REVISION"
+    },
+    {
+      "name": "fft",
+      "source_header": "algorithms/standard/fftk.h",
+      "source_cpp": "algorithms/standard/fftk.cpp",
+      "sha256_header": "b9c8a374f8fe1c08178cd5132a38dd2880ff12d80baafdb88125de1e6dee6fb9",
+      "sha256_cpp": "556af119148eb0c7dd978e7123d86d0bb023281773d225aed7f43852208124e5",
+      "top_level": false,
+      "inputs": [
+        "frame"
+      ],
+      "outputs": [
+        "fft"
+      ],
+      "local_header": "support/native_fft.h",
+      "local_cpp": "support/native_fft.cpp",
+      "execution_route": "native_cold_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "SOURCE_SPECIFIC_ADAPTER_LOCAL_LOWLEVEL_PROVIDER",
+      "local_stages": [
+        "FFTK",
+        "NativeFFTPlan"
+      ],
+      "graph_ids": [
+        "mir.essentia.fft"
+      ],
+      "native_constraints": [
+        "nonzero even N (source-specific); no power-of-two restriction",
+        "explicit caller-owned native Fourier provider and bound",
+        "raw forward normalization",
+        "IEEE NaN/Inf propagation via process_ieee"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "size",
+          "source_declaration": "declareParameter(\"size\", \"the expected size of the input frame. This is purely optional and only targeted at optimizing the creation time of the FFT object\", \"[1,inf)\", 1024);"
+        }
+      ],
+      "oracle_status": "HISTORICAL_FROZEN_FFT_V1_AND_REVIEWED_FIXES_V2_PASS_31_CURRENT_REVISION_PENDING",
+      "dependency_stages": [
+        "caller-supplied NativeFourierBackendFactory implementing existing local KISS130 source"
+      ]
+    },
+    {
+      "name": "fftc",
+      "source_header": "algorithms/standard/fftkcomplex.h",
+      "source_cpp": "algorithms/standard/fftkcomplex.cpp",
+      "sha256_header": "4f012c43ebe3e6d46e100a1ee41177eb28b08944371573f1bb3d82aefac5de1f",
+      "sha256_cpp": "93a4dc3893692238b9bb20124c13f39e4bae5a327c6d78ca987ea823d8770eca",
+      "top_level": false,
+      "inputs": [
+        "frame"
+      ],
+      "outputs": [
+        "fft"
+      ],
+      "local_header": "support/native_fft.h",
+      "local_cpp": "support/native_fft.cpp",
+      "execution_route": "native_cold_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "SOURCE_SPECIFIC_ADAPTER_LOCAL_LOWLEVEL_PROVIDER",
+      "local_stages": [
+        "FFTKComplex",
+        "NativeFFTPlan"
+      ],
+      "graph_ids": [
+        "mir.essentia.fftc"
+      ],
+      "native_constraints": [
+        "nonzero even N (source-specific); no power-of-two restriction",
+        "explicit caller-owned native Fourier provider and bound",
+        "raw forward normalization",
+        "IEEE NaN/Inf propagation via process_ieee",
+        "negativeFrequencies=false outputsN/2+1, true outputsN; source docs reverse actual condition"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "size",
+          "source_declaration": "declareParameter(\"size\", \"the expected size of the input frame. This is purely optional and only targeted at optimizing the creation time of the FFT object\", \"[1,inf)\", 1024);"
+        },
+        {
+          "name": "negativeFrequencies",
+          "source_declaration": "declareParameter(\"negativeFrequencies\", \"returns the full spectrum or just the positive frequencies\", \"{true,false}\", false);"
+        }
+      ],
+      "oracle_status": "HISTORICAL_FROZEN_FFT_V1_AND_REVIEWED_FIXES_V2_PASS_31_CURRENT_REVISION_PENDING",
+      "dependency_stages": [
+        "caller-supplied NativeFourierBackendFactory implementing existing local KISS130 source"
+      ]
+    },
+    {
+      "name": "key_streaming",
+      "source_header": "algorithms/tonal/key.h",
+      "source_cpp": "algorithms/tonal/key.cpp",
+      "sha256_header": "9899a7fbb8f50faa79d1c2764c4415f872258d3e629c8c20b41532982fbe9f2e",
+      "sha256_cpp": "68c4ec833dacc80f852c4eff99980f703d696c4f23ad47fb815caf50437a29a1",
+      "top_level": true,
+      "inputs": [
+        "pcp"
+      ],
+      "outputs": [
+        "key",
+        "scale",
+        "strength"
+      ],
+      "local_header": "kernels/keyextractor.h",
+      "local_cpp": "kernels/keyextractor.cpp",
+      "execution_route": "native_batch_eof",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "LOCAL_CPP_RECIPE_ORACLE_PENDING",
+      "local_stages": [
+        "StreamingKeyNative"
+      ],
+      "graph_ids": [
+        "mir.essentia.key_streaming"
+      ],
+      "parameter_declarations": [
+        {
+          "name": "usePolyphony",
+          "source_declaration": "declareParameter(\"usePolyphony\", \"enables the use of polyphonic profiles to define key profiles (this includes the contributions from triads as well as pitch harmonics)\", \"{true,false}\", true);"
+        },
+        {
+          "name": "useThreeChords",
+          "source_declaration": "declareParameter(\"useThreeChords\", \"consider only the 3 main triad chords of the key (T, D, SD) to build the polyphonic profiles\", \"{true,false}\", true);"
+        },
+        {
+          "name": "numHarmonics",
+          "source_declaration": "declareParameter(\"numHarmonics\", \"number of harmonics that should contribute to the polyphonic profile (1 only considers the fundamental harmonic)\", \"[1,inf)\", 4);"
+        },
+        {
+          "name": "slope",
+          "source_declaration": "declareParameter(\"slope\", \"value of the slope of the exponential harmonic contribution to the polyphonic profile\", \"[0,inf)\", 0.6);"
+        },
+        {
+          "name": "profileType",
+          "source_declaration": "declareParameter(\"profileType\", \"the type of polyphic profile to use for correlation calculation\", \"{diatonic,krumhansl,temperley,weichai,tonictriad,temperley2005,thpcp,shaath,gomez,noland,edmm,edma,bgate,braw}\", \"bgate\");"
+        },
+        {
+          "name": "pcpSize",
+          "source_declaration": "declareParameter(\"pcpSize\", \"number of array elements used to represent a semitone times 12 (this parameter is only a hint, during computation, the size of the input PCP is used instead)\", \"[12,inf)\", 36);"
+        },
+        {
+          "name": "pcpThreshold",
+          "source_declaration": "declareParameter(\"pcpThreshold\", \"pcp bins below this value are set to 0\", \"[0,1]\", 0.2);"
+        },
+        {
+          "name": "averageDetuningCorrection",
+          "source_declaration": "declareParameter(\"averageDetuningCorrection\", \"shifts a pcp to the nearest tempered bin\", \"{true,false}\", true);"
+        },
+        {
+          "name": "useMajMin",
+          "source_declaration": "declareParameter(\"useMajMin\", \"songs can also be clasified as MajMin [4]. Only avalable for the edma, bgate and braw profiles\", \"{true,false}\", false);"
+        }
+      ],
+      "dependency_stages": [
+        "Key"
+      ],
+      "oracle_status": "PENDING_ORIGINAL_STREAMING_SCHEDULER",
+      "semantics": "Whole explicit PCP-token sequence \u2192 original EOF mean/normalization/gate/detuning shift \u2192 standard Key; no causal labels claimed"
+    },
+    {
+      "name": "framecutter_native_noise",
+      "source_header": "algorithms/standard/framecutter.h",
+      "source_cpp": "algorithms/standard/framecutter.cpp",
+      "sha256_header": "24d001a5cf946e098d767a2373167d53c3434efb1258b074ef0c33fdd03ecf73",
+      "sha256_cpp": "634fd34a8d4da1b5d82f90ee8f2d8961ea64ebe5beadec1f0181442a5f8ad63f",
+      "top_level": false,
+      "inputs": [
+        "signal"
+      ],
+      "outputs": [
+        "frame"
+      ],
+      "local_header": "kernels/framecutternoise.h",
+      "local_cpp": "kernels/framecutternoise.cpp",
+      "execution_route": "native_cold_continuing_stage",
+      "prepared_status": "NOT_IMPLEMENTED_NO_GRAPH_ACCEPTANCE",
+      "status": "SELECTED_SOURCE_NOISE_POLICY_FRAMING_ORACLE_PENDING",
+      "local_stages": [
+        "FrameCutterNoise",
+        "FrameCutter",
+        "NoiseAdder"
+      ],
+      "graph_ids": [
+        "mir.essentia.frame_cutter_native_noise"
+      ],
+      "dependency_stages": [
+        "FrameCutter",
+        "NoiseAdder"
+      ],
+      "oracle_status": "PENDING_ORIGINAL_STREAMING_FRAME_COUNTS_AND_NOISE_INVARIANTS",
+      "semantics": "Selected source noise policy for KeyExtractor; shared standard slicing + original streaming silent-frame/left-pad copy/NoiseAdder branch. Does not claim drop mode or original scheduler implementation."
+    }
+  ],
+  "missing_dependencies": [],
+  "numeric_policy": {
+    "non_fft": {
+      "abs": 2e-06,
+      "rel": 1e-05
+    },
+    "fft_dependent": {
+      "abs": 0.0001,
+      "rel": 0.0001
+    }
+  },
+  "execution": "native reference; no hot-path allocation acceptance implied",
+  "build_inputs": {
+    "cpp": [
+      "libs/mir_reference_ports/src/essentia/kernels/audio2midi.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/audio2pitch.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/cartesiantopolar.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/chordsdescriptors.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/chordsdetection.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/chordsdetectionbeats.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/dissonance.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/framebuffer.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/framecutter.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/framecutternoise.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/harmonicpeaks.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/highresolutionfeatures.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/hpcp.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/iir.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/inharmonicity.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/key.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/keyextractor.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/logspectrum.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/lowpass.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/magnitude.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/movingaverage.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/multipitchklapuri.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/multipitchmelodia.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/nnlschroma.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/noiseadder.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/oddtoevenharmonicenergyratio.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/peakdetection.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/pitch2midi.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/pitchcontours.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/pitchcontoursegmentation.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/pitchcontoursmelody.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/pitchcontoursmonomelody.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/pitchcontoursmultimelody.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/pitchfilter.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/pitchmelodia.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/pitchsaliencefunction.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/pitchsaliencefunctionpeaks.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/pitchyin.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/pitchyinfft.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/pitchyinprobabilistic.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/pitchyinprobabilities.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/pitchyinprobabilitieshmm.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/predominantpitchmelodia.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/rms.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/spectralpeaks.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/spectralwhitening.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/spectrum.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/tristimulus.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/tuningfrequency.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/vibrato.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/viterbi.cpp",
+      "libs/mir_reference_ports/src/essentia/kernels/windowing.cpp",
+      "libs/mir_reference_ports/src/essentia/method_catalogue.cpp",
+      "libs/mir_reference_ports/src/essentia/native_processor.cpp",
+      "libs/mir_reference_ports/src/essentia/support/algorithmfactory.cpp",
+      "libs/mir_reference_ports/src/essentia/support/execution_context.cpp",
+      "libs/mir_reference_ports/src/essentia/support/native_fft.cpp",
+      "libs/mir_reference_ports/src/essentia/support/nnls.cpp",
+      "libs/mir_reference_ports/src/essentia/support/stringutil.cpp"
+    ],
+    "private_include_dirs": [
+      "libs/mir_reference_ports/src/essentia/kernels",
+      "libs/mir_reference_ports/src/essentia/support"
+    ],
+    "public_include_dirs": [
+      "libs/mir_reference_ports/include"
+    ],
+    "language": "C++20",
+    "license": "AGPL-3.0-or-later optional target; COPYING/AUTHORS retained",
+    "production_runtime_dependencies": [
+      "existing local dsp_kernels Fourier abstract port only; concrete native provider supplied by composition root"
+    ],
+    "prohibited": [
+      "Python runtime",
+      "subprocess execution",
+      "installed Essentia library",
+      "upstream algorithm runtime linking"
+    ]
+  },
+  "compatibility_adaptations": [
+    {
+      "id": "selected_cpp_closure",
+      "description": "Only selected local source classes and required math. Private typed ports/config construction are local glue, not the upstream scheduler/factory runtime."
+    },
+    {
+      "id": "explicit_native_fourier",
+      "description": "Source FFTK/FFTKComplex shape/lifecycle adapters delegate FFT arithmetic to existing local source lowlevel provider through portable inward port. Source even-N and IEEE policies remain explicit."
+    },
+    {
+      "id": "typed_input_ownership",
+      "description": "Rejected input type preserves previous valid heap-backed binding; set_input invalidates exposed prior outputs."
+    },
+    {
+      "id": "numeric_enum_serialization",
+      "description": "Private parameter enum serializer mirrors source Parameter::toString numeric support for tuningFrequency432/440, rather than rejecting valid numeric categorical parameters."
+    },
+    {
+      "id": "audio2pitch_pitch2midi_ownership",
+      "description": "Local child ownership uses unique_ptr and reset in Audio2Pitch/Pitch2Midi. This removes uninitialized-child destruction and reconfiguration leaks without changing selected child methods/configuration/math."
+    },
+    {
+      "id": "native_network_recipe",
+      "description": "PYIN and KeyExtractor replace upstream scheduler plumbing with named local source stages. Original full pipeline oracle and EOF framing remain mandatory gates; no own substitute recognizer."
+    }
+  ],
+  "safety_deltas": "source_safety_deltas.json",
+  "historical_evidence": [
+    {
+      "snapshot": "mir-c-reviewed-fixes-v2",
+      "source_bundle_sha256": "75c5632eddd223a6029c286710393665a167b12485b4783227950ca144fbf658",
+      "scope": "36C1stage+31FFT+3Tuning lifecycle independentFSTAGEPASS",
+      "evidence_sha256": "51c1f6aa3b272790c859b9c3278ff37f4004c89ca84a1a9ebed7155f9e7bf42f",
+      "limits": "Strictly that frozen source/binary, not acceptance of currentmutablechanges/GRAPH/FULL"
+    }
+  ],
+  "source_review_history": [
+    {
+      "snapshot": "mir-c-reviewed-fixes-v2",
+      "result": "CHANGES_REQUESTED",
+      "closed": [
+        "input-backing ownership correction",
+        "70 current-binary stage/lifecycle numerical cases"
+      ],
+      "open": [
+        "two admission guards over-rejected defined source neighbours"
+      ],
+      "act": "task/work/numerical-review-v1/c-v2-act.json",
+      "act_sha256": "68e86c31b3b93045294a48d7109bda7173838ac4122911a5c58ccef42d0f4f2f"
+    }
+  ],
+  "selected_config_compatibility": {
+    "canonical_parameter_names": true,
+    "semantics": [
+      "INT and REAL normalize to source-declared type before range validation",
+      "all primitive numeric reads use native Float32 storage semantics",
+      "BOOL/string/vector types cannot coerce into numeric settings",
+      "interval bounds are parsed as Float32 in C locale; infinite bounds omitted, completely unbounded intervals preserve original NaN acceptance",
+      "integer conversion rejects only nonfinite/out-of-representable-source-int domain before undefined cast"
+    ],
+    "source_files": {
+      "parameter.h": "097372b3361801aa4f979ec13ffd9865c4ef68739444ab457c624c378e9f84c4",
+      "parameter.cpp": "1b78ea12c5f74f0bc83608ea6d10e0cd70784a739d7c53dc974c23ec11a1b584",
+      "configurable.cpp": "1b216299a912edaab4fc5626684010caaf124abfca4bfe5aed8bc44c7cf33b5b",
+      "range.h": "1d706393da7c5022c68876241fa35e9046e31d8544bd71859f474618ef8088fc",
+      "range.cpp": "c1c0f7c61a712a099b79807552a8c9d5d3b41fbacd48f8e0c6c41c427797f2b9"
+    },
+    "status": "AUTHOR_TARGETED_CHECK_PASS_INDEPENDENT_ORIGINAL_COMPARISON_PENDING"
+  },
+  "shared_test_dependencies": [
+    {
+      "path": "tests/mir_originals/typed_observer_writer.h",
+      "owner": "MIR-F",
+      "sha256": "883421b11a83d38fa72b5c1cffef50da62a3a701074c631fffff6d398b718451",
+      "note": "One maintained shared test helper; family duplicate removed from mutable tree, frozen evidence copies unchanged."
+    }
+  ],
+  "backend_dependency": {
+    "source": "A3 accepted source tranche",
+    "manifest": "task/work/mir-a3-handoff-c0e155522cfc/manifest.json",
+    "manifest_sha256": "1e41060b87261cb3e3c98f62da98d966dc4a9b79473bf4329166f9f89566dcf6",
+    "independent_source_act_sha256": "20d792a90b62b9a06297efbdb7b2b191eb788d5a507eab9a3187904b71fdb4ae",
+    "frozen_prior_C_snapshots": "unchanged A2; their accepts do not transfer to this dependency automatically"
+  },
+  "public_discovery": {
+    "finished_method_count": 35,
+    "selected_stage_count": 55,
+    "methods_api": "available_methods()",
+    "stages_api": "available_stages()",
+    "stage_list_origin": "single actual local AlgorithmFactory registration table, not a second guessed list",
+    "author_metadata_check": "actualC/.agent-workspace/mir-c/stage-discovery-default-check.json",
+    "claim": "named reusable stages construct and expose native inputs/outputs through own C++ execution interface; no GRAPH or whole numerical acceptance"
+  },
+  "lifecycle_contract": {
+    "native_reset": "delegated source implementation only; may be a no-op; does not promise fresh state",
+    "independent_batch_recommendation": "new processor/source lifetime per job unless exact native reset/reuse semantics separately verified",
+    "continuing_protocol_notes": {
+      "FrameCutter": "entire source buffer held while native cursor advances; not incremental chunk stream",
+      "FrameCutterNoise": "same whole-buffer cursor plus source PRNG state",
+      "LogSpectrum": "running native tuning/frameCount history",
+      "NoiseAdder": "source PRNG state; native reset is a no-op",
+      "Pitch2Midi": "native frame updates and raw event rows; native reset does not reinitialize source algorithm",
+      "Audio2Midi": "native audio-hop updates, no invented EOF flush"
+    },
+    "pending_common_adapters": "A4 mir_native_runtime public Factory/Processor/Registry, C family callback work after scoped source review; no common files changed"
+  },
+  "source_corrections": "source_corrections.json"
+}

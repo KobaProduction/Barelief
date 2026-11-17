@@ -231,6 +231,7 @@ enum class NodeKind {
     AdaptedCrfBeatSequence,
     TempogramSequence,
     OnsetMagnitude,
+    ExternalNumericExtension,
 };
 enum class NodeRole { Source, Processor, Sink, Unknown };
 NodeRole node_role(NodeKind) noexcept;

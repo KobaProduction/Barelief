@@ -1,0 +1,5 @@
+add_library(mir_libfmp_native STATIC src/compute.cpp src/factory.cpp)
+target_include_directories(mir_libfmp_native PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+target_compile_features(mir_libfmp_native PUBLIC cxx_std_20)
+target_link_libraries(mir_libfmp_native PUBLIC mir_libfmp_ports mir_native_runtime)
+set_property(TARGET mir_libfmp_native PROPERTY SPDX_LICENSE_IDENTIFIER "MIT")

@@ -1,7 +1,20 @@
 #pragma once
 #include <domain/processing_contracts.h>
 #include <QStringList>
+#include <optional>
+#include <span>
 namespace numeric_editor {
+struct ResearchNodeDescriptor {
+    QString kind;
+    QString source_library;
+    QString display_name_key;
+    std::optional<domain::ConfiguredProcessingNode> default_node;
+    bool musical_analysis=false;
+    // Descriptors are supplied by the installed source factory and have static lifetime.
+    std::span<const domain::ParameterDescriptor> editable_parameters={};
+};
+
+QString research_node_caption(const QString& kind,const QString& name_key,const QString& source_library);
 domain::ProcessingAdmissionLimits limits();
 domain::ConfiguredProcessingNode default_node(const QString &kind);
 QStringList model_catalog();

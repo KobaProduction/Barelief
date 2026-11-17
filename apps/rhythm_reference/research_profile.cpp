@@ -4,6 +4,10 @@
 #include <sinc_backend.h>
 #include <speex_backend.h>
 #include <algorithm>
+#if defined(BARELIEF_MIR_PREPARED_OPERATIONS)
+#include <mir_native_execution/reference_graph.h>
+#include <stdexcept>
+#endif
 
 namespace {
 constexpr std::size_t research_elements=4194304,research_payload=16777216;
@@ -14,8 +18,13 @@ dataflow_runtime::NumericRuntimeProfile research_operations(dataflow_runtime::Nu
     profile.kernels.max_elements=std::max(profile.kernels.max_elements,research_elements);
     profile.kernels.max_input_bytes=std::max(profile.kernels.max_input_bytes,research_payload);
     profile.kernels.max_output_bytes=std::max(profile.kernels.max_output_bytes,research_payload);
-    return rhythm_graph_adapters::with_reference_operations(std::move(profile),{},
+    auto result=rhythm_graph_adapters::with_reference_operations(std::move(profile),{},
         std::shared_ptr<const dsp_kernels::ResamplerBackendFactory>(&desktop_resampling::sinc_backend_factory(),[](auto*){}),std::move(rows));
+#if defined(BARELIEF_MIR_PREPARED_OPERATIONS)
+    if(mir_native_execution::install_reference_graph_operations(result)!=signal_contracts::Status::ok)
+        throw std::runtime_error("Cannot install native MIR graph operations");
+#endif
+    return result;
 }
 }
 

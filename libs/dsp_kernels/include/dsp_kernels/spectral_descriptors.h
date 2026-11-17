@@ -51,6 +51,9 @@ struct SpectralDescriptorConfig {
 // fixed prepared storage; failed prepare/process leaves history/output intact.
 class PreparedSpectralDescriptor {
 public:
+    // No allocation: compatible prepared geometry only, atomic on mismatch.
+    // Retains destination static plans; copies semantic state and warm controls.
+    bool state_compatible(const PreparedSpectralDescriptor&) const noexcept;
     bool prepare(std::size_t bins,const SpectralDescriptorConfig& config={});
     // Warm operation selection; retains both histories and allocated geometry.
     bool set_parameters(const SpectralDescriptorConfig&) noexcept;
@@ -64,6 +67,9 @@ public:
     // phase. A supplied reference is the explicit delayed values vector;
     // otherwise the preceding frame is used. Signed log features are accepted.
     bool process_values(std::span<const float> values,float& output,std::span<const float> reference={}) noexcept;
+    // IEEE arithmetic is explicit; source-specific KL NaN cleanup is left to its recipe.
+    bool process_polar_ieee(std::span<const float>,std::span<const float>,float&) noexcept;
+    bool process_values_ieee(std::span<const float>,float&) noexcept;
     bool copy_state_from(const PreparedSpectralDescriptor&) noexcept;
     static bool storage_bytes(std::size_t bins,std::size_t& bytes) noexcept;
     std::size_t workspace_bytes() const noexcept {
@@ -72,10 +78,10 @@ public:
 private:
     bool polar(std::span<const float>) noexcept;
     bool values_only() const noexcept;
-    bool evaluate(float& output,std::span<const float> reference={}) noexcept;
-    float contribution(std::size_t bin,float reference) const noexcept;
+    bool evaluate(float& output,std::span<const float> reference={},bool ieee=false) noexcept;
+    float contribution(std::size_t bin,float reference,bool ieee) const noexcept;
     float phase_deviation(std::size_t bin) const noexcept;
-    float divergence(std::size_t bin,float reference) const noexcept;
+    float divergence(std::size_t bin,float reference,bool ieee) const noexcept;
     float complex_difference(std::size_t bin,float gate_reference) const noexcept;
     float high_frequency(std::size_t bin,float reference) const noexcept;
     float frequency_weight(std::size_t bin) const noexcept;

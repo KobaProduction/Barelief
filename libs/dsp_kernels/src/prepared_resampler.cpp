@@ -1,5 +1,6 @@
 #include <dsp_kernels/prepared_resampler.h>
 #include <numbers>
+#include <functional>
 
 namespace dsp_kernels {
 namespace {
@@ -35,8 +36,12 @@ bool finite_channels(std::span<const float> values,std::size_t count,std::size_t
 }
 PreparedResampler::PreparedResampler(const PreparedResampler& other) {
     if(!other.prepared_)return;
-    const bool ready=other.window_mode_?prepare_window(other.window_config_,other.factory_):prepare(other.config_,other.factory_);
-    if(ready)copy_state_from(other);
+    if(other.stream64_mode_){
+        if(prepare_stream64(other.stream64_config_,*other.factory_))copy_state_from(other);
+    }else{
+        const bool ready=other.window_mode_?prepare_window(other.window_config_,other.factory_):prepare(other.config_,other.factory_);
+        if(ready)copy_state_from(other);
+    }
 }
 PreparedResampler& PreparedResampler::operator=(const PreparedResampler& other) {
     if(this!=&other){PreparedResampler candidate(other);*this=std::move(candidate);}return *this;
@@ -75,16 +80,20 @@ void PreparedResampler::reset() noexcept {
     until_=0;fraction_=0;produced_=0;anchor_=next_input_=0;anchored_=input_expected_=has_input_=false;
 }
 bool PreparedResampler::start_at(std::int64_t output_tick,std::uint32_t numerator) noexcept {
-    if(!prepared_ || window_mode_ || has_input_ || anchored_ || numerator>=config_.input_rate)return false;
+    if(!prepared_ || window_mode_ || stream64_mode_ || has_input_ || anchored_ || numerator>=config_.input_rate)return false;
     if(fir_mode(config_.mode) && !existing_.initial_position(numerator))return false;
     if(backend_ && !backend_->initial_position(numerator,config_.output_rate))return false;
     until_=numerator/config_.output_rate+std::size_t(numerator%config_.output_rate!=0);
     fraction_=numerator%config_.output_rate;anchor_=output_tick;anchored_=true;return true;
 }
+bool PreparedResampler::compatible_profiles(const PreparedResampler& other) const noexcept {
+    return prepared_ && other.prepared_ && config_==other.config_ && window_mode_==other.window_mode_ &&
+        stream64_mode_==other.stream64_mode_ && (!stream64_mode_ || stream64_config_==other.stream64_config_) &&
+        (!window_mode_ || window_config_==other.window_config_) && bool(backend_)==bool(other.backend_);
+}
 bool PreparedResampler::copy_state_from(const PreparedResampler& other) noexcept {
-    if(!prepared_ || !other.prepared_ || config_!=other.config_ || window_mode_!=other.window_mode_ ||
-        (window_mode_ && window_config_!=other.window_config_) || bool(backend_)!=bool(other.backend_))return false;
-    if(!window_mode_ && fir_mode(config_.mode) && !existing_.copy_state_from(other.existing_))return false;
+    if(!compatible_profiles(other))return false;
+    if(!window_mode_ && !stream64_mode_ && fir_mode(config_.mode) && !existing_.copy_state_from(other.existing_))return false;
     if(backend_ && !backend_->copy_state_from(*other.backend_))return false;
     iir_state_=other.iir_state_;previous_=other.previous_;until_=other.until_;fraction_=other.fraction_;
     produced_=other.produced_;anchor_=other.anchor_;next_input_=other.next_input_;anchored_=other.anchored_;
@@ -110,6 +119,57 @@ bool PreparedResampler::resource_requirements(const ResamplerConfig& config,cons
     default:return false;
     }
     result.owned_bytes=sizeof(PreparedResampler)+result.coefficient_bytes+result.state_bytes;return true;
+}
+namespace {
+bool bounded_stream64_resources(const ResamplerResources& actual,const ResamplerResources& bound) noexcept {
+    return actual.owned_bytes<=bound.owned_bytes && actual.coefficient_bytes<=bound.coefficient_bytes &&
+        actual.state_bytes<=bound.state_bytes;
+}
+bool stream64_disjoint(std::span<const double> in,std::span<double> out) noexcept {
+    if(in.empty() || out.empty())return true;
+    const std::less<const double*> before;
+    return !before(in.data(),out.data()+out.size()) || !before(out.data(),in.data()+in.size());
+}
+}
+bool PreparedResampler::stream64_resource_requirements(const ResamplerStream64Config& config,
+    const ResamplerBackendFactory& factory,ResamplerResources& output) noexcept {
+    ResamplerResources bound;
+    if(!config.input_rate || !config.output_rate || !factory.query_stream64(config,bound) ||
+        bound.owned_bytes>SIZE_MAX-sizeof(PreparedResampler))return false;
+    bound.owned_bytes+=sizeof(PreparedResampler);
+    output=bound;
+    return true;
+}
+bool PreparedResampler::prepare_stream64(const ResamplerStream64Config& config,const ResamplerBackendFactory& factory) {
+    ResamplerResources bound;
+    if(!stream64_resource_requirements(config,factory,bound))return false;
+    bound.owned_bytes-=sizeof(PreparedResampler);
+    auto plan=factory.prepare_stream64(config);
+    if(!plan || !bounded_stream64_resources(plan->resources(),bound))return false;
+    PreparedResampler next;
+    next.stream64_config_=config;
+    next.stream64_mode_=next.prepared_=true;
+    next.backend_=std::move(plan);
+    next.factory_=&factory;
+    next.reset();
+    *this=std::move(next);
+    return true;
+}
+bool PreparedResampler::stream64_output_capacity(std::size_t input,std::size_t& output) const noexcept {
+    return stream64_mode_ && backend_ && backend_->stream64_output_capacity(input,output);
+}
+std::uint32_t PreparedResampler::stream64_latency() const noexcept {
+    return stream64_mode_ && backend_?backend_->stream64_latency():0;
+}
+bool PreparedResampler::process_stream64(std::span<const double> input,std::span<double> output,std::size_t& written) noexcept {
+    written=0;
+    std::size_t bound=0;
+    if(!stream64_output_capacity(input.size(),bound) || output.size()<bound || produced_>UINT64_MAX-bound ||
+       !stream64_disjoint(input,output))return false;
+    if(!backend_->process_stream64(input,output,written) || written>bound){written=0;return false;}
+    produced_+=written;
+    has_input_=has_input_ || !input.empty();
+    return true;
 }
 bool PreparedResampler::reject_output(std::size_t& written) noexcept {reset();written=0;return false;}
 bool PreparedResampler::process_fir(ProcessBuffers& buffers) noexcept {
@@ -178,7 +238,7 @@ bool PreparedResampler::process_non_fir(ProcessBuffers& buffers) noexcept {
 }
 bool PreparedResampler::process(std::span<const float> input,std::size_t count,std::size_t stride,
     std::span<float> output,std::size_t capacity,std::size_t& written) noexcept {
-    written=0;if(window_mode_)return false;
+    written=0;if(window_mode_ || stream64_mode_)return false;
     const auto& config=config_;const auto bound=maximum_output(count,config.input_rate,config.output_rate);
     if(!prepared_||stride<count||stride>input.size()/config.channels||capacity>output.size()/config.channels||capacity<bound||produced_>UINT64_MAX-bound)return false;
     ProcessBuffers buffers{input,count,stride,output,capacity,written};
@@ -189,7 +249,7 @@ bool PreparedResampler::process(std::span<const float> input,std::size_t count,s
 bool PreparedResampler::process_pcm16(std::span<const std::int16_t> input,std::size_t count,std::size_t stride,
     std::span<std::int16_t> output,std::size_t capacity,std::size_t& written) noexcept {
     written=0;
-    if(!prepared_ || (config_.mode!=ResamplerMode::SpeexDspQ15 && config_.mode!=ResamplerMode::Bypass))return false;
+    if(!prepared_ || stream64_mode_ || (config_.mode!=ResamplerMode::SpeexDspQ15 && config_.mode!=ResamplerMode::Bypass))return false;
     const auto bound=maximum_output(count,config_.input_rate,config_.output_rate);
     if(stride<count || stride>input.size()/config_.channels || capacity>output.size()/config_.channels ||
        capacity<bound || produced_>UINT64_MAX-bound)return false;

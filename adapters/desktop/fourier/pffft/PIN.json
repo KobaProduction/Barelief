@@ -1,0 +1,24 @@
+{
+  "origin": "python-soxr 1.1.0 sdist, bundled libsoxr 0.1.3-14-ga66f3ee",
+  "archive_sha256": "9f228ae21c78fa9359ca98d8a5e8e91f30639e438e574133dace62c5b5309e44",
+  "previous_source_snapshot_sha256": "00545e84ddc1b0bebc7581d96474e7f489cb2cb26f70a084d1f26f52f6b3eedf",
+  "source_paths": {
+    "pffft": [
+      "libsoxr/src/pffft.c",
+      "libsoxr/src/pffft.h",
+      "libsoxr/src/pffft-wrap.c"
+    ],
+    "soxr": [
+      "libsoxr/src/cr.c",
+      "libsoxr/src/filter.c",
+      "libsoxr/src/half-fir.h",
+      "libsoxr/src/soxr.c"
+    ]
+  },
+  "pffft_upstream_revision": "483453d8f7661058e74aa4e7cf5c27bcd7887e7a",
+  "licenses": [
+    "BSD-3-Clause source PFFFT",
+    "LGPL-2.1-or-later modified libsoxr closure"
+  ],
+  "numerical_scope": "Constant-rate power-of-two decimation with independent finite input and EOF. PFFFT four-lane Float32/Float64 ordered real transforms, radix 2/4; no installed upstream runtime."
+}

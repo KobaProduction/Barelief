@@ -56,6 +56,9 @@ bool processing_node_required_bytes(const ResolvedProcessingNode&,const Processi
     std::size_t&,bool include_contract_snapshots=true) noexcept;
 // Canonical graph/processing editions only; external fields do not gate local admission.
 signal_contracts::Status processing_versions_supported(const ProcessingVersions&) noexcept;
+// Structure of a string-identified optional MIR operation. The active factory
+// decides whether a declared kind and its numeric contract are executable.
+bool external_numeric_extension_kind(std::string_view) noexcept;
 // One resolver for domain, runtime and editor adapters; publishes only on success.
 ProcessingDiagnostic resolve_processing_node(const ConfiguredProcessingNode&,
     const ProcessingAdmissionLimits&, ResolvedProcessingNode&) noexcept;

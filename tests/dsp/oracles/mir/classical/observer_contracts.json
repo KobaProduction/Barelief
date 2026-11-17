@@ -1,0 +1,412 @@
+{
+  "format": "mir-classical-observer-output-contracts-v5",
+  "dialect": ".typed_outputs shared Writer; tensor dtype rank extents OR ragged dtype rows flat_count",
+  "outputs": {
+    "aubio": {
+      "frames.pitch_onset": {
+        "layout": "tensor",
+        "dtype": "float32-le",
+        "shape": [
+          "pcm_elements/hop_size",
+          1
+        ],
+        "axes": [
+          {
+            "name": "axis_0",
+            "unit": "index",
+            "coordinates": null
+          },
+          {
+            "name": "axis_1",
+            "unit": "index",
+            "coordinates": null
+          }
+        ],
+        "order": "C"
+      },
+      "frames.notes": {
+        "layout": "tensor",
+        "dtype": "float32-le",
+        "shape": [
+          "pcm_elements/hop_size",
+          3
+        ],
+        "axes": [
+          {
+            "name": "axis_0",
+            "unit": "index",
+            "coordinates": null
+          },
+          {
+            "name": "axis_1",
+            "unit": "index",
+            "coordinates": null
+          }
+        ],
+        "order": "C"
+      },
+      "confidence": {
+        "layout": "tensor",
+        "dtype": "float32-le",
+        "shape": [
+          "pcm_elements/hop_size"
+        ],
+        "axes": [
+          {
+            "name": "axis_0",
+            "unit": "index",
+            "coordinates": null
+          }
+        ],
+        "order": "C"
+      },
+      "descriptor": {
+        "layout": "tensor",
+        "dtype": "float32-le",
+        "shape": [
+          "norm_elements/(N/2+1)"
+        ],
+        "axes": [
+          {
+            "name": "axis_0",
+            "unit": "index",
+            "coordinates": null
+          }
+        ],
+        "order": "C"
+      },
+      "transient_norm": {
+        "layout": "tensor",
+        "dtype": "float32-le",
+        "shape": [
+          "norm_elements/(N/2+1)",
+          "N/2+1"
+        ],
+        "axes": [
+          {
+            "name": "axis_0",
+            "unit": "index",
+            "coordinates": null
+          },
+          {
+            "name": "axis_1",
+            "unit": "index",
+            "coordinates": null
+          }
+        ],
+        "order": "C"
+      },
+      "steady_norm": {
+        "layout": "tensor",
+        "dtype": "float32-le",
+        "shape": [
+          "norm_elements/(N/2+1)",
+          "N/2+1"
+        ],
+        "axes": [
+          {
+            "name": "axis_0",
+            "unit": "index",
+            "coordinates": null
+          },
+          {
+            "name": "axis_1",
+            "unit": "index",
+            "coordinates": null
+          }
+        ],
+        "order": "C"
+      },
+      "whitened_norm": {
+        "layout": "tensor",
+        "dtype": "float32-le",
+        "shape": [
+          "norm_elements/(N/2+1)",
+          "N/2+1"
+        ],
+        "axes": [
+          {
+            "name": "axis_0",
+            "unit": "index",
+            "coordinates": null
+          },
+          {
+            "name": "axis_1",
+            "unit": "index",
+            "coordinates": null
+          }
+        ],
+        "order": "C"
+      },
+      "transient_phas": {
+        "layout": "tensor",
+        "dtype": "float32-le",
+        "shape": [
+          "norm_elements/(N/2+1)",
+          "N/2+1"
+        ],
+        "axes": [
+          {
+            "name": "axis_0",
+            "unit": "index",
+            "coordinates": null
+          },
+          {
+            "name": "axis_1",
+            "unit": "index",
+            "coordinates": null
+          }
+        ],
+        "order": "C"
+      },
+      "steady_phas": {
+        "layout": "tensor",
+        "dtype": "float32-le",
+        "shape": [
+          "norm_elements/(N/2+1)",
+          "N/2+1"
+        ],
+        "axes": [
+          {
+            "name": "axis_0",
+            "unit": "index",
+            "coordinates": null
+          },
+          {
+            "name": "axis_1",
+            "unit": "index",
+            "coordinates": null
+          }
+        ],
+        "order": "C"
+      },
+      "whitened_phas": {
+        "layout": "tensor",
+        "dtype": "float32-le",
+        "shape": [
+          "norm_elements/(N/2+1)",
+          "N/2+1"
+        ],
+        "axes": [
+          {
+            "name": "axis_0",
+            "unit": "index",
+            "coordinates": null
+          },
+          {
+            "name": "axis_1",
+            "unit": "index",
+            "coordinates": null
+          }
+        ],
+        "order": "C"
+      }
+    },
+    "gist": {
+      "all14scalar_features": {
+        "layout": "tensor",
+        "dtype": "public_template_dtype",
+        "shape": [
+          "pcm_elements/N"
+        ],
+        "axes": [
+          {
+            "name": "frame",
+            "unit": "index",
+            "coordinates": null
+          }
+        ],
+        "order": "C"
+      },
+      "magnitudeSpectrum": {
+        "layout": "ragged",
+        "dtype": "public_template_dtype",
+        "row_count": "pcm_elements/N",
+        "row_length": "N/2",
+        "values_axis": {
+          "name": "frequency_bin",
+          "unit": "index",
+          "coordinates": null
+        },
+        "offsets_axis": {
+          "name": "row_boundary",
+          "unit": "index",
+          "coordinates": null
+        },
+        "row_axis": {
+          "name": "frame",
+          "unit": "index",
+          "coordinates": null
+        },
+        "offsets_dtype": "uint64-le",
+        "offsets": "[0,cols,2*cols,...,rows*cols]"
+      }
+    },
+    "libxtract": {
+      "result.scalar": {
+        "layout": "tensor",
+        "dtype": "float64-le",
+        "shape": [],
+        "axes": [],
+        "order": "C"
+      },
+      "result.peak_spectrum": {
+        "layout": "tensor",
+        "dtype": "float64-le",
+        "shape": [
+          "2*input_elements"
+        ],
+        "axes": [
+          {
+            "name": "axis_0",
+            "unit": "index",
+            "coordinates": null
+          }
+        ],
+        "order": "C"
+      },
+      "result.harmonic_spectrum": {
+        "layout": "tensor",
+        "dtype": "float64-le",
+        "shape": [
+          "input_elements"
+        ],
+        "axes": [
+          {
+            "name": "axis_0",
+            "unit": "index",
+            "coordinates": null
+          }
+        ],
+        "order": "C"
+      },
+      "status": {
+        "layout": "tensor",
+        "dtype": "int32-le",
+        "shape": [],
+        "axes": [],
+        "order": "C"
+      }
+    },
+    "rubber_band": {
+      "percussiveDouble": {
+        "layout": "tensor",
+        "dtype": "float64-le",
+        "shape": [
+          "input_elements/(N/2+1)+1"
+        ],
+        "axes": [
+          {
+            "name": "step",
+            "unit": "index",
+            "coordinates": null
+          }
+        ],
+        "order": "C"
+      },
+      "percussiveFloat": {
+        "layout": "tensor",
+        "dtype": "float32-le",
+        "shape": [
+          "input_elements/(N/2+1)+1"
+        ],
+        "axes": [
+          {
+            "name": "step",
+            "unit": "index",
+            "coordinates": null
+          }
+        ],
+        "order": "C"
+      },
+      "classification": {
+        "layout": "ragged",
+        "dtype": "int32-le",
+        "row_count": "input_elements/(N/2+1)+1",
+        "row_length": "N/2+1",
+        "values_axis": {
+          "name": "frequency_bin",
+          "unit": "index",
+          "coordinates": null
+        },
+        "offsets_axis": {
+          "name": "row_boundary",
+          "unit": "index",
+          "coordinates": null
+        },
+        "row_axis": {
+          "name": "step",
+          "unit": "index",
+          "coordinates": null
+        },
+        "offsets_dtype": "uint64-le",
+        "offsets": "[0,cols,2*cols,...,rows*cols]"
+      }
+    }
+  },
+  "coordinates": "none in these source readiness fixtures; no implicit conversion of indices to Hz/time",
+  "rubber_final_step": "explicit reset of both curves+classifier followed by replay of first source spectrum",
+  "all_shapes": "producer-configured native extents; no coercion to expected result",
+  "not_acceptance": true,
+  "phase_policy": "TSS source phas=source phase*independent selection, exact selection/zero/finite phase; whitening phas bit-preserved.",
+  "aubio_c99_profile": "Float32/Ooura, __STRICT_ANSI__ aubio_priv.h399-405 redirects floorf to floor; argument expression evaluated in Double where source literals promote it.",
+  "output_semantics": {
+    "aubio.frames.pitch": "Float32continuousfrequency(unitdefaultHz), confidenceFloat32continuous; zero/presence exact",
+    "aubio.frames.onset": "rawFloat32continuousquadraticoffset in fractional hops, originalF32budget; nonzero andframe occurrence exact; not unsignedsampletimestamp",
+    "aubio.frames.notes": [
+      {
+        "column": 0,
+        "name": "MIDI_note_on",
+        "policy": "exactinteger-valuedFloat32,0noevent, source median ROUND1.*pitch"
+      },
+      {
+        "column": 1,
+        "name": "velocity",
+        "policy": "exactdiscreteFloat32 127+(int)floor(curlevel), no0..127clamp,0noevent"
+      },
+      {
+        "column": 2,
+        "name": "MIDI_note_off",
+        "policy": "exactpreviousroundedMIDI; initial-1 and0sentinels preserved"
+      }
+    ],
+    "aubio.onset.uint32_getters": "New separate mir_aubio_source_observer: exact UInt32 last_sample/delay/minimum interval; constructor/hops/clock reset rows. Rawframes remain Float32 fractional hops.",
+    "TSS.phase": "sourcephase*independentselection, exactfinitephase/zero/selection masks and separateIEEEclasses",
+    "whitening.phase": "bit-preserved sourcephase",
+    "libxtract.status": "Int32exactsource status; no success coercion",
+    "rubber.classification": "Int32exactHarmonic0/Percussive1/Residual2"
+  },
+  "source_getter_observer": {
+    "fields": [
+      "onset",
+      "descriptor",
+      "thresholded",
+      "last_sample",
+      "last_seconds",
+      "last_milliseconds",
+      "delay_samples",
+      "minimum_interval_samples",
+      "threshold",
+      "silence",
+      "compression",
+      "whitening",
+      "row_kind"
+    ],
+    "UInt32": [
+      "last_sample",
+      "delay_samples",
+      "minimum_interval_samples"
+    ],
+    "Int32": [
+      "row_kind"
+    ],
+    "Float32": "all other fields, including actual source get_awhitening",
+    "row_kind": {
+      "constructor": 0,
+      "processed_hop": 1,
+      "native_clock_reset_before_next_hop": 2
+    },
+    "policy": "onset/descriptor/thresholded frozen F32; all getter/control/category fields exact; source onset presence exact"
+  },
+  "rubber_float_variant": "Separate compile target MIR_CLASSIFIER_SAMPLE_TYPE=float; original uses PROCESS_SAMPLE_TYPE=float; same complete3 typed fields/reset, explicit source build proof, exact categories/count ratios."
+}

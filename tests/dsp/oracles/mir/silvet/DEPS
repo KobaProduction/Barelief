@@ -1,0 +1,1 @@
+include_rules = ['+mir_native_execution', '+mir_chordino_ports', '+mir_silvet_ports', '+mir_source_time']

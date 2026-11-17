@@ -1,0 +1,2440 @@
+{
+  "format": "mir-registered-equivalence-cases-v1",
+  "cohort": "classical",
+  "driver": "registered_comparisons.py",
+  "cases": [
+    {
+      "id": "aubio-v1.aubio_pitch-yin",
+      "kind": "mir.aubio.pitch.yin",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_pitch-yin/original.json",
+        "sha256": "c759f70b006e6e64d1aabbd79bf5d246fabe4abc07712a43f40110305ad201e7"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "frames",
+        "confidence"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-v1.aubio_pitch-yinfft",
+      "kind": "mir.aubio.pitch.yinfft",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_pitch-yinfft/original.json",
+        "sha256": "46f50b3b5e54ac705d78f89b00e70e0d0a6af3c8176b7f99cd507cf782e213fd"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "frames",
+        "confidence"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-v1.aubio_pitch-yinfast",
+      "kind": "mir.aubio.pitch.yinfast",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_pitch-yinfast/original.json",
+        "sha256": "63b84535bc0aad4dd765e189c26828e68c6175c453d1156aa2be5e5396810159"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "frames",
+        "confidence"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-v1.aubio_pitch-mcomb",
+      "kind": "mir.aubio.pitch.mcomb",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_pitch-mcomb/original.json",
+        "sha256": "8d32f306daa2d9b40af50dd374afed24e0f13b6ea8c1d47caad194b534d8167e"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "frames",
+        "confidence"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-v1.aubio_pitch-fcomb",
+      "kind": "mir.aubio.pitch.fcomb",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_pitch-fcomb/original.json",
+        "sha256": "9a8e72fe7cf3b005854b7436f4ba01b92ac32ef65bdd5cded0f98f813152810e"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "frames",
+        "confidence"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-v1.aubio_pitch-schmitt",
+      "kind": "mir.aubio.pitch.schmitt",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_pitch-schmitt/original.json",
+        "sha256": "e66c73235309de7c8c24ddd4061ffe6f7cd01c2982ab7369ccd8d7efb2e114f3"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "frames",
+        "confidence"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-v1.aubio_pitch-specacf",
+      "kind": "mir.aubio.pitch.specacf",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_pitch-specacf/original.json",
+        "sha256": "5417baa9a6e7f38e88315c1ff1e801b79a198071a3859754f953aac56d063c56"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "frames",
+        "confidence"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-v1.aubio_pitch-default",
+      "kind": "mir.aubio.pitch.default",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_pitch-default/original.json",
+        "sha256": "5e48507fdcac037efd53ae8e119486ee0a6d40dd80a39054df99e234243b8d64"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "frames",
+        "confidence"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-v1.aubio_onset-energy",
+      "kind": "mir.aubio.onset.energy",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_onset-energy/original.json",
+        "sha256": "83aeffd50fc8932fbe05aa3f7e593b33a7f9d3d0610c7b601d9f83713eb9079c"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "frames"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-v1.aubio_onset-hfc",
+      "kind": "mir.aubio.onset.hfc",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_onset-hfc/original.json",
+        "sha256": "c5efc854e2b7feaac9b5092dc68c5552d4df0e727662f2fcefffae93639af604"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "frames"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-v1.aubio_onset-complex",
+      "kind": "mir.aubio.onset.complex",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_onset-complex/original.json",
+        "sha256": "7534b8aa94ec8ca96f25af2369b0e164f761a398dfe6c9328b2d82615db61001"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "frames"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-v1.aubio_onset-phase",
+      "kind": "mir.aubio.onset.phase",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_onset-phase/original.json",
+        "sha256": "bcbf8aec5b110d2e013fea10c579f710f1f42572a057a2a482d64b44ae95bc87"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "frames"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-v1.aubio_onset-wphase",
+      "kind": "mir.aubio.onset.wphase",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_onset-wphase/original.json",
+        "sha256": "b68de96cc832c00533e97f16db7596acacd0a99e3c169a64ea2f34209d17be6d"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "frames"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-v1.aubio_onset-specdiff",
+      "kind": "mir.aubio.onset.specdiff",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_onset-specdiff/original.json",
+        "sha256": "489e24bc1079672fac3a4d8dbeeb6e47ef7a2bfd480e825efc39d13dbcd86f50"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "frames"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-v1.aubio_onset-kl",
+      "kind": "mir.aubio.onset.kl",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_onset-kl/original.json",
+        "sha256": "a7fd1e2fac5e755ca1da5eb1be0fe9541ce9e4d2ae836064c321295863c314b8"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "frames"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-v1.aubio_onset-mkl",
+      "kind": "mir.aubio.onset.mkl",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_onset-mkl/original.json",
+        "sha256": "0e536b9988088129a444bcbc90610b4f36e529595e3e3f9e23927407608088b7"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "frames"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-v1.aubio_onset-specflux",
+      "kind": "mir.aubio.onset.specflux",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_onset-specflux/original.json",
+        "sha256": "66b5e07ef4e45a6af4d1fbe7f12c03350eb7c9433e421779feda949fc72f683f"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "frames"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-v1.aubio_onset-default",
+      "kind": "mir.aubio.onset.default",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_onset-default/original.json",
+        "sha256": "a8ab9edb1e7d8f88e73fbecf9b71fd8f4aaadb7de1c8290d98483aa9fd86e5dd"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "frames"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-v1.aubio_notes-default",
+      "kind": "mir.aubio.notes.default",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_notes-default/original.json",
+        "sha256": "3729a749fdcc4b03f8f55a3ad2e364f250566267b2a2af920077f4b935a37424"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "frames"
+      ]
+    },
+    {
+      "id": "aubio-v1.aubio_specdesc-energy",
+      "kind": "mir.aubio.specdesc.energy",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_specdesc-energy/original.json",
+        "sha256": "e9edd0be9e9f888c875a51b4826c601601e27c4fd2a4aa2fb3cd8a679f9454a3"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "descriptor"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-v1.aubio_specdesc-hfc",
+      "kind": "mir.aubio.specdesc.hfc",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_specdesc-hfc/original.json",
+        "sha256": "4f6c09163af72977d5d44d7dac6f100ea3356b69f13aade08ed672a5d1142a77"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "descriptor"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-v1.aubio_specdesc-complex",
+      "kind": "mir.aubio.specdesc.complex",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_specdesc-complex/original.json",
+        "sha256": "3629c41b416f0eaa2b6503ceb7b6463a59ce48e5603bae3b6aaf99c0b6bd69f8"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "descriptor"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-v1.aubio_specdesc-phase",
+      "kind": "mir.aubio.specdesc.phase",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_specdesc-phase/original.json",
+        "sha256": "0762e4c6728e598a979ae648b812ad49eaec92da5620e0182fe801cecf8b5e78"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "descriptor"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-v1.aubio_specdesc-wphase",
+      "kind": "mir.aubio.specdesc.wphase",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_specdesc-wphase/original.json",
+        "sha256": "a08836b1bc0143402e7cfc879507d233c29e1558125492bbd8e1a9c1be75bb73"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "descriptor"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-v1.aubio_specdesc-specdiff",
+      "kind": "mir.aubio.specdesc.specdiff",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_specdesc-specdiff/original.json",
+        "sha256": "cdde2988bc77a8d40d3436cfe4c580c62aacac6b209e1a799e9d42df9a28b49e"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "descriptor"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-v1.aubio_specdesc-kl",
+      "kind": "mir.aubio.specdesc.kl",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_specdesc-kl/original.json",
+        "sha256": "7617a521640187c2362dac95f2a99969ccc018bd99de4611c8a78f83431e26f3"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "descriptor"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-v1.aubio_specdesc-mkl",
+      "kind": "mir.aubio.specdesc.mkl",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_specdesc-mkl/original.json",
+        "sha256": "e4df6e46b1c47dccd7341f2fb3fdd7e3e1b38510eadb7dde42730eb11636e89d"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "descriptor"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-v1.aubio_specdesc-specflux",
+      "kind": "mir.aubio.specdesc.specflux",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/aubio_specdesc-specflux/original.json",
+        "sha256": "e1f5de3d7f9fcd18cb883a7bc0c095d797135cd8ddf49ee2eb319dee7c78253d"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-v1/summary.json",
+        "sha256": "58dbc6828f38e8f194303834a3528f51268e0344323fe16e6e43d6c208d868fa"
+      },
+      "expected_fields": [
+        "descriptor"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-spectral-complete-v2.aubio_spectral_whitening-default",
+      "kind": "mir.aubio.spectral_whitening",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-spectral-complete-v2/aubio_spectral_whitening-default/original.json",
+        "sha256": "e97f9881594162ef0de37b8580f5c80cf1ce8f4576a806d1675144380fbd7727"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-spectral-complete-v2/summary.json",
+        "sha256": "9309bbe7362460e7f22ad814e91f1d429670f45411504977df341bc46f4f1cb6"
+      },
+      "expected_fields": [
+        "whitened_norm",
+        "whitened_phas"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "aubio-spectral-complete-v2.aubio_tss-default",
+      "kind": "mir.aubio.tss",
+      "library": "aubio",
+      "observer": "mir_aubio_native_observer.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "SourceStageAndPreparedGraph",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-spectral-complete-v2/aubio_tss-default/original.json",
+        "sha256": "9d1101d6c8c66b471fa9d4bb39b39d0a4ee9fa1dbe905b2707cb426712eea7b9"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/aubio-spectral-complete-v2/summary.json",
+        "sha256": "9309bbe7362460e7f22ad814e91f1d429670f45411504977df341bc46f4f1cb6"
+      },
+      "expected_fields": [
+        "transient_norm",
+        "transient_phas",
+        "steady_norm",
+        "steady_phas"
+      ],
+      "graph_observer": "mir_aubio_graph_observer.exe"
+    },
+    {
+      "id": "gist-v1.1024-44100-tone",
+      "kind": "mir.gist.pipeline.float64",
+      "library": "gist",
+      "observer": "mir_gist_native_observer.exe",
+      "source_pin": "d6a921b3cd3a642123767a7c27699ac160fe8fd1",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/gist-v1/1024-44100-tone/original.json",
+        "sha256": "1a2117ac4965f8659c1701b26a2487cf593872401849ef57017f5ee8360ae57f"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/gist-v1/summary.json",
+        "sha256": "6f4dfaab8cb6f5c045108fb5f42229c18214bbaee6e6ebcf45a5d983a29f70ad"
+      },
+      "expected_fields": [
+        "complexSpectralDifference",
+        "energyDifference",
+        "highFrequencyContent",
+        "peakEnergy",
+        "pitch",
+        "rootMeanSquare",
+        "spectralCentroid",
+        "spectralCrest",
+        "spectralDifference",
+        "spectralDifferenceHWR",
+        "spectralFlatness",
+        "spectralKurtosis",
+        "spectralRolloff",
+        "zeroCrossingRate",
+        "magnitudeSpectrum"
+      ]
+    },
+    {
+      "id": "gist-v1.1024-44100-silence",
+      "kind": "mir.gist.pipeline.float64",
+      "library": "gist",
+      "observer": "mir_gist_native_observer.exe",
+      "source_pin": "d6a921b3cd3a642123767a7c27699ac160fe8fd1",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/gist-v1/1024-44100-silence/original.json",
+        "sha256": "07831cd132c64e9b31941c4853b6ea035a25eb1204f3e53424d82f4fe854aae2"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/gist-v1/summary.json",
+        "sha256": "6f4dfaab8cb6f5c045108fb5f42229c18214bbaee6e6ebcf45a5d983a29f70ad"
+      },
+      "expected_fields": [
+        "complexSpectralDifference",
+        "energyDifference",
+        "highFrequencyContent",
+        "peakEnergy",
+        "pitch",
+        "rootMeanSquare",
+        "spectralCentroid",
+        "spectralCrest",
+        "spectralDifference",
+        "spectralDifferenceHWR",
+        "spectralFlatness",
+        "spectralKurtosis",
+        "spectralRolloff",
+        "zeroCrossingRate",
+        "magnitudeSpectrum"
+      ]
+    },
+    {
+      "id": "gist-v1.1024-44100-transients",
+      "kind": "mir.gist.pipeline.float64",
+      "library": "gist",
+      "observer": "mir_gist_native_observer.exe",
+      "source_pin": "d6a921b3cd3a642123767a7c27699ac160fe8fd1",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/gist-v1/1024-44100-transients/original.json",
+        "sha256": "2fcc9d5d16aac652f94f6b939b435dcfb1be0095ea2a6e52389e1ee6017e632d"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/gist-v1/summary.json",
+        "sha256": "6f4dfaab8cb6f5c045108fb5f42229c18214bbaee6e6ebcf45a5d983a29f70ad"
+      },
+      "expected_fields": [
+        "complexSpectralDifference",
+        "energyDifference",
+        "highFrequencyContent",
+        "peakEnergy",
+        "pitch",
+        "rootMeanSquare",
+        "spectralCentroid",
+        "spectralCrest",
+        "spectralDifference",
+        "spectralDifferenceHWR",
+        "spectralFlatness",
+        "spectralKurtosis",
+        "spectralRolloff",
+        "zeroCrossingRate",
+        "magnitudeSpectrum"
+      ]
+    },
+    {
+      "id": "gist-v1.1536-48000-tone",
+      "kind": "mir.gist.pipeline.float64",
+      "library": "gist",
+      "observer": "mir_gist_native_observer.exe",
+      "source_pin": "d6a921b3cd3a642123767a7c27699ac160fe8fd1",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/gist-v1/1536-48000-tone/original.json",
+        "sha256": "90a768af60170ac5fda078640dd17a1de24d59cd3b684efc2bd5e073bdcdb4f2"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/gist-v1/summary.json",
+        "sha256": "6f4dfaab8cb6f5c045108fb5f42229c18214bbaee6e6ebcf45a5d983a29f70ad"
+      },
+      "expected_fields": [
+        "complexSpectralDifference",
+        "energyDifference",
+        "highFrequencyContent",
+        "peakEnergy",
+        "pitch",
+        "rootMeanSquare",
+        "spectralCentroid",
+        "spectralCrest",
+        "spectralDifference",
+        "spectralDifferenceHWR",
+        "spectralFlatness",
+        "spectralKurtosis",
+        "spectralRolloff",
+        "zeroCrossingRate",
+        "magnitudeSpectrum"
+      ]
+    },
+    {
+      "id": "gist-v1.1536-48000-silence",
+      "kind": "mir.gist.pipeline.float64",
+      "library": "gist",
+      "observer": "mir_gist_native_observer.exe",
+      "source_pin": "d6a921b3cd3a642123767a7c27699ac160fe8fd1",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/gist-v1/1536-48000-silence/original.json",
+        "sha256": "3ca3cab929613f623037824806fff76f31bb8bef7b976c4c246ce6886a4cf068"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/gist-v1/summary.json",
+        "sha256": "6f4dfaab8cb6f5c045108fb5f42229c18214bbaee6e6ebcf45a5d983a29f70ad"
+      },
+      "expected_fields": [
+        "complexSpectralDifference",
+        "energyDifference",
+        "highFrequencyContent",
+        "peakEnergy",
+        "pitch",
+        "rootMeanSquare",
+        "spectralCentroid",
+        "spectralCrest",
+        "spectralDifference",
+        "spectralDifferenceHWR",
+        "spectralFlatness",
+        "spectralKurtosis",
+        "spectralRolloff",
+        "zeroCrossingRate",
+        "magnitudeSpectrum"
+      ]
+    },
+    {
+      "id": "gist-v1.1536-48000-transients",
+      "kind": "mir.gist.pipeline.float64",
+      "library": "gist",
+      "observer": "mir_gist_native_observer.exe",
+      "source_pin": "d6a921b3cd3a642123767a7c27699ac160fe8fd1",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/gist-v1/1536-48000-transients/original.json",
+        "sha256": "1f565c9093e81a1beddf4aefc55c0dd19eae44c295daec3d746b7013f609e6a1"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/gist-v1/summary.json",
+        "sha256": "6f4dfaab8cb6f5c045108fb5f42229c18214bbaee6e6ebcf45a5d983a29f70ad"
+      },
+      "expected_fields": [
+        "complexSpectralDifference",
+        "energyDifference",
+        "highFrequencyContent",
+        "peakEnergy",
+        "pitch",
+        "rootMeanSquare",
+        "spectralCentroid",
+        "spectralCrest",
+        "spectralDifference",
+        "spectralDifferenceHWR",
+        "spectralFlatness",
+        "spectralKurtosis",
+        "spectralRolloff",
+        "zeroCrossingRate",
+        "magnitudeSpectrum"
+      ]
+    },
+    {
+      "id": "gist-float-v2.float32-1024-44100-tone",
+      "kind": "mir.gist.pipeline.float32",
+      "library": "gist",
+      "observer": "mir_gist_native_observer.exe",
+      "source_pin": "d6a921b3cd3a642123767a7c27699ac160fe8fd1",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/gist-float-v2/float32-1024-44100-tone/original.json",
+        "sha256": "5c2dd383ba02419c0f18e368a7889466e2fdde0ee2cea914df1c6dcfcf5c9c6d"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/gist-float-v2/summary.json",
+        "sha256": "d86e4451f9324348c813712f5b7ab9f6c67af6a56fd7462df43d7b7fb52b0cde"
+      },
+      "expected_fields": [
+        "complexSpectralDifference",
+        "energyDifference",
+        "highFrequencyContent",
+        "peakEnergy",
+        "pitch",
+        "rootMeanSquare",
+        "spectralCentroid",
+        "spectralCrest",
+        "spectralDifference",
+        "spectralDifferenceHWR",
+        "spectralFlatness",
+        "spectralKurtosis",
+        "spectralRolloff",
+        "zeroCrossingRate",
+        "magnitudeSpectrum"
+      ]
+    },
+    {
+      "id": "gist-float-v2.float32-1024-44100-silence",
+      "kind": "mir.gist.pipeline.float32",
+      "library": "gist",
+      "observer": "mir_gist_native_observer.exe",
+      "source_pin": "d6a921b3cd3a642123767a7c27699ac160fe8fd1",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/gist-float-v2/float32-1024-44100-silence/original.json",
+        "sha256": "0a53ef277bab1e096fb453426c445c1e9efd02b1d6e0860a0c601215d195a410"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/gist-float-v2/summary.json",
+        "sha256": "d86e4451f9324348c813712f5b7ab9f6c67af6a56fd7462df43d7b7fb52b0cde"
+      },
+      "expected_fields": [
+        "complexSpectralDifference",
+        "energyDifference",
+        "highFrequencyContent",
+        "peakEnergy",
+        "pitch",
+        "rootMeanSquare",
+        "spectralCentroid",
+        "spectralCrest",
+        "spectralDifference",
+        "spectralDifferenceHWR",
+        "spectralFlatness",
+        "spectralKurtosis",
+        "spectralRolloff",
+        "zeroCrossingRate",
+        "magnitudeSpectrum"
+      ]
+    },
+    {
+      "id": "gist-float-v2.float32-1024-44100-transients",
+      "kind": "mir.gist.pipeline.float32",
+      "library": "gist",
+      "observer": "mir_gist_native_observer.exe",
+      "source_pin": "d6a921b3cd3a642123767a7c27699ac160fe8fd1",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/gist-float-v2/float32-1024-44100-transients/original.json",
+        "sha256": "67df33fafd277ca6a2a8055ea0e36353591f3f978acc2221f9469e4533f6d4fe"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/gist-float-v2/summary.json",
+        "sha256": "d86e4451f9324348c813712f5b7ab9f6c67af6a56fd7462df43d7b7fb52b0cde"
+      },
+      "expected_fields": [
+        "complexSpectralDifference",
+        "energyDifference",
+        "highFrequencyContent",
+        "peakEnergy",
+        "pitch",
+        "rootMeanSquare",
+        "spectralCentroid",
+        "spectralCrest",
+        "spectralDifference",
+        "spectralDifferenceHWR",
+        "spectralFlatness",
+        "spectralKurtosis",
+        "spectralRolloff",
+        "zeroCrossingRate",
+        "magnitudeSpectrum"
+      ]
+    },
+    {
+      "id": "gist-float-v2.float32-1536-48000-tone",
+      "kind": "mir.gist.pipeline.float32",
+      "library": "gist",
+      "observer": "mir_gist_native_observer.exe",
+      "source_pin": "d6a921b3cd3a642123767a7c27699ac160fe8fd1",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/gist-float-v2/float32-1536-48000-tone/original.json",
+        "sha256": "9a414176e65a624d796ce9f0c6db446dfe6591cb1a165cba9b007cb63cbd2f0f"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/gist-float-v2/summary.json",
+        "sha256": "d86e4451f9324348c813712f5b7ab9f6c67af6a56fd7462df43d7b7fb52b0cde"
+      },
+      "expected_fields": [
+        "complexSpectralDifference",
+        "energyDifference",
+        "highFrequencyContent",
+        "peakEnergy",
+        "pitch",
+        "rootMeanSquare",
+        "spectralCentroid",
+        "spectralCrest",
+        "spectralDifference",
+        "spectralDifferenceHWR",
+        "spectralFlatness",
+        "spectralKurtosis",
+        "spectralRolloff",
+        "zeroCrossingRate",
+        "magnitudeSpectrum"
+      ]
+    },
+    {
+      "id": "gist-float-v2.float32-1536-48000-silence",
+      "kind": "mir.gist.pipeline.float32",
+      "library": "gist",
+      "observer": "mir_gist_native_observer.exe",
+      "source_pin": "d6a921b3cd3a642123767a7c27699ac160fe8fd1",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/gist-float-v2/float32-1536-48000-silence/original.json",
+        "sha256": "51bfc56470873f322114946eab29991e4d297c151975ff2fd92bc1437eabd7dd"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/gist-float-v2/summary.json",
+        "sha256": "d86e4451f9324348c813712f5b7ab9f6c67af6a56fd7462df43d7b7fb52b0cde"
+      },
+      "expected_fields": [
+        "complexSpectralDifference",
+        "energyDifference",
+        "highFrequencyContent",
+        "peakEnergy",
+        "pitch",
+        "rootMeanSquare",
+        "spectralCentroid",
+        "spectralCrest",
+        "spectralDifference",
+        "spectralDifferenceHWR",
+        "spectralFlatness",
+        "spectralKurtosis",
+        "spectralRolloff",
+        "zeroCrossingRate",
+        "magnitudeSpectrum"
+      ]
+    },
+    {
+      "id": "gist-float-v2.float32-1536-48000-transients",
+      "kind": "mir.gist.pipeline.float32",
+      "library": "gist",
+      "observer": "mir_gist_native_observer.exe",
+      "source_pin": "d6a921b3cd3a642123767a7c27699ac160fe8fd1",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/gist-float-v2/float32-1536-48000-transients/original.json",
+        "sha256": "805f5b120b8ff5a86049fdb71c7bc11ff1d0db5ce86f0dd3fbb972d6594778f3"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/gist-float-v2/summary.json",
+        "sha256": "d86e4451f9324348c813712f5b7ab9f6c67af6a56fd7462df43d7b7fb52b0cde"
+      },
+      "expected_fields": [
+        "complexSpectralDifference",
+        "energyDifference",
+        "highFrequencyContent",
+        "peakEnergy",
+        "pitch",
+        "rootMeanSquare",
+        "spectralCentroid",
+        "spectralCrest",
+        "spectralDifference",
+        "spectralDifferenceHWR",
+        "spectralFlatness",
+        "spectralKurtosis",
+        "spectralRolloff",
+        "zeroCrossingRate",
+        "magnitudeSpectrum"
+      ]
+    },
+    {
+      "id": "libxtract-v1.peak_spectrum-tone",
+      "kind": "mir.libxtract.peak_spectrum",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/peak_spectrum-tone/original.json",
+        "sha256": "0cf41b044b4857598ec6e62120af50006648d4243fbab40e3b9607df8f6fce3e"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.harmonic_spectrum-tone",
+      "kind": "mir.libxtract.harmonic_spectrum",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/harmonic_spectrum-tone/original.json",
+        "sha256": "21b27babd770dc9d4a8a6cd791f8749ed6d1c696511e5defbe62c1166f19d807"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.flatness-tone",
+      "kind": "mir.libxtract.flatness",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/flatness-tone/original.json",
+        "sha256": "a8a233b2c62e2456e0c1b7d6e041230e072f0a9b903f5cb272bf058df9b666b3"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.flatness_db-tone",
+      "kind": "mir.libxtract.flatness_db",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/flatness_db-tone/original.json",
+        "sha256": "0428fe15b371d722d140bda19c9364b08e07e388b95534fb4209c129ed00a150"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.tonality-tone",
+      "kind": "mir.libxtract.tonality",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/tonality-tone/original.json",
+        "sha256": "898ba2b2d159b89a9535a4fcc0cf21a4045e4210a24f6c613e863ba57de40682"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.noisiness-tone",
+      "kind": "mir.libxtract.noisiness",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/noisiness-tone/original.json",
+        "sha256": "48dd0560cc2e8d73d0649bd0b0a404c0410c017563dad118f603e46dfb74a15e"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.spectral_centroid-tone",
+      "kind": "mir.libxtract.spectral_centroid",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/spectral_centroid-tone/original.json",
+        "sha256": "b855686a19e415a5e55d9fe0b95806cb4559dbc1059ca97400c7be98540365c0"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.spread-tone",
+      "kind": "mir.libxtract.spread",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/spread-tone/original.json",
+        "sha256": "1db63face93a2b56f5539346156a0570d71a92ee45469217be4332e2bf290fe0"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.rolloff-tone",
+      "kind": "mir.libxtract.rolloff",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/rolloff-tone/original.json",
+        "sha256": "2856c1024ae4267c0183baa45544fb86f2fd63bacf4ef2b3a453a17863b5d306"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.spectral_slope-tone",
+      "kind": "mir.libxtract.spectral_slope",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/spectral_slope-tone/original.json",
+        "sha256": "f81d83409e6e67b4c5aa84e755c73514fb65497a3e620e40fb75d3b09325bb5e"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.spectral_entropy-tone",
+      "kind": "mir.libxtract.spectral_entropy",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/spectral_entropy-tone/original.json",
+        "sha256": "6c892aaa285e9c435a99c1a9bd253fd952d43fb908b85a6637d3d5bcaa45897b"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.spectral_inharmonicity-tone",
+      "kind": "mir.libxtract.spectral_inharmonicity",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/spectral_inharmonicity-tone/original.json",
+        "sha256": "89605a228a7b3eaf39509aa23bbca95fd7d41b2d7f11d62fcc2e6fe5c951f484"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.tristimulus_1-tone",
+      "kind": "mir.libxtract.tristimulus_1",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/tristimulus_1-tone/original.json",
+        "sha256": "39569a6a3f40e98e943bed43bf2c38cf051a1caa4858b30e593b0b922b9e2adf"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.tristimulus_2-tone",
+      "kind": "mir.libxtract.tristimulus_2",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/tristimulus_2-tone/original.json",
+        "sha256": "3bf301287ff19d2f2a338f7a895f7da166220de37a483262802585032c988259"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.tristimulus_3-tone",
+      "kind": "mir.libxtract.tristimulus_3",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/tristimulus_3-tone/original.json",
+        "sha256": "8036d84d8bc576653d3c2dfd4a45c68d72dc64c3df9b6078d01235d51175aebe"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.smoothness-tone",
+      "kind": "mir.libxtract.smoothness",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/smoothness-tone/original.json",
+        "sha256": "c198967e9d8c21e3fd46e18a767d51d5a30e5514b278f9bd2a2225564a7c670d"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.hps-tone",
+      "kind": "mir.libxtract.hps",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/hps-tone/original.json",
+        "sha256": "6b822ca4ab821216812a93033fd84ca5ca9da8ce4efcf165817d92fa57ae56d9"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.f0-tone",
+      "kind": "mir.libxtract.f0",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/f0-tone/original.json",
+        "sha256": "8eddf1748538a6f4534c22a7ae4d3ad11f0836ce1dd606c88daf4c751eb74ec9"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.failsafe_f0-tone",
+      "kind": "mir.libxtract.failsafe_f0",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/failsafe_f0-tone/original.json",
+        "sha256": "4f3ab07b68dd94fed750df362d2f3d0ce11849b3cf28c13ca32064631a26e2b3"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.wavelet_f0-tone",
+      "kind": "mir.libxtract.wavelet_f0",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/wavelet_f0-tone/original.json",
+        "sha256": "1563b162f3fdefb9ec480451fe7e37b15a37ed4e70691f81b35a1fd5fa95d66a"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.mcleod_f0-tone",
+      "kind": "mir.libxtract.mcleod_f0",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/mcleod_f0-tone/original.json",
+        "sha256": "5bbee45409567aaf57739b686d8b8aac65fb8c7be5ddc284e42b45d33761d54c"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.peak_spectrum-silence",
+      "kind": "mir.libxtract.peak_spectrum",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/peak_spectrum-silence/original.json",
+        "sha256": "9b25573cb6e4b800f6f18f8dbcfdccff1f904f50d1fa5d9779723717c515cd96"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.harmonic_spectrum-silence",
+      "kind": "mir.libxtract.harmonic_spectrum",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/harmonic_spectrum-silence/original.json",
+        "sha256": "2358663d4c198886ee0c77a918877b00e6937fe69fdca7c29eeb3075a44b4023"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.flatness-silence",
+      "kind": "mir.libxtract.flatness",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/flatness-silence/original.json",
+        "sha256": "5be10d44319967c8333a8d2f8e9e70c4b17454efd0c7250622194da51fd5f8bf"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.flatness_db-silence",
+      "kind": "mir.libxtract.flatness_db",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/flatness_db-silence/original.json",
+        "sha256": "1e0b7e2f73ff24f03df14be2544dad3e332fc27543e50413087e18cfd09f039c"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.tonality-silence",
+      "kind": "mir.libxtract.tonality",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/tonality-silence/original.json",
+        "sha256": "d7eb65b98b774e191fb3338754df44c28e0efcf3b66291fca422386a8de5703e"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.noisiness-silence",
+      "kind": "mir.libxtract.noisiness",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/noisiness-silence/original.json",
+        "sha256": "8b318e4f07f060268bb288ca1c85b285e54b5f04e54f8aed229f2d92c01d3765"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.spectral_centroid-silence",
+      "kind": "mir.libxtract.spectral_centroid",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/spectral_centroid-silence/original.json",
+        "sha256": "d407a7519cd67c13700b20c6e07ec5c116d9083e20769173c2dc09bcfa4da22e"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.spread-silence",
+      "kind": "mir.libxtract.spread",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/spread-silence/original.json",
+        "sha256": "4b8b1034d0e5e3149b249b5e3058f9d41718444b576383182e3d3583dc717108"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.rolloff-silence",
+      "kind": "mir.libxtract.rolloff",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/rolloff-silence/original.json",
+        "sha256": "30ec67279245ca5b75554cc7f51d4654a0e1a2c4c6702262199b0d344c95242d"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.spectral_slope-silence",
+      "kind": "mir.libxtract.spectral_slope",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/spectral_slope-silence/original.json",
+        "sha256": "244ab8fb7c2cb315072ab007b37ba148ceda333529f52e69c247f896a7f2c7cc"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.spectral_entropy-silence",
+      "kind": "mir.libxtract.spectral_entropy",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/spectral_entropy-silence/original.json",
+        "sha256": "92a0ef8f2339e397ebc85b35222c7803b426aee864cde6d0bac72a3d5f92d456"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.spectral_inharmonicity-silence",
+      "kind": "mir.libxtract.spectral_inharmonicity",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/spectral_inharmonicity-silence/original.json",
+        "sha256": "c17fb20e2dffe3946b1e1b2ff05a244c4c2d6e65e539d65d1469cd407b80882f"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.tristimulus_1-silence",
+      "kind": "mir.libxtract.tristimulus_1",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/tristimulus_1-silence/original.json",
+        "sha256": "451ea264774de66f76ad4560c3e1d7de7e9c8ccae96b288041af18ef88eb4d1d"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.tristimulus_2-silence",
+      "kind": "mir.libxtract.tristimulus_2",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/tristimulus_2-silence/original.json",
+        "sha256": "a75e49df438db7a806f20e6855e2741a35bb9c23649805fb3f5d98b49d2b324e"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.tristimulus_3-silence",
+      "kind": "mir.libxtract.tristimulus_3",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/tristimulus_3-silence/original.json",
+        "sha256": "c3d088993808e55d7fd9c612126e61c1ad6442c290a56408324f232a8f409214"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.smoothness-silence",
+      "kind": "mir.libxtract.smoothness",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/smoothness-silence/original.json",
+        "sha256": "2b1bf95e5fba52d4733061656a4ed71a71875a48a029c8f3797daf8475d0026b"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.hps-silence",
+      "kind": "mir.libxtract.hps",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/hps-silence/original.json",
+        "sha256": "a995d5eb75959151ebca21c858c92a1a035734b34777e1499a8be0a25d79f65f"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.f0-silence",
+      "kind": "mir.libxtract.f0",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/f0-silence/original.json",
+        "sha256": "bde6494c3bf57b3dd12a1cb8dcea72357076b4c948568ce50772a78331ff14d7"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.failsafe_f0-silence",
+      "kind": "mir.libxtract.failsafe_f0",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/failsafe_f0-silence/original.json",
+        "sha256": "f91dca6c038e5802b47bf9c8442e12b08fc5b7c047b60f1a0b6c436fa8e3e707"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.wavelet_f0-silence",
+      "kind": "mir.libxtract.wavelet_f0",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/wavelet_f0-silence/original.json",
+        "sha256": "0c6d30d1057ffec3a1a69d332e9ee39a1967f60d89401b11466210611af55d80"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "libxtract-v1.mcleod_f0-silence",
+      "kind": "mir.libxtract.mcleod_f0",
+      "library": "libxtract",
+      "observer": "mir_libxtract_native_observer.exe",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/mcleod_f0-silence/original.json",
+        "sha256": "f454790b9aa76dee23226b4528c6add3975c85130dd4fcd401e171bd26917728"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/libxtract-v1/summary.json",
+        "sha256": "3d4996f386d5ba0e0d6306c69b7466775aa520c51b28362ac055f39941aeba34"
+      },
+      "expected_fields": [
+        "result",
+        "status"
+      ]
+    },
+    {
+      "id": "rubber-band-v1.512-0-peaks",
+      "kind": "mir.rubber_band.BinClassifier.float64",
+      "library": "rubber_band",
+      "observer": "mir_rubber_band_native_observer.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/512-0-peaks/original.json",
+        "sha256": "1ae9184f00c0bb655ead54ac109b5c1830b57d09bc4966b107b7387e6dc3b631"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/summary.json",
+        "sha256": "c54d914df6d64fc99d21f86ab8320c598a34780a51f56a54cfe90b0aab0b1c90"
+      },
+      "expected_fields": [
+        "percussiveDouble",
+        "percussiveFloat",
+        "classification"
+      ],
+      "observed_kinds": [
+        "mir.rubber_band.BinClassifier.float64",
+        "mir.rubber_band.PercussiveAudioCurve.float32",
+        "mir.rubber_band.PercussiveAudioCurve.float64"
+      ]
+    },
+    {
+      "id": "rubber-band-v1.512-0-silence",
+      "kind": "mir.rubber_band.BinClassifier.float64",
+      "library": "rubber_band",
+      "observer": "mir_rubber_band_native_observer.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/512-0-silence/original.json",
+        "sha256": "7b270304ee7d3146ef1f01c4957b77a1d4ca84a7a902cb52db1d0305e8a069f1"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/summary.json",
+        "sha256": "c54d914df6d64fc99d21f86ab8320c598a34780a51f56a54cfe90b0aab0b1c90"
+      },
+      "expected_fields": [
+        "percussiveDouble",
+        "percussiveFloat",
+        "classification"
+      ],
+      "observed_kinds": [
+        "mir.rubber_band.BinClassifier.float64",
+        "mir.rubber_band.PercussiveAudioCurve.float32",
+        "mir.rubber_band.PercussiveAudioCurve.float64"
+      ]
+    },
+    {
+      "id": "rubber-band-v1.512-0-ramp",
+      "kind": "mir.rubber_band.BinClassifier.float64",
+      "library": "rubber_band",
+      "observer": "mir_rubber_band_native_observer.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/512-0-ramp/original.json",
+        "sha256": "36ef108c1151657aa78355f7ee27782980653bb7686029a596fe0014055b49c0"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/summary.json",
+        "sha256": "c54d914df6d64fc99d21f86ab8320c598a34780a51f56a54cfe90b0aab0b1c90"
+      },
+      "expected_fields": [
+        "percussiveDouble",
+        "percussiveFloat",
+        "classification"
+      ],
+      "observed_kinds": [
+        "mir.rubber_band.BinClassifier.float64",
+        "mir.rubber_band.PercussiveAudioCurve.float32",
+        "mir.rubber_band.PercussiveAudioCurve.float64"
+      ]
+    },
+    {
+      "id": "rubber-band-v1.512-2-peaks",
+      "kind": "mir.rubber_band.BinClassifier.float64",
+      "library": "rubber_band",
+      "observer": "mir_rubber_band_native_observer.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/512-2-peaks/original.json",
+        "sha256": "f2899adad066eb003b953becd12cee05e354428ad82789f5d892e78bab8df2b6"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/summary.json",
+        "sha256": "c54d914df6d64fc99d21f86ab8320c598a34780a51f56a54cfe90b0aab0b1c90"
+      },
+      "expected_fields": [
+        "percussiveDouble",
+        "percussiveFloat",
+        "classification"
+      ],
+      "observed_kinds": [
+        "mir.rubber_band.BinClassifier.float64",
+        "mir.rubber_band.PercussiveAudioCurve.float32",
+        "mir.rubber_band.PercussiveAudioCurve.float64"
+      ]
+    },
+    {
+      "id": "rubber-band-v1.512-2-silence",
+      "kind": "mir.rubber_band.BinClassifier.float64",
+      "library": "rubber_band",
+      "observer": "mir_rubber_band_native_observer.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/512-2-silence/original.json",
+        "sha256": "1818b875e10a8e1a82ea24ce41af9baba321bc189b26bc7b2c1eddbaf5c0945b"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/summary.json",
+        "sha256": "c54d914df6d64fc99d21f86ab8320c598a34780a51f56a54cfe90b0aab0b1c90"
+      },
+      "expected_fields": [
+        "percussiveDouble",
+        "percussiveFloat",
+        "classification"
+      ],
+      "observed_kinds": [
+        "mir.rubber_band.BinClassifier.float64",
+        "mir.rubber_band.PercussiveAudioCurve.float32",
+        "mir.rubber_band.PercussiveAudioCurve.float64"
+      ]
+    },
+    {
+      "id": "rubber-band-v1.512-2-ramp",
+      "kind": "mir.rubber_band.BinClassifier.float64",
+      "library": "rubber_band",
+      "observer": "mir_rubber_band_native_observer.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/512-2-ramp/original.json",
+        "sha256": "1aa9f77c1327276bdca5ca88be04a4d8e88680cdc64dc670ea54419b9901812e"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/summary.json",
+        "sha256": "c54d914df6d64fc99d21f86ab8320c598a34780a51f56a54cfe90b0aab0b1c90"
+      },
+      "expected_fields": [
+        "percussiveDouble",
+        "percussiveFloat",
+        "classification"
+      ],
+      "observed_kinds": [
+        "mir.rubber_band.BinClassifier.float64",
+        "mir.rubber_band.PercussiveAudioCurve.float32",
+        "mir.rubber_band.PercussiveAudioCurve.float64"
+      ]
+    },
+    {
+      "id": "rubber-band-v1.1536-0-peaks",
+      "kind": "mir.rubber_band.BinClassifier.float64",
+      "library": "rubber_band",
+      "observer": "mir_rubber_band_native_observer.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/1536-0-peaks/original.json",
+        "sha256": "527e38a9da08c4d9ecbaf58d36f03085d52d20760f8cc8305e2d9e570c28be4d"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/summary.json",
+        "sha256": "c54d914df6d64fc99d21f86ab8320c598a34780a51f56a54cfe90b0aab0b1c90"
+      },
+      "expected_fields": [
+        "percussiveDouble",
+        "percussiveFloat",
+        "classification"
+      ],
+      "observed_kinds": [
+        "mir.rubber_band.BinClassifier.float64",
+        "mir.rubber_band.PercussiveAudioCurve.float32",
+        "mir.rubber_band.PercussiveAudioCurve.float64"
+      ]
+    },
+    {
+      "id": "rubber-band-v1.1536-0-silence",
+      "kind": "mir.rubber_band.BinClassifier.float64",
+      "library": "rubber_band",
+      "observer": "mir_rubber_band_native_observer.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/1536-0-silence/original.json",
+        "sha256": "1e7b56224bf2513936f374b9a483e8c6354ed3b518ccdfa8aaa78ef03de8ce3f"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/summary.json",
+        "sha256": "c54d914df6d64fc99d21f86ab8320c598a34780a51f56a54cfe90b0aab0b1c90"
+      },
+      "expected_fields": [
+        "percussiveDouble",
+        "percussiveFloat",
+        "classification"
+      ],
+      "observed_kinds": [
+        "mir.rubber_band.BinClassifier.float64",
+        "mir.rubber_band.PercussiveAudioCurve.float32",
+        "mir.rubber_band.PercussiveAudioCurve.float64"
+      ]
+    },
+    {
+      "id": "rubber-band-v1.1536-0-ramp",
+      "kind": "mir.rubber_band.BinClassifier.float64",
+      "library": "rubber_band",
+      "observer": "mir_rubber_band_native_observer.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/1536-0-ramp/original.json",
+        "sha256": "9b7a4a3944d1db8124cec85a712cf346db19036f5acd47f28c74801d0578a699"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/summary.json",
+        "sha256": "c54d914df6d64fc99d21f86ab8320c598a34780a51f56a54cfe90b0aab0b1c90"
+      },
+      "expected_fields": [
+        "percussiveDouble",
+        "percussiveFloat",
+        "classification"
+      ],
+      "observed_kinds": [
+        "mir.rubber_band.BinClassifier.float64",
+        "mir.rubber_band.PercussiveAudioCurve.float32",
+        "mir.rubber_band.PercussiveAudioCurve.float64"
+      ]
+    },
+    {
+      "id": "rubber-band-v1.1536-2-peaks",
+      "kind": "mir.rubber_band.BinClassifier.float64",
+      "library": "rubber_band",
+      "observer": "mir_rubber_band_native_observer.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/1536-2-peaks/original.json",
+        "sha256": "23f1de1470cc49add010bd9860e32714f686515196c0ea201af6d2703255a938"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/summary.json",
+        "sha256": "c54d914df6d64fc99d21f86ab8320c598a34780a51f56a54cfe90b0aab0b1c90"
+      },
+      "expected_fields": [
+        "percussiveDouble",
+        "percussiveFloat",
+        "classification"
+      ],
+      "observed_kinds": [
+        "mir.rubber_band.BinClassifier.float64",
+        "mir.rubber_band.PercussiveAudioCurve.float32",
+        "mir.rubber_band.PercussiveAudioCurve.float64"
+      ]
+    },
+    {
+      "id": "rubber-band-v1.1536-2-silence",
+      "kind": "mir.rubber_band.BinClassifier.float64",
+      "library": "rubber_band",
+      "observer": "mir_rubber_band_native_observer.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/1536-2-silence/original.json",
+        "sha256": "5ccb054fc33cd9ba42b449272c1b49b1ab9d8dfa854417b78475af8ebcffdafc"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/summary.json",
+        "sha256": "c54d914df6d64fc99d21f86ab8320c598a34780a51f56a54cfe90b0aab0b1c90"
+      },
+      "expected_fields": [
+        "percussiveDouble",
+        "percussiveFloat",
+        "classification"
+      ],
+      "observed_kinds": [
+        "mir.rubber_band.BinClassifier.float64",
+        "mir.rubber_band.PercussiveAudioCurve.float32",
+        "mir.rubber_band.PercussiveAudioCurve.float64"
+      ]
+    },
+    {
+      "id": "rubber-band-v1.1536-2-ramp",
+      "kind": "mir.rubber_band.BinClassifier.float64",
+      "library": "rubber_band",
+      "observer": "mir_rubber_band_native_observer.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "SourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/1536-2-ramp/original.json",
+        "sha256": "a1104fa1749d1aa87df50cc9b8a22bbfaa9b86c3dbb09fc36b7eeb84b7321e59"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/summary.json",
+        "sha256": "c54d914df6d64fc99d21f86ab8320c598a34780a51f56a54cfe90b0aab0b1c90"
+      },
+      "expected_fields": [
+        "percussiveDouble",
+        "percussiveFloat",
+        "classification"
+      ],
+      "observed_kinds": [
+        "mir.rubber_band.BinClassifier.float64",
+        "mir.rubber_band.PercussiveAudioCurve.float32",
+        "mir.rubber_band.PercussiveAudioCurve.float64"
+      ]
+    },
+    {
+      "id": "rubber-band-v1.512-0-peaks.classifier-f32",
+      "kind": "mir.rubber_band.BinClassifier.float32",
+      "library": "rubber_band",
+      "observer": "mir_rubber_band_float_native_observer.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "LiveSourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/512-0-peaks/original.json",
+        "sha256": "1ae9184f00c0bb655ead54ac109b5c1830b57d09bc4966b107b7387e6dc3b631"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/summary.json",
+        "sha256": "c54d914df6d64fc99d21f86ab8320c598a34780a51f56a54cfe90b0aab0b1c90"
+      },
+      "expected_fields": [
+        "percussiveDouble",
+        "percussiveFloat",
+        "classification"
+      ],
+      "original_observer": "mir_rubber_band_float_original_observer.exe"
+    },
+    {
+      "id": "rubber-band-v1.512-0-silence.classifier-f32",
+      "kind": "mir.rubber_band.BinClassifier.float32",
+      "library": "rubber_band",
+      "observer": "mir_rubber_band_float_native_observer.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "LiveSourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/512-0-silence/original.json",
+        "sha256": "7b270304ee7d3146ef1f01c4957b77a1d4ca84a7a902cb52db1d0305e8a069f1"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/summary.json",
+        "sha256": "c54d914df6d64fc99d21f86ab8320c598a34780a51f56a54cfe90b0aab0b1c90"
+      },
+      "expected_fields": [
+        "percussiveDouble",
+        "percussiveFloat",
+        "classification"
+      ],
+      "original_observer": "mir_rubber_band_float_original_observer.exe"
+    },
+    {
+      "id": "rubber-band-v1.512-0-ramp.classifier-f32",
+      "kind": "mir.rubber_band.BinClassifier.float32",
+      "library": "rubber_band",
+      "observer": "mir_rubber_band_float_native_observer.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "LiveSourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/512-0-ramp/original.json",
+        "sha256": "36ef108c1151657aa78355f7ee27782980653bb7686029a596fe0014055b49c0"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/summary.json",
+        "sha256": "c54d914df6d64fc99d21f86ab8320c598a34780a51f56a54cfe90b0aab0b1c90"
+      },
+      "expected_fields": [
+        "percussiveDouble",
+        "percussiveFloat",
+        "classification"
+      ],
+      "original_observer": "mir_rubber_band_float_original_observer.exe"
+    },
+    {
+      "id": "rubber-band-v1.512-2-peaks.classifier-f32",
+      "kind": "mir.rubber_band.BinClassifier.float32",
+      "library": "rubber_band",
+      "observer": "mir_rubber_band_float_native_observer.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "LiveSourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/512-2-peaks/original.json",
+        "sha256": "f2899adad066eb003b953becd12cee05e354428ad82789f5d892e78bab8df2b6"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/summary.json",
+        "sha256": "c54d914df6d64fc99d21f86ab8320c598a34780a51f56a54cfe90b0aab0b1c90"
+      },
+      "expected_fields": [
+        "percussiveDouble",
+        "percussiveFloat",
+        "classification"
+      ],
+      "original_observer": "mir_rubber_band_float_original_observer.exe"
+    },
+    {
+      "id": "rubber-band-v1.512-2-silence.classifier-f32",
+      "kind": "mir.rubber_band.BinClassifier.float32",
+      "library": "rubber_band",
+      "observer": "mir_rubber_band_float_native_observer.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "LiveSourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/512-2-silence/original.json",
+        "sha256": "1818b875e10a8e1a82ea24ce41af9baba321bc189b26bc7b2c1eddbaf5c0945b"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/summary.json",
+        "sha256": "c54d914df6d64fc99d21f86ab8320c598a34780a51f56a54cfe90b0aab0b1c90"
+      },
+      "expected_fields": [
+        "percussiveDouble",
+        "percussiveFloat",
+        "classification"
+      ],
+      "original_observer": "mir_rubber_band_float_original_observer.exe"
+    },
+    {
+      "id": "rubber-band-v1.512-2-ramp.classifier-f32",
+      "kind": "mir.rubber_band.BinClassifier.float32",
+      "library": "rubber_band",
+      "observer": "mir_rubber_band_float_native_observer.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "LiveSourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/512-2-ramp/original.json",
+        "sha256": "1aa9f77c1327276bdca5ca88be04a4d8e88680cdc64dc670ea54419b9901812e"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/summary.json",
+        "sha256": "c54d914df6d64fc99d21f86ab8320c598a34780a51f56a54cfe90b0aab0b1c90"
+      },
+      "expected_fields": [
+        "percussiveDouble",
+        "percussiveFloat",
+        "classification"
+      ],
+      "original_observer": "mir_rubber_band_float_original_observer.exe"
+    },
+    {
+      "id": "rubber-band-v1.1536-0-peaks.classifier-f32",
+      "kind": "mir.rubber_band.BinClassifier.float32",
+      "library": "rubber_band",
+      "observer": "mir_rubber_band_float_native_observer.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "LiveSourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/1536-0-peaks/original.json",
+        "sha256": "527e38a9da08c4d9ecbaf58d36f03085d52d20760f8cc8305e2d9e570c28be4d"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/summary.json",
+        "sha256": "c54d914df6d64fc99d21f86ab8320c598a34780a51f56a54cfe90b0aab0b1c90"
+      },
+      "expected_fields": [
+        "percussiveDouble",
+        "percussiveFloat",
+        "classification"
+      ],
+      "original_observer": "mir_rubber_band_float_original_observer.exe"
+    },
+    {
+      "id": "rubber-band-v1.1536-0-silence.classifier-f32",
+      "kind": "mir.rubber_band.BinClassifier.float32",
+      "library": "rubber_band",
+      "observer": "mir_rubber_band_float_native_observer.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "LiveSourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/1536-0-silence/original.json",
+        "sha256": "1e7b56224bf2513936f374b9a483e8c6354ed3b518ccdfa8aaa78ef03de8ce3f"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/summary.json",
+        "sha256": "c54d914df6d64fc99d21f86ab8320c598a34780a51f56a54cfe90b0aab0b1c90"
+      },
+      "expected_fields": [
+        "percussiveDouble",
+        "percussiveFloat",
+        "classification"
+      ],
+      "original_observer": "mir_rubber_band_float_original_observer.exe"
+    },
+    {
+      "id": "rubber-band-v1.1536-0-ramp.classifier-f32",
+      "kind": "mir.rubber_band.BinClassifier.float32",
+      "library": "rubber_band",
+      "observer": "mir_rubber_band_float_native_observer.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "LiveSourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/1536-0-ramp/original.json",
+        "sha256": "9b7a4a3944d1db8124cec85a712cf346db19036f5acd47f28c74801d0578a699"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/summary.json",
+        "sha256": "c54d914df6d64fc99d21f86ab8320c598a34780a51f56a54cfe90b0aab0b1c90"
+      },
+      "expected_fields": [
+        "percussiveDouble",
+        "percussiveFloat",
+        "classification"
+      ],
+      "original_observer": "mir_rubber_band_float_original_observer.exe"
+    },
+    {
+      "id": "rubber-band-v1.1536-2-peaks.classifier-f32",
+      "kind": "mir.rubber_band.BinClassifier.float32",
+      "library": "rubber_band",
+      "observer": "mir_rubber_band_float_native_observer.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "LiveSourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/1536-2-peaks/original.json",
+        "sha256": "23f1de1470cc49add010bd9860e32714f686515196c0ea201af6d2703255a938"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/summary.json",
+        "sha256": "c54d914df6d64fc99d21f86ab8320c598a34780a51f56a54cfe90b0aab0b1c90"
+      },
+      "expected_fields": [
+        "percussiveDouble",
+        "percussiveFloat",
+        "classification"
+      ],
+      "original_observer": "mir_rubber_band_float_original_observer.exe"
+    },
+    {
+      "id": "rubber-band-v1.1536-2-silence.classifier-f32",
+      "kind": "mir.rubber_band.BinClassifier.float32",
+      "library": "rubber_band",
+      "observer": "mir_rubber_band_float_native_observer.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "LiveSourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/1536-2-silence/original.json",
+        "sha256": "5ccb054fc33cd9ba42b449272c1b49b1ab9d8dfa854417b78475af8ebcffdafc"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/summary.json",
+        "sha256": "c54d914df6d64fc99d21f86ab8320c598a34780a51f56a54cfe90b0aab0b1c90"
+      },
+      "expected_fields": [
+        "percussiveDouble",
+        "percussiveFloat",
+        "classification"
+      ],
+      "original_observer": "mir_rubber_band_float_original_observer.exe"
+    },
+    {
+      "id": "rubber-band-v1.1536-2-ramp.classifier-f32",
+      "kind": "mir.rubber_band.BinClassifier.float32",
+      "library": "rubber_band",
+      "observer": "mir_rubber_band_float_native_observer.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "LiveSourceStage",
+      "original": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/1536-2-ramp/original.json",
+        "sha256": "a1104fa1749d1aa87df50cc9b8a22bbfaa9b86c3dbb09fc36b7eeb84b7321e59"
+      },
+      "summary": {
+        "relative": "oracles/.agent-workspace/mir-original-cases/rubber-band-v1/summary.json",
+        "sha256": "c54d914df6d64fc99d21f86ab8320c598a34780a51f56a54cfe90b0aab0b1c90"
+      },
+      "expected_fields": [
+        "percussiveDouble",
+        "percussiveFloat",
+        "classification"
+      ],
+      "original_observer": "mir_rubber_band_float_original_observer.exe"
+    }
+  ],
+  "excluded": [
+    {
+      "kind": "Aubio statistics/onset statistics/peakpicker/legacy aliases",
+      "reason": "Selected archived cases do not cover these APIs. Existing pinned source tests and additional per-method cases must identify exact scope."
+    },
+    {
+      "kind": "Aubio onset complete output",
+      "reason": "The archived fractional-hop field is one part of onset. Timing/threshold/last-sample schema uses separately named pinned tests; these old records do not imply complete six-port parity."
+    }
+  ]
+}

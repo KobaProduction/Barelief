@@ -1,0 +1,76 @@
+{
+  "format": "mir-equivalence-cases-v1",
+  "cohort": "libxtract_state",
+  "driver": "control_driver.py",
+  "cases": [
+    {
+      "id": "wavelet_f0-initialized",
+      "kind": "mir.libxtract.wavelet_f0",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "pinned-source-libxtract-state",
+      "observer": "mir_reference_inspect.exe",
+      "expected_fields": [
+        "result",
+        "status"
+      ],
+      "request": {
+        "path": "mir-f-libxtract-state-v1/wavelet_f0-initialized/request.json",
+        "sha256": "8999c8c1dbd71289df049eab972fa971dee024154db99e0d23466f8c7f977451"
+      },
+      "original": {
+        "path": "mir-f-libxtract-state-v1/wavelet_f0-initialized/expected.json",
+        "sha256": "39a1bef77d76368d8eae6855aac7712282b5d03d548da6b20a7786cfd0e1bda6"
+      },
+      "source_receipt": {
+        "path": "mir-f-libxtract-state-v1/source-receipt.json",
+        "sha256": "4d835d187317427ede379343de810571d2c3dfa79c6cc2246f054ab031f05163"
+      }
+    },
+    {
+      "id": "failsafe_f0-initialized",
+      "kind": "mir.libxtract.failsafe_f0",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "pinned-source-libxtract-state",
+      "observer": "mir_reference_inspect.exe",
+      "expected_fields": [
+        "result",
+        "status"
+      ],
+      "request": {
+        "path": "mir-f-libxtract-state-v1/failsafe_f0-initialized/request.json",
+        "sha256": "ecac5501b58c9c1f9740f021f286090c4dade319d7f4813912aeabdc33fb3140"
+      },
+      "original": {
+        "path": "mir-f-libxtract-state-v1/failsafe_f0-initialized/expected.json",
+        "sha256": "1b25a3a35810eb8e283d5e55aba19785ce327661b9b84e2b6ea7eb90dd0c97ad"
+      },
+      "source_receipt": {
+        "path": "mir-f-libxtract-state-v1/source-receipt.json",
+        "sha256": "4d835d187317427ede379343de810571d2c3dfa79c6cc2246f054ab031f05163"
+      }
+    },
+    {
+      "id": "failsafe_f0-no-spectrum",
+      "kind": "mir.libxtract.failsafe_f0",
+      "source_pin": "92721a48382c7d46418ae284b618e8b52aed2e61",
+      "mode": "pinned-source-libxtract-state",
+      "observer": "mir_reference_inspect.exe",
+      "expected_fields": [
+        "result",
+        "status"
+      ],
+      "request": {
+        "path": "mir-f-libxtract-state-v1/failsafe_f0-no-spectrum/request.json",
+        "sha256": "4cdcdde2b4008ea188384bf371b51d66a1ffc488d49e362bc1f19c305ac0a098"
+      },
+      "original": {
+        "path": "mir-f-libxtract-state-v1/failsafe_f0-no-spectrum/expected.json",
+        "sha256": "6030700c5c80731f52679df24f1cb895dc34aa3edc9c8e885d70a75673116c90"
+      },
+      "source_receipt": {
+        "path": "mir-f-libxtract-state-v1/source-receipt.json",
+        "sha256": "4d835d187317427ede379343de810571d2c3dfa79c6cc2246f054ab031f05163"
+      }
+    }
+  ]
+}

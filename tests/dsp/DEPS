@@ -1,0 +1,10 @@
+specific_include_rules = {
+    r'^mir_native_fourier_tests\.cpp$': ['+mir_reference_ports/aubio_ooura.h'],
+    r'^mir_librosa_source_methods_tests\.cpp$': ['+mir_librosa_ports'],
+    r'^mir_libfmp_source_methods_tests\.cpp$': ['+mir_libfmp_ports'],
+    r'^mir_essentia_source_contracts_tests\.cpp$': ['+mir_reference_ports/essentia'],
+    r'^mir_state_continuity_tests\.cpp$': ['+mir_classical_ports/aubio/fourier.h'],
+    r'^mir_source_component_tests\.cpp$': ['+mir_classical_ports/gist', '+mir_classical_ports/rubber_band',
+        '+mir_native_execution/reference_registry.h', '+mir_reference_ports/fftsg_backend.h', '+mir_silvet_ports/source_resampler.h'],
+    r'^mir_source_(onset|precision|whitening)_tests\.cpp$': ['+mir_classical_ports/aubio', '+spectral', '+onset', '+temporal'],
+}

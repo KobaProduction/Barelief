@@ -14,6 +14,11 @@ struct ResamplerConfig {
     unsigned quality=5;
     bool operator==(const ResamplerConfig&) const = default;
 };
+// Explicit mono Float64 streaming profile supplied by a backend factory.
+struct ResamplerStream64Config {
+    std::uint32_t input_rate=0,output_rate=0;
+    bool operator==(const ResamplerStream64Config&) const = default;
+};
 struct ResamplerResources {
     // Heap payload and object bytes, excluding allocator bookkeeping. No packet staging.
     std::size_t owned_bytes=0, coefficient_bytes=0, state_bytes=0;
@@ -29,8 +34,12 @@ public:
     virtual bool process(std::span<const float>,std::size_t,std::size_t,
         std::span<float>,std::size_t,std::size_t&) noexcept=0;
     virtual bool process_window(std::span<const float>,std::size_t,std::span<float>,std::size_t,std::size_t& written) noexcept {written=0;return false;}
+    virtual bool process_window(std::span<const double>,std::size_t,std::span<double>,std::size_t,std::size_t& written) noexcept {written=0;return false;}
     virtual bool process_pcm16(std::span<const std::int16_t>,std::size_t,std::size_t,
         std::span<std::int16_t>,std::size_t,std::size_t&) noexcept {return false;}
+    virtual bool process_stream64(std::span<const double>,std::span<double>,std::size_t& written) noexcept {written=0;return false;}
+    virtual bool stream64_output_capacity(std::size_t,std::size_t&) const noexcept {return false;}
+    virtual std::uint32_t stream64_latency() const noexcept {return 0;}
     virtual void reset() noexcept=0;
     virtual bool initial_position(std::uint32_t numerator,std::uint32_t denominator) noexcept {return numerator==0 && denominator!=0;}
     virtual bool copy_state_from(const ResamplerBackend&) noexcept=0;
@@ -43,6 +52,8 @@ public:
     virtual bool query(const ResamplerConfig&,ResamplerResources&) const noexcept {return false;}
     virtual std::unique_ptr<ResamplerBackend> prepare_window(const ResamplingWindowConfig&) const {return {};}
     virtual bool query_window(const ResamplingWindowConfig&,ResamplerResources&) const noexcept {return false;}
+    virtual std::unique_ptr<ResamplerBackend> prepare_stream64(const ResamplerStream64Config&) const {return {};}
+    virtual bool query_stream64(const ResamplerStream64Config&,ResamplerResources&) const noexcept {return false;}
 };
 // Prepared, streaming, planar Float32 resampling. Output timestamps lie on the
 // exact rational output grid; delay describes content, not a timestamp shift.
@@ -59,12 +70,26 @@ public:
     PreparedResampler(PreparedResampler&&) noexcept=default;
     PreparedResampler& operator=(PreparedResampler&&) noexcept=default;
     bool prepare(const ResamplerConfig&,const ResamplerBackendFactory* external=nullptr);
+    // Explicit source profile for IEEE Float64. The provider owns phase and
+    // reports latency in output samples. Empty packets do not imply a flush.
+    // Keep the factory alive through processing and prepared copies. Output
+    // capacity is the provider's packet bound, and spans must be disjoint.
+    // Output is valid only on success. The query bounds persistent prepared
+    // payload; temporary provider preparation buffers are outside this count.
+    bool prepare_stream64(const ResamplerStream64Config&,const ResamplerBackendFactory&);
+    bool process_stream64(std::span<const double>,std::span<double>,std::size_t& written) noexcept;
+    bool stream64_output_capacity(std::size_t input,std::size_t& output) const noexcept;
+    std::uint32_t stream64_latency() const noexcept;
+    static bool stream64_resource_requirements(const ResamplerStream64Config&,const ResamplerBackendFactory&,ResamplerResources&) noexcept;
     // Independent complete windows, without streaming clocks/continuity.
     // Sinc has fresh zero extension/end-of-input on every call, even at ratio1.
     // EndpointLinear is portable, needs no factory and preserves both endpoints.
+    // SoXR has explicit Float32/Float64 I/O and owns a complete finite batch.
     bool prepare_window(const ResamplingWindowConfig&,const ResamplerBackendFactory* =nullptr);
     bool process_window(std::span<const float>,std::size_t input_stride,
         std::span<float>,std::size_t output_stride,std::size_t& written) noexcept;
+    bool process_window(std::span<const double>,std::size_t input_stride,
+        std::span<double>,std::size_t output_stride,std::size_t& written) noexcept;
     // Only EndpointLinear accepts actual_count <= prepared input capacity.
     // The output count is (actual_count-1)*factor+1, or zero for an empty input.
     // Whole spans must be disjoint; exact same-layout in-place identity is valid.
@@ -90,7 +115,7 @@ public:
     ResamplerResources resources() const noexcept;
     // Streaming configuration only; window_config() is the finite-window contract.
     const ResamplerConfig& config() const noexcept {return config_;}
-    std::uint32_t output_rate() const noexcept {return config_.output_rate;}
+    std::uint32_t output_rate() const noexcept {return stream64_mode_?stream64_config_.output_rate:config_.output_rate;}
     bool input_contiguous(std::int64_t ticks) const noexcept {return !input_expected_ || ticks==next_input_;}
     bool advance_input(std::int64_t ticks,std::size_t count) noexcept;
     bool anchored() const noexcept {return anchored_;}
@@ -104,6 +129,7 @@ private:
         std::span<float> output;std::size_t capacity;std::size_t& written;
     };
     bool prepare_mode(const ResamplerBackendFactory*);
+    bool compatible_profiles(const PreparedResampler&) const noexcept;
     void design_iir() noexcept;
     bool process_non_fir(ProcessBuffers&) noexcept;
     bool process_fir(ProcessBuffers&) noexcept;
@@ -112,6 +138,8 @@ private:
     bool process_interpolated(ProcessBuffers&) noexcept;
     bool expand_endpoint_channels(ProcessBuffers&,std::size_t) noexcept;
     bool process_endpoint_window(ProcessBuffers&) noexcept;
+    template<class Sample>
+    bool process_external_window(std::span<const Sample>,std::size_t,std::span<Sample>,std::size_t,std::size_t&) noexcept;
     bool filter_sample(const ProcessBuffers&,std::size_t,std::array<float,2>&) noexcept;
     float filter_iir(float,std::size_t) noexcept;
     bool emit_sample(ProcessBuffers&,const std::array<float,2>&) noexcept;
@@ -121,6 +149,8 @@ private:
     ResamplerConfig config_{};
     ResamplingWindowConfig window_config_{};
     bool window_mode_=false;
+    ResamplerStream64Config stream64_config_{};
+    bool stream64_mode_=false;
     PcmResampler existing_;
     std::unique_ptr<ResamplerBackend> backend_;
     const ResamplerBackendFactory* factory_=nullptr;

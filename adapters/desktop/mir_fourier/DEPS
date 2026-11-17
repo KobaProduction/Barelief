@@ -1,0 +1,4 @@
+include_rules = [
+    '+adapters/desktop/mir_fourier', '+adapters/desktop/fourier', '+dsp_kernels', '+mir_reference_ports', '+pocketfft_hdronly.h',
+    '-rhythm_reference_ports', '-rhythm_graph_adapters', '-application', '-ui', '-Qt',
+]

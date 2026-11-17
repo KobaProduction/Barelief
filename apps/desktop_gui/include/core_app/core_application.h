@@ -142,6 +142,7 @@ class CoreApplication final : public QApplication,public QAbstractNativeEventFil
     void _load_initial_model(StartupState& state);
     void _compose_engine(StartupState& state,pipeline::AudioSourceFactory source_factory);
     void _bind_editor_capabilities();
+    void _bind_research_editor_catalogue();
     QJsonArray _capture_devices(int,QString*) const;
     domain::ProcessingDiagnostic _validate_node(const domain::ConfiguredProcessingNode&) const;
     void _bind_server_events();

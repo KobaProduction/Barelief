@@ -1,0 +1,5 @@
+include_rules = [
+  "+mir_classical_graph", "+mir_classical_ports", "+mir_graph_adapters",
+  "+mir_native_binding_support", "+rhythm_reference_ports", "+dsp_kernels",
+  "+signal_contracts", "+dataflow_runtime", "+domain",
+]

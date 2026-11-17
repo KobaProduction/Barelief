@@ -152,17 +152,25 @@ bool fourier_backend_resources(const ResolvedProcessingNode& node,ProcessingReso
     const bool real=node.kind=="RealFourier";
     dsp_kernels::FourierBackendResources required;
     const auto transform=real?dsp_kernels::FourierBackendTransform::RealForward:dsp_kernels::FourierBackendTransform::ComplexForward;
-    if(!dsp_kernels::PreparedFourierBackend::query({count,transform},*backend,required))return false;
-    return account_fourier_backend(resources,required,count,real);
+    const dsp_kernels::FourierBackendRequest request{count,transform};
+    const bool supported=input.dtype==DType::Float64
+        ? dsp_kernels::PreparedFourierBackend::query64(request,*backend,required)
+        : dsp_kernels::PreparedFourierBackend::query(request,*backend,required);
+    return supported && account_fourier_backend(resources,required,count,real);
 }
 bool precise_fourier_resources(const ResolvedProcessingNode& node,ProcessingResources& resources,std::size_t input) {
     const auto contract=std::get<NumericContract>(node.inputs.front().contract.view());
     if(contract.dtype!=DType::Float64)return true;
     const auto count=std::size_t(contract.shape.extents[contract.shape.rank==Rank::Matrix?1:0].maximum);
-    std::size_t bytes=0;
-    return node.kind=="RealFourier" && operation_text(node,"backend_id").empty() &&
-        dsp_kernels::detail::PreparedReferenceFourier::storage_bytes(count,bytes) &&
-        numeric_add(resources.scratch_bytes,bytes) && numeric_add(resources.payload_bytes,(input+count+2)*sizeof(double));
+    if(node.kind!="RealFourier")return false;
+    if(operation_text(node,"backend_id").empty()){
+        std::size_t bytes=0;
+        if(!dsp_kernels::detail::PreparedReferenceFourier::storage_bytes(count,bytes) ||
+           !numeric_add(resources.scratch_bytes,bytes))return false;
+    }
+    std::size_t staging=input;
+    return numeric_add(staging,count+2) && numeric_mul(staging,sizeof(double),staging) &&
+        numeric_add(resources.payload_bytes,staging);
 }
 std::optional<bool> signal_operation_resources(const ResolvedProcessingNode& n,ProcessingResources& resources,std::size_t input,std::size_t output,const NumericContract& result,const NumericRuntimeProfile& profile) {
     if(spectral_descriptor_kind(n.kind)){

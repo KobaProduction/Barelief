@@ -194,6 +194,7 @@ static const QMap<QString, const char *> titles{{"start_bpm","Preferred tempo, B
 {"lag","Onset lag, frames"},{"max_size","Frequency max-filter width"},
 {"n_fft","FFT size, samples"},{"hop_length","Frontend hop, samples"},
 {"hop_samples","Hop, samples"},
+{"silence","Silence threshold, dB"},
 {"every_n","Emit every N input frames"},{"silence_zero","Return zero tempo without activity"},
 {"center","Center onset envelope"},{"detrend","Remove onset DC trend"},{"aggregate","Feature aggregation"},
 {"fmin_hz","Mel minimum frequency, Hz"},{"fmax_hz","Mel maximum frequency, Hz (0: Nyquist)"},

@@ -30,4 +30,15 @@ bool PreparedOnsetMagnitude::process(std::span<float> values) noexcept {
     if(config_.whiten && !whitening_.process(values,values))return false;
     return config_.compression==0 || dsp_kernels::logarithmic_magnitude(values,values,config_.compression);
 }
+
+bool PreparedOnsetMagnitude::set_compression_source(float value) noexcept {
+    if(!bins_ || value<0)return false;
+    config_.compression=value;return true;
+}
+bool PreparedOnsetMagnitude::process_source(std::span<float> values) noexcept {
+    if(values.size()!=bins_ || !bins_)return false;
+    if(config_.whiten && !whitening_.process_source(values,values))return false;
+    if(config_.compression>0)for(auto& value:values)value=std::log(1.f+config_.compression*value);
+    return true;
+}
 }

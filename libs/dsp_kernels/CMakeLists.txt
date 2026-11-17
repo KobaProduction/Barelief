@@ -91,3 +91,6 @@ install(FILES ${PROJECT_SOURCE_DIR}/packaging/licenses/pocketfft.txt DESTINATION
 install(FILES ${PROJECT_SOURCE_DIR}/packaging/licenses/numpy.txt DESTINATION share/licenses/barelief)
 
 target_sources(dsp_kernels PRIVATE src/fourier_storage.cpp)
+
+# MIR native continuity/source extensions; reviewed scoped handover required.
+target_sources(dsp_kernels PRIVATE src/prepared_fourier_continuity.cpp src/recursive_filter64.cpp)

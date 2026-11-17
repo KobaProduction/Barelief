@@ -1,0 +1,1 @@
+include_rules = ["+mir_librosa_native", "+mir_librosa_ports", "+mir_native_runtime", "-QtCore", "-QtWidgets", "-application", "-domain"]

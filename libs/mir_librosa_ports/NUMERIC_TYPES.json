@@ -1,0 +1,511 @@
+{
+  "format": "mir-d-source-native-numeric-contract-v1",
+  "pins": {
+    "librosa": "51a1c911c2305eba3411f9f80137d5b09d8f139f"
+  },
+  "status": "AUTHOR_SOURCE_CONTRACT_PENDING_FINAL_INDEPENDENT_REVIEW",
+  "native_input_types": {
+    "audio_y": [
+      "Float32Tensor",
+      "Float64Tensor"
+    ],
+    "supplied_S_C_chroma": [
+      "Float32Tensor",
+      "Float64Tensor",
+      "Complex64Tensor",
+      "Complex128Tensor"
+    ]
+  },
+  "source_precision_and_output_types": [
+    {
+      "entrypoint": "yin",
+      "input": "real IEEE audio, arbitrary leading axes",
+      "output": "Float64Tensor f0, preserved leading axes/frame axis",
+      "precision": "Float32 audio autocorrelation/CMND numerator intermediates remainFloat32, integer k-range division promotes denominator/f0Float64. Scopedcase policyact applies only to its exactID; all5source decision arrays exact."
+    },
+    {
+      "entrypoint": "pyin",
+      "input": "real IEEE audio, arbitrary leading axes",
+      "outputs": {
+        "f0": "Float64Tensor",
+        "voiced_flag": "BoolTensor",
+        "voiced_probability": "Float64Tensor"
+      },
+      "precision": "Native source candidate probabilities, bins/voicing, transition and Viterbi decoder preserved; no Float32 scalar facade."
+    },
+    {
+      "entrypoint": "piptrack",
+      "input": "real audio or supplied real/complex S",
+      "outputs": "Float32 pitches/magnitudes for Float32/Complex64 input; Float64 for Float64/Complex128",
+      "precision": "Complex S is rectified before peaks. Scalar ref becomes strong Float64 np.abs scalar; callable reductions preserve array precision before threshold multiplication. Exact sparse support separate from continuous values."
+    },
+    {
+      "entrypoint": "hpss",
+      "input": "supplied real/complex S",
+      "outputs": "Preserve input dtype for separated components; real component precision for finite-power masks; BoolTensor masks for nonfinitepower source branch."
+    },
+    {
+      "entrypoint": "chroma_stft",
+      "input": "real audio or real/complex S",
+      "outputs": "NumPy promotion of supplied S precision with requested Float32(default)/Float64/Complex64/Complex128 chroma filter dtype",
+      "precision": "Window/source framing precision precedes STFTstorage, matrix product preserves actual native outputtype."
+    },
+    {
+      "entrypoint": "chroma_cqt",
+      "input": "real audio or real/complex C",
+      "outputs": "NumPy promotion of inputfeature and CQmapping window dtype; four explicit matrix alternatives",
+      "precision": "Default CQmappingFloat32. SuppliedIEEE real/complex vector, scalar, 2D matrix/tensor windows retaindtype; sourceautomatic direct/FFT convolution choice retained. FFToperands retain independent sourceprecision before productpromotion."
+    },
+    {
+      "entrypoint": "chroma_cens",
+      "input": "real audio or real/complex C",
+      "outputs": "CQmapping promotion first, then ndimagecomplex smoothing preserves inputcomponentprecision even for widercomplexweights",
+      "precision": "Source L1 normalization, weakscalar comparison quantization, typed in-place windownormalization, each real convolution rounded before complexaddition, finalsource norm."
+    },
+    {
+      "entrypoint": "tonnetz",
+      "input": "real audio or real/complex chroma",
+      "outputs": "Float64Tensor forrealchroma, Complex128Tensor forcomplexchroma",
+      "precision": "Source chroma precision retained through its normalization before Float64 cosinebasis product."
+    }
+  ],
+  "shape_rules": "Original leading axes preserved in cold batch. Source-specific real empty S.min/tuning rejections kept; complex shortcircuit permits zero-leading spectra. Promoted outputdtype reflected by settings-qualified describe and actual observer. No hiddenflattening or Float64cast.",
+  "reference_only_integer_bool_S_C_chroma": {
+    "scope": "These18source calls document forms beyond the agreed native IEEE32/64+complex64/128 matrix contract. Native Int32/Int64/bool results, libfmp observations/counts, and Bool flags are separate admitted routes and are not removed by this table.",
+    "source_process": {
+      "path": "${MIR_D_EVIDENCE_ROOT}/original-reference-dtypes-v1.execution.json",
+      "sha256": "984b1830a66ed248622a71a20b591e3338b255e2db9452927c274cd6c00eef73"
+    },
+    "source_summary": {
+      "path": "${MIR_D_EVIDENCE_ROOT}/original-reference-dtypes-v1/summary.json",
+      "sha256": "87c2f08e9ea49809258d2c3c7a0dea887b511c3356e69af1c19cc4c18027a09b"
+    },
+    "rows": [
+      {
+        "case_id": "reference-piptrack-int32",
+        "source_input_dtype": "int32",
+        "source_method": "piptrack",
+        "source_status": "available",
+        "source_output_types": {
+          "pitches": {
+            "dtype": "int32-le",
+            "shape": [
+              65,
+              7
+            ]
+          },
+          "magnitudes": {
+            "dtype": "int32-le",
+            "shape": [
+              65,
+              7
+            ]
+          }
+        },
+        "source_error_class": null,
+        "source_evidence": {
+          "path": "${MIR_D_EVIDENCE_ROOT}/original-reference-dtypes-v1/reference-piptrack-int32/original.json",
+          "sha256": "caf88daaf11a2238578fa8794ee1fdb0559dd8b7e7d29c13a46d29738a7e8448"
+        },
+        "native_admission": "OUTSIDE_AGREED_NATIVE_S_C_CHROMA_INPUT_CONTRACT_REFERENCE_ONLY",
+        "native_execution_claim": false
+      },
+      {
+        "case_id": "reference-chroma_stft-int32",
+        "source_input_dtype": "int32",
+        "source_method": "chroma_stft",
+        "source_status": "available",
+        "source_output_types": {
+          "chroma": {
+            "dtype": "float64-le",
+            "shape": [
+              12,
+              7
+            ]
+          }
+        },
+        "source_error_class": null,
+        "source_evidence": {
+          "path": "${MIR_D_EVIDENCE_ROOT}/original-reference-dtypes-v1/reference-chroma_stft-int32/original.json",
+          "sha256": "ae658f0960c96e00a56b01b4e0f956337916eea3a44eb39722786d431f679d26"
+        },
+        "native_admission": "OUTSIDE_AGREED_NATIVE_S_C_CHROMA_INPUT_CONTRACT_REFERENCE_ONLY",
+        "native_execution_claim": false
+      },
+      {
+        "case_id": "reference-chroma_cqt-int32",
+        "source_input_dtype": "int32",
+        "source_method": "chroma_cqt",
+        "source_status": "available",
+        "source_output_types": {
+          "chroma": {
+            "dtype": "float64-le",
+            "shape": [
+              12,
+              7
+            ]
+          }
+        },
+        "source_error_class": null,
+        "source_evidence": {
+          "path": "${MIR_D_EVIDENCE_ROOT}/original-reference-dtypes-v1/reference-chroma_cqt-int32/original.json",
+          "sha256": "cca65a9e961f55e6f0f31b5043f498da5cd3f3beb9f8feac1692ecd5384ec280"
+        },
+        "native_admission": "OUTSIDE_AGREED_NATIVE_S_C_CHROMA_INPUT_CONTRACT_REFERENCE_ONLY",
+        "native_execution_claim": false
+      },
+      {
+        "case_id": "reference-chroma_cens-int32",
+        "source_input_dtype": "int32",
+        "source_method": "chroma_cens",
+        "source_status": "available",
+        "source_output_types": {
+          "chroma": {
+            "dtype": "float64-le",
+            "shape": [
+              12,
+              7
+            ]
+          }
+        },
+        "source_error_class": null,
+        "source_evidence": {
+          "path": "${MIR_D_EVIDENCE_ROOT}/original-reference-dtypes-v1/reference-chroma_cens-int32/original.json",
+          "sha256": "243318e40b8fa4eb3051dcfcbce0ce38829739fe1d93bfac0a0a7d4bf22e3294"
+        },
+        "native_admission": "OUTSIDE_AGREED_NATIVE_S_C_CHROMA_INPUT_CONTRACT_REFERENCE_ONLY",
+        "native_execution_claim": false
+      },
+      {
+        "case_id": "reference-tonnetz-int32",
+        "source_input_dtype": "int32",
+        "source_method": "tonnetz",
+        "source_status": "available",
+        "source_output_types": {
+          "tonnetz": {
+            "dtype": "float64-le",
+            "shape": [
+              6,
+              7
+            ]
+          }
+        },
+        "source_error_class": null,
+        "source_evidence": {
+          "path": "${MIR_D_EVIDENCE_ROOT}/original-reference-dtypes-v1/reference-tonnetz-int32/original.json",
+          "sha256": "a52614543cb13e821b7dad402448e69fdfb0ec64e7183e2e26de5f1155ec4916"
+        },
+        "native_admission": "OUTSIDE_AGREED_NATIVE_S_C_CHROMA_INPUT_CONTRACT_REFERENCE_ONLY",
+        "native_execution_claim": false
+      },
+      {
+        "case_id": "reference-hpss-int32",
+        "source_input_dtype": "int32",
+        "source_method": "hpss",
+        "source_status": "available",
+        "source_output_types": {
+          "harmonic": {
+            "dtype": "float64-le",
+            "shape": [
+              9,
+              7
+            ]
+          },
+          "percussive": {
+            "dtype": "float64-le",
+            "shape": [
+              9,
+              7
+            ]
+          }
+        },
+        "source_error_class": null,
+        "source_evidence": {
+          "path": "${MIR_D_EVIDENCE_ROOT}/original-reference-dtypes-v1/reference-hpss-int32/original.json",
+          "sha256": "41bb057b510db03a5182857ad2684cf7798547eab34a35e42034ba4dd9f05c5f"
+        },
+        "native_admission": "OUTSIDE_AGREED_NATIVE_S_C_CHROMA_INPUT_CONTRACT_REFERENCE_ONLY",
+        "native_execution_claim": false
+      },
+      {
+        "case_id": "reference-piptrack-int64",
+        "source_input_dtype": "int64",
+        "source_method": "piptrack",
+        "source_status": "available",
+        "source_output_types": {
+          "pitches": {
+            "dtype": "int64-le",
+            "shape": [
+              65,
+              7
+            ]
+          },
+          "magnitudes": {
+            "dtype": "int64-le",
+            "shape": [
+              65,
+              7
+            ]
+          }
+        },
+        "source_error_class": null,
+        "source_evidence": {
+          "path": "${MIR_D_EVIDENCE_ROOT}/original-reference-dtypes-v1/reference-piptrack-int64/original.json",
+          "sha256": "3e0a32b8b8471ced556ca3dfe47a5a5a2adc3d2d9a87c07ec36d3a8e3cb80a4d"
+        },
+        "native_admission": "OUTSIDE_AGREED_NATIVE_S_C_CHROMA_INPUT_CONTRACT_REFERENCE_ONLY",
+        "native_execution_claim": false
+      },
+      {
+        "case_id": "reference-chroma_stft-int64",
+        "source_input_dtype": "int64",
+        "source_method": "chroma_stft",
+        "source_status": "available",
+        "source_output_types": {
+          "chroma": {
+            "dtype": "float64-le",
+            "shape": [
+              12,
+              7
+            ]
+          }
+        },
+        "source_error_class": null,
+        "source_evidence": {
+          "path": "${MIR_D_EVIDENCE_ROOT}/original-reference-dtypes-v1/reference-chroma_stft-int64/original.json",
+          "sha256": "4895519b3c24be1797b3a37adb6ec4a5f4ef5a0ef4eeafb8756f46591250c24f"
+        },
+        "native_admission": "OUTSIDE_AGREED_NATIVE_S_C_CHROMA_INPUT_CONTRACT_REFERENCE_ONLY",
+        "native_execution_claim": false
+      },
+      {
+        "case_id": "reference-chroma_cqt-int64",
+        "source_input_dtype": "int64",
+        "source_method": "chroma_cqt",
+        "source_status": "available",
+        "source_output_types": {
+          "chroma": {
+            "dtype": "float64-le",
+            "shape": [
+              12,
+              7
+            ]
+          }
+        },
+        "source_error_class": null,
+        "source_evidence": {
+          "path": "${MIR_D_EVIDENCE_ROOT}/original-reference-dtypes-v1/reference-chroma_cqt-int64/original.json",
+          "sha256": "a1ecba3638ad8cd87d72965a24e04aa47a4c0600dcf563d5f4f534fd6f06a213"
+        },
+        "native_admission": "OUTSIDE_AGREED_NATIVE_S_C_CHROMA_INPUT_CONTRACT_REFERENCE_ONLY",
+        "native_execution_claim": false
+      },
+      {
+        "case_id": "reference-chroma_cens-int64",
+        "source_input_dtype": "int64",
+        "source_method": "chroma_cens",
+        "source_status": "available",
+        "source_output_types": {
+          "chroma": {
+            "dtype": "float64-le",
+            "shape": [
+              12,
+              7
+            ]
+          }
+        },
+        "source_error_class": null,
+        "source_evidence": {
+          "path": "${MIR_D_EVIDENCE_ROOT}/original-reference-dtypes-v1/reference-chroma_cens-int64/original.json",
+          "sha256": "ae90b5902a1b9086714edb1cd4cf315264696350e0047e7076a60d34ccfa859a"
+        },
+        "native_admission": "OUTSIDE_AGREED_NATIVE_S_C_CHROMA_INPUT_CONTRACT_REFERENCE_ONLY",
+        "native_execution_claim": false
+      },
+      {
+        "case_id": "reference-tonnetz-int64",
+        "source_input_dtype": "int64",
+        "source_method": "tonnetz",
+        "source_status": "available",
+        "source_output_types": {
+          "tonnetz": {
+            "dtype": "float64-le",
+            "shape": [
+              6,
+              7
+            ]
+          }
+        },
+        "source_error_class": null,
+        "source_evidence": {
+          "path": "${MIR_D_EVIDENCE_ROOT}/original-reference-dtypes-v1/reference-tonnetz-int64/original.json",
+          "sha256": "5da4c3e0d0b92e1198fb4a964a359ade224e5f136bfd611d228f217a9beebede"
+        },
+        "native_admission": "OUTSIDE_AGREED_NATIVE_S_C_CHROMA_INPUT_CONTRACT_REFERENCE_ONLY",
+        "native_execution_claim": false
+      },
+      {
+        "case_id": "reference-hpss-int64",
+        "source_input_dtype": "int64",
+        "source_method": "hpss",
+        "source_status": "available",
+        "source_output_types": {
+          "harmonic": {
+            "dtype": "float64-le",
+            "shape": [
+              9,
+              7
+            ]
+          },
+          "percussive": {
+            "dtype": "float64-le",
+            "shape": [
+              9,
+              7
+            ]
+          }
+        },
+        "source_error_class": null,
+        "source_evidence": {
+          "path": "${MIR_D_EVIDENCE_ROOT}/original-reference-dtypes-v1/reference-hpss-int64/original.json",
+          "sha256": "b02220ca0e7787c7f6a904a664ccc7a430d2d8b4f8d50e70a11ddbb90710e157"
+        },
+        "native_admission": "OUTSIDE_AGREED_NATIVE_S_C_CHROMA_INPUT_CONTRACT_REFERENCE_ONLY",
+        "native_execution_claim": false
+      },
+      {
+        "case_id": "reference-piptrack-bool",
+        "source_input_dtype": "bool",
+        "source_method": "piptrack",
+        "source_status": "source_rejection",
+        "source_output_types": {},
+        "source_error_class": "TypeError",
+        "source_evidence": {
+          "path": "${MIR_D_EVIDENCE_ROOT}/original-reference-dtypes-v1/reference-piptrack-bool/original.json",
+          "sha256": "3537636cb508d937e480428f1a7582fb29120ecdf5ff3cf07fb4f5a4b752010e"
+        },
+        "native_admission": "OUTSIDE_AGREED_NATIVE_S_C_CHROMA_INPUT_CONTRACT_REFERENCE_ONLY",
+        "native_execution_claim": false
+      },
+      {
+        "case_id": "reference-chroma_stft-bool",
+        "source_input_dtype": "bool",
+        "source_method": "chroma_stft",
+        "source_status": "source_rejection",
+        "source_output_types": {},
+        "source_error_class": "TypeError",
+        "source_evidence": {
+          "path": "${MIR_D_EVIDENCE_ROOT}/original-reference-dtypes-v1/reference-chroma_stft-bool/original.json",
+          "sha256": "831399824ad878c484d40c711127858ebccfd8ae9ff3f8757ad83815ea7f9eb4"
+        },
+        "native_admission": "OUTSIDE_AGREED_NATIVE_S_C_CHROMA_INPUT_CONTRACT_REFERENCE_ONLY",
+        "native_execution_claim": false
+      },
+      {
+        "case_id": "reference-chroma_cqt-bool",
+        "source_input_dtype": "bool",
+        "source_method": "chroma_cqt",
+        "source_status": "available",
+        "source_output_types": {
+          "chroma": {
+            "dtype": "float32-le",
+            "shape": [
+              12,
+              7
+            ]
+          }
+        },
+        "source_error_class": null,
+        "source_evidence": {
+          "path": "${MIR_D_EVIDENCE_ROOT}/original-reference-dtypes-v1/reference-chroma_cqt-bool/original.json",
+          "sha256": "7af8852c59fe4c09cb01775766a95676dbc578ba6479d8a7792a6c1693254e80"
+        },
+        "native_admission": "OUTSIDE_AGREED_NATIVE_S_C_CHROMA_INPUT_CONTRACT_REFERENCE_ONLY",
+        "native_execution_claim": false
+      },
+      {
+        "case_id": "reference-chroma_cens-bool",
+        "source_input_dtype": "bool",
+        "source_method": "chroma_cens",
+        "source_status": "available",
+        "source_output_types": {
+          "chroma": {
+            "dtype": "float32-le",
+            "shape": [
+              12,
+              7
+            ]
+          }
+        },
+        "source_error_class": null,
+        "source_evidence": {
+          "path": "${MIR_D_EVIDENCE_ROOT}/original-reference-dtypes-v1/reference-chroma_cens-bool/original.json",
+          "sha256": "578ea79abf7383f474df6defecb000154b8895c2231f08c2f6bafdd5e84babc8"
+        },
+        "native_admission": "OUTSIDE_AGREED_NATIVE_S_C_CHROMA_INPUT_CONTRACT_REFERENCE_ONLY",
+        "native_execution_claim": false
+      },
+      {
+        "case_id": "reference-tonnetz-bool",
+        "source_input_dtype": "bool",
+        "source_method": "tonnetz",
+        "source_status": "available",
+        "source_output_types": {
+          "tonnetz": {
+            "dtype": "float64-le",
+            "shape": [
+              6,
+              7
+            ]
+          }
+        },
+        "source_error_class": null,
+        "source_evidence": {
+          "path": "${MIR_D_EVIDENCE_ROOT}/original-reference-dtypes-v1/reference-tonnetz-bool/original.json",
+          "sha256": "a6e2bd651963a53906302fdd60066981ebde5fae6086d7c914690f6d94934c03"
+        },
+        "native_admission": "OUTSIDE_AGREED_NATIVE_S_C_CHROMA_INPUT_CONTRACT_REFERENCE_ONLY",
+        "native_execution_claim": false
+      },
+      {
+        "case_id": "reference-hpss-bool",
+        "source_input_dtype": "bool",
+        "source_method": "hpss",
+        "source_status": "available",
+        "source_output_types": {
+          "harmonic": {
+            "dtype": "float32-le",
+            "shape": [
+              9,
+              7
+            ]
+          },
+          "percussive": {
+            "dtype": "float32-le",
+            "shape": [
+              9,
+              7
+            ]
+          }
+        },
+        "source_error_class": null,
+        "source_evidence": {
+          "path": "${MIR_D_EVIDENCE_ROOT}/original-reference-dtypes-v1/reference-hpss-bool/original.json",
+          "sha256": "3ef16f8a4945895f52cad1cbc460ca669ee8606fb4874805818ea81fcce20329"
+        },
+        "native_admission": "OUTSIDE_AGREED_NATIVE_S_C_CHROMA_INPUT_CONTRACT_REFERENCE_ONLY",
+        "native_execution_claim": false
+      }
+    ]
+  },
+  "numerical_acceptance": "Exact dtype/shape/axes, NaNInf masks, required/absent/None, labels/indices/voicing/support/choices are independent gates. Continuous policies bound by original field precision and sealed before native comparisons. Retained failures and withdrawn transport producer receipts remain evidence; no status retag.",
+  "known_open_author_gates": [
+    "Independent wholeD review, including DPSS numerical source adaptation and the three distinct pre-first-native waveform source precision contracts.",
+    "G imports reviewed owned files and accepted exact two-file output-union overlay, uniformly rebuilds all descriptor/runtime consumers and runs integrated final suite."
+  ],
+  "evidence_locator_tokens": {
+    "MIR_D_EVIDENCE_ROOT": "D-owned ignored evidence root, exact machine locator in delivery manifest",
+    "MIR_F_ROOT": "F original cache root, exact immutable dependency references in delivery manifest",
+    "MIR_HANDOFF_ROOT": "coordinator evidence root, exact acts in delivery manifest"
+  }
+}

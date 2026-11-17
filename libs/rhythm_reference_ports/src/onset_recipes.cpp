@@ -66,6 +66,15 @@ bool onset_descriptor_recipe(OnsetRecipe method,OnsetDescriptorRecipe& output) n
     if(!histogram_recipe(method,result) && !spectral_recipe(method,result.spectral))return false;
     output=result;return true;
 }
+bool onset_decision_parameters_source(OnsetRecipe method,std::uint32_t hop,std::uint32_t rate,OnsetDecisionConfig& output) noexcept {
+    OnsetDescriptorRecipe descriptor;if(!hop || !rate || !onset_descriptor_recipe(method,descriptor))return false;
+    const double delay=(method==OnsetRecipe::Complex?4.6:4.3)*double(hop);
+    const float seconds=float((method==OnsetRecipe::OldDefault?20.:50.)/1000.);
+    const double interval=std::floor(double(seconds*float(rate))+.5);
+    if(delay>=4294967296. || interval>=4294967296.)return false;
+    output={hop,std::uint32_t(interval),std::uint32_t(delay)};return true;
+}
+
 bool onset_decision_parameters(float delay_hops,float minimum_interval_seconds,
     std::uint32_t hop,float rate,OnsetDecisionConfig& output) noexcept {
     if(!hop || !std::isfinite(rate) || rate<=0)return false;

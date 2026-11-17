@@ -114,6 +114,9 @@ public:
     std::shared_ptr<const domain::NumericProcessingGraph> numeric_snapshot() const noexcept override;
     std::optional<domain::ProcessingGraphAdmission> numeric_admission() const noexcept override;
     static domain::NumericDeviceCapabilities numeric_capabilities(const NumericRuntimeProfile&) noexcept;
+    // Cold editor admission for an already resolved numeric extension.
+    // Checks its declared metadata policy without preparing or running DSP.
+    static Status validate_numeric_extension(const domain::ResolvedProcessingNode&,const NumericRuntimeProfile&);
     static Status prepare_numeric(const domain::NumericProcessingGraph&,const NumericRuntimeProfile&,
         std::shared_ptr<const PreparedGraph>&,std::unique_ptr<RuntimeContext>&,
         const PreparedGraph* previous=nullptr,const RuntimeContext* previous_context=nullptr);

@@ -1,0 +1,3 @@
+# These tests load the exact pinned original DLL only in the external audit profile.
+include_rules = ['+mir_classical_ports/aubio', '+spectral', '+onset', '+temporal']
+specific_include_rules = {r'^mir_source_registered_paths\.h$': ['+mir_classical_bindings', '+mir_native_runtime']}

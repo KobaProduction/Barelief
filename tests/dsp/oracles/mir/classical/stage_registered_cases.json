@@ -1,0 +1,123 @@
+{
+  "format": "mir-classical-stage-cbor-cohort-v1",
+  "cohort": "classical_stages",
+  "driver": "stage_registered_driver.py",
+  "cases": [
+    {
+      "id": "rubber-curve-float32-512-0-peaks",
+      "kind": "mir.rubber_band.PercussiveAudioCurve.float32",
+      "observer": "mir_reference_inspect.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "curve"
+      ],
+      "original": {
+        "path": "mir-f-classical-public-gap-v1/cases/rubber-curve-float32-512-0-peaks/original-proof.json",
+        "sha256": "02f2f49aeea0d993438f9ccdc5ed079e5d37b8415d3cf24b7c0c26ee14767bae"
+      }
+    },
+    {
+      "id": "rubber-curve-float64-512-0-peaks",
+      "kind": "mir.rubber_band.PercussiveAudioCurve.float64",
+      "observer": "mir_reference_inspect.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "curve"
+      ],
+      "original": {
+        "path": "mir-f-classical-public-gap-v1/cases/rubber-curve-float64-512-0-peaks/original-proof.json",
+        "sha256": "6ac4532f8857f2b520c84aef8344f73aa1060224760450c77b828506148e9737"
+      }
+    },
+    {
+      "id": "rubber-curve-float32-1536-2-ramp",
+      "kind": "mir.rubber_band.PercussiveAudioCurve.float32",
+      "observer": "mir_reference_inspect.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "curve"
+      ],
+      "original": {
+        "path": "mir-f-classical-public-gap-v1/cases/rubber-curve-float32-1536-2-ramp/original-proof.json",
+        "sha256": "df8c9384b902cc3294fe79497d9824f29383b4ab963ac63a99800ec6ccdd48e4"
+      }
+    },
+    {
+      "id": "rubber-curve-float64-1536-2-ramp",
+      "kind": "mir.rubber_band.PercussiveAudioCurve.float64",
+      "observer": "mir_reference_inspect.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "curve"
+      ],
+      "original": {
+        "path": "mir-f-classical-public-gap-v1/cases/rubber-curve-float64-1536-2-ramp/original-proof.json",
+        "sha256": "59f023a1f91f421543a8fa6b330b708b4681a0707954223af4f2cb2b5d77c398"
+      }
+    },
+    {
+      "id": "rubber-curve-float32-512-0-silence",
+      "kind": "mir.rubber_band.PercussiveAudioCurve.float32",
+      "observer": "mir_reference_inspect.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "curve"
+      ],
+      "original": {
+        "path": "mir-f-classical-public-gap-v1/cases/rubber-curve-float32-512-0-silence/original-proof.json",
+        "sha256": "45f8931bfe5f3b48eec4021af0bcb53e13a7b268e66b6644bd384d8215c669f9"
+      }
+    },
+    {
+      "id": "rubber-curve-float64-512-0-silence",
+      "kind": "mir.rubber_band.PercussiveAudioCurve.float64",
+      "observer": "mir_reference_inspect.exe",
+      "source_pin": "e4296ac80b1170018a110bc326fd0d45a0eb27d6",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "curve"
+      ],
+      "original": {
+        "path": "mir-f-classical-public-gap-v1/cases/rubber-curve-float64-512-0-silence/original-proof.json",
+        "sha256": "251d8818b18c4f110e709fa41bfb30c2246a468d13491e5598e111ca2d2fbdfa"
+      }
+    },
+    {
+      "id": "aubio-peakpicker-default",
+      "kind": "mir.aubio.peakpicker",
+      "observer": "mir_reference_inspect.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "position",
+        "thresholded"
+      ],
+      "original": {
+        "path": "mir-f-classical-public-gap-v1/cases/aubio-peakpicker-default/original-proof.json",
+        "sha256": "e78bad8b4cb6a334da27a98dc467b42f509b0a62d86fedaac20f1e94bdbf6768"
+      },
+      "original_pin_sha256": "34b0abcb6a119d52253100005f8b5b86fbcd7bbe702293937fad205cb137c4fb"
+    },
+    {
+      "id": "aubio-peakpicker-threshold-038",
+      "kind": "mir.aubio.peakpicker",
+      "observer": "mir_reference_inspect.exe",
+      "source_pin": "ad5cf975aed08cc4562dd008cf9f83b12b82ffb8",
+      "mode": "pinned-source-stage-cbor",
+      "expected_fields": [
+        "position",
+        "thresholded"
+      ],
+      "original": {
+        "path": "mir-f-classical-public-gap-v1/cases/aubio-peakpicker-threshold-038/original-proof.json",
+        "sha256": "cfaaa961caa2807e587425efe653a603b230212176ed437caafa84614706a9b5"
+      },
+      "original_pin_sha256": "34b0abcb6a119d52253100005f8b5b86fbcd7bbe702293937fad205cb137c4fb"
+    }
+  ]
+}

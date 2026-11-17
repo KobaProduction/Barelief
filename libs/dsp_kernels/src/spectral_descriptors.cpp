@@ -64,11 +64,11 @@ bool PreparedSpectralDescriptor::polar(std::span<const float> input) noexcept {
 float PreparedSpectralDescriptor::phase_deviation(std::size_t i) const noexcept {
     return std::remainder(phase_[i]-2.f*previous_phase_[i]+older_phase_[i],2.f*std::numbers::pi_v<float>);
 }
-float PreparedSpectralDescriptor::divergence(std::size_t i,float reference) const noexcept {
+float PreparedSpectralDescriptor::divergence(std::size_t i,float reference,bool ieee) const noexcept {
     float logarithm=0;
     if(config_.divergence_arithmetic==SpectralDivergenceArithmetic::Float64RatioFloat32Log){
         const double argument=1.+double(magnitude_[i])/(double(reference)+config_.ratio_epsilon);
-        if(!std::isfinite(argument) || std::abs(argument)>std::numeric_limits<float>::max())return std::numeric_limits<float>::quiet_NaN();
+        if(!ieee && (!std::isfinite(argument) || std::abs(argument)>std::numeric_limits<float>::max()))return std::numeric_limits<float>::quiet_NaN();
         logarithm=std::log(float(argument));
     }else{
         const float ratio=magnitude_[i]/(reference+config_.epsilon);
@@ -115,7 +115,7 @@ float PreparedSpectralDescriptor::high_frequency(std::size_t i,float reference) 
     }
     return weight*(config_.squared?magnitude_[i]*magnitude_[i]:magnitude_[i]);
 }
-float PreparedSpectralDescriptor::contribution(std::size_t i,float reference) const noexcept {
+float PreparedSpectralDescriptor::contribution(std::size_t i,float reference,bool ieee) const noexcept {
     const float m=magnitude_[i],old=reference;
     switch(config_.method){
     case SpectralDescriptor::Flux:return config_.half_wave?std::max(0.f,m-old):std::abs(m-old);
@@ -129,7 +129,7 @@ float PreparedSpectralDescriptor::contribution(std::size_t i,float reference) co
         const float difference=config_.half_wave?std::max(0.f,m-old):m-old;return difference*difference;
     }
     case SpectralDescriptor::KullbackLeibler:
-    case SpectralDescriptor::ModifiedKullbackLeibler:return divergence(i,reference);
+    case SpectralDescriptor::ModifiedKullbackLeibler:return divergence(i,reference,ieee);
     case SpectralDescriptor::SpectralEnergy:return m*m;
     }
     return 0;
@@ -154,12 +154,12 @@ float PreparedSpectralDescriptor::finish(float sum) const noexcept {
     const float value=mean?sum/count:sum;
     return config_.method==SpectralDescriptor::L2Flux?std::sqrt(value):value;
 }
-bool PreparedSpectralDescriptor::evaluate(float& output,std::span<const float> reference) noexcept {
+bool PreparedSpectralDescriptor::evaluate(float& output,std::span<const float> reference,bool ieee) noexcept {
     if(reference.empty())reference=previous_magnitude_;
     Sum sum;
-    for(std::size_t i=0;i<magnitude_.size();++i)sum.add(contribution(i,reference[i])*multiplicity(i),config_.compensated_sum);
+    for(std::size_t i=0;i<magnitude_.size();++i)sum.add(contribution(i,reference[i],ieee)*multiplicity(i),config_.compensated_sum);
     const float result=finish(sum.value);
-    if(!std::isfinite(result))return false;
+    if(!ieee && !std::isfinite(result))return false;
     commit();output=result;return true;
 }
 bool PreparedSpectralDescriptor::process(std::span<const float> input,float& output) noexcept {
@@ -186,8 +186,20 @@ bool PreparedSpectralDescriptor::process_values(std::span<const float> values,fl
     std::copy(values.begin(),values.end(),magnitude_.begin());std::fill(phase_.begin(),phase_.end(),0.f);
     return evaluate(output,reference);
 }
+bool PreparedSpectralDescriptor::process_polar_ieee(std::span<const float> magnitude,std::span<const float> phase,float& output) noexcept {
+    if(magnitude_.empty() || magnitude.size()!=magnitude_.size() || phase.size()!=magnitude.size())return false;
+    std::copy(magnitude.begin(),magnitude.end(),magnitude_.begin());std::copy(phase.begin(),phase.end(),phase_.begin());
+    return evaluate(output,{},true);
+}
+bool PreparedSpectralDescriptor::process_values_ieee(std::span<const float> values,float& output) noexcept {
+    if(!values_only() || magnitude_.empty() || values.size()!=magnitude_.size())return false;
+    std::copy(values.begin(),values.end(),magnitude_.begin());std::fill(phase_.begin(),phase_.end(),0.f);
+    return evaluate(output,{},true);
+}
 bool PreparedSpectralDescriptor::copy_state_from(const PreparedSpectralDescriptor& other) noexcept {
-    if(config_!=other.config_ || magnitude_.size()!=other.magnitude_.size())return false;
+    if(!state_compatible(other))return false;
+    std::copy(other.magnitude_.begin(),other.magnitude_.end(),magnitude_.begin());
+    std::copy(other.phase_.begin(),other.phase_.end(),phase_.begin());
     processed_frames_=other.processed_frames_;
     std::copy(other.previous_magnitude_.begin(),other.previous_magnitude_.end(),previous_magnitude_.begin());
     std::copy(other.previous_phase_.begin(),other.previous_phase_.end(),previous_phase_.begin());

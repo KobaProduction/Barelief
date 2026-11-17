@@ -65,10 +65,26 @@ application and portable SDK do not select or link this provider by default.
 The same optional research adapter also contains the Float32 Ooura FFT8g copy
 distributed by Aubio at ad5cf975aed08cc4562dd008cf9f83b12b82ffb8, under Aubio's
 GPL-3.0-or-later distribution terms. Its original arithmetic is preserved;
-adapters/desktop/fourier/vendor/aubio_ooura/PIN.json records the source hashes,
+libs/mir_reference_ports/vendor/aubio_ooura/PIN.json records the source hashes,
 the include-only compatibility patch, and the private symbol prefixes. The
 adapter owns the source tables and scratch and materializes them before
 processing. See licenses/aubio-ooura.txt and the retained source COPYING.
+
+The optional PFFFT adapter uses source from the bundled SoXR copy in the
+python-soxr 1.1.0 source distribution. PFFFT retains its BSD-3-Clause copyright
+and license, with LGPL-2.1-or-later applicable to code adapted from the SoXR
+closure. `adapters/desktop/fourier/pffft/PIN.json` records the source archive,
+revision and admitted transform profile. Research GUI packages using this
+adapter include the original texts as `licenses/PFFFT.txt` and
+`licenses/PFFFT-SoXR-LGPL.txt`, also available offline in About. The finite-window
+SoXR adapter is linked by the opt-in MIR reference composition. Its original
+notice, license and provenance are in `adapters/desktop/resampling/soxr/`.
+
+The opt-in Barelief MIR editor links the prepared Aubio operations and Silvet
+compressor from their local source ports. The build embeds and installs the
+Aubio GPL-3.0, Silvet GPL-2.0-or-later and prepared bindings AGPL-3.0 texts
+with the Silvet notices. See the source catalogue for the pinned revisions.
+Cold family registries are part of the reference CLI and optional host SDK.
 
 Release packages require review of their actual dependency manifest before publication.
 

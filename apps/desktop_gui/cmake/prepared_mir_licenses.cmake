@@ -1,0 +1,12 @@
+set(mir_prepared_notice_directory "${CMAKE_CURRENT_BINARY_DIR}/generated/mir-prepared-licenses")
+function(prepare_mir_notice input title)
+    configure_file("${PROJECT_SOURCE_DIR}/${input}" "${mir_prepared_notice_directory}/${title}" COPYONLY)
+    set(mir_prepared_notices ${mir_prepared_notices} "${mir_prepared_notice_directory}/${title}" PARENT_SCOPE)
+endfunction()
+prepare_mir_notice(libs/mir_classical_ports/LICENSES/aubio.txt Aubio.txt)
+prepare_mir_notice(adapters/desktop/mir_native_binding_support/COPYING Prepared-MIR-AGPL.txt)
+prepare_mir_notice(libs/mir_silvet_ports/NOTICE Silvet-NOTICE.txt)
+prepare_mir_notice(libs/mir_silvet_ports/COPYING Silvet-GPL.txt)
+qt_add_resources(desktop_gui_composition barelief_mir_prepared_licenses PREFIX "/barelief/packaging/licenses"
+    BASE "${mir_prepared_notice_directory}" FILES ${mir_prepared_notices})
+install(FILES ${mir_prepared_notices} DESTINATION licenses)

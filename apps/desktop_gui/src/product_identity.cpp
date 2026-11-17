@@ -7,6 +7,12 @@
 static void initialize_product_resources() {
     Q_INIT_RESOURCE(barelief_branding);
     Q_INIT_RESOURCE(barelief_licenses);
+#if defined(BARELIEF_RHYTHM_REFERENCE_GUI)
+    Q_INIT_RESOURCE(barelief_pffft_licenses);
+#endif
+#if defined(BARELIEF_MIR_PREPARED_OPERATIONS)
+    Q_INIT_RESOURCE(barelief_mir_prepared_licenses);
+#endif
 }
 void barelief::initialize_resources() {
     initialize_product_resources();

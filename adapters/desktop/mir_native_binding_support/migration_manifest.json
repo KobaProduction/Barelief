@@ -1,0 +1,63 @@
+{
+  "format": "mir-native-binding-support-provenance-v2",
+  "base_commit": "e636bb5f62d7d55680fa9f2129751051a9278de3",
+  "license": "AGPL-3.0-or-later",
+  "existing_private_counterparts": [
+    {
+      "path": "libs/rhythm_graph_adapters/src/parameter_values.cpp",
+      "sha256": "3d27aa8a84cad34df85e55703b6fa2fe6a0ab2aecf7ec4df2c7ce95ea4054819",
+      "symbols": [
+        "definition_view",
+        "parameter",
+        "scalar_parameter (Float32 finite counterpart of number_parameter)",
+        "integer_parameter"
+      ]
+    },
+    {
+      "path": "libs/rhythm_graph_adapters/src/operation_io.cpp",
+      "sha256": "432eff552b47416ae915936e72566c13ec8b1fa2d752a91578268677034a5563",
+      "symbols": [
+        "input_at",
+        "output_at",
+        "disjoint_operation_buffers",
+        "invalidate_outputs"
+      ]
+    },
+    {
+      "path": "libs/rhythm_graph_adapters/src/frame_operation_io.cpp",
+      "sha256": "27d91410295448bfef9b2d2859db2773f08472fbb80a5cf89366914ea80cd160",
+      "symbols": [
+        "numeric_port",
+        "equal_frame_clock",
+        "equal_frame_identity",
+        "operation_frame_stamp(enabled=true) counterpart of frame_stamp"
+      ]
+    }
+  ],
+  "new_semantics": [
+    "typed exact Float32/Float64/Int32 load/store via public low-level NumericView",
+    "explicit ValueDomain::AnyIeee; default number_parameter remains FiniteOnly",
+    "fixed mono geometry from declared contracts; no upstream topology or hidden DSP settings"
+  ],
+  "integration_obligation": "Canonical shared2af handover is available. An isolated exact forwarding delta against that tree is prepared for owner/reviewer integration; old private fallback/disabled-stamp policies are preserved. Live A/global files are not edited in B. Generic helpers retain their actual AGPL provenance; this optional boundary is not installed/implicitly linked into the ordinary MIT SDK.",
+  "production_upstream_runtime": false,
+  "not_acceptance": true,
+  "accepted_shared_tree": "2af2f3072e62adaca646ca380a15ced3f89b489b",
+  "accepted_shared_counterparts": [
+    {
+      "path": "libs/rhythm_graph_adapters/src/parameter_values.cpp",
+      "sha256": "aa3ab0058e37c184f5b7581f3e54bb603fe4685913acd5ba461381bf86b9efc7",
+      "license": "AGPL-3.0-or-later"
+    },
+    {
+      "path": "libs/rhythm_graph_adapters/src/operation_io.cpp",
+      "sha256": "06a265fcc35c20dbb5021782cc6018b779bf2179ac82423da6a0647b0d51e83f",
+      "license": "AGPL-3.0-or-later"
+    },
+    {
+      "path": "libs/rhythm_graph_adapters/src/frame_operation_io.cpp",
+      "sha256": "159ff68ebaebe8a7aeb06cccaae81e20ffc50ad79024a3846533de6d73782de9",
+      "license": "AGPL-3.0-or-later"
+    }
+  ]
+}

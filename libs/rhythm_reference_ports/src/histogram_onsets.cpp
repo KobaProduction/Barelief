@@ -12,6 +12,10 @@
 #include <utility>
 namespace rhythm_reference_ports {
 namespace {
+float native_unwrap_phase(float phase) noexcept {
+    constexpr double pi=std::numbers::pi_v<double>,tau=2.*pi;
+    return float(double(phase)+tau*(1.+std::floor(-(double(phase)+pi)/tau)));
+}
 float source_unwrap_phase(float phase) noexcept {
     // Aubio Float32 uses Double PI/TWO_PI constants, floorf's narrowed
     // argument, and one final Float32 conversion (mathutils.c:155).
@@ -89,10 +93,10 @@ bool PreparedHistogramOnset::polar(std::span<const float> input) noexcept {
     }
     return true;
 }
-void PreparedHistogramOnset::phase_difference() noexcept {
+void PreparedHistogramOnset::phase_difference(bool source) noexcept {
     for(std::size_t bin=0;bin<values_.size();++bin){
         const float phase=float(double(phase_[bin])-2.*double(previous_phase_[bin])+double(older_phase_[bin]));
-        values_[bin]=magnitude_[bin]>config_.magnitude_threshold?std::abs(source_unwrap_phase(phase)):0;
+        values_[bin]=magnitude_[bin]>config_.magnitude_threshold?std::abs(source?native_unwrap_phase(phase):source_unwrap_phase(phase)):0;
     }
 }
 void PreparedHistogramOnset::magnitude_difference() noexcept {
@@ -109,8 +113,8 @@ bool PreparedHistogramOnset::weighted_phase(float& result) noexcept {
     for(std::size_t bin=0;bin<values_.size();++bin)values_[bin]*=magnitude_[bin];
     return histogram_.process(values_,result);
 }
-bool PreparedHistogramOnset::evaluate(float& output) noexcept {
-    if(config_.method==HistogramOnsetMethod::SpectralDifference)magnitude_difference();else phase_difference();
+bool PreparedHistogramOnset::evaluate(float& output,bool source) noexcept {
+    if(config_.method==HistogramOnsetMethod::SpectralDifference)magnitude_difference();else phase_difference(source);
     float result=0;if(!histogram_.process(values_,result))return false;
     if(config_.method==HistogramOnsetMethod::WeightedPhase && !weighted_phase(result))return false;
     commit();output=result;return true;
@@ -130,5 +134,15 @@ bool PreparedHistogramOnset::process_magnitude(std::span<const float> magnitude,
     if(config_.method!=HistogramOnsetMethod::SpectralDifference || magnitude_.empty() || magnitude.size()!=magnitude_.size() ||
        !std::all_of(magnitude.begin(),magnitude.end(),[](float value){return std::isfinite(value) && value>=0;}))return false;
     std::copy(magnitude.begin(),magnitude.end(),magnitude_.begin());return evaluate(output);
+}
+
+bool PreparedHistogramOnset::process_polar_source(std::span<const float> magnitude,std::span<const float> phase,float& output) noexcept {
+    if(magnitude_.empty() || magnitude.size()!=magnitude_.size() ||
+       (config_.method!=HistogramOnsetMethod::SpectralDifference && phase.size()!=magnitude.size()))return false;
+    std::copy(magnitude.begin(),magnitude.end(),magnitude_.begin());
+    if(config_.method!=HistogramOnsetMethod::SpectralDifference)std::copy(phase.begin(),phase.end(),phase_.begin());
+    // evaluate checks actual gated/rescaled histogram values before floor->index
+    // conversion. Undefined original casts are refused without committing history.
+    return evaluate(output,true);
 }
 }

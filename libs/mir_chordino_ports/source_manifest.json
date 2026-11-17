@@ -1,0 +1,138 @@
+{
+  "format": "mir-native-source-port-v1",
+  "repository": "c4dm/nnls-chroma",
+  "revision": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+  "source_tree_sha1": "48b261a7ea2ff122715c810245d55fe16391570a",
+  "source_files": {
+    "CITATION": {
+      "git_blob_sha1": "8e3cf26d1a87f11778b6351f6df3ff7b640cada7",
+      "sha256": "0914fce97c1eb347dd64dc5e082d30d5cce8981a45964c30a8a13c23f3734ed0",
+      "bytes": 309,
+      "mode": "100644"
+    },
+    "COPYING": {
+      "git_blob_sha1": "c7aea1896f776a9dea105ff388d6058a612d4961",
+      "sha256": "67f82e045cf7acfef853ea0f426575a8359161a0a325e19f02b529a87c4b6c34",
+      "bytes": 15131,
+      "mode": "100644"
+    },
+    "Chordino.cpp": {
+      "git_blob_sha1": "d4a41e2fc6306a7c022cccc5e2c66db5e3773982",
+      "sha256": "92b212e8dbe0c044273ad797dc96da9389d56d30ca1db84ef8a8dec898797005",
+      "bytes": 25115,
+      "mode": "100644"
+    },
+    "Chordino.h": {
+      "git_blob_sha1": "3058a86c5ec3eb5144e82bec9905df51518ed9fc",
+      "sha256": "f9c83579bb32f5f7e27277380dbb8d3ad5c577edefc76dd3df42577d48c22681",
+      "bytes": 1536,
+      "mode": "100644"
+    },
+    "Makefile.inc": {
+      "git_blob_sha1": "c799df173e4d1a6ba9296d76c3275f015be48a9e",
+      "sha256": "a9ec5c2cee314ca437bdaa3650c544202218e8009987a088ce1fd1fe2ace9467",
+      "bytes": 864,
+      "mode": "100644"
+    },
+    "Makefile.linux": {
+      "git_blob_sha1": "4344ba6871563705b3b2bf83eb449d3a34f564f4",
+      "sha256": "2f246cc4338c0dc86715c8c2e44dae8e069c5d0ee5c73090ef263fd587bb84cd",
+      "bytes": 246,
+      "mode": "100644"
+    },
+    "NNLSBase.cpp": {
+      "git_blob_sha1": "c74dc06ef034ccee6196dafdf393669cf89ca9b1",
+      "sha256": "b8e4d169fed528d24db0de7239be3e61292e1b81f25979baec3e7c2e05a7e962",
+      "bytes": 15182,
+      "mode": "100644"
+    },
+    "NNLSBase.h": {
+      "git_blob_sha1": "7080c66f6bf3bdd8c23658bcc8786e66da1b29bd",
+      "sha256": "3785d521d8258bceb7b88334eb27b54d5ec6631f880da4f297011e9595c0bc9d",
+      "bytes": 2266,
+      "mode": "100644"
+    },
+    "NNLSChroma.cpp": {
+      "git_blob_sha1": "fc7fc2f442c7a47c265af46341437ed919871ded",
+      "sha256": "873a7f6c19f80b2d65d294f9cdc5effa168ae7aa2670abe5ea602ca65adaa4c8",
+      "bytes": 18982,
+      "mode": "100644"
+    },
+    "NNLSChroma.h": {
+      "git_blob_sha1": "70544a7a90b9ff952c3a3f709114745ba035a059",
+      "sha256": "7e2d29fff36952a0e6b8b97c7d6ae17caeaf86e3dd20e425cda36434eb171622",
+      "bytes": 1472,
+      "mode": "100644"
+    },
+    "README": {
+      "git_blob_sha1": "8a568fea1149f02a4b1886533b0571e07c8f1c3b",
+      "sha256": "d0b25c9ec533a2159e865b43ee1dccac7141fce93efdffea58e043cac39c2ade",
+      "bytes": 10172,
+      "mode": "100644"
+    },
+    "Tuning.cpp": {
+      "git_blob_sha1": "5b878c6b51a6b130f376a49134d331e942860fca",
+      "sha256": "32622a16eac5e2267c28dab202e16fabc814badfc38140116d3cda6955942d48",
+      "bytes": 5849,
+      "mode": "100644"
+    },
+    "Tuning.h": {
+      "git_blob_sha1": "abb5100217c252fae57f1d6827bbd5999abf0ff6",
+      "sha256": "ce63a12031bd4df6d2bf5d2f906f67eb68e039267699dc55eee1e8d51d9a0e8a",
+      "bytes": 1390,
+      "mode": "100644"
+    },
+    "chordextract.cpp": {
+      "git_blob_sha1": "0afc91651f64316e8958c9753cb960439699ebbc",
+      "sha256": "6c98c8da74b1d79667481f58ebe5181a741fa45320880ddb57024cd518c0ee86",
+      "bytes": 4283,
+      "mode": "100644"
+    },
+    "chromamethods.cpp": {
+      "git_blob_sha1": "89c70580d1c66c3f6fac05c17f60aebe68fa7271",
+      "sha256": "a697d312f3da5ce199a0f93f5637b4f713e44c0e37a505089830f1e556e483fa",
+      "bytes": 22231,
+      "mode": "100644"
+    },
+    "chromamethods.h": {
+      "git_blob_sha1": "6593dc6c7990bcb8541c9b9af7a026700d526ed5",
+      "sha256": "30ac888fec953fbe0c895ac9177ee22269423f0fb4bb1474eb33fc7e45d89498",
+      "bytes": 3116,
+      "mode": "100644"
+    },
+    "nnls.c": {
+      "git_blob_sha1": "7f36ba2441b5880307338aff118968a871bf955c",
+      "sha256": "15d687e019bf0f09baf3d2643905b0c01d2cc6cfb72799a4e97a95fb3ae2b9f8",
+      "bytes": 12857,
+      "mode": "100644"
+    },
+    "nnls.h": {
+      "git_blob_sha1": "0c922192db17e0568356652bcb87e10008470ecb",
+      "sha256": "3ec29d6aae6ba0adf0bf9c82ec6284b3b6846f56298097458d0d19342808cae5",
+      "bytes": 236,
+      "mode": "100644"
+    },
+    "plugins.cpp": {
+      "git_blob_sha1": "9fe7379fb4187cd9d95a977fc3fa74d39e9f7418",
+      "sha256": "6df88f930503d0f87d9ff29e66818b17a2eb4d39de7e9507d4566c0a8ed280d8",
+      "bytes": 1488,
+      "mode": "100644"
+    },
+    "viterbi.cpp": {
+      "git_blob_sha1": "b8247648de31f484faa74e145fc0de619c106416",
+      "sha256": "2ef53e9f8325dcf59bce9fe46bf4948d1803125d6786f0a37a80790660932ccd",
+      "bytes": 3301,
+      "mode": "100644"
+    },
+    "viterbi.h": {
+      "git_blob_sha1": "8b8c966e136a8c10c2aa052c76d13f093e89132e",
+      "sha256": "ef810f529154217a308c0575594b7459a9ed542346ec4de37b55d56808178674",
+      "bytes": 914,
+      "mode": "100644"
+    }
+  },
+  "runtime": "local C++ source decomposition; no VampSDK/plugin/upstream binary dependency",
+  "composition": "optional GPL-2.0-or-later research target, excluded from default MIT SDK",
+  "status": "AUTHOR_READY_REQUIRES_INDEPENDENT_REVIEW",
+  "evidence_scope": "Current14 source/binary-bound whole-plugin cases with exact per-call process/EOF group presence, bounded author PASS only. Historical8+6 receipts remain separate and are not reaccepted as executable proof. Independent source/NNLS/Graph/integration review remains open."
+}

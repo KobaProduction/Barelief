@@ -1,0 +1,6 @@
+specific_include_rules = {
+    r'^registry_capture_main[.]cpp$': ['+mir_native_execution/reference_registry.h'],
+    r'^typed_capture_case[.]h$': ['+mir_reference_ports/essentia/native_processor.h'],
+    r'^nnls_forwarding_main[.]cpp$': ['+mir_nnls_math/nnls.h'],
+    r'^.*_main[.]cpp$': ['+mir_reference_ports/essentia'],
+}

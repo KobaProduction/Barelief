@@ -5,12 +5,21 @@
 #include <span>
 
 namespace dsp_kernels {
+enum class QuadraticPeakPolicy {FiniteClamped,SourceQuotient};
+
 template<std::floating_point Real>
-inline Real quadratic_peak_offset(Real left,Real center,Real right) noexcept {
-    if(!std::isfinite(left) || !std::isfinite(center) || !std::isfinite(right))return Real(0);
+inline Real quadratic_peak_offset(Real left,Real center,Real right,
+    QuadraticPeakPolicy policy) noexcept {
+    if(policy==QuadraticPeakPolicy::FiniteClamped &&
+       (!std::isfinite(left) || !std::isfinite(center) || !std::isfinite(right)))return Real(0);
     const Real denominator=left-Real(2)*center+right;
+    if(policy==QuadraticPeakPolicy::SourceQuotient)return Real(.5*((left-right)/denominator));
     if(denominator>=0)return Real(0);
     return std::clamp(Real(.5)*(left-right)/denominator,Real(-.5),Real(.5));
+}
+template<std::floating_point Real>
+inline Real quadratic_peak_offset(Real left,Real center,Real right) noexcept {
+    return quadratic_peak_offset(left,center,right,QuadraticPeakPolicy::FiniteClamped);
 }
 inline double quadratic_peak_offset(double left,double center,double right) noexcept {
     return quadratic_peak_offset<double>(left,center,right);

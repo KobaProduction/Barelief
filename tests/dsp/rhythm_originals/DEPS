@@ -1,0 +1,6 @@
+# Original Essentia headers are confined to this pinned test-only oracle probe.
+specific_include_rules = {
+    r'^essentia_global_native_probe[.]cpp$': [
+        '+algorithms/rhythm/onsetdetectionglobal.h',
+    ],
+}

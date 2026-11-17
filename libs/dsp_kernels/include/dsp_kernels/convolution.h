@@ -3,6 +3,20 @@
 #include <span>
 namespace dsp_kernels {
 enum class SameConvolutionCrop {Largest,Input};
+// Zero outside the input extent. Terms are accumulated in increasing tap
+// order with the specified accumulator type. Callers supply a signed position
+// in the full linear convolution (sample index + explicit crop origin).
+template<typename Sum,typename Sample,typename Coefficient>
+Sum zero_padded_convolution_sample(std::span<const Sample> input,std::span<const Coefficient> kernel,
+                                    std::ptrdiff_t position) noexcept {
+    Sum value=0;
+    if(position<0)return value;
+    for(std::size_t k=0;k<kernel.size() && k<=std::size_t(position);++k){
+        const auto source=std::size_t(position)-k;
+        if(source<input.size())value+=static_cast<Sum>(input[source]*kernel[k]);
+    }
+    return value;
+}
 // Zero-padded linear convolution with NumPy's one-dimensional 'same' crop.
 // Default Largest crop yields max(input.size(),kernel.size()) values; empty kernel
 // is an explicit bypass. Empty input yields no values. Disjoint input/output,

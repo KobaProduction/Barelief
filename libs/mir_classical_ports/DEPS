@@ -1,0 +1,1 @@
+include_rules = ['+mir_classical_ports', '+mir_reference_ports', '+rhythm_reference_ports', '+dsp_kernels', '-domain', '-application', '-dataflow_runtime', '-bdsp_protocol', '-control', '-embedded_support']
