@@ -1,3 +1,5 @@
+#include <pipeline/graph_value_access.h>
+#include <desktop/editor_project_access.h>
 #include "isolated_gui_platform.h"
 #include "../support/synthetic_capture.h"
 #include "editor_ui_test_fixture.h"
@@ -19,6 +21,7 @@
 #include <QMenu>
 #include <QAction>
 #include <QtTest/QSignalSpy>
+#include <algorithm>
 #include <cstdio>
 #include <stdexcept>
 static void require(bool ok,const char* text){if(!ok)throw std::runtime_error(text);}
@@ -57,8 +60,8 @@ static WorkspaceDock* trigger(QtNodes::DataFlowGraphicsScene* scene,int node,con
     }
     WorkspaceDock* created=nullptr;const auto current=docks(node);for(auto* dock:current)if(!before.contains(dock))created=dock;require(created && !created->isClosed(),"New representation remains closed");return created;
 }
-static domain::NumericProcessingGraph action_graph(){
-    auto graph=numeric_basic_signal_graph();
+static application::editor_graph::NumericProcessingGraph action_graph(){
+    auto graph=pipeline::editor_graph(numeric_basic_signal_graph());
     auto single=numeric_editor::default_node("FFTView");
     single.id=9;
     graph.nodes.push_back(std::move(single));
@@ -79,13 +82,13 @@ static void verify_catalog_models(QtNodes::NodeDelegateModelRegistry& registry){
         const auto* view=dynamic_cast<const AudioNodeModel*>(model.get());
         require(view && view->name()==kind,"Registered graph view factory lost its stable kind");
         auto configured=numeric_editor::default_node(kind);
-        domain::ResolvedProcessingNode resolved;
-        require(bool(domain::resolve_processing_node(configured,numeric_editor::limits(),resolved)) &&
-            resolved.role==domain::NodeRole::Sink && !domain::data_inputs(configured).empty(),
+        application::editor_graph::ResolvedProcessingNode resolved;
+        require(bool(application::editor_graph::resolve_processing_node(configured,numeric_editor::limits(),resolved)) &&
+            resolved.role==application::editor_graph::NodeRole::Sink && !application::editor_graph::data_inputs(configured).empty(),
             "Registered graph view lacks a valid sink contract");
     }
 }
-static desktop::NumericDraftPresentation graph_settings(const domain::NumericProcessingGraph& graph){
+static desktop::NumericDraftPresentation graph_settings(const application::editor_graph::NumericProcessingGraph& graph){
     desktop::NumericDraftPresentation settings;
     settings.application_settings={{"ui",QJsonObject{{"autosave_enabled",false},{"pipeline_auto_apply",false},{"graph_rendering",QJsonObject{{"gui_fps_mode","fixed"},{"gui_target_fps",1}}},{"language","en"},{"theme","light"},{"show_data_flow",true},{"show_raw_samples",false},{"show_amplitudes",false},{"show_test_amplitudes",false},{"show_spectrogram",false}}}};
     int position=0;for(const auto& node:graph.nodes){settings.positions[QString::number(node.id)]=QJsonObject{{"x",(position%4)*10000},{"y",(position/4)*10000}};++position;}
@@ -94,6 +97,10 @@ static desktop::NumericDraftPresentation graph_settings(const domain::NumericPro
 static void verify_single_input_menu(QtNodes::DataFlowGraphicsScene* scene,int node){
     auto& graph=static_cast<NumericEditorGraphModel&>(scene->graphModel());
     auto* model=graph.delegateModel<AudioNodeModel>(node);
+    const auto inputs=application::editor_graph::data_inputs(*model->numeric_node());
+    require(std::any_of(inputs.begin(),inputs.end(),[](const auto& port){
+        return port.id==application::editor_graph::frequency_step_input;
+    }),"FFT view must keep the explicit frequency-axis input");
     const auto before=graph.save();
     QSignalSpy parameters(model,&AudioNodeModel::parameter_values_changed);
     QSignalSpy redraw(model,&AudioNodeModel::requestNodeUpdate);
@@ -174,17 +181,17 @@ static void verify_no_apply(CoreApplication& app,const QSignalSpy& applied,quint
     require(applied.isEmpty() && !app.presenter().graph_request_pending() && preApply.graph_revision==initialRevision &&
         preApply.statuses.value("analyzer").state==pipeline::State::Running,"Graph opening changed the working core");
 }
-static void verify_dock_bindings(const QList<WorkspaceDock*>& requested,const domain::NumericProcessingGraph& graph,
+static void verify_dock_bindings(const QList<WorkspaceDock*>& requested,const application::editor_graph::NumericProcessingGraph& graph,
                                  CoreApplication& app){
     for(auto* dock:requested){
         const auto binding=dock->property("numericEndpoint").toMap();const auto id=dock->property("graphNode").toInt();
-        const domain::ConfiguredProcessingNode* configured=nullptr;
+        const application::editor_graph::ConfiguredProcessingNode* configured=nullptr;
         for(const auto& node:graph.nodes)if(node.id==id)configured=&node;
-        require(configured,"Dock node ID drifted");domain::ResolvedProcessingNode resolved;
-        require(bool(domain::resolve_processing_node(*configured,numeric_editor::limits(),resolved)),"Bound node invalid");
+        require(configured,"Dock node ID drifted");application::editor_graph::ResolvedProcessingNode resolved;
+        require(bool(application::editor_graph::resolve_processing_node(*configured,numeric_editor::limits(),resolved)),"Bound node invalid");
         require(binding["node"].toInt()==id && binding["graph"].toString()==QString::fromStdString(graph.graph_id) &&
             binding["device"].toString()==app.presenter().device_id() && binding["port"].toInt()==0 &&
-            binding["direction"].toString()==(resolved.role==domain::NodeRole::Sink?"input":"output"),"Actual runtime binding has wrong endpoint semantic/identity");
+            binding["direction"].toString()==(resolved.role==application::editor_graph::NodeRole::Sink?"input":"output"),"Actual runtime binding has wrong endpoint semantic/identity");
     }
 }
 static void verify_floating_editor(MainWindow* window,SchemeEditorWidget* editor,
@@ -198,7 +205,7 @@ static void verify_floating_editor(MainWindow* window,SchemeEditorWidget* editor
     require(scoped->sharesHost(flow),"Opening from floating editor targeted another pipeline host");
     require(!external->isClosed() && external->isFloating(),"Floating editor open stole earlier external representation");
 }
-static void run_action_scenario(CoreApplication& app,const domain::NumericProcessingGraph& graph){
+static void run_action_scenario(CoreApplication& app,const application::editor_graph::NumericProcessingGraph& graph){
     QElapsedTimer elapsed;elapsed.start();
     app._ctx.file_configs.ui.autosave_enabled=false;
     auto* window=editor_ui_test_fixture::main_window(require);window->show();

@@ -1,3 +1,4 @@
+#include <pipeline/graph_editor_access.h>
 #include <core_app/scheme_editor/audio_node_model.h>
 #include <core_app/scheme_editor/numeric_editor_model.h>
 #include <core_app/scheme_editor/node_parameter_model.h>
@@ -7,8 +8,9 @@
 #include <core_app/numeric_btrack_reference_graph.h>
 #include <core_app/example_presentation.h>
 #include <core_app/plot_composition.h>
+#include <application/display_analysis.h>
 #include <dataflow_runtime/runtime.h>
-#include <dsp_kernels/dsp.h>
+#include <domain/signal/contracts.h>
 #include <QApplication>
 #include <QUndoStack>
 #include <QCheckBox>
@@ -67,13 +69,13 @@ void ports(const std::shared_ptr<QtNodes::NodeDelegateModelRegistry>& registry,c
     check(shown.delegateModel<AudioNodeModel>(id)->dc_outputs_shown() && shown.delegateModel<AudioNodeModel>(id)->nPorts(QtNodes::PortType::Out)==count,"explicit show persists without connection");
     check(!AudioNodeModel::valid_presentation({{"show_dc_outputs",QStringLiteral("true")}}),"malformed visibility flag rejected");
 }
-void projection_pair(domain::ConfiguredProcessingNode& node,const signal_contracts::NumericContract& real,std::size_t imaginary_count){
-    auto imaginary=real;imaginary.quantity=signal_contracts::Quantity::SpectrumImaginary;imaginary.shape.extents[0]={imaginary_count,imaginary_count};
-    check(domain::own_processing_contract(real,numeric_editor::limits().frame,65536,node.inputs[0].contract)==signal_contracts::Status::ok,"own explicit real spectrum");
-    check(domain::own_processing_contract(imaginary,numeric_editor::limits().frame,65536,node.inputs[1].contract)==signal_contracts::Status::ok,"own explicit imaginary spectrum");
+void projection_pair(application::editor_graph::ConfiguredProcessingNode& node,const application::editor_numeric::NumericContract& real,std::size_t imaginary_count){
+    auto imaginary=real;imaginary.quantity=application::editor_numeric::Quantity::SpectrumImaginary;imaginary.shape.extents[0]={imaginary_count,imaginary_count};
+    check(application::editor_graph::own_processing_contract(real,numeric_editor::limits().frame,65536,node.inputs[0].contract)==application::editor_numeric::Status::ok,"own explicit real spectrum");
+    check(application::editor_graph::own_processing_contract(imaginary,numeric_editor::limits().frame,65536,node.inputs[1].contract)==application::editor_numeric::Status::ok,"own explicit imaginary spectrum");
 }
 void spectrum_normalization_controls(){
-    using namespace domain;using namespace signal_contracts;
+    using namespace application::editor_graph;using namespace application::editor_numeric;
     auto node=numeric_editor::default_node("AmplitudePhase");
     check(std::any_of(node.inputs.begin(),node.inputs.end(),[](const auto& p){return p.id==window_size_input;}),"amplitude/phase exposes explicit N input");
     check(numeric_parameter_key("AmplitudePhase",window_size_input)=="fft_size","N binds the registered amplitude/phase setting");
@@ -83,40 +85,45 @@ void spectrum_normalization_controls(){
     check(normalize && normalize->primary && std::get<bool>(normalize->read()),"normalization checkbox is visible and defaults on");
     const auto* half=parameters.field("positive_half");check(half && half->primary,"input spectrum layout is explicit");
     auto array=std::get<NumericContract>(node.inputs[0].contract.view());array.shape.extents[0]={129,129};
-    std::array<OwnedProcessingContract,3> outputs;
+    std::array<domain::OwnedProcessingContract,3> outputs;
     node.parameters=TransformProcessingParameters{{{"fft_size",NumericLiteral{std::uint64_t{256}}},{"representation",std::string{"psd"}},{"normalize",false},{"sample_rate",NumericLiteral{std::uint64_t{48000}}}}};
     projection_pair(node,array,129);
-    check(amplitude_phase_output_contracts(node,array,outputs)==Status::ok,"derive projection from explicit N and Re/Im geometry");
-    auto value=std::get<NumericContract>(outputs[0].view());
+    const auto input=pipeline::core_editor_owned_contract(node.inputs[0].contract);
+    const auto numeric=std::get<signal_contracts::NumericContract>(input.view());
+    check(domain::amplitude_phase_output_contracts(pipeline::core_editor_node(node),numeric,outputs)==signal_contracts::Status::ok,"derive projection from explicit N and Re/Im geometry");
+    auto owner=pipeline::editor_owned_contract(outputs[0]);
+    auto value=std::get<NumericContract>(owner.view());
     check(value.quantity==Quantity::SpectrumPower && value.unit==NumericUnit::SquaredAmplitude,"unnormalized PSD is labelled raw squared magnitude");
     check(value.coordinates[0].step==Ratio{48000,256},"frequency axis uses declared half-spectrum N");
     std::get<TransformProcessingParameters>(node.parameters).values[0].value=NumericLiteral{std::uint64_t{512}};
-    check(amplitude_phase_output_contracts(node,array,outputs)==Status::incompatible_contract,"bounded source slices belong after the full spectral projection");
+    check(domain::amplitude_phase_output_contracts(pipeline::core_editor_node(node),numeric,outputs)==signal_contracts::Status::incompatible_contract,"bounded source slices belong after the full spectral projection");
     std::get<TransformProcessingParameters>(node.parameters).values[0].value=NumericLiteral{std::uint64_t{129}};
     std::get<TransformProcessingParameters>(node.parameters).values.push_back({"positive_half",false});
-    check(amplitude_phase_output_contracts(node,array,outputs)==Status::ok,"explicit full-spectrum N admits the declared non-DC bins");
-    value=std::get<NumericContract>(outputs[0].view());check(value.coordinates[0].step==Ratio{48000,129},"full spectrum excludes separate DC according to explicit N");
+    check(domain::amplitude_phase_output_contracts(pipeline::core_editor_node(node),numeric,outputs)==signal_contracts::Status::ok,"explicit full-spectrum N admits the declared non-DC bins");
+    owner=pipeline::editor_owned_contract(outputs[0]);
+    value=std::get<NumericContract>(owner.view());
+    check(value.coordinates[0].step==Ratio{48000,129},"full spectrum excludes separate DC according to explicit N");
     std::get<TransformProcessingParameters>(node.parameters).values[0].value=NumericLiteral{std::uint64_t{128}};
-    check(amplitude_phase_output_contracts(node,array,outputs)==Status::incompatible_contract,"explicit N rejects a plane beyond its declared spectral bounds");
+    check(domain::amplitude_phase_output_contracts(pipeline::core_editor_node(node),numeric,outputs)==signal_contracts::Status::incompatible_contract,"explicit N rejects a plane beyond its declared spectral bounds");
 }
-void select_projection(QComboBox& control,dsp_kernels::SpectrumProjection projection) {
-    const auto variants=dsp_kernels::amplitude_spectrum_projections();
+void select_projection(QComboBox& control,application::display_analysis::SpectrumProjection projection) {
+    const auto variants=application::display_analysis::amplitude_spectrum_projections();
     const auto selected=std::find(variants.begin(),variants.end(),projection);
     check(selected!=variants.end(),"projection enum is registered");
     const auto index=control.findData(int(selected-variants.begin()));
     check(index>=0,"registered projection has a control value");
     control.setCurrentIndex(index);
 }
-void check_amplitude_output(const AudioNodeModel& node,signal_contracts::Quantity quantity,signal_contracts::NumericUnit unit) {
-    using namespace signal_contracts;
+void check_amplitude_output(const AudioNodeModel& node,application::editor_numeric::Quantity quantity,application::editor_numeric::NumericUnit unit) {
+    using namespace application::editor_numeric;
     const auto& port=node.numeric_node()->outputs.front();
     const auto value=std::get<NumericContract>(port.contract.view());
     check(port.id==domain::processing_output && value.dtype==DType::Float32 && value.shape.rank==Rank::Vector &&
           value.quantity==quantity && value.unit==unit,"projection control updates the amplitude output contract");
 }
 void normalization_widget(){
-    using namespace signal_contracts;
-    using dsp_kernels::SpectrumProjection;
+    using namespace application::editor_numeric;
+    using application::display_analysis::SpectrumProjection;
     for(const auto* language:{"ru","en"})for(const auto* theme:{"light","dark"}){
         ui::Language::instance().set(language);ui::Theme::instance().set(theme);
         NumericEditorGraphModel graph(registry());const auto id=graph.addNode("AmplitudePhase");
@@ -152,7 +159,7 @@ const NumericExampleGraph& rhythm_preset(const std::vector<NumericExampleGraph>&
     return *found;
 }
 void rhythm_preset_labels(const NumericExampleGraph& example) {
-    NumericEditorGraphModel editor(registry());check(editor.set_numeric_graph(example.graph),"explicit rhythm method imports");
+    NumericEditorGraphModel editor(registry());check(editor.set_numeric_graph(pipeline::editor_graph(example.graph)),"explicit rhythm method imports");
     apply_example_labels(&editor,example);
     const auto* selector=editor.delegateModel<AudioNodeModel>(200);
     check(selector&&selector->selected_input()==1&&selector->numeric_node()->inputs.size()==4,"Loopback selected by default and microphone absent");
@@ -196,7 +203,7 @@ void generated_metric_names(){
 void common_operation_controls(){
     auto extraction=numeric_editor::default_node("IndexExtract");NodeParameterModel fields;fields.setNode(extraction,true);
     check(fields.field("mode") && fields.field("index") && !fields.field("axis"),"scalar extraction exposes element settings");
-    extraction.parameters=domain::TransformProcessingParameters{{{"mode",signal_contracts::NumericLiteral{std::uint64_t{1}}}}};
+    extraction.parameters=application::editor_graph::TransformProcessingParameters{{{"mode",signal_contracts::NumericLiteral{std::uint64_t{1}}}}};
     fields.setNode(extraction,true);
     check(fields.field("axis") && fields.field("indices") && fields.field("first") && !fields.field("index"),"axis extraction exposes selection settings without scalar-only controls");
     check(!domain::node_kind("ArrayReindex") && !numeric_editor::catalog().contains("ArrayReindex"),"duplicate extractor is retired");
@@ -236,7 +243,7 @@ void shipped_window_dependency_branches(){
         NumericRuntimeProfile profile{{128,256,16,32,1048576,16*1048576,{8,131072,524288,16384,256,8192}},{{16*1048576,32*1048576,16*1048576,1048576},0,192*1048576},{32768,8,262144,262144,16*1048576},{true,true,true}};profile.music_enabled=true;
         std::shared_ptr<const PreparedGraph> plan;std::unique_ptr<RuntimeContext> state;
         check(PreparedGraph::prepare_numeric(example.graph,profile,plan,state)==Status::ok,"spectral-mix complete cloned branch passes runtime admission");
-        NumericEditorGraphModel editor(registry());check(editor.set_numeric_graph(example.graph),"spectral-mix complete branch imports in actual GUI model");
+        NumericEditorGraphModel editor(registry());check(editor.set_numeric_graph(pipeline::editor_graph(example.graph)),"spectral-mix complete branch imports in actual GUI model");
     }
 }
 void rhythm_node_ports(){
@@ -248,7 +255,7 @@ void rhythm_node_ports(){
         auto* model=editor.delegateModel<AudioNodeModel>(id);
         check(model && model->nPorts(QtNodes::PortType::Out)==domain::rhythm_output_count,"all rhythm outputs visible");
         for(const domain::PortId port:{0,1}){
-            using namespace signal_contracts;
+            using namespace application::editor_numeric;
             const auto& output=model->numeric_node()->outputs[port];
             const auto contract=std::get<NumericContract>(output.contract.view());
             check(output.id==port && contract.dtype==DType::Float32 && contract.shape.rank==Rank::Scalar,
@@ -256,7 +263,7 @@ void rhythm_node_ports(){
         }
         check(model->parameter_model()->field("feature_rate_fps") && model->parameter_model()->field("mode"),"rhythm settings registered");
         NumericEditorGraphModel example(models);
-        check(example.set_numeric_graph(numeric_rhythm_graph()),"rhythm example imports in actual GUI model");
+        check(example.set_numeric_graph(pipeline::editor_graph(numeric_rhythm_graph())),"rhythm example imports in actual GUI model");
         const auto saved=example.save();NumericEditorGraphModel restored(models);restored.load(saved);
         check(restored.numeric_graph().nodes.size()==example.numeric_graph().nodes.size(),"rhythm example survives save/load");
     }

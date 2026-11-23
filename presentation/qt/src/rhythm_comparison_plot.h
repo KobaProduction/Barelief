@@ -18,7 +18,7 @@ public:
     std::uint64_t accepted_rows() const noexcept{return accepted_rows_;}
     std::size_t history_capacity() const noexcept{return receipt_capacity_;}
     std::size_t history_columns() const noexcept{return accepted_rows_?96:0;}
-    signal_contracts::FrameStamp last_stamp() const noexcept{return receipt_stamp_;}
+    pipeline::SessionFrameStamp last_stamp() const noexcept{return receipt_stamp_;}
 protected:
     void paintEvent(QPaintEvent*) override;
 private:
@@ -30,12 +30,12 @@ private:
     std::uint64_t ordinal_=0;
     std::uint64_t accepted_rows_=0;
     std::size_t receipt_capacity_=0;
-    signal_contracts::FrameStamp receipt_stamp_;
+    pipeline::SessionFrameStamp receipt_stamp_;
     void paint_history(QPainter&,const QRect&);
     void paint_preview(QPainter&,const QRect&);
     void append_observer(std::span<const std::uint8_t>,std::uint64_t ordinal);
     void reset_history();
-    void record_receipt(const pipeline::DeliveredNumericHistoryRow&,signal_contracts::FrameStamp);
+    void record_receipt(const pipeline::DeliveredNumericHistoryRow&,pipeline::SessionFrameStamp);
     void append_history_row(const pipeline::DeliveredNumericHistoryRow&);
 };
 }

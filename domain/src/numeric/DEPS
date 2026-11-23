@@ -1,4 +1,5 @@
 include_rules = [
     '-domain/music', '-domain/signal', '-domain/processing_contracts.h',
     '-domain/graph/node_factory.h',
+    '+dsp_kernels/array_transform.h',
 ]

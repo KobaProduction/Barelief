@@ -1,3 +1,5 @@
+#include <desktop/editor_project_access.h>
+#include <graph_core/data_exchange.h>
 #include <bdsp_protocol/numeric_data_message.h>
 #include <QQuickWidget>
 #include <QQuickItem>
@@ -90,7 +92,7 @@ static void rename_actions(gui_fixture::App& fixture,CoreApplication& app,Worksp
         ui::Language::instance().set("ru");
         check(namedGraph->windowTitle()==defaultGraphTitle,"Default graph name no longer localized");
         QTest::qWait(400);
-        domain::NumericProcessingGraph processingAfterRename;QByteArray processingBytesAfterRename;check(fixture.editor->numeric_draft(processingAfterRename) && bool(desktop::encode_numeric_graph(processingAfterRename,processingBytesAfterRename)),"Read processing after presentation rename");
+        application::editor_graph::NumericProcessingGraph processingAfterRename;QByteArray processingBytesAfterRename;check(fixture.editor->numeric_draft(processingAfterRename) && bool(desktop::encode_numeric_graph(processingAfterRename,processingBytesAfterRename)),"Read processing after presentation rename");
         if(processingBytesAfterRename!=processingBytesBeforeRename || fixture.editor->history().count()!=undoBeforeRename+3 || app.presenter().client().snapshot().graph_revision!=revisionBeforeRename)std::fprintf(stderr,"Rename diagnostic processing_equal=%d undo=%d expected=%d revision=%llu expected=%llu pending=%d\n",int(processingBytesAfterRename==processingBytesBeforeRename),fixture.editor->history().count(),undoBeforeRename+3,(unsigned long long)app.presenter().client().snapshot().graph_revision,(unsigned long long)revisionBeforeRename,int(app.presenter().graph_request_pending()));
         check(processingBytesAfterRename==processingBytesBeforeRename && fixture.editor->history().count()==undoBeforeRename+3 &&
               app.presenter().client().snapshot().graph_revision==revisionBeforeRename,"Three accepted renames must be presentation-only undo commands without changing the applied graph revision");
@@ -151,7 +153,7 @@ static void graph_names(gui_fixture::App& fixture,CoreApplication& app,MainWindo
         }
         check(namedGraph->contextMenuPolicy()!=Qt::ActionsContextMenu && !namedGraph->findChild<QAction*>("graphRename"),"Canvas still exposes rename context action");
         QTest::qWait(400);
-        domain::NumericProcessingGraph processingBeforeRename;check(fixture.editor->numeric_draft(processingBeforeRename),"Read processing before presentation rename");QByteArray processingBytesBeforeRename;check(bool(desktop::encode_numeric_graph(processingBeforeRename,processingBytesBeforeRename)),"Encode processing before presentation rename");
+        application::editor_graph::NumericProcessingGraph processingBeforeRename;check(fixture.editor->numeric_draft(processingBeforeRename),"Read processing before presentation rename");QByteArray processingBytesBeforeRename;check(bool(desktop::encode_numeric_graph(processingBeforeRename,processingBytesBeforeRename)),"Encode processing before presentation rename");
         const auto revisionBeforeRename=app.presenter().client().snapshot().graph_revision;
         const auto undoBeforeRename=fixture.editor->history().count();
         const auto renameTo=[&](const QString& name,bool accept=true,QPushButton* origin=nullptr) {
@@ -799,7 +801,7 @@ static void live_registry_settings(CoreApplication& app,MainWindow* window,QLine
             check(endpoint.listen(QHostAddress::LocalHost, 0), "External processor fixture listen");
             const auto uuid = QUuid::createUuid();
             AggregatorClient processor({uuid, ComponentType::core, endpoint.port()});
-            processor.set_capabilities({{"control_version",4},{"data_version",int(bdsp_protocol::numeric_data::PayloadVersion)},{"stream_port",endpoint.port()},
+            processor.set_capabilities({{"control_version",4},{"data_version",int(graph_core::data_exchange::PayloadVersion)},{"stream_port",endpoint.port()},
                 {"publisher_incarnation",QString::number(external.snapshot().epoch)},
                 {"graph_revision",QString::number(external.snapshot().graph_revision)},{"streams",QJsonArray{}}});
             processor.connect_to_aggregator_server(QHostAddress::LocalHost, directory.serverPort(), 1000);

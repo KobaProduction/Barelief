@@ -1,6 +1,6 @@
-#include <application/processing_control.h>
+#include <graph_core/processing_control.h>
 #include "canonical_runtime_test_fixture.h"
-using namespace application;
+using namespace graph_core;
 using canonical_test::check;
 struct Clock final:ControlClock{std::uint64_t now=100;std::uint64_t now_ms()const noexcept override{return now;}};
 struct Runtime final:ProcessingControlRuntimePort {
@@ -17,7 +17,7 @@ struct Runtime final:ProcessingControlRuntimePort {
 struct Persistence final:ProcessingPersistencePort{int writes=0;Status status=Status::ok;std::uint64_t revision=0;Status persist_applied(const ProcessingDTO&,std::uint64_t r)override{++writes;if(status==Status::ok)revision=r;return status;}};
 struct Fixture {
  Clock clock;Runtime runtime;Persistence persistence;ProcessingCapabilities caps;std::array<ControlSessionSlot,2> slots;
- explicit Fixture(std::uint64_t ttl=30000,std::size_t sessions=2){auto p=canonical_test::profile();caps.numeric=NumericProcessingCapabilities{dataflow_runtime::PreparedGraph::numeric_capabilities(p),{p.admission,p.resources}};caps.explicit_persist=true;caps.control.max_sessions=sessions;caps.control.prepared_ttl_ms=ttl;const auto snapshot=control_snapshot_bytes(caps);check(snapshot.has_value(),"bounded control snapshot");caps.control.max_replay_bytes_per_session=*snapshot;caps.control.max_replay_bytes_total=slots.size()*(*snapshot);caps.control.max_control_scratch_bytes=*snapshot;}
+ explicit Fixture(std::uint64_t ttl=30000,std::size_t sessions=2,std::size_t edges=64){auto p=canonical_test::profile();p.admission.max_edges=edges;caps.numeric=NumericProcessingCapabilities{dataflow_runtime::PreparedGraph::numeric_capabilities(p),{p.admission,p.resources}};caps.explicit_persist=true;caps.control.max_sessions=sessions;caps.control.prepared_ttl_ms=ttl;const auto snapshot=control_snapshot_bytes(caps);check(snapshot.has_value(),"bounded control snapshot");caps.control.max_replay_bytes_per_session=*snapshot;caps.control.max_replay_bytes_total=slots.size()*(*snapshot);caps.control.max_control_scratch_bytes=*snapshot;}
 };
 static ProcessingDTO dto(){ProcessingDTO d;d.numeric=numeric_test_graph(canonical_test::fft_size);return d;}
 struct ControlScenario {
@@ -137,6 +137,42 @@ static void exact_numeric_replay() {
  set_amplitude(scenario.data,-0.0);
  check(scenario.service.submit(scenario.a.identity,{1,0},PrepareProcessing{&scenario.data}).error==ControlError::conflict&&scenario.fixture.runtime.prepares==1,"negative zero collapsed by replay");
 }
+static domain::ConfigurationBinding add_legacy_control_view(domain::NumericProcessingGraph& graph,std::size_t count) {
+ const domain::ConfigurationBinding legacy{15,10,domain::ConfigurationRole::FrequencyGrid,domain::ConfigurationRole::FrequencyGrid};
+ graph.configuration_bindings.insert(graph.configuration_bindings.end(),count,legacy);
+ return legacy;
+}
+static void bounded_prepare_replay_projection() {
+ auto data=dto();auto& graph=*data.numeric;
+ const auto execution_links=graph.configuration_bindings.size();
+ constexpr std::size_t count=262144;
+ const auto legacy=add_legacy_control_view(graph,count);
+ Fixture fixture(30000,1,graph.edges.size()+execution_links);
+ ProcessingControlService service(fixture.runtime,fixture.clock,fixture.caps,fixture.slots,93,&fixture.persistence);
+ const auto client=service.open_session(1).identity;
+ const CommandHeader header{1,0};
+ std::size_t maximum=0;canonical_test::maximum_allocation=&maximum;
+ const auto prepared=service.submit(client,header,PrepareProcessing{&data});
+ canonical_test::maximum_allocation=nullptr;
+ check(prepared.accepted&&maximum<count*sizeof(legacy),"CONTROL staged a copy of presentation links outside the budget");
+ const auto& cached=fixture.slots[0].request_processing;
+ check(cached&&cached->numeric&&cached->numeric->configuration_bindings.size()==execution_links,
+       "CONTROL replay retains only execution associations");
+ check(graph.configuration_bindings.size()==execution_links+count&&graph.configuration_bindings.back()==legacy,
+       "CONTROL changed caller metadata");
+ graph.configuration_bindings.back().from=8000;
+ const auto replay=service.submit(client,header,PrepareProcessing{&data});
+ check(replay.accepted&&replay.prepared_token==prepared.prepared_token&&fixture.runtime.prepares==1,
+       "presentation-only change invalidated Prepare replay");
+ graph.configuration_bindings.back().to=graph.nodes.front().id;
+ check(service.submit(client,header,PrepareProcessing{&data}).error==ControlError::conflict,"different execution request replayed");
+ maximum=0;canonical_test::maximum_allocation=&maximum;
+ const auto refused=service.submit(client,{2,0},PrepareProcessing{&data});
+ canonical_test::maximum_allocation=nullptr;
+ check(refused.error==ControlError::limit_exceeded&&maximum<count*sizeof(legacy)&&fixture.runtime.prepares==1,
+       "CONTROL exceeded execution edge count before staging");
+ check(fixture.slots[0].last_reply.prepared_token==prepared.prepared_token,"limit refusal replaced the cached reply");
+}
 struct ObservationScenario {
  Fixture fixture;
  ProcessingControlService service;
@@ -175,4 +211,4 @@ static void single_input_mixer_control() {
  const auto edited=scenario.service.submit(scenario.a.identity,{3,1},SetNumericProcessingParameters{7000,parameters,true});
  check(edited.accepted&&edited.state.revision==2,"single weight parameter update reaches canonical admission");
 }
-int main(){replay_faults();boundaries();expiry_before_returns();exact_numeric_replay();owner_observation();single_input_mixer_control();std::puts("canonical control replay/faults/TTL/limits/exact numeric oracles PASS");}
+int main(){replay_faults();boundaries();expiry_before_returns();exact_numeric_replay();bounded_prepare_replay_projection();owner_observation();single_input_mixer_control();std::puts("canonical control replay/faults/TTL/limits/exact numeric oracles PASS");}

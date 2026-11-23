@@ -1,4 +1,5 @@
 #pragma once
+#include <application/editor_contracts.h>
 #include "core_app/scheme_editor/audio_node_model.h"
 #include "barelief/ui_text.h"
 #include <QGridLayout>
@@ -66,7 +67,7 @@ private:
         return ui::text(preview.available?"Available":preview.sequence_seen?"Unavailable":"Waiting for data");
     }
     void append_preview(const AudioNodeModel::DiagnosticPreview& preview,PreviewText& text) const {
-        const auto port=ui::text(preview.direction==domain::PortDirection::Output?"Output port %1":"Input port %1").arg(preview.port);
+        const auto port=ui::text(preview.direction==application::editor_graph::PortDirection::Output?"Output port %1":"Input port %1").arg(preview.port);
         const bool available=activity_.isEmpty() && preview.available;
         text.statuses.append(port+" · "+(enabled_?QString{}:ui::text("Bypass")+" · ")+preview_status(preview));
         text.labels.append(ui::text(preview.count_source.toUtf8().constData()));

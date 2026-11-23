@@ -1,3 +1,5 @@
+#include <application/editor_contracts.h>
+#include <application/frequency_analysis.h>
 #include <core_app/music_analysis_dialog.h>
 #include "music_frequency_model.h"
 #include <core_app/scheme_editor/numeric_node_operations.h>
@@ -18,7 +20,6 @@
 #include <QMouseEvent>
 #include <barelief/ui_text.h>
 #include <offline/music_analysis.h>
-#include <dsp_kernels/frequency_measurements.h>
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
@@ -79,8 +80,8 @@ protected:
         option->features|=QStyleOptionViewItem::WrapText;
     }
 };
-QString track_summary(const dsp_kernels::CompositionStatistics& track,double fallback){
-    const auto rate=dsp_kernels::measurement_rate(track,fallback);
+QString track_summary(const application::frequency_analysis::CompositionStatistics& track,double fallback){
+    const auto rate=application::frequency_analysis::measurement_rate(track,fallback);
     return ui::text("%1 · %2 s\n%3 → %4 Hz")
         .arg(ui::text(track.active_frames?"Scanned":"Digital silence"))
         .arg(double(track.samples)/rate,0,'f',1).arg(track.source_sample_rate?track.source_sample_rate:rate).arg(rate);
@@ -148,7 +149,7 @@ private:
 };
 QPushButton* button(const char* title,const char* name,QWidget* parent){auto* b=new QPushButton(parent);ui::bind(b,"text",title);b->setObjectName(name);return b;}
 QLabel* label(const char* title,QWidget* parent){auto* l=new QLabel(parent);l->setWordWrap(true);ui::bind(l,"text",title);return l;}
-QString cadence_caption(const dsp_kernels::ProfileTraining& training){
+QString cadence_caption(const application::frequency_analysis::ProfileTraining& training){
     if(!training.interval_numerator)return ui::text("Fixed hop: %1 samples").arg(training.hop);
     return ui::text("Interval: %1/%2 s (fractional sample steps)").arg(qulonglong(training.interval_numerator)).arg(qulonglong(training.interval_denominator));
 }
@@ -191,7 +192,7 @@ struct MusicAnalysisDialog::State {
     QComboBox* track_units=nullptr;
     QComboBox* channel_policy=nullptr;
     QSpinBox* channel_index=nullptr;
-    const dsp_kernels::FrequencyProfile& active_profile()const {
+    const application::frequency_analysis::FrequencyProfile& active_profile()const {
         return curve_analysis && curve_ready?curve_analysis->selected():document.profile;
     }
     Curve* fitted=nullptr;
@@ -225,7 +226,7 @@ struct MusicAnalysisDialog::State {
     void update_preview(){
         const auto& c=document.profile.compatibility;
         image->preview=preview;image->reference=reference->value();image->floor_db=auto_axes->isChecked()?-120:axis_minimum->value();
-        image->magnitude=c.projection.representation==dsp_kernels::SpectrumProjection::Magnitude || c.projection.representation==dsp_kernels::SpectrumProjection::PeakAmplitude;
+        image->magnitude=c.projection.representation==application::frequency_analysis::SpectrumProjection::Magnitude || c.projection.representation==application::frequency_analysis::SpectrumProjection::PeakAmplitude;
         image->data=corrected_preview();image->image_dirty=true;image->update();
         preview_title->setText(preview_pending || preview_future.valid()?ui::text("Building preview: %1").arg(preview_requested):
             preview.rows?ui::text("Preview: %1 (%2 s)").arg(preview.source).arg(preview.duration_seconds,0,'f',2):ui::text("Select a track to view its spectrogram"));
@@ -233,8 +234,8 @@ struct MusicAnalysisDialog::State {
     std::vector<float> corrected_preview() const {
         if(!preview_geometry_valid(preview) || !normalized->isChecked())return preview.values;
         auto frontend=document.profile.compatibility;frontend.sample_rate=preview.sample_rate;
-        dsp_kernels::FrequencyProfile adapted;std::string error;
-        if(!curve_ready || !dsp_kernels::resample_frequency_profile(active_profile(),frontend,adapted,error))return {};
+        application::frequency_analysis::FrequencyProfile adapted;std::string error;
+        if(!curve_ready || !application::frequency_analysis::resample_frequency_profile(active_profile(),frontend,adapted,error))return {};
         return preview.normalized(adapted.gains);
     }
     void stop_preview(){
@@ -279,9 +280,9 @@ struct MusicAnalysisDialog::State {
     }
     enum class Mode{Setup,Scanning,Results,Application};Mode mode=Mode::Setup;
     explicit State(MusicAnalysisDialog* dialog):owner(dialog){
-        baseline_options.training.gain_mode=dsp_kernels::ProfileGainMode::PeakNormalization;
+        baseline_options.training.gain_mode=application::frequency_analysis::ProfileGainMode::PeakNormalization;
         baseline_options.training.max_gain=10000;
-        baseline_options.compatibility.projection.representation=dsp_kernels::SpectrumProjection::PeakAmplitude;
+        baseline_options.compatibility.projection.representation=application::frequency_analysis::SpectrumProjection::PeakAmplitude;
         baseline_options.compatibility.sample_rate=48000;
     }
     void set_mode(Mode value){
@@ -333,14 +334,14 @@ struct MusicAnalysisDialog::State {
     }
     void update_frontend_summary(){
         const auto frontend=options().compatibility;
-        const auto channel=frontend.channel_policy==dsp_kernels::ChannelPolicy::Mean?ui::text("Mean channels"):ui::text("Selected channel %1").arg(frontend.channel_index);
-        frontend_status->setText(fir->isChecked()?ui::text("Declared frontend: %1; %2 (quality %3)").arg(channel,ui::text(presentation::resampler_caption(frontend.resampler_mode))).arg(frontend.resampler_quality):ui::text("%1; native sample rate per track, no PCM resampling").arg(channel));
+        const auto channel=frontend.channel_policy==application::frequency_analysis::ChannelPolicy::Mean?ui::text("Mean channels"):ui::text("Selected channel %1").arg(frontend.channel_index);
+        frontend_status->setText(fir->isChecked()?ui::text("Declared frontend: %1; %2 (quality %3)").arg(channel,ui::text(presentation::resampler_caption(application::editor_numeric::ResamplerMode(frontend.resampler_mode)))).arg(frontend.resampler_quality):ui::text("%1; native sample rate per track, no PCM resampling").arg(channel));
         if(fir->isChecked())frontend_status->setText(frontend_status->text()+"\n"+ui::text("Trusted band: 0–0.40 × min(source Fs, %1 Hz), evaluated per track.").arg(frontend.sample_rate));
     }
     void show_track_mean(const QString& path){
         track_mean->values.clear();track_peak->values.clear();
         for(const auto& track:document.profile.compositions)if(QString::fromStdString(track.source)==path){
-            track_mean->fs=track_peak->fs=dsp_kernels::measurement_rate(track,document.profile.compatibility.sample_rate);
+            track_mean->fs=track_peak->fs=application::frequency_analysis::measurement_rate(track,document.profile.compatibility.sample_rate);
             track_mean->values=quiet_track->isChecked()?track.quiet_mean_spectrum:track.mean_spectrum;
             track_peak->values=quiet_track->isChecked()?track.quiet_peak_spectrum:track.peak_spectrum;break;
         }
@@ -349,16 +350,16 @@ struct MusicAnalysisDialog::State {
     }
     void convert_track_units(){
         const auto& c=document.profile.compatibility;
-        const bool calibrated=c.projection.representation==dsp_kernels::SpectrumProjection::PeakAmplitude && c.projection.compensate;
+        const bool calibrated=c.projection.representation==application::frequency_analysis::SpectrumProjection::PeakAmplitude && c.projection.compensate;
         track_units->setEnabled(calibrated);
         if(!calibrated || track_units->currentIndex()==0)return;
-        const auto sum=dsp_kernels::profile_window_scaling(c).sum;
+        const auto sum=application::frequency_analysis::profile_window_scaling(c).sum;
         for(auto* plot:{track_mean,track_peak})for(std::size_t i=0;i<plot->values.size();++i)
             plot->values[i]*=sum/(i==0 || i+1==plot->values.size()?1:2);
     }
     void update_track_plot(Curve* plot){
         const auto& c=document.profile.compatibility;apply_display_settings(plot);
-        plot->magnitude=c.projection.representation==dsp_kernels::SpectrumProjection::Magnitude || c.projection.representation==dsp_kernels::SpectrumProjection::PeakAmplitude;plot->update();
+        plot->magnitude=c.projection.representation==application::frequency_analysis::SpectrumProjection::Magnitude || c.projection.representation==application::frequency_analysis::SpectrumProjection::PeakAmplitude;plot->update();
     }
     void apply_display_settings(Curve* plot){
         plot->reference=reference->value();plot->automatic=auto_axes->isChecked();
@@ -369,7 +370,7 @@ struct MusicAnalysisDialog::State {
         file_count->setText(ui::text("Files in list: %1").arg(total));
         update_memory();
     }
-    void collect_cadence(dsp_kernels::ProfileTraining& training)const {
+    void collect_cadence(application::frequency_analysis::ProfileTraining& training)const {
         training.interval_numerator=cadence->currentIndex()==1?1:0;
         training.interval_denominator=std::uint64_t(analysis_rate->value());
         training.hop=std::size_t(hop->value());
@@ -378,7 +379,7 @@ struct MusicAnalysisDialog::State {
         const bool editable=mode==Mode::Setup,rational=cadence->currentIndex()==1;
         cadence->setEnabled(editable);hop->setEnabled(editable&&!rational);
         analysis_rate->setEnabled(editable&&rational);
-        dsp_kernels::ProfileTraining training;collect_cadence(training);
+        application::frequency_analysis::ProfileTraining training;collect_cadence(training);
         cadence_interval->setText(cadence_caption(training));
     }
     AnalysisOptions options()const {
@@ -386,18 +387,18 @@ struct MusicAnalysisDialog::State {
         collect_frontend(o.compatibility);collect_cadence(o.training);o.resample_input=fir->isChecked();
         o.workers=unsigned(workers->value());o.preview_time_bins=std::size_t(preview_rows->value());o.preview_frequency_bins=std::size_t(preview_bands->value());return o;
     }
-    void collect_frontend(dsp_kernels::ProfileCompatibility& frontend)const {
+    void collect_frontend(application::frequency_analysis::ProfileCompatibility& frontend)const {
         frontend.sample_rate=fir->isChecked()?rate->currentText().toDouble():48000;frontend.fft_size=size->currentText().toUInt();
-        frontend.resampler_mode=fir->isChecked()?baseline_resampler():dsp_kernels::ResamplerMode::Bypass;
-        frontend.window=dsp_kernels::WindowFunction(window->currentIndex());
-        frontend.channel_policy=channel_policy->currentIndex()==0?dsp_kernels::ChannelPolicy::Mean:dsp_kernels::ChannelPolicy::Select;
+        frontend.resampler_mode=fir->isChecked()?baseline_resampler():application::frequency_analysis::ResamplerMode::Bypass;
+        frontend.window=application::frequency_analysis::WindowFunction(window->currentIndex());
+        frontend.channel_policy=channel_policy->currentIndex()==0?application::frequency_analysis::ChannelPolicy::Mean:application::frequency_analysis::ChannelPolicy::Select;
         frontend.channel_index=std::uint32_t(channel_index->value());frontend.coherent_gain=0;frontend.power_gain=0;
-        frontend.projection={dsp_kernels::SpectrumProjection::PeakAmplitude,true};frontend.reference=1;
+        frontend.projection={application::frequency_analysis::SpectrumProjection::PeakAmplitude,true};frontend.reference=1;
     }
-    void collect_training(dsp_kernels::ProfileTraining& training)const {
-        training.gain_mode=gain_mode->currentIndex()==1?dsp_kernels::ProfileGainMode::PeakNormalization:dsp_kernels::ProfileGainMode::MeanEqualization;
+    void collect_training(application::frequency_analysis::ProfileTraining& training)const {
+        training.gain_mode=gain_mode->currentIndex()==1?application::frequency_analysis::ProfileGainMode::PeakNormalization:application::frequency_analysis::ProfileGainMode::MeanEqualization;
         training.smoothing_radius=std::size_t(smooth->value());
-        training.min_gain=training.gain_mode==dsp_kernels::ProfileGainMode::PeakNormalization?1.:minimum->value();
+        training.min_gain=training.gain_mode==application::frequency_analysis::ProfileGainMode::PeakNormalization?1.:minimum->value();
         training.max_gain=maximum->value();
     }
     void set_busy(bool busy){if(busy)profile_load_diagnostic.reset();set_mode(busy?Mode::Scanning:has_profile?Mode::Results:Mode::Setup);}
@@ -464,18 +465,19 @@ struct MusicAnalysisDialog::State {
             mean->comparisons.push_back({QStringLiteral("Corpus mean of track-bin maxima"),
                                          p.peak_spectrum,true});
         mean->fs=gains->fs=p.compatibility.sample_rate;mean->reference=reference->value();
-        mean->magnitude=gains->magnitude=p.compatibility.projection.representation==dsp_kernels::SpectrumProjection::PeakAmplitude || p.compatibility.projection.representation==dsp_kernels::SpectrumProjection::Magnitude;gains->limit=p.training.max_gain;
+        mean->magnitude=gains->magnitude=p.compatibility.projection.representation==application::frequency_analysis::SpectrumProjection::PeakAmplitude || p.compatibility.projection.representation==application::frequency_analysis::SpectrumProjection::Magnitude;gains->limit=p.training.max_gain;
         prepare_gain_data(p);
         gains->comparisons.push_back({ui::text("Unity (0 dB)"),std::vector<double>(gains->values.size(),1),true});
         gains->comparisons.push_back({ui::text("Gain limit"),std::vector<double>(gains->values.size(),p.training.max_gain),true});
         refresh_support_bands();mean->update();gains->update();
     }
-    void prepare_gain_data(const dsp_kernels::FrequencyProfile& p){
+    void prepare_gain_data(const application::frequency_analysis::FrequencyProfile& p){
         if(p.curve){
             gains->hz=p.curve->measurement_hz;gains->values.clear();
             if(gains->hz.empty())for(std::size_t i=0;i<p.gains.size();++i)gains->hz.push_back(i*p.compatibility.sample_rate/p.compatibility.fft_size);
             mean->hz=gains->hz;
-            for(const auto hz:gains->hz)gains->values.push_back(dsp_kernels::frequency_curve_gain(p,hz));
+            const application::frequency_analysis::FrequencyCurveEvaluator curve(p);
+            for(const auto hz:gains->hz)gains->values.push_back(curve.gain(hz));
             append_fit_lines();
         }else {gains->hz.clear();gains->values.assign(p.gains.begin(),p.gains.end());}
     }
@@ -484,16 +486,18 @@ struct MusicAnalysisDialog::State {
         else append_profile_fit(active_profile());
         if(corrected_spectrum->isChecked()){
             std::vector<double> values;const auto& p=active_profile();
-            for(std::size_t i=0;i<mean->hz.size();++i)values.push_back(mean->values[i]*dsp_kernels::frequency_curve_gain(p,mean->hz[i]));
+            const application::frequency_analysis::FrequencyCurveEvaluator curve(p);
+            for(std::size_t i=0;i<mean->hz.size();++i)values.push_back(mean->values[i]*curve.gain(mean->hz[i]));
             mean->comparisons.push_back({ui::text("Calculated corrected spectrum"),std::move(values),true});
         }
     }
-    void append_profile_fit(const dsp_kernels::FrequencyProfile& profile){
+    void append_profile_fit(const application::frequency_analysis::FrequencyProfile& profile){
         if(!profile.curve)return;
         std::vector<double> values;
+        const application::frequency_analysis::FrequencyCurveEvaluator curve(profile);
         for(const auto hz:mean->hz)values.push_back(hz>=profile.curve->minimum_hz && hz<=profile.curve->maximum_hz?
-            dsp_kernels::frequency_curve_amplitude(profile,hz):std::numeric_limits<double>::quiet_NaN());
-        const auto name=profile.curve->options.approximation==dsp_kernels::CurveApproximation::Polynomial?
+            curve.amplitude(hz):std::numeric_limits<double>::quiet_NaN());
+        const auto name=profile.curve->options.approximation==application::frequency_analysis::CurveApproximation::Polynomial?
             "Imported legacy curve":"Piecewise smooth";
         mean->comparisons.push_back({ui::text(name),std::move(values),false});
     }
@@ -509,7 +513,7 @@ struct MusicAnalysisDialog::State {
     void refresh_statistics(){
         const auto& p=document.profile;
         statistics->setRowCount(int(p.compositions.size()));for(std::size_t i=0;i<p.compositions.size();++i){const auto& s=p.compositions[i];
-            const auto fs=dsp_kernels::measurement_rate(s,p.compatibility.sample_rate);
+            const auto fs=application::frequency_analysis::measurement_rate(s,p.compatibility.sample_rate);
             const QStringList row{QString::fromStdString(s.source),QString::number(s.rms,'g',6),QString::number(s.active_frames),QString::number(s.frames),QString::number(double(s.samples)/fs,'f',2),QString::number(s.digital_silence_frames),QString::number(s.quiet_frames),QString::number(s.quiet_rms,'g',6),QString::number(s.minimum_frame_rms,'g',6),QString::number(s.source_sample_rate?s.source_sample_rate:fs),QString::number(fs),QString::number(s.measured_max_hz?s.measured_max_hz:fs/2)};
             for(int k=0;k<row.size();++k)statistics->setItem(int(i),k,new QTableWidgetItem(row[k]));}
     }
@@ -535,15 +539,15 @@ struct MusicAnalysisDialog::State {
     }
     void refresh_frequency_statistics(){
         const auto& p=active_profile();
-        const bool peak=p.training.gain_mode==dsp_kernels::ProfileGainMode::PeakNormalization && p.peak_spectrum.size()==p.gains.size();
-        if(curve_analysis && curve_ready)frequency_model->set_profile(std::shared_ptr<const dsp_kernels::FrequencyProfile>(curve_analysis,&curve_analysis->selected()));
+        const bool peak=p.training.gain_mode==application::frequency_analysis::ProfileGainMode::PeakNormalization && p.peak_spectrum.size()==p.gains.size();
+        if(curve_analysis && curve_ready)frequency_model->set_profile(std::shared_ptr<const application::frequency_analysis::FrequencyProfile>(curve_analysis,&curve_analysis->selected()));
         else frequency_model->set_profile(legacy_table_profile());
         double total=0;for(const auto value:peak?p.peak_spectrum:p.mean_spectrum)total+=value;
         average->setText(frequency_statistics_summary(peak,total));
         dc->setText(p.mean_spectrum.empty()?QString{}:ui::text("DC (0 Hz), mean spectrum: %1").arg(p.mean_spectrum[0],0,'g',10));
     }
-    std::shared_ptr<const dsp_kernels::FrequencyProfile> legacy_table_profile()const {
-        const auto& p=active_profile();auto table=std::make_shared<dsp_kernels::FrequencyProfile>();
+    std::shared_ptr<const application::frequency_analysis::FrequencyProfile> legacy_table_profile()const {
+        const auto& p=active_profile();auto table=std::make_shared<application::frequency_analysis::FrequencyProfile>();
         table->compatibility=p.compatibility;table->training=p.training;table->curve=p.curve;
         table->gains=p.gains;table->mean_spectrum=p.mean_spectrum;table->peak_spectrum=p.peak_spectrum;table->frequency_presence=p.frequency_presence;
         return table;
@@ -559,17 +563,17 @@ struct MusicAnalysisDialog::State {
     void show_options(const AnalysisOptions& o){
         restoring_controls=true;baseline_options=o;fir->setChecked(o.resample_input);show_frontend_options(o.compatibility);show_training_options(o.training);update_cadence_controls();update_frontend_summary();restoring_controls=false;
     }
-    void show_frontend_options(const dsp_kernels::ProfileCompatibility& c){
+    void show_frontend_options(const application::frequency_analysis::ProfileCompatibility& c){
         rate->setCurrentText(QString::number(c.sample_rate,'g',12));size->setCurrentText(QString::number(c.fft_size));window->setCurrentIndex(int(c.window));
         spectrum->setCurrentIndex(spectrum->findData(int(c.projection.representation)));compensate->setChecked(c.projection.compensate);floor->setValue(c.floor_db);reference->setValue(c.reference);
-        channel_policy->setCurrentIndex(c.channel_policy==dsp_kernels::ChannelPolicy::Mean?0:1);channel_index->setValue(int(c.channel_index));
+        channel_policy->setCurrentIndex(c.channel_policy==application::frequency_analysis::ChannelPolicy::Mean?0:1);channel_index->setValue(int(c.channel_index));
     }
-    void show_training_options(const dsp_kernels::ProfileTraining& training){
+    void show_training_options(const application::frequency_analysis::ProfileTraining& training){
         interval_numerator=training.interval_numerator?training.interval_numerator:1;interval_denominator=training.interval_denominator;
         analysis_rate->setValue(double(training.interval_denominator)/double(interval_numerator));
         cadence->setCurrentIndex(training.interval_numerator?1:0);hop->setValue(int(training.hop));
-        gain_mode->setCurrentIndex(training.gain_mode==dsp_kernels::ProfileGainMode::PeakNormalization?1:0);
-        smooth->setValue(int(training.smoothing_radius));minimum->setValue(training.gain_mode==dsp_kernels::ProfileGainMode::PeakNormalization?1.:training.min_gain);maximum->setValue(training.max_gain);
+        gain_mode->setCurrentIndex(training.gain_mode==application::frequency_analysis::ProfileGainMode::PeakNormalization?1:0);
+        smooth->setValue(int(training.smoothing_radius));minimum->setValue(training.gain_mode==application::frequency_analysis::ProfileGainMode::PeakNormalization?1.:training.min_gain);maximum->setValue(training.max_gain);
         minimum->setEnabled(mode==Mode::Setup&&gain_mode->currentIndex()==0);
     }
     void restore_source_files(){
@@ -624,7 +628,7 @@ struct MusicAnalysisDialog::State {
     }
     void restore_scan_options(){
         AnalysisOptions opt;opt.compatibility=document.profile.compatibility;opt.training=document.profile.training;
-        opt.resample_input=document.preserved.value("scanner").toObject().value("resample_input").toBool(opt.compatibility.resampler_mode!=dsp_kernels::ResamplerMode::Bypass);show_options(opt);
+        opt.resample_input=document.preserved.value("scanner").toObject().value("resample_input").toBool(opt.compatibility.resampler_mode!=application::frequency_analysis::ResamplerMode::Bypass);show_options(opt);
     }
     void select_target(){update_application_summary();}
     void refresh_targets(){
@@ -789,7 +793,7 @@ struct MusicAnalysisDialog::State {
     }
     void build_fft_size(){
         auto& s=*this;auto* dialog=owner;
-    s.size=new QComboBox(dialog);for(std::size_t n=512;n<=dsp_kernels::max_fft_samples;n*=2)s.size->addItem(QString::number(n));s.size->setCurrentText("4096");s.size->setObjectName("musicFftSize");left->addRow(label("FFT size",dialog),s.size);
+    s.size=new QComboBox(dialog);for(std::size_t n=512;n<=application::frequency_analysis::max_fft_samples;n*=2)s.size->addItem(QString::number(n));s.size->setCurrentText("4096");s.size->setObjectName("musicFftSize");left->addRow(label("FFT size",dialog),s.size);
 
     }
     void build_analysis_forms(){
@@ -801,7 +805,7 @@ struct MusicAnalysisDialog::State {
     void build_spectrum(){
         auto& s=*this;auto* dialog=owner;
     s.window=new QComboBox(dialog);s.window->setObjectName("musicWindow");s.window->addItems({"Hann","Hamming","Blackman",ui::text("Rectangular"),ui::text("Bartlett"),"Blackman-Harris",ui::text("Flat top")});left->addRow(label("Window function",dialog),s.window);
-    s.spectrum=new QComboBox(dialog);s.spectrum->setObjectName("musicSpectrum");s.spectrum->addItem(ui::text("Peak amplitude"),int(dsp_kernels::SpectrumProjection::PeakAmplitude));s.spectrum->hide();
+    s.spectrum=new QComboBox(dialog);s.spectrum->setObjectName("musicSpectrum");s.spectrum->addItem(ui::text("Peak amplitude"),int(application::frequency_analysis::SpectrumProjection::PeakAmplitude));s.spectrum->hide();
     s.compensate=new QCheckBox(dialog);s.compensate->setObjectName("musicSpectrumCompensation");s.compensate->setChecked(true);s.compensate->hide();
     left->addRow(label("Calibrated peak amplitude; FFT and window compensation",dialog));
 
@@ -833,7 +837,7 @@ struct MusicAnalysisDialog::State {
         QObject::connect(hop,&QSpinBox::valueChanged,owner,[this]{update_cadence_controls();});
     }
     void build_hop(){
-        hop=new QSpinBox(owner);hop->setObjectName("musicHop");hop->setRange(1,int(dsp_kernels::max_fft_samples));hop->setValue(273);
+        hop=new QSpinBox(owner);hop->setObjectName("musicHop");hop->setRange(1,int(application::frequency_analysis::max_fft_samples));hop->setValue(273);
         advanced_form->addRow(label("Hop, samples",owner),hop);
     }
     void build_preview_resolution(){
@@ -1111,7 +1115,7 @@ struct MusicAnalysisDialog::State {
     }
     void refresh_spectrum_labels(){
         auto& s=*this;
-        s.window->setItemText(3,ui::text("Rectangular"));s.window->setItemText(4,ui::text("Bartlett"));s.window->setItemText(6,ui::text("Flat top"));for(int i=0;i<s.spectrum->count();++i)s.spectrum->setItemText(i,ui::text(presentation::spectrum_projection_caption(dsp_kernels::SpectrumProjection(s.spectrum->itemData(i).toInt()))));
+        s.window->setItemText(3,ui::text("Rectangular"));s.window->setItemText(4,ui::text("Bartlett"));s.window->setItemText(6,ui::text("Flat top"));for(int i=0;i<s.spectrum->count();++i)s.spectrum->setItemText(i,ui::text(presentation::spectrum_projection_caption(s.spectrum->itemData(i).toInt())));
     }
     void refresh_table_labels(){
         refresh_frequency_statistics();set_statistics_headers();
@@ -1162,7 +1166,7 @@ struct MusicAnalysisDialog::State {
     }
     void build_curve_gain_controls(){
         build_gain_mode();build_gain_limits();
-        smooth=new QSpinBox(owner);smooth->setRange(0,int(dsp_kernels::max_fft_samples/2));smooth->setValue(8);smooth->hide();
+        smooth=new QSpinBox(owner);smooth->setRange(0,int(application::frequency_analysis::max_fft_samples/2));smooth->setValue(8);smooth->hide();
         floor=make_training_scalar(-300,0,-120,1);floor->setObjectName("musicRegularizationDb");curve_form->addRow(label("Spectral regularization, dBFS",owner),floor);
     }
     void build_curve_actions(){
@@ -1173,9 +1177,9 @@ struct MusicAnalysisDialog::State {
         QObject::connect(curve_poll,&QTimer::timeout,owner,[this]{poll_curve();});
         build_curve_invalidation_events();
     }
-    dsp_kernels::ResamplerMode baseline_resampler() const {
+    application::frequency_analysis::ResamplerMode baseline_resampler() const {
         const auto mode=baseline_options.compatibility.resampler_mode;
-        return mode==dsp_kernels::ResamplerMode::Bypass?dsp_kernels::ResamplerMode::ExistingFir:mode;
+        return mode==application::frequency_analysis::ResamplerMode::Bypass?application::frequency_analysis::ResamplerMode::ExistingFir:mode;
     }
     bool has_rms_groups() const {
         return !document.profile.compositions.empty() && std::ranges::all_of(document.profile.compositions,[](const auto& t){return t.rms_statistics_version==1;});
@@ -1190,7 +1194,7 @@ struct MusicAnalysisDialog::State {
     void update_quiet_statistics(){
         if(!has_rms_groups())return;
         const auto db=quiet_level->currentData().toInt();
-        for(auto& t:document.profile.compositions)dsp_kernels::classify_quiet_frames(t,db);
+        for(auto& t:document.profile.compositions)application::frequency_analysis::classify_quiet_frames(t,db);
         document.profile.training.silence_rms=std::pow(10.,db/20.);
         auto diagnostics=document.preserved.value("diagnostics").toObject();diagnostics["quiet_db"]=db;document.preserved["diagnostics"]=diagnostics;
         refresh_statistics();show_track_mean(result_files->currentItem()?result_files->currentItem()->text():QString{});
@@ -1208,10 +1212,10 @@ struct MusicAnalysisDialog::State {
         for(auto* box:{segments,smooth})QObject::connect(box,&QSpinBox::valueChanged,owner,[this]{invalidate_curve();});
         QObject::connect(knot_spacing,&QComboBox::currentIndexChanged,owner,[this]{invalidate_curve();});
     }
-    dsp_kernels::FrequencyCurveOptions curve_options() const {
-        dsp_kernels::FrequencyCurveOptions o;o.aggregation=dsp_kernels::PeakAggregation(aggregation->currentIndex());
-        o.approximation=dsp_kernels::CurveApproximation::PiecewiseSmooth;
-        o.percentile=percentile->value();o.segments=std::size_t(segments->value());o.knot_spacing=dsp_kernels::CurveKnotSpacing(knot_spacing->currentIndex());o.regularization_db=floor->value();o.max_gain=maximum->value();return o;
+    application::frequency_analysis::FrequencyCurveOptions curve_options() const {
+        application::frequency_analysis::FrequencyCurveOptions o;o.aggregation=application::frequency_analysis::PeakAggregation(aggregation->currentIndex());
+        o.approximation=application::frequency_analysis::CurveApproximation::PiecewiseSmooth;
+        o.percentile=percentile->value();o.segments=std::size_t(segments->value());o.knot_spacing=application::frequency_analysis::CurveKnotSpacing(knot_spacing->currentIndex());o.regularization_db=floor->value();o.max_gain=maximum->value();return o;
     }
     void invalidate_curve(){
         if(restoring_controls || !corpus)return;
@@ -1262,32 +1266,34 @@ struct MusicAnalysisDialog::State {
         degree->setValue(6);segments->setValue(64);knot_spacing->setCurrentIndex(2);percentile->setValue(90);floor->setValue(-120);maximum->setValue(10000);
         gain_mode->setCurrentIndex(1);restoring_controls=false;
     }
-    void preserve_scanner_settings(dsp_kernels::FrequencyProfile& candidate) const {
+    void preserve_scanner_settings(application::frequency_analysis::FrequencyProfile& candidate) const {
         const auto& source=document.profile.training;auto& target=candidate.training;
         target.silence_rms=source.silence_rms;target.hop=source.hop;
         target.interval_numerator=source.interval_numerator;target.interval_denominator=source.interval_denominator;
     }
-    bool build_selected_curve(dsp_kernels::FrequencyProfile& output,std::string& error){
+    bool build_selected_curve(application::frequency_analysis::FrequencyProfile& output,std::string& error){
         const auto& source=document.profile;
-        if(gain_mode->currentIndex()==1)return dsp_kernels::build_frequency_curve(source.compatibility,source.compositions,curve_options(),output,error);
+        if(gain_mode->currentIndex()==1)return application::frequency_analysis::build_frequency_curve(source.compatibility,source.compositions,curve_options(),output,error);
         auto training=source.training;collect_training(training);
-        return dsp_kernels::build_frequency_profile(source.compatibility,training,source.compositions,output,error);
+        return application::frequency_analysis::build_frequency_profile(source.compatibility,training,source.compositions,output,error);
     }
-    std::pair<double,double> low_band_error_cell(const dsp_kernels::FrequencyProfile& profile,std::size_t i)const {
+    std::pair<double,double> low_band_error_cell(const application::frequency_analysis::FrequencyProfile& profile,
+        const application::frequency_analysis::FrequencyCurveEvaluator& curve,std::size_t i)const {
         const auto& c=*profile.curve;const auto hz=c.measurement_hz[i];
         if(hz<20 || hz>250 || c.measured_spectrum[i]<=0)return {0,0};
         const auto left=(c.measurement_hz[i-1]+hz)/2;
         const auto right=i+1<c.measurement_hz.size()?(hz+c.measurement_hz[i+1])/2:hz;
         const auto weight=std::max(0.,std::min(250.,right)-std::max(20.,left));
-        const auto fitted=dsp_kernels::frequency_curve_amplitude(profile,hz);
+        const auto fitted=curve.amplitude(hz);
         if(weight==0 || fitted<=0)return {0,0};
         return {weight,20*std::log10(fitted/c.measured_spectrum[i])};
     }
-    double low_band_rmse(const dsp_kernels::FrequencyProfile& profile)const {
+    double low_band_rmse(const application::frequency_analysis::FrequencyProfile& profile)const {
         if(!profile.curve || profile.curve->measurement_hz.size()<3)return std::numeric_limits<double>::quiet_NaN();
         const auto& c=*profile.curve;double sum=0,weight_total=0;
+        const application::frequency_analysis::FrequencyCurveEvaluator curve(profile);
         for(std::size_t i=1;i<c.measurement_hz.size() && i<c.measured_spectrum.size();++i){
-            const auto [weight,error]=low_band_error_cell(profile,i);
+            const auto [weight,error]=low_band_error_cell(profile,curve,i);
             sum+=weight*error*error;weight_total+=weight;
         }
         return weight_total>0?std::sqrt(sum/weight_total):std::numeric_limits<double>::quiet_NaN();
@@ -1304,7 +1310,8 @@ struct MusicAnalysisDialog::State {
     void refresh_fitted_curve(){
         const auto& p=document.profile;fitted->values.clear();
         if(p.curve){
-            for(std::size_t k=0;k<p.gains.size();++k)fitted->values.push_back(dsp_kernels::frequency_curve_amplitude(p,k*p.compatibility.sample_rate/p.compatibility.fft_size));
+            const application::frequency_analysis::FrequencyCurveEvaluator curve(p);
+            for(std::size_t k=0;k<p.gains.size();++k)fitted->values.push_back(curve.amplitude(k*p.compatibility.sample_rate/p.compatibility.fft_size));
         }
         fitted->fs=p.compatibility.sample_rate;fitted->reference=p.compatibility.reference;fitted->magnitude=true;fitted->update();
     }
@@ -1362,9 +1369,9 @@ struct MusicAnalysisDialog::State {
         build_export_controls(apply_layout);
         apply_layout->addWidget(label("Coefficients for current graph",owner));target_gains=new Curve(owner);target_gains->setObjectName("musicTargetCurve");target_gains->gain=true;apply_layout->addWidget(target_gains,1);
     }
-    void update_target_gain_plot(const dsp_kernels::ProfileCompatibility& frontend){
-        dsp_kernels::FrequencyProfile adapted;std::string error;target_gains->values.clear();
-        if(curve_ready && dsp_kernels::resample_frequency_profile(active_profile(),frontend,adapted,error))target_gains->values.assign(adapted.gains.begin(),adapted.gains.end());
+    void update_target_gain_plot(const application::frequency_analysis::ProfileCompatibility& frontend){
+        application::frequency_analysis::FrequencyProfile adapted;std::string error;target_gains->values.clear();
+        if(curve_ready && application::frequency_analysis::resample_frequency_profile(active_profile(),frontend,adapted,error))target_gains->values.assign(adapted.gains.begin(),adapted.gains.end());
         target_gains->fs=frontend.sample_rate;target_gains->limit=active_profile().training.max_gain;target_gains->magnitude=gains->magnitude;target_gains->update();
     }
     void choose_scan_storage(bool saving){
@@ -1465,7 +1472,7 @@ struct MusicAnalysisDialog::State {
     bool can_save_scan() const {
         const auto bins=document.profile.compatibility.fft_size/2+1;
         return has_profile && !document.profile.compositions.empty() && std::ranges::all_of(document.profile.compositions,[bins](const auto& t){
-            return t.mean_spectrum.size()==bins && t.peak_spectrum.size()==bins && ((t.rms_statistics_version==1 && dsp_kernels::valid_rms_bands(t)) || (t.quiet_mean_spectrum.size()==bins && t.quiet_peak_spectrum.size()==bins));
+            return t.mean_spectrum.size()==bins && t.peak_spectrum.size()==bins && ((t.rms_statistics_version==1 && application::frequency_analysis::valid_rms_bands(t)) || (t.quiet_mean_spectrum.size()==bins && t.quiet_peak_spectrum.size()==bins));
         });
     }
 
@@ -1502,7 +1509,7 @@ bool MusicAnalysisDialog::save_profile_to(const QString& path,QString& error) co
 }
 namespace {
 QString profile_read_issue_text(const ProfileReadDiagnostic& diagnostic) {
-    using I=ProfileReadIssue;using R=domain::ProcessingReason;
+    using I=ProfileReadIssue;using R=application::editor_graph::ProcessingReason;
     static constexpr std::pair<I,R> reasons[]{
         {I::Encoding,R::ProfileEncoding},{I::FftSize,R::FftSize},{I::SampleRate,R::SampleRate},
         {I::Layout,R::SpectrumLayout},{I::Representation,R::SpectrumRepresentation},{I::Window,R::WindowFunction},

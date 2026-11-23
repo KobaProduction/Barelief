@@ -6,6 +6,7 @@
 #include <utility>
 
 namespace examples {
+using graph_core::preset_graph::literal;
 namespace {
 void require(domain::ProcessingDiagnostic result,std::string_view operation={}) {
     if(!result)throw std::runtime_error("Example contract: node="+std::to_string(result.node)+
@@ -53,7 +54,7 @@ void Builder::chain(NodeId id,std::string_view kind,NodeId from,
     std::optional<domain::ProcessingParameters> parameters,PortId port) {
     add(id,kind,std::move(parameters));
     const auto input=output(from,port);
-    require(domain::configure_processing_input(node(id),input.view(),limits),"configure "+std::string(kind));
+    require(graph_core::preset_graph::configure_input(node(id),input,limits),"configure "+std::string(kind));
     connect(from,id,port);
 }
 void Builder::connect(NodeId from,NodeId to,PortId out,PortId in) {
@@ -68,15 +69,15 @@ void Builder::derive(NodeId id) {
     auto& value=node(id);
     require(domain::derive_processing_node_contracts(value,limits),"derive "+graph.graph_id+"/"+value.kind);
 }
-void Builder::number(NodeId id,double value,signal_contracts::NumericUnit unit) {
-    add(id,"Number",domain::EndpointProcessingParameters{{{"value",signal_contracts::NumericLiteral{value}}}});
-    auto data=output(id).view();
-    auto& scalar=std::get<signal_contracts::NumericContract>(data);
-    scalar.dtype=signal_contracts::DType::Float64;
+void Builder::number(NodeId id,double value,graph_core::frames::NumericUnit unit) {
+    add(id,"Number",domain::EndpointProcessingParameters{{{"value",literal(value)}}});
+    auto data=graph_core::frames::describe(output(id));
+    auto& scalar=std::get<graph_core::frames::NumericContract>(data);
+    scalar.dtype=graph_core::frames::DType::Float64;
     scalar.representation.alignment=alignof(double);
     scalar.unit=unit;
     domain::OwnedProcessingContract contract;
-    if(domain::own_processing_contract(scalar,limits.frame,limits.max_owned_metadata_bytes,contract)!=signal_contracts::Status::ok)
+    if(graph_core::preset_graph::own_contract(scalar,limits,contract)!=graph_core::frames::Status::ok)
         throw std::runtime_error("Example Float64 constant contract");
     node(id).outputs[0].contract=std::move(contract);
 }
@@ -84,7 +85,7 @@ void Builder::configuration(NodeId from,NodeId to) {
     graph.configuration_bindings.push_back({from,to});
 }
 domain::NumericProcessingGraph Builder::finish() {
-    for(auto& value:graph.nodes)require(domain::attach_numeric_parameter_ports(value,limits)==signal_contracts::Status::ok?
+    for(auto& value:graph.nodes)require(graph_core::preset_graph::install_parameter_ports(value,limits)?
         domain::ProcessingDiagnostic{}:domain::ProcessingDiagnostic{domain::ProcessingError::InvalidPort,value.id});
     domain::NumericProcessingGraph evaluated,executable;
     require(domain::resolve_numeric_parameter_bindings(graph,limits,evaluated,executable),"resolve "+graph.graph_id);
@@ -94,10 +95,10 @@ domain::TransformProcessingParameters transform(std::initializer_list<domain::Pr
     return {std::vector<domain::ProcessingParameter>(fields)};
 }
 void add_window(Builder& b,NodeId source,NodeId buffer,NodeId coefficients,NodeId length,NodeId product,std::uint64_t size,PortId source_port) {
-    using signal_contracts::NumericLiteral;
-    b.chain(buffer,"Window",source,transform({{"size",NumericLiteral{size}}}),source_port);
+    
+    b.chain(buffer,"Window",source,transform({{"size",literal(size)}}),source_port);
     b.chain(length,"ArrayLength",buffer);
-    b.chain(coefficients,"WindowFunction",length,transform({{"size",NumericLiteral{size}},{"function",std::string{"hann"}}}));
+    b.chain(coefficients,"WindowFunction",length,transform({{"size",literal(size)},{"function",std::string{"hann"}}}));
     b.add(product,"ArrayMultiply");
     b.connect(buffer,product);
     b.connect(coefficients,product,0,1);

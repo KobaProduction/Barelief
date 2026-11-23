@@ -1,0 +1,8 @@
+include_rules = [
+    '+pipeline',
+    '-pipeline/graph_editor_access.h', '-pipeline/graph_value_access.h',
+    '-pipeline/session_frame_access.h',
+]
+specific_include_rules = {
+    r'^engine_models\.h$': ['+core/runtime_state_model.h'],
+}

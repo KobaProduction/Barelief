@@ -1,6 +1,7 @@
 #ifndef CORE_APP_MAIN_WINDOW_H
 #define CORE_APP_MAIN_WINDOW_H
 
+#include <application/editor_contracts.h>
 #include "core_app/workspace/workspace_window.h"
 #include <QMap>
 #include <QHash>
@@ -76,7 +77,7 @@ class MainWindow final : public WorkspaceWindow {
     QByteArray _default_workspace_state;
     bool _restoring_layout = true, _workspace_closed = false;
     bool _restoring_preset = false;
-    std::optional<domain::NumericProcessingGraph> _view_draft;
+    std::optional<application::editor_graph::NumericProcessingGraph> _view_draft;
     QString _view_draft_device;
     QJsonObject capture_preset_presentation();
     void restore_preset_presentation(const QJsonObject &presentation);
@@ -84,8 +85,8 @@ class MainWindow final : public WorkspaceWindow {
     int _next_view_instance = 1;
     QList<WorkspaceDock *> graph_docks() const;
     bool in_editor_window(WorkspaceDock *dock) const;
-    WorkspaceDock *new_graph_view(int node,std::optional<domain::PortId> port=std::nullopt);
-    bool graph_for_view(int node,domain::NumericProcessingGraph &graph) const;
+    WorkspaceDock *new_graph_view(int node,std::optional<application::editor_graph::PortId> port=std::nullopt);
+    bool graph_for_view(int node,application::editor_graph::NumericProcessingGraph &graph) const;
     void populate_graph_menu(int node, QMenu *menu);
     void rebuild_graph_areas(WorkspaceDock *dock, WorkspaceDock *anchor, int placement);
     void add_graph_node(int node, int placement);
@@ -113,8 +114,10 @@ class MainWindow final : public WorkspaceWindow {
     QMap<QString, NodeView> _node_views;
     QMap<int, QString> _active_node_views;
     bool _graph_navigation_initialized=false;
-    void restore_node_views(const domain::NumericProcessingGraph* graph=nullptr);
+    void restore_node_views(const application::editor_graph::NumericProcessingGraph* graph=nullptr);
     void sync_node_views(const QJsonObject &graph);
+    void sync_node_view_graphs(const application::editor_graph::NumericProcessingGraph&,
+        const application::editor_graph::NumericProcessingGraph&,bool);
     void consume_numeric_frame(const pipeline::DeliveredNumericFrame&);
     void consume_numeric_history(const pipeline::DeliveredNumericHistoryRow&);
     void consume_numeric_history_snapshot(const pipeline::DeliveredNumericFrame&,quint64 ordinal,quint64 filled_count);
@@ -125,6 +128,20 @@ class MainWindow final : public WorkspaceWindow {
     void select_numeric_plane(const QString&,std::size_t);
     struct NumericBinding {pipeline::EndpointIdentity endpoint;std::size_t plane=0;QString device;};
     QMap<QString,NumericBinding> _numeric_bindings;
+    struct ViewAxisBinding {
+        pipeline::EndpointIdentity endpoint;
+        double fallback=0;
+        std::optional<double> observed;
+        presentation::NumericRenderTarget::FrequencyGrid grid;
+        bool piano=false;
+    };
+    QMap<QString,ViewAxisBinding> _view_axis_bindings;
+    bool consume_view_axis_frame(const pipeline::DeliveredNumericFrame&);
+    ViewAxisBinding view_axis_settings(const NumericBinding&,const application::editor_graph::ConfiguredProcessingNode&) const;
+    void update_view_axis_frame(const QString&,ViewAxisBinding&,const pipeline::DeliveredNumericFrame&);
+    bool enqueue_numeric_frame(const pipeline::DeliveredNumericFrame&);
+    void apply_view_axis(const QString&,const ViewAxisBinding&);
+    void refresh_view_axis_options();
     QMap<QString,QList<NumericBinding>> _metric_bindings;
     // A bounded transport jitter queue, shared by every view/plane of an
     // endpoint. Slots retain existing owning frames; they contain no history.
@@ -144,7 +161,7 @@ class MainWindow final : public WorkspaceWindow {
     void clear_node_views();
     QString ensure_node_view(int node, const QString &kind, const QString &device, const QString &graph,
                              bool open = false, int instance = 0,
-                             const domain::ConfiguredProcessingNode *configured = nullptr);
+                             const application::editor_graph::ConfiguredProcessingNode *configured = nullptr);
     void save_workspace();
     void refresh_subscriptions();
     void apply_surface_settings();
@@ -207,6 +224,7 @@ class MainWindow final : public WorkspaceWindow {
     std::pair<SchemeEditorWidget *,QAction *> setup_editor_panel(SettingsWidget *settings_widget);
     QAction *setup_pipeline_panel(SchemeEditorWidget *editor,SettingsWidget *settings_widget);
     void bind_editor_graph_navigation(SchemeEditorWidget *editor);
+    void rename_graph_node(int);
     void setup_workspace_layout();
     bool restore_serialized_workspace(const UIApplicationConfig& saved_ui);
     void restore_workspace_dock_visibility(const QJsonObject& visibility,int layout_version);
@@ -224,7 +242,7 @@ class MainWindow final : public WorkspaceWindow {
     void reset_workspace_flags();
     void save_workspace_flags(const QJsonObject& visibility);
     void clear_preset_node_views();
-    void begin_preset_restore(domain::NumericProcessingGraph&& draft,const QJsonObject& presentation);
+    void begin_preset_restore(application::editor_graph::NumericProcessingGraph&& draft,const QJsonObject& presentation);
     void restore_preset_graph_preferences(const QJsonObject& presentation);
     void restore_preset_visibility_flags(const QJsonObject& presentation);
     void restore_preset_dock_layout(bool& restored);
@@ -241,13 +259,13 @@ class MainWindow final : public WorkspaceWindow {
     WorkspaceDock *find_editor_graph_slot() const;
     bool focus_existing_graph(int node);
     void place_graph_in_slot(WorkspaceDock *dock,WorkspaceDock *slot);
-    WorkspaceDock *create_graph_view_instance(int node,std::optional<domain::PortId> port,
-        const domain::NumericProcessingGraph& graph,const domain::ConfiguredProcessingNode& found,
+    WorkspaceDock *create_graph_view_instance(int node,std::optional<application::editor_graph::PortId> port,
+        const application::editor_graph::NumericProcessingGraph& graph,const application::editor_graph::ConfiguredProcessingNode& found,
         const QJsonObject& document);
     void focus_or_place_graph(WorkspaceDock *dock,WorkspaceDock *slot,int node);
-    void append_graph_port_action(QMenu*,int,domain::PortId,bool,int);
+    void append_graph_port_action(QMenu*,int,application::editor_graph::PortId,bool,int);
     void initialize_graph_caption(AudioNodeModel*,const QString&);
-    void populate_graph_ports(int node,const domain::NumericProcessingGraph& graph,QMenu *menu);
+    void populate_graph_ports(int node,const application::editor_graph::NumericProcessingGraph& graph,QMenu *menu);
     void populate_graph_focus(int node,QMenu *menu);
     void populate_graph_placements(int node,QMenu *menu);
     void populate_graph_targets(int node,QMenu *menu);
@@ -273,11 +291,11 @@ class MainWindow final : public WorkspaceWindow {
     QJsonObject prepare_node_view_preferences(const QString& key,const QString& kind,int instance);
     WorkspaceDock *prepare_node_view_dock(const QString& key,const QString& kind,int node,int instance,bool existing);
     GraphPanel *create_node_view_panel(NodeView& view,const QString& key,const QString& kind,
-        const QJsonObject& preferences,const domain::ConfiguredProcessingNode *configured);
+        const QJsonObject& preferences,const application::editor_graph::ConfiguredProcessingNode *configured);
     QString install_node_view_renderer(NodeView view,const QString& key,const QString& kind,
-        bool open,const domain::ConfiguredProcessingNode *configured,bool existing,QJsonObject preferences);
+        bool open,const application::editor_graph::ConfiguredProcessingNode *configured,bool existing,QJsonObject preferences);
     QString install_new_node_view(NodeView view,const QString& key,const QString& kind,
-        bool open,const domain::ConfiguredProcessingNode *configured,bool existing,QJsonObject preferences);
+        bool open,const application::editor_graph::ConfiguredProcessingNode *configured,bool existing,QJsonObject preferences);
     void bind_node_view_panel(GraphPanel *panel,const QString& key);
     void on_node_renderer_changed(GraphPanel *panel,const QString& key);
     void update_node_view_preferences(const QString& key,const QJsonObject& updates);
@@ -286,49 +304,49 @@ class MainWindow final : public WorkspaceWindow {
     void place_new_node_view(WorkspaceDock *dock,const QString& key,const QString& device,
         const QString& graph,int node,const QString& kind,bool open,QJsonObject preferences);
     void restore_saved_node_view(const QString& key,const QJsonObject& preferences,
-        const domain::NumericProcessingGraph& graph);
+        const application::editor_graph::NumericProcessingGraph& graph);
     void retire_node_view_session();
     void release_node_view_bindings();
     void update_view_draft();
-    void rebuild_node_view_bindings(const domain::NumericProcessingGraph& graph,
-        const domain::NumericProcessingGraph& runtime_graph,bool runtime_available);
+    void rebuild_node_view_bindings(const application::editor_graph::NumericProcessingGraph& graph,
+        const application::editor_graph::NumericProcessingGraph& runtime_graph,bool runtime_available);
     void complete_node_view_sync(const QMap<int,QString>& previous);
-    bool admits_view_binding(const NumericBinding& binding,const domain::ProcessingPort& shown,
-        const domain::NumericProcessingGraph& runtime_graph,bool runtime_available) const;
-    void bind_primary_node_views(const domain::NumericProcessingGraph& graph,
-        const domain::NumericProcessingGraph& runtime_graph,bool runtime_available,
+    bool admits_view_binding(const NumericBinding& binding,const application::editor_graph::ProcessingPort& shown,
+        const application::editor_graph::NumericProcessingGraph& runtime_graph,bool runtime_available) const;
+    void bind_primary_node_views(const application::editor_graph::NumericProcessingGraph& graph,
+        const application::editor_graph::NumericProcessingGraph& runtime_graph,bool runtime_available,
         QSet<QString>& used,QMap<QString,NumericBinding>& bindings);
-    void bind_primary_node_view(const domain::ConfiguredProcessingNode& node,
-        const domain::NumericProcessingGraph& graph,const domain::NumericProcessingGraph& runtime_graph,
+    void bind_primary_node_view(const application::editor_graph::ConfiguredProcessingNode& node,
+        const application::editor_graph::NumericProcessingGraph& graph,const application::editor_graph::NumericProcessingGraph& runtime_graph,
         bool runtime_available,const QMap<QString,QString>& fixed_views,
         QSet<QString>& used,QMap<QString,NumericBinding>& bindings);
-    void add_primary_binding(const domain::ConfiguredProcessingNode& node,const domain::NumericProcessingGraph& graph,
-        const domain::NumericProcessingGraph& runtime_graph,bool runtime_available,const QString& key,
+    void add_primary_binding(const application::editor_graph::ConfiguredProcessingNode& node,const application::editor_graph::NumericProcessingGraph& graph,
+        const application::editor_graph::NumericProcessingGraph& runtime_graph,bool runtime_available,const QString& key,
         const QString& kind,QMap<QString,NumericBinding>& bindings);
-    void refresh_additional_node_views(const domain::NumericProcessingGraph& graph);
-    void bind_additional_node_views(const domain::NumericProcessingGraph& graph,
-        const domain::NumericProcessingGraph& runtime_graph,bool runtime_available,
+    void refresh_additional_node_views(const application::editor_graph::NumericProcessingGraph& graph);
+    void bind_additional_node_views(const application::editor_graph::NumericProcessingGraph& graph,
+        const application::editor_graph::NumericProcessingGraph& runtime_graph,bool runtime_available,
         QMap<QString,NumericBinding>& bindings);
     void bind_additional_node_view(const QString& key,const NodeView& view,
-        const domain::NumericProcessingGraph& graph,const domain::NumericProcessingGraph& runtime_graph,
+        const application::editor_graph::NumericProcessingGraph& graph,const application::editor_graph::NumericProcessingGraph& runtime_graph,
         bool runtime_available,QMap<QString,NumericBinding>& bindings);
     void add_additional_binding(const QString& key,const NodeView& view,
-        const domain::ConfiguredProcessingNode& node,const domain::NumericProcessingGraph& graph,
-        const domain::NumericProcessingGraph& runtime_graph,bool runtime_available,
+        const application::editor_graph::ConfiguredProcessingNode& node,const application::editor_graph::NumericProcessingGraph& graph,
+        const application::editor_graph::NumericProcessingGraph& runtime_graph,bool runtime_available,
         QMap<QString,NumericBinding>& bindings);
     std::optional<NumericBinding> additional_view_binding(const QString& key,const NodeView& view,
-        const domain::ConfiguredProcessingNode& node,const domain::NumericProcessingGraph& graph) const;
+        const application::editor_graph::ConfiguredProcessingNode& node,const application::editor_graph::NumericProcessingGraph& graph) const;
     void hide_unused_fixed_views(const QSet<QString>& used);
     QSet<QString> numeric_view_targets() const;
-    void sync_metric_bindings(const domain::NumericProcessingGraph& graph,
-        const domain::NumericProcessingGraph& runtime_graph,bool runtime_available,
+    void sync_metric_bindings(const application::editor_graph::NumericProcessingGraph& graph,
+        const application::editor_graph::NumericProcessingGraph& runtime_graph,bool runtime_available,
         const QSet<QString>& targets,const QMap<QString,NumericBinding>& bindings);
-    void configure_metric_view(const QString& key,const domain::NumericProcessingGraph& graph,
-        const domain::NumericProcessingGraph& runtime_graph,bool runtime_available,
+    void configure_metric_view(const QString& key,const application::editor_graph::NumericProcessingGraph& graph,
+        const application::editor_graph::NumericProcessingGraph& runtime_graph,bool runtime_available,
         QMap<QString,QList<NumericBinding>>& metric_bindings);
     void configure_scalar_metric_view(GraphPanel *panel,const QString& key,
-        const domain::ConfiguredProcessingNode& node,const domain::NumericProcessingGraph& graph,
-        const domain::NumericProcessingGraph& runtime_graph,bool runtime_available,
+        const application::editor_graph::ConfiguredProcessingNode& node,const application::editor_graph::NumericProcessingGraph& graph,
+        const application::editor_graph::NumericProcessingGraph& runtime_graph,bool runtime_available,
         QMap<QString,QList<NumericBinding>>& metric_bindings);
     void mark_unavailable_metric_inputs(GraphPanel *panel,const QString& key,
         const QList<NumericMetricsView::Input>& inputs,QMap<QString,QList<NumericBinding>>& metric_bindings);
@@ -340,16 +358,16 @@ class MainWindow final : public WorkspaceWindow {
     void clear_unbound_view_targets(const QSet<QString>& targets,
         const QMap<QString,NumericBinding>& bindings);
     void clear_unbound_view_target(const QString& key);
-    void sync_numeric_bindings(const domain::NumericProcessingGraph& graph,
-        const domain::NumericProcessingGraph& runtime_graph,bool runtime_available,
+    void sync_numeric_bindings(const application::editor_graph::NumericProcessingGraph& graph,
+        const application::editor_graph::NumericProcessingGraph& runtime_graph,bool runtime_available,
         QMap<QString,NumericBinding> bindings);
     void configure_numeric_binding(const QString& key,const NumericBinding& binding,
-        const domain::NumericProcessingGraph& graph,
-        const domain::NumericProcessingGraph& runtime_graph,bool runtime_available);
-    void configure_frequency_grid(GraphPanel *panel,const domain::ConfiguredProcessingNode& node,
-        const domain::NumericProcessingGraph& runtime_graph,bool applied);
+        const application::editor_graph::NumericProcessingGraph& graph,
+        const application::editor_graph::NumericProcessingGraph& runtime_graph,bool runtime_available);
+    void configure_view_axis(const QString&,const NumericBinding&,const application::editor_graph::ConfiguredProcessingNode&,
+        const application::editor_graph::NumericProcessingGraph& runtime_graph,bool applied);
     void configure_numeric_panel(GraphPanel *panel,const QString& key,const NumericBinding& binding,
-        const domain::ConfiguredProcessingNode& node);
+        const application::editor_graph::ConfiguredProcessingNode& node);
     void append_vector_delivery_queue(std::vector<VectorDeliveryQueue>& prepared,
         const QString& key,const NumericBinding& binding,std::size_t capacity);
     std::vector<pipeline::EndpointIdentity> selected_vector_endpoints() const;

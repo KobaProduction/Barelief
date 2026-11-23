@@ -174,6 +174,10 @@ Status availability_status(const Message& m) noexcept {
 bool marker_kind(Kind kind) noexcept {
     return kind==Kind::Query || kind==Kind::Empty || kind==Kind::Reset;
 }
+bool prepared_empty_snapshot(const Message& message) noexcept {
+    return message.kind==Kind::Snapshot && message.history.filled==0 && message.history.ordinal==0 &&
+        message.numeric.ring.oldest==0 && !message.stamp.source_sequence && message.stamp.discontinuity;
+}
 Status marker_status(const Message& m,const NumericContract* numeric) noexcept {
     if(!numeric || (numeric->shape.rank!=Rank::Matrix && numeric->shape.rank!=Rank::Vector) || !m.numeric.storage.empty() ||
         !m.numeric.planes.empty() || m.numeric.ring.capacity || m.numeric.ring.oldest ||
@@ -305,7 +309,7 @@ signal_contracts::Status validate(const Message& m,const Limits& l) noexcept {
     const auto* numeric=std::get_if<NumericContract>(&m.contract);
     const auto body=validate_data_body(m,l,numeric);
     if(body!=Status::ok)return body;
-    if(!marker_kind(m.kind) && m.kind!=Kind::Unavailable && !m.stamp.sequence)
+    if(!marker_kind(m.kind) && m.kind!=Kind::Unavailable && !m.stamp.sequence && !prepared_empty_snapshot(m))
         return Status::invalid_argument;
     return Status::ok;
 }

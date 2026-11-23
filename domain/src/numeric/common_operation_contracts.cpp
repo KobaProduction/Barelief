@@ -85,7 +85,8 @@ constexpr ParameterDescriptor map_parameters[]{
 constexpr ParameterDescriptor ordered_peak_parameters[]{{"maximum_count",C::Processing,V::Integer,1,65536,5,{}}};
 constexpr ParameterDescriptor convolution[]{
     {"kernel",C::Processing,V::NumericArray,0,0,0,{}},{"crop",C::Processing,V::Integer,0,1,0,{}},{"axis",C::Processing,V::Integer,0,2,2,{}}};
-constexpr ParameterDescriptor inverse[]{{"fft_size",C::Processing,V::Integer,1,65536,512,{}}};
+constexpr ParameterDescriptor inverse[]{{"fft_size",C::Processing,V::Integer,1,65536,512,{}},
+    {"backend_id",C::Processing,V::String,0,0,0,{}}};
 const ProcessingParameterValue* parameter(const ConfiguredProcessingNode& n,std::string_view key) noexcept {
     const auto* p=std::get_if<TransformProcessingParameters>(&n.parameters);
     if(p)for(const auto& f:p->values)if(f.key==key)return &f.value;

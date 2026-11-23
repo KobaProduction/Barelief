@@ -1,4 +1,5 @@
 #include <core_app/music_analysis_dialog.h>
+#include <application/frequency_analysis.h>
 #include <barelief/ui_text.h>
 #include <barelief/numeric_image_view.h>
 #include <QApplication>
@@ -400,8 +401,8 @@ static int loaded_corpus_builds_curve(const QTemporaryDir& directory) {
     const auto peak=*std::max_element(curve.measured_spectrum.begin()+1,
                                       curve.measured_spectrum.end());
     if(std::abs(peak-1.)>1e-9 ||
-       curve.options.aggregation!=dsp_kernels::PeakAggregation::MeanTrackMaxima ||
-       curve.options.level_reference!=dsp_kernels::CurveLevelReference::CorpusSpectralMaximum)
+       curve.options.aggregation!=application::frequency_analysis::PeakAggregation::MeanTrackMaxima ||
+       curve.options.level_reference!=application::frequency_analysis::CurveLevelReference::CorpusSpectralMaximum)
         return failure(86,__LINE__);
     std::cout<<"CACHED_CORPUS_UI_CURVE_PASS bins="
              <<curve.measurement_hz.size()<<" contributors="

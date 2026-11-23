@@ -192,6 +192,10 @@ void PreparedNumericExtension::reset() noexcept {value_->reset();}
 
 
 namespace dataflow_runtime {
+graph_core::frames::Status PreparedGraph::validate_platform_numeric_extension(const domain::ResolvedProcessingNode& source,
+    const NumericRuntimeProfile& profile) {
+    return graph_core::frames::Status(validate_numeric_extension(source,profile));
+}
 Status PreparedGraph::validate_numeric_extension(const domain::ResolvedProcessingNode& source,
     const NumericRuntimeProfile& profile) {
     const auto node=numeric_operation_node_view(source);

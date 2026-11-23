@@ -1,14 +1,17 @@
 #include <core_app/numeric_librosa_rhythm.h>
-#include <signal_contracts/data_frame.h>
+#include <graph_core/preset_graph.h>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
 namespace librosa_rhythm {
 namespace {
-using namespace domain;using namespace signal_contracts;
+using graph_core::preset_graph::literal;
+using namespace domain;
+using namespace graph_core::frames;
+
 using examples::transform;
-NumericLiteral integer(std::uint64_t n){return NumericLiteral{n};}
+domain::ProcessingParameterValue integer(std::uint64_t n){return literal(n);}
 void reserve_ids(const examples::Builder& b,NodeId id) {
     if(id<0 || id>INT32_MAX-15)throw std::invalid_argument("Invalid Librosa node ID range");
     for(const auto& n:b.graph.nodes)if(n.id>=id && n.id<=id+15)throw std::invalid_argument("Librosa node IDs already in use");
@@ -28,7 +31,7 @@ OwnedProcessingContract series(examples::Builder& b,Rank rank,std::size_t rows,s
     c.representation={};c.representation.alignment=type==DType::UInt8?1:type==DType::UInt64?8:4;
     c.shape={rank,{Axis::Declared,rank==Rank::Matrix?Axis::Declared:Axis::None},{ExtentBounds{0,rows},ExtentBounds{columns,columns}}};c.coordinates={};
     OwnedProcessingContract result;
-    if(own_processing_contract(c,b.limits.frame,b.limits.max_owned_metadata_bytes,result)!=Status::ok)throw std::invalid_argument("Librosa output exceeds frame limits");
+    if(graph_core::preset_graph::own_contract(c,b.limits,result)!=Status::ok)throw std::invalid_argument("Librosa output exceeds frame limits");
     return result;
 }
 void output(examples::Builder& b,NodeId id,PortId port,Rank rank,std::size_t rows,std::size_t columns=1,DType type=DType::Float32) {
@@ -57,7 +60,7 @@ bool valid_tempo_grid(const Config& c,const rhythm_frontend::Profile& p,std::siz
     return length>=3 && scale>=c.maximum_bpm && scale/float(length-1)<c.maximum_bpm;
 }
 TransformProcessingParameters strength(const Config& c,const rhythm_frontend::Profile& p) {
-    auto parameters=transform({{"frame_rate",NumericLiteral{double(p.sample_rate)/p.hop_samples}},{"lag",integer(c.lag)},
+    auto parameters=transform({{"frame_rate",literal(double(p.sample_rate)/p.hop_samples)},{"lag",integer(c.lag)},
         {"max_size",integer(c.frequency_maximum)},{"n_fft",integer(p.fft_size)},{"hop_samples",integer(p.hop_samples)},
         {"center",c.onset_center},{"detrend",c.detrend},{"aggregate",integer(c.onset_aggregation)},{"aggregate_features",true}});
     NumericArray offsets,indices;offsets.values.push_back(0);
@@ -69,7 +72,7 @@ void features(examples::Builder& b,const rhythm_frontend::Ports& f,const rhythm_
     b.chain(id,"Mel",f.power.node,transform({{"bands",integer(c.mel_bands)},{"sample_rate",integer(p.sample_rate)},
         {"fft_size",integer(p.fft_size)},{"first_bin",integer(0)},{"scale",std::string{"slaney"}},{"norm",std::string{"slaney"}}}),f.power.port);
     edge(b,f.sample_rate,id,target_sample_rate_input);edge(b,f.fft_size,id,window_size_input);
-    b.chain(id+1,"PowerToDb",id,transform({{"reference",NumericLiteral{1.f}},{"top_db_enabled",false},{"input_representation",std::string{"power"}}}));
+    b.chain(id+1,"PowerToDb",id,transform({{"reference",literal(1.f)},{"top_db_enabled",false},{"input_representation",std::string{"power"}}}));
     b.chain(id+2,"Spectrogram",id+1,HistoryProcessingParameters{frames,true});
     b.chain(id+3,"FrameStride",id+2,transform({{"every_n",integer(rhythm_frontend::grid_refresh_frames(p))},{"materialize",true}}));
     node(b,id+4,"OnsetStrengthSequence",strength(c,p));edge(b,{id+3,0},id+4);output(b,id+4,0,Rank::Matrix,frames,groups(c));
@@ -96,16 +99,16 @@ void evidence(examples::Builder& b,const rhythm_frontend::Profile& p,const Confi
         {"center",true},{"sample_rate",integer(p.sample_rate)},{"hop_samples",integer(p.hop_samples)},{"inverse_output",integer(1)}}));
 }
 void tempo(examples::Builder& b,const rhythm_frontend::Ports& f,const rhythm_frontend::Profile& p,const Config& c,NodeId id,std::size_t frames,std::size_t length) {
-    node(b,id+11,"TempoEstimate",transform({{"frame_rate",NumericLiteral{double(p.sample_rate)/p.hop_samples}},{"sample_rate",integer(p.sample_rate)},
-        {"hop_samples",integer(p.hop_samples)},{"aggregation",integer(c.tempo_aggregation)},{"start_bpm",NumericLiteral{c.start_bpm}},
-        {"std_bpm",NumericLiteral{c.tempo_spread}},{"max_tempo",NumericLiteral{c.maximum_bpm}},{"silence_zero",true}}));
+    node(b,id+11,"TempoEstimate",transform({{"frame_rate",literal(double(p.sample_rate)/p.hop_samples)},{"sample_rate",integer(p.sample_rate)},
+        {"hop_samples",integer(p.hop_samples)},{"aggregation",integer(c.tempo_aggregation)},{"start_bpm",literal(c.start_bpm)},
+        {"std_bpm",literal(c.tempo_spread)},{"max_tempo",literal(c.maximum_bpm)},{"silence_zero",true}}));
     edge(b,{id+15,0},id+11);output(b,id+11,0,Rank::Vector,c.tempo_aggregation?1:frames);rate(b,f,id+11);
     output(b,id+11,1,Rank::Vector,length);output(b,id+11,2,Rank::Matrix,c.tempo_aggregation?1:frames,length);
     output(b,id+11,3,Rank::Matrix,c.tempo_aggregation?1:frames,length);
     if(c.log_prior.node>=0)edge(b,c.log_prior,id+11,1);
 }
 void ratios(examples::Builder& b,const rhythm_frontend::Profile& p,const Config& c,NodeId id,std::size_t frames) {
-    node(b,id+12,"TempoRatios",transform({{"frame_rate",NumericLiteral{double(p.sample_rate)/p.hop_samples}},
+    node(b,id+12,"TempoRatios",transform({{"frame_rate",literal(double(p.sample_rate)/p.hop_samples)},
         {"factors",c.ratio_factors},{"reduction",integer(0)}}));
     edge(b,{id+15,0},id+12);edge(b,{id+11,0},id+12,1);output(b,id+12,0,Rank::Matrix,frames,c.ratio_factors.values.size());
 }
@@ -113,18 +116,18 @@ void tracking(examples::Builder& b,const rhythm_frontend::Ports& f,const rhythm_
     // Every selectable lag must fit, including Float32 BPM-to-period roundoff at the last lag.
     const auto period_capacity=rhythm_frontend::frames_for_seconds(c.tempogram_seconds,p);
     node(b,id+13,"DynamicBeatPath",transform({{"sample_rate",integer(p.sample_rate)},{"hop_samples",integer(p.hop_samples)},
-        {"maximum_period_frames",integer(period_capacity)},{"tightness",NumericLiteral{c.tightness}},{"trim",c.trim}}));
+        {"maximum_period_frames",integer(period_capacity)},{"tightness",literal(c.tightness)},{"trim",c.trim}}));
     edge(b,{id+6,0},id+13);edge(b,{id+11,0},id+13,1);rate(b,f,id+13);
     output(b,id+13,0,Rank::Vector,frames,1,DType::UInt8);output(b,id+13,1,Rank::Vector,frames);
     output(b,id+13,2,Rank::Vector,frames);output(b,id+13,3,Rank::Vector,frames,1,DType::Int32);
 }
 void pulse(examples::Builder& b,const rhythm_frontend::Profile& p,const Config& c,NodeId id,std::size_t frames,std::size_t length) {
     node(b,id+14,"EnvelopeLocalPulse",transform({{"sample_rate",integer(p.sample_rate)},{"hop_samples",integer(p.hop_samples)},
-        {"window_length",integer(length)},{"hop",integer(1)},{"center",true},{"minimum_bpm",NumericLiteral{30.f}},{"maximum_bpm",NumericLiteral{c.maximum_bpm}}}));
+        {"window_length",integer(length)},{"hop",integer(1)},{"center",true},{"minimum_bpm",literal(30.f)},{"maximum_bpm",literal(c.maximum_bpm)}}));
     edge(b,{id+6,0},id+14);output(b,id+14,0,Rank::Vector,frames);output(b,id+14,1,Rank::Vector,length/2+1);
 }
 }
-bool snapshot_extent(const NumericView& history,const rhythm_frontend::Profile& p,SnapshotExtent& output) noexcept {
+bool snapshot_extent(const graph_core::frames::NumericView& history,const rhythm_frontend::Profile& p,SnapshotExtent& output) noexcept {
     return rhythm_frontend::snapshot_extent(history,p,output);
 }
 AcfEvidence selected_acf_evidence(const Config& c) noexcept {

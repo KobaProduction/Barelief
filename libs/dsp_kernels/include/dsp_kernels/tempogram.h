@@ -47,13 +47,12 @@ private:
     bool prepare_transform(std::size_t,const FourierBackendFactory*);
     bool load(std::span<const float>,std::size_t) noexcept;
     bool execute(std::span<float>) noexcept;
-    bool prepare_reference(std::size_t);
+    bool prepare_reference(std::size_t,const FourierBackendFactory&);
     bool embed_reference(std::ptrdiff_t rotation=0) noexcept;
     bool execute_reference(std::span<float>) noexcept;
     PreparedTemporalWindow window_;
     PreparedFourierTransform complex_;
     PreparedRfft real_;
-    detail::PreparedReferenceFourier reference_fft_;
     PreparedFourierBackend backend_;
     bool real_fft_=false,zero_phase_=false,ready_=false;
     std::vector<float> input_,output_,windowed_;
@@ -80,8 +79,9 @@ struct AutocorrelationTempogramView {
 // normalization. Output is one complete [lag] column.
 class PreparedAutocorrelationTempogram {
 public:
-    bool prepare(AutocorrelationTempogramConfig={},std::span<const float> coefficients={});
-    static bool storage_bytes(AutocorrelationTempogramConfig,std::span<const float> coefficients,std::size_t& bytes) noexcept;
+    bool prepare(AutocorrelationTempogramConfig={},std::span<const float> coefficients={},const FourierBackendFactory* =nullptr);
+    static bool storage_bytes(AutocorrelationTempogramConfig,std::span<const float> coefficients,std::size_t& bytes,
+                              const FourierBackendFactory* =nullptr) noexcept;
     std::span<const float> window_coefficients() const noexcept {return window_.coefficients();}
     std::size_t frames(std::size_t count) const noexcept;
     bool process_frame(std::span<const float>,std::size_t frame,std::span<float> acf) noexcept;
@@ -93,7 +93,7 @@ public:
 private:
     bool process_reference(std::span<const float>,std::size_t) noexcept;
     bool process_portable(std::span<const float>,std::size_t) noexcept;
-    bool configure(AutocorrelationTempogramConfig,std::span<const float>);
+    bool configure(AutocorrelationTempogramConfig,std::span<const float>,const FourierBackendFactory*);
     PreparedTemporalWindow window_;
     PreparedSpectralAutocorrelation correlation_;
     AutocorrelationTempogramConfig config_;

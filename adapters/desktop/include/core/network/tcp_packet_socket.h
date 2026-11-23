@@ -1,7 +1,6 @@
 #ifndef AGGREGATOR_SERVER_PROTOCOL_PACKET_HANDLER_H
 #define AGGREGATOR_SERVER_PROTOCOL_PACKET_HANDLER_H
 
-#include "BDSP/types.h"
 #include <desktop/qt_byte_transport.h>
 #include <QTcpSocket>
 #include <QLoggingCategory>
@@ -23,9 +22,9 @@ public:
 Q_SIGNALS:
     // Owned payload is safe to deliver with a queued connection.
     void packetReceived(quint8 packet_id, QByteArray payload);
-    void on_got_packet(BDSP::packet_context_t &packet_context, TcpBDSPSocket *socket);
+    void on_got_packet(graph_core::PacketView packet_context, TcpBDSPSocket *socket);
 
-    void on_bdsp_packet_parsing_error(BDSP::parse_packet_status_t status, TcpBDSPSocket *socket);
+    void on_bdsp_packet_parsing_error(graph_core::PacketError status, TcpBDSPSocket *socket);
 
     void on_disconnected(TcpBDSPSocket *socket);
 

@@ -74,18 +74,16 @@ bool coordinates(NumericOperationOutput& out,const Settings& p) noexcept {
 }
 struct TempogramWorkspace {
     PreparedTempogramSequence kernel;
-    std::vector<float> row;
 
     bool prepare(const Settings& p) {
-        if(!kernel.prepare(config(p),p.coefficients))return false;
-        row.resize(kernel.columns());return true;
+        return kernel.prepare(config(p),p.coefficients);
     }
     std::size_t bytes() const noexcept {
-        return kernel.workspace_bytes()+row.capacity()*sizeof(float);
+        return kernel.workspace_bytes();
     }
     bool evaluate(std::span<NumericOperationOutput> out,std::span<const float> input,
                   std::size_t index,std::size_t method) noexcept {
-        if(!kernel.process_frame(input,index,row))return false;
+        if(!kernel.process_frame(input,index))return false;
         const auto result=kernel.view();
         return write_row(out[0],index,result.values,result.complex_output?2:1) &&
             (method==1 || write_acf(out,index,result.autocorrelation)) &&
@@ -114,7 +112,8 @@ bool independent_rows(const NumericOperationOutput& output) noexcept {
 
 class Tempogram final:public SequenceOperation {
 public:
-    explicit Tempogram(std::shared_ptr<const TempogramRowExecutor> executor):executor_(std::move(executor)){}
+    Tempogram(std::shared_ptr<const TempogramRowExecutor> executor,std::shared_ptr<TempogramBatchObserver> observer)
+        :executor_(std::move(executor)),observer_(std::move(observer)){}
     bool prepare(const Settings& p) {
         const auto count=row_participants(executor_.get());
         if(!bounded_participants(count) || !owner_.prepare(p))return false;
@@ -124,7 +123,7 @@ public:
     }
     std::unique_ptr<PreparedNumericOperation> clone() const override {
         if(!descriptor_)return {};
-        auto next=prepare_tempogram_sequence(descriptor_->node,executor_);
+        auto next=prepare_tempogram_sequence(descriptor_->node,executor_,observer_);
         if(next)next->bind(descriptor_,limits_);
         return next;
     }
@@ -165,9 +164,17 @@ private:
     };
     bool compute_rows(std::span<NumericOperationOutput> out,std::span<const float> samples,std::size_t frames) noexcept {
         Batch batch{*this,out,samples,frames};
+        if(observer_ && frames>1)return observe_serial(batch);
         if(workers_.empty() || frames<=workers_.size() || !std::all_of(out.begin(),out.begin()+7,independent_rows))
             return batch.evaluate(owner_,0,frames);
         return executor_->execute(&batch,Batch::invoke);
+    }
+    bool observe_serial(const Batch& batch) noexcept {
+        if(!batch.evaluate(owner_,0,1))return false;
+        observer_->first_row();
+        if(!batch.evaluate(owner_,1,batch.frames))return false;
+        observer_->last_row();
+        return true;
     }
     bool run(std::span<const NumericOperationInput> in,std::span<NumericOperationOutput> out) noexcept override {
         const auto samples=in[0].contiguous_float32;
@@ -180,20 +187,21 @@ private:
     TempogramWorkspace owner_;
     std::vector<TempogramWorkspace> workers_;
     std::shared_ptr<const TempogramRowExecutor> executor_;
+    std::shared_ptr<TempogramBatchObserver> observer_;
 };
 
 bool workspace_bound(const Settings& p,std::size_t count,std::size_t& scratch) noexcept {
     std::size_t local=0;
-    const auto row=p.method==1?2*output_width(p,0):output_width(p,0);
     return bounded_participants(count) && PreparedTempogramSequence::storage_bytes(config(p),p.coefficients,local) &&
-        prepared_storage::add_array(local,row,sizeof(float)) && prepared_storage::add_array(scratch,count,local) &&
+        prepared_storage::add_array(scratch,count,local) &&
         prepared_storage::add_array(scratch,count-1,sizeof(TempogramWorkspace));
 }
 }
 
-PreparedSequence prepare_tempogram_sequence(const NumericOperationNode& n,std::shared_ptr<const TempogramRowExecutor> rows) {
+PreparedSequence prepare_tempogram_sequence(const NumericOperationNode& n,std::shared_ptr<const TempogramRowExecutor> rows,
+    std::shared_ptr<TempogramBatchObserver> observer) {
     Settings p;if(!settings(definition(n),p))return {};
-    auto next=std::make_unique<Tempogram>(std::move(rows));return next->prepare(p)?std::move(next):nullptr;
+    auto next=std::make_unique<Tempogram>(std::move(rows),std::move(observer));return next->prepare(p)?std::move(next):nullptr;
 }
 domain::ProcessingSupport assess_tempogram_sequence(const NumericOperationNodeView& n,const NumericOperationProfile& profile,
     const TempogramRowExecutor* rows) noexcept {

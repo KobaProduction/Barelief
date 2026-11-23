@@ -93,7 +93,7 @@ void history(void* user,const NumericHistoryRowView& event) {
 struct Fixture {
     NumericRuntimeProfile profile=runtime_profile();
     GraphExecutor executor{profile};
-    application::GraphLifecycle lifecycle{executor,executor,PreparedGraph::numeric_capabilities(profile),{profile.admission,profile.resources}};
+    graph_core::GraphLifecycle lifecycle{executor,executor,PreparedGraph::numeric_capabilities(profile),{profile.admission,profile.resources}};
     NumericProcessingGraph graph=numeric_default_graph();
     NumericContract source;
     std::array<float,512> samples{};

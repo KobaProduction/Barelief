@@ -1,3 +1,4 @@
+#include <application/editor_contracts.h>
 #include <core_app/resampler_comparison_dialog.h>
 #include <barelief/ui_text.h>
 #include <offline/resampler_comparison.h>
@@ -54,12 +55,12 @@ static void build_comparison_inputs(ComparisonWidgets& w,QWidget* parent){
 static void build_comparison_table(ComparisonWidgets& w){
     auto* dialog=w.dialog;auto* layout=w.layout;
     auto* note=new QLabel(ui::text("Silent synthetic input; processing time per 480 input samples. RAM excludes allocator and driver buffers. IIR is experimental; linear downsampling risks aliasing."),dialog);note->setWordWrap(true);layout->addWidget(note);
-    w.table=new QTableWidget(int(signal_contracts::resampler_policies().size()),7,dialog);auto* table=w.table;table->setObjectName("resamplerComparisonResults");
+    w.table=new QTableWidget(int(application::editor_numeric::resampler_policies().size()),7,dialog);auto* table=w.table;table->setObjectName("resamplerComparisonResults");
     table->setHorizontalHeaderLabels({ui::text("Resampling method"),"Fs out",ui::text("Prepare, us"),"p50, us","p95, us",ui::text("Owned payload, bytes"),ui::text("Content delay, input samples")});
     table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);table->setEditTriggers(QAbstractItemView::NoEditTriggers);layout->addWidget(table);
 }
 static QStringList comparison_values(const desktop_analysis::offline::ComparisonResult& r){
-    return {ui::text(presentation::resampler_caption(r.mode)),r.valid?QString::number(r.rate):ui::text("Unavailable"),
+    return {ui::text(presentation::resampler_caption(static_cast<application::editor_numeric::ResamplerMode>(r.mode))),r.valid?QString::number(r.rate):ui::text("Unavailable"),
         QString::number(r.prepare,'f',1),QString::number(r.p50,'f',1),QString::number(r.p95,'f',1),
         QString::number(r.resources.owned_bytes),QString::number(r.resources.fixed_delay_input_samples)+
         (r.resources.frequency_dependent_delay?QStringLiteral(" + ")+ui::text("frequency dependent"):QString{})};

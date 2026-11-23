@@ -20,19 +20,36 @@ void append(Registrations& entries,Registrations additional) {
 }
 }
 mir_native_runtime::Error make_reference_registry(
+    ReferenceProviders providers, std::shared_ptr<const mir_native_runtime::Registry>& output) {
+    using mir_native_runtime::Code;
+    if (!providers.gist_fourier)
+        return {Code::InvalidArgument, {}, "native Gist Fourier provider is required"};
+    if (!providers.librosa_fourier)
+        return {Code::InvalidArgument, {}, "native Librosa Fourier provider is required"};
+    if (!providers.window_resampler)
+        return {Code::InvalidArgument, {}, "native Librosa resampler is required"};
+    try {
+        auto additional = mir_librosa_native::registrations(providers.librosa_fourier,
+                                                             std::move(providers.window_resampler));
+        append(additional, mir_libfmp_native::registrations());
+        append(additional, mir_e_native::registrations(std::move(providers.librosa_fourier)));
+#if defined(BARELIEF_MIR_WITH_ESSENTIA)
+        append(additional, essentia_reference_registrations(make_essentia_reference_factory({providers.gist_fourier})));
+#endif
+        return make_classical_registry(std::move(providers.gist_fourier), output, additional);
+    } catch (const std::bad_alloc&) {
+        return {Code::AllocationFailure, {}, "native provider allocation failed"};
+    }
+}
+mir_native_runtime::Error make_reference_registry(
     std::shared_ptr<const mir_fourier::NativeFourierBackendFactory> gist_fourier,
     std::shared_ptr<const mir_fourier::NativeFourierService> librosa_fourier,
     std::shared_ptr<const mir_native_runtime::Registry>& output) {
-    if(!librosa_fourier)
-        return {mir_native_runtime::Code::InvalidArgument,{},"native Librosa Fourier provider is required"};
-    const auto& resampler=desktop_resampling::soxr_backend_factory();
-    auto additional=mir_librosa_native::registrations(librosa_fourier,&resampler);
-    append(additional,mir_libfmp_native::registrations());
-    append(additional,mir_e_native::registrations(std::move(librosa_fourier)));
-#if defined(BARELIEF_MIR_WITH_ESSENTIA)
-    append(additional,essentia_reference_registrations(make_essentia_reference_factory({gist_fourier})));
-#endif
-    return make_classical_registry(std::move(gist_fourier),output,additional);
+    // The stock SDK factory has static lifetime. The registry owns any
+    // nonstatic factory supplied through ReferenceProviders.
+    mir_librosa_native::ResamplerFactory resampler(
+        mir_librosa_native::ResamplerFactory{}, &desktop_resampling::soxr_backend_factory());
+    return make_reference_registry({std::move(gist_fourier), std::move(librosa_fourier), std::move(resampler)}, output);
 }
 mir_native_runtime::Error make_reference_registry(std::shared_ptr<const mir_native_runtime::Registry>& output) {
     try {

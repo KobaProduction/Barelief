@@ -6,9 +6,13 @@
 
 namespace dsp_kernels {
 enum class FourierBackendTransform {RealForward=0,RealInverse=1,ComplexForward=2,ComplexInverse=3};
+// FlexibleHalfSpectrum permits odd real lengths and N=1. Existing providers
+// keep the even-only request unless a caller explicitly requests this layout.
+enum class FourierRealPacking {EvenHalfSpectrum,FlexibleHalfSpectrum};
 struct FourierBackendRequest {
     std::size_t samples=0;
     FourierBackendTransform transform=FourierBackendTransform::RealForward;
+    FourierRealPacking real_packing=FourierRealPacking::EvenHalfSpectrum;
     bool operator==(const FourierBackendRequest&) const = default;
 };
 struct FourierBackendResources {
@@ -17,9 +21,9 @@ struct FourierBackendResources {
     std::size_t owned_bytes=0,cold_peak_bytes=0,shared_bytes=0,hot_stack_bytes=0;
 };
 // Forward transforms are unnormalized. Inverses include exactly one 1/N.
-// Real transforms require even N: forward N -> N+2 interleaved values;
-// inverse N+2 -> N real values. Complex transforms use 2*N interleaved values.
-// Real inverse DC/Nyquist imaginary components must be zero (either sign).
+// Real transforms use 2*(N/2+1) interleaved values on the spectral side.
+// EvenHalfSpectrum requires even N. Complex transforms use 2*N values.
+// Real inverse DC and, for even N, Nyquist must have zero imaginary parts.
 bool fourier_backend_sizes(FourierBackendRequest,std::size_t& input,std::size_t& output) noexcept;
 // Size and disjointness for explicit IEEE paths. Sample and endpoint
 // policies are validated separately by the selected provider.
@@ -59,6 +63,9 @@ public:
     virtual bool query64(FourierBackendRequest,FourierBackendResources&) const noexcept {return false;}
     virtual std::unique_ptr<FourierBackend> prepare64(FourierBackendRequest) const {return {};}
 };
+// Pinned desktop Float64 real FFTPACK plan. The provider refuses preparation
+// on builds that omit the required desktop numerical support.
+const FourierBackendFactory& pocketfft_reference_backend() noexcept;
 // Optional numerical adapter owner. The factory is borrowed only while calling
 // query/prepare; cold copies use the owned backend's clone(). Moves are cheap.
 class PreparedFourierBackend {
@@ -73,6 +80,11 @@ public:
     bool prepare(FourierBackendRequest,const FourierBackendFactory&);
     static bool query(FourierBackendRequest,const FourierBackendFactory&,FourierBackendResources&) noexcept;
     bool process(std::span<const float>,std::span<float>) noexcept;
+    // Complex Float32 providers also accept separate real/imaginary lanes.
+    // An empty imaginary lane denotes zeros. Caller supplies 2*N staging
+    // values disjoint from both lanes and the interleaved output.
+    bool process_split(std::span<const float> real,std::span<const float> imaginary,
+                       std::span<float> staging,std::span<float> output) noexcept;
     bool prepare64(FourierBackendRequest,const FourierBackendFactory&);
     static bool query64(FourierBackendRequest,const FourierBackendFactory&,FourierBackendResources&) noexcept;
     bool process(std::span<const double>,std::span<double>) noexcept;

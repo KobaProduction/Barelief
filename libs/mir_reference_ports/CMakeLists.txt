@@ -1,7 +1,8 @@
 # Metadata only: this target never links source-derived family implementations.
 add_library(mir_reference_catalogue STATIC src/source_catalogue.cpp)
 target_include_directories(mir_reference_catalogue PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_features(mir_reference_catalogue PUBLIC cxx_std_20)
 set_property(TARGET mir_reference_catalogue PROPERTY SPDX_LICENSE_IDENTIFIER "MIT")
 # Optional platform-neutral aubio math, shared by source processors and desktop FFT.
@@ -62,7 +63,6 @@ set_target_properties(mir_xtract_ooura_math PROPERTIES AUTOMOC OFF C_STANDARD 99
 # Family targets are registered explicitly when their local-source closure lands.
 # They are not installed in the ordinary portable SDK.
 
-option(BARELIEF_MIR_ESSENTIA_REFERENCES "Build optional local C++ Essentia source references" OFF)
-if(BARELIEF_MIR_ESSENTIA_REFERENCES)
+if(PORTABLE_SDK_MIR_REFERENCES OR BARELIEF_MIR_ESSENTIA_REFERENCES)
     include(${CMAKE_CURRENT_LIST_DIR}/essentia.cmake)
 endif()

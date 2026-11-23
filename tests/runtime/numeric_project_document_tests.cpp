@@ -1,3 +1,4 @@
+#include <pipeline/graph_value_access.h>
 #include <desktop/numeric_project_document.h>
 #include <domain/graph/node_factory.h>
 #include <domain/numeric/sequence_operations.h>
@@ -127,14 +128,14 @@ class ExactStorageScenario {
         return true;
     }
     bool preserved_numeric_lexemes() const {
-        const auto raw=edited.source.bytes();
+        const auto raw=edited.source_bytes();
         CHECK(raw.find("123456789012345678901234567890")!=raw.npos);
         CHECK(raw.find("9007199254740993")!=raw.npos);
         CHECK(raw.find("1e9999")!=raw.npos);
         return true;
     }
     bool preserved_negative_zero() const {
-        const auto raw=edited.source.bytes();
+        const auto raw=edited.source_bytes();
         CHECK(raw.find("\"app\":-0")!=raw.npos);
         return true;
     }
@@ -280,7 +281,7 @@ static bool explicit_binding_storage() {
 }
 static bool rejected_project_inputs(NumericProjectDocument& out,const std::string& before) {
     for(auto bad:{"{\"schema_version\":1}","{\"schema_version\":2}","{\"schema_version\":4,\"schema_version\":4}","{\"schema_version\":3}","{\"nodes\":[],\"connections\":[]}","{\"schema_version\":4,\"ui\":{\"pipeline_presets\":[{\"version\":1,\"id\":\"future\",\"graph\":{\"version\":5,\"processing_version\":4}}]}}"}){
-        CHECK(!read_numeric_project(bad,out)); CHECK(out.source.bytes()==before);
+        CHECK(!read_numeric_project(bad,out)); CHECK(out.source_bytes()==before);
     }
     return true;
 }
@@ -311,7 +312,7 @@ static bool protect_future_destination(NumericProjectDocument& document) {
 static bool refusal_and_output_rollback() {
     NumericProjectDocument staged,out;
     CHECK(read_numeric_project("{\"schema_version\":4,\"unknown\":18446744073709551615}",out));
-    const auto before=std::string(out.source.bytes());
+    const auto before=std::string(out.source_bytes());
     if(!rejected_project_inputs(out,before))return false;
     const auto graph=sample();
     CHECK(stage_numeric_draft(out,graph,staged));
@@ -321,13 +322,13 @@ static bool unsupported_schema_diagnostic(NumericProjectDocument& retained,const
     const auto result=read_numeric_project("{\"schema_version\":3}",retained);
     CHECK(!result && result.path=="schema_version");
     CHECK(result.error.contains("found 3") && result.error.contains("expected 4") && result.error.contains("graph 5, processing 4"));
-    CHECK(retained.source.bytes()==unchanged);
+    CHECK(retained.source_bytes()==unchanged);
     return true;
 }
 static bool unsupported_graph_diagnostic(const NumericDocumentResult& result,const NumericProjectDocument& retained,const std::string& unchanged) {
     CHECK(!result && result.path=="project.scene_graph");
     CHECK(result.error.contains("found document 4, graph 4, processing 3") && result.error.contains("expected 4/5/4"));
-    CHECK(retained.source.bytes()==unchanged);
+    CHECK(retained.source_bytes()==unchanged);
     return true;
 }
 static bool unsupported_graph_version(NumericProjectDocument& retained,const std::string& unchanged) {
@@ -339,7 +340,7 @@ static bool unsupported_graph_version(NumericProjectDocument& retained,const std
 static bool unsupported_version_diagnostics() {
     NumericProjectDocument retained;
     CHECK(read_numeric_project("{\"schema_version\":4,\"opaque\":18446744073709551616}",retained));
-    const auto unchanged=std::string(retained.source.bytes());
+    const auto unchanged=std::string(retained.source_bytes());
     return unsupported_schema_diagnostic(retained,unchanged) && unsupported_graph_version(retained,unchanged);
 }
 static void append_parameter_node(NumericProcessingGraph& graph,NodeId id,const std::string& kind,
@@ -454,7 +455,7 @@ class DraftAppliedScenario {
         return true;
     }
     bool apply_draft() {
-        change.applied_graph=draft;
+        change.applied_graph=pipeline::editor_graph(draft);
         CHECK(stage_numeric_presentation(document,change,document));
         CHECK(read_numeric_applied(document,applied));
         CHECK(applied && applied->nodes[0].enabled);
@@ -487,17 +488,17 @@ class DraftAppliedScenario {
     }
     bool remember_disk() {
         CHECK(same_processing_parameters(loaded.nodes[0].parameters,applied->nodes[0].parameters));
-        source_before=std::string(disk.source.bytes());
+        source_before=std::string(disk.source_bytes());
         baseline=disk.disk_baseline;
         active_path=disk.active_path;
         return true;
     }
     bool publication_unchanged() const {
-        CHECK(disk.disk_baseline==baseline && disk.active_path==active_path && disk.source.bytes()==source_before);
+        CHECK(disk.disk_baseline==baseline && disk.active_path==active_path && disk.source_bytes()==source_before);
         return true;
     }
     bool combined_edit_refused() {
-        change.applied_graph=draft;
+        change.applied_graph=pipeline::editor_graph(draft);
         change.positions["999"]=QJsonObject{{"x",4}};
         CHECK(!stage_numeric_presentation(disk,change,disk));
         return publication_unchanged();
@@ -506,12 +507,12 @@ class DraftAppliedScenario {
         change.positions={};
         change.applied_graph->versions.processing=3;
         CHECK(!stage_numeric_presentation(disk,change,disk));
-        CHECK(disk.source.bytes()==source_before);
+        CHECK(disk.source_bytes()==source_before);
         return true;
     }
     bool malformed_read_preserves_applied() {
         NumericProjectDocument malformed;
-        CHECK(project_storage::parse_project_source("{\"schema_version\":4,\"pipeline_graph\":{\"version\":4}}",malformed.source));
+        CHECK(project_storage::parse_project_source("{\"schema_version\":4,\"pipeline_graph\":{\"version\":4}}",NumericProjectSourceAccess::source(malformed)));
         CHECK(!read_numeric_applied(malformed,applied));
         CHECK(applied && applied->nodes[0].enabled);
         return true;
@@ -631,7 +632,7 @@ class EditorSnapshotScenario {
         NumericProjectDocument document;
         CHECK(read_numeric_project("{\"schema_version\":4}",document));
         CHECK(!read_numeric_project("{\"schema_version\":4,\"scene_graph\":"+encoded+"}",document));
-        CHECK(document.source.bytes()=="{\"schema_version\":4}");
+        CHECK(document.source_bytes()=="{\"schema_version\":4}");
         return true;
     }
     bool visual_refusals() {
@@ -678,11 +679,11 @@ class LayoutIdentityScenario {
         return true;
     }
     bool foreign_identity_refused() {
-        const auto before=std::string(document.source.bytes());
+        const auto before=std::string(document.source_bytes());
         auto foreign=graph;
         foreign.graph_id="foreign";
         CHECK(!stage_numeric_draft(document,foreign,document));
-        CHECK(document.source.bytes()==before);
+        CHECK(document.source_bytes()==before);
         return true;
     }
     bool replace_node_kind() {
@@ -694,13 +695,13 @@ class LayoutIdentityScenario {
     }
     bool retained_identity_extensions() const {
         CHECK(!restored.positions.contains("7") && restored.positions.contains("19"));
-        CHECK(document.source.bytes().find("local_edge_extension")!=std::string_view::npos);
+        CHECK(document.source_bytes().find("local_edge_extension")!=std::string_view::npos);
         return true;
     }
     bool replace_edge_port() {
         graph.edges[0].output_port=1;
         CHECK(stage_numeric_draft(document,graph,document));
-        CHECK(document.source.bytes().find("local_edge_extension")==std::string_view::npos);
+        CHECK(document.source_bytes().find("local_edge_extension")==std::string_view::npos);
         return true;
     }
     bool remove_node() {
@@ -712,7 +713,7 @@ class LayoutIdentityScenario {
     }
     bool removed_identity_extensions() const {
         CHECK(restored.positions.isEmpty());
-        CHECK(document.source.bytes().find("local_node_extension")==std::string_view::npos);
+        CHECK(document.source_bytes().find("local_node_extension")==std::string_view::npos);
         return true;
     }
 public:
@@ -742,7 +743,7 @@ class SettingsArrayScenario {
         return true;
     }
     bool exact_opaque_values() const {
-        const auto raw=document.source.bytes();
+        const auto raw=document.source_bytes();
         CHECK(raw.find("[1.2300E+000,3,-0.000E+000]")!=raw.npos);
         CHECK(raw.find("\"opaque\":1e9999")!=raw.npos && raw.find("\"opaque\":7")!=raw.npos && raw.find("\"opaque\":9")!=raw.npos);
         return true;
@@ -756,10 +757,10 @@ class SettingsArrayScenario {
         return true;
     }
     bool unsafe_array_refused() {
-        const auto before=std::string(document.source.bytes());
+        const auto before=std::string(document.source_bytes());
         change.application_settings=QJsonObject{{"ui",QJsonObject{{"theme","light"},{"unsafe",QJsonArray{0,2}}}}};
         CHECK(!stage_numeric_presentation(document,change,document));
-        CHECK(document.source.bytes()==before);
+        CHECK(document.source_bytes()==before);
         return true;
     }
 #ifdef NUMERIC_CONFIG_MANAGER_TESTS
@@ -777,7 +778,7 @@ class SettingsArrayScenario {
         return true;
     }
     bool manager_exact_lexemes() const {
-        CHECK(document.source.bytes().find("[1.2300E+000,5,-0.000E+000]")!=std::string_view::npos);
+        CHECK(document.source_bytes().find("[1.2300E+000,5,-0.000E+000]")!=std::string_view::npos);
         return true;
     }
     bool manager_roundtrip() {
@@ -804,6 +805,29 @@ static bool settings_arrays_and_opaque_refusal() {
     return scenario.run();
 }
 static bool snapshot_graphs_equal(const NumericProcessingGraph&,const NumericProcessingGraph&);
+static bool view_axis_presentation_roundtrip() {
+    NumericProcessingGraph graph;graph.graph_id="view-axis";
+    ConfiguredProcessingNode node;node.id=7;node.kind="PianoView";
+    node.parameters=EndpointProcessingParameters{};
+    graph.nodes.push_back(node);
+    QByteArray encoded;CHECK(encode_numeric_graph(graph,encoded));
+    encoded.replace("\"values\":[]","\"values\":[{\"key\":\"first_midi\",\"value\":{\"dtype\":\"uint64\",\"decimal\":\"48\"}},{\"key\":\"future_axis\",\"value\":42}]");
+    NumericProjectDocument source,staged;
+    CHECK(read_numeric_project("{\"schema_version\":4,\"scene_graph\":"+encoded+"}",source));
+    NumericDraftPresentation options;
+    CHECK(read_numeric_presentation(source,options));
+    CHECK(options.node_presentations["7"].toObject().value("first_midi")==48);
+    NumericProcessingGraph restored;CHECK(read_numeric_draft(source,restored));
+    CHECK(snapshot_graphs_equal(graph,restored));
+    NumericDraftPresentation delta;
+    delta.node_presentations["7"]=QJsonObject{{"first_midi",60}};
+    CHECK(stage_numeric_presentation(source,delta,staged));
+    CHECK(read_numeric_presentation(staged,options));
+    CHECK(options.node_presentations["7"].toObject().value("first_midi")==60);
+    CHECK(staged.source_bytes().find("future_axis")!=std::string_view::npos);
+    CHECK(read_numeric_draft(staged,restored));
+    return snapshot_graphs_equal(graph,restored);
+}
 static bool inject_future_presentation(NumericProjectDocument&);
 static bool future_presentation_preserved(const NumericProjectDocument&);
 class NodeLayoutScenario {
@@ -877,11 +901,11 @@ class StartupProjectScenario {
         return true;
     }
     bool invalid_graph_refused() {
-        const auto before=std::string(fresh.source.bytes());
+        const auto before=std::string(fresh.source_bytes());
         auto invalid=graph;
         invalid.versions.graph=99;
         CHECK(!create_numeric_startup_project(invalid,fresh));
-        CHECK(fresh.source.bytes()==before);
+        CHECK(fresh.source_bytes()==before);
         return true;
     }
 public:
@@ -945,20 +969,20 @@ class FreshProjectScenario {
         return scenario.run();
     }
     bool invalid_inline_flags() {
-        const auto before=std::string(document.source.bytes());
+        const auto before=std::string(document.source_bytes());
         for(const auto& invalid:{QJsonArray{"enabled","enabled"},QJsonArray{42},QJsonArray{""}}) {
             presentation.node_presentations["7"]=QJsonObject{{"inline_parameters",invalid}};
             CHECK(!stage_numeric_presentation(document,presentation,document));
-            CHECK(document.source.bytes()==before);
+            CHECK(document.source_bytes()==before);
         }
         return true;
     }
     bool unknown_node_refused() {
-        const auto before=std::string(document.source.bytes());
+        const auto before=std::string(document.source_bytes());
         presentation.node_presentations={};
         presentation.node_presentations["999"]=flags;
         CHECK(!stage_numeric_presentation(document,presentation,document));
-        CHECK(document.source.bytes()==before);
+        CHECK(document.source_bytes()==before);
         return true;
     }
     bool store_flags() {
@@ -1009,13 +1033,13 @@ static bool snapshot_graphs_equal(const NumericProcessingGraph& expected,const N
     return true;
 }
 static bool inject_future_presentation(NumericProjectDocument& document) {
-    auto raw=QByteArray(document.source.bytes().data(),qsizetype(document.source.bytes().size()));
+    auto raw=QByteArray(document.source_bytes().data(),qsizetype(document.source_bytes().size()));
     raw.replace("\"presentation\":{","\"presentation\":{\"future\":18446744073709551616,");
     CHECK(read_numeric_project(raw,document));
     return true;
 }
 static bool future_presentation_preserved(const NumericProjectDocument& document) {
-    CHECK(document.source.bytes().find("18446744073709551616")!=std::string_view::npos);
+    CHECK(document.source_bytes().find("18446744073709551616")!=std::string_view::npos);
     return true;
 }
 class NodeDisplayNameScenario {
@@ -1057,11 +1081,11 @@ class NodeDisplayNameScenario {
         return true;
     }
     bool invalid_names_refused() {
-        const auto before=std::string(document.source.bytes());
+        const auto before=std::string(document.source_bytes());
         for(const QJsonValue& invalid:{QJsonValue(42),QJsonValue(QString(257,'x')),QJsonValue(QString("bad")+QChar(1))}) {
             delta.node_presentations["7"]=QJsonObject{{"display_name",invalid}};
             CHECK(!stage_numeric_presentation(document,delta,document));
-            CHECK(document.source.bytes()==before);
+            CHECK(document.source_bytes()==before);
         }
         return true;
     }
@@ -1106,11 +1130,11 @@ class NodeDisplayNameScenario {
         return true;
     }
     bool invalid_generated_names() {
-        const auto before=std::string(document.source.bytes());
+        const auto before=std::string(document.source_bytes());
         for(const QJsonValue& invalid:{QJsonValue(42),QJsonValue(QString(257,'x')),QJsonValue(QString("bad")+QChar(1))}) {
             delta.node_presentations["7"]=QJsonObject{{"display_name_key",invalid}};
             CHECK(!stage_numeric_presentation(document,delta,document));
-            CHECK(document.source.bytes()==before);
+            CHECK(document.source_bytes()==before);
         }
         return true;
     }
@@ -1118,11 +1142,11 @@ class NodeDisplayNameScenario {
         NumericDraftPresentation zoom;
         zoom.editor_view=QJsonObject{{"version",1},{"scale",.025}};
         CHECK(stage_numeric_presentation(document,zoom,document));
-        const auto before=std::string(document.source.bytes());
+        const auto before=std::string(document.source_bytes());
         for(const double invalid:{0.,-1.,3.01,std::numeric_limits<double>::infinity()}){
             zoom.editor_view["scale"]=invalid;
             CHECK(!stage_numeric_presentation(document,zoom,document));
-            CHECK(document.source.bytes()==before);
+            CHECK(document.source_bytes()==before);
         }
         return true;
     }
@@ -1154,11 +1178,11 @@ class NodeDisplayNameScenario {
         return true;
     }
     bool invalid_dc_flags() {
-        const auto before=std::string(reloaded.source.bytes());
+        const auto before=std::string(reloaded.source_bytes());
         for(const QJsonValue& invalid:{QJsonValue(1),QJsonValue("true"),QJsonValue(QJsonArray{})}) {
             delta.node_presentations["7"]=QJsonObject{{"show_dc_outputs",invalid}};
             CHECK(!stage_numeric_presentation(reloaded,delta,reloaded));
-            CHECK(reloaded.source.bytes()==before);
+            CHECK(reloaded.source_bytes()==before);
         }
         return true;
     }
@@ -1230,7 +1254,7 @@ class PresetDisplayScenario {
     }
     bool retained_opaque_source() const {
         for(const auto lexeme:{"1e9999","18446744073709551616"})
-            CHECK(source.source.bytes().find(lexeme)!=std::string_view::npos);
+            CHECK(source.source_bytes().find(lexeme)!=std::string_view::npos);
         return true;
     }
     bool retained_applied_graph() const {
@@ -1270,12 +1294,12 @@ class PresetDisplayScenario {
         return true;
     }
     bool invalid_preset_refused() {
-        const auto before=std::string(source.source.bytes());
+        const auto before=std::string(source.source_bytes());
         preset["presentation"]=QJsonObject{{"version",99}};
         presets[0]=preset;
         delta.application_settings=QJsonObject{{"ui",QJsonObject{{"pipeline_presets",presets}}}};
         CHECK(!stage_numeric_presentation(source,delta,source));
-        CHECK(source.source.bytes()==before);
+        CHECK(source.source_bytes()==before);
         return true;
     }
 public:
@@ -1305,7 +1329,7 @@ class NodeAdapterScenario {
     }
     bool create_project() {
         change.node_adapters["7"]=adapter;CHECK(create_numeric_project(graph,change,document));
-        auto source=QByteArray(document.source.bytes().data(),qsizetype(document.source.bytes().size()));
+        auto source=QByteArray(document.source_bytes().data(),qsizetype(document.source_bytes().size()));
         source.replace(QJsonDocument(adapter).toJson(QJsonDocument::Compact),raw);
         CHECK(read_numeric_project(source,document));return true;
     }
@@ -1324,12 +1348,12 @@ class NodeAdapterScenario {
         CHECK(read_numeric_presentation(document,restored));CHECK(restored.node_adapters["7"]==direct);return true;
     }
     bool opaque_fields_retained() const {
-        CHECK(document.source.bytes().find("1e9999")!=std::string_view::npos&&document.source.bytes().find("9007199254740993")!=std::string_view::npos);
+        CHECK(document.source_bytes().find("1e9999")!=std::string_view::npos&&document.source_bytes().find("9007199254740993")!=std::string_view::npos);
         return true;
     }
     bool provider_priority_removed() {
-        CHECK(document.source.bytes().find("provider_uuid")==std::string_view::npos);
-        unchanged=std::string(document.source.bytes());return opaque_fields_retained();
+        CHECK(document.source_bytes().find("provider_uuid")==std::string_view::npos);
+        unchanged=std::string(document.source_bytes());return opaque_fields_retained();
     }
     bool invalid_adapter(const QByteArray& bytes,const QJsonObject& baseline) {
         CHECK(!decode_numeric_node_adapter(bytes,adapter));CHECK(adapter==baseline);return true;
@@ -1342,7 +1366,7 @@ class NodeAdapterScenario {
     }
     bool invalid_delta(const QJsonObject& adapter) {
         change.node_adapters["7"]=adapter;CHECK(!stage_numeric_presentation(document,change,document));
-        CHECK(document.source.bytes()==unchanged);return true;
+        CHECK(document.source_bytes()==unchanged);return true;
     }
     bool partial_replacement() {
         change.node_adapters["7"]=QJsonObject{{"host","partial-peer"}};CHECK(stage_numeric_presentation(document,change,document));
@@ -1400,13 +1424,13 @@ class PresentationVerticalScenario {
         CHECK(stage_numeric_presentation(typed,change,layout));CHECK(read_numeric_presentation(layout,read));CHECK(read.positions==change.positions);return true;
     }
     bool layout_and_opaque_retained() const {
-        CHECK(read.editor_view==change.editor_view);CHECK(layout.source.bytes().find("9007199254740993")!=std::string_view::npos);
-        CHECK(layout.source.bytes().find("1e9999")!=std::string_view::npos);return true;
+        CHECK(read.editor_view==change.editor_view);CHECK(layout.source_bytes().find("9007199254740993")!=std::string_view::npos);
+        CHECK(layout.source_bytes().find("1e9999")!=std::string_view::npos);return true;
     }
     bool invalid_layout_refused() {
         NumericDraftPresentation invalid;invalid.positions["7"]=QJsonObject{{"hidden-field",7}};
-        const auto before=std::string(layout.source.bytes());CHECK(!stage_numeric_presentation(layout,invalid,layout));
-        CHECK(layout.source.bytes()==before);return true;
+        const auto before=std::string(layout.source_bytes());CHECK(!stage_numeric_presentation(layout,invalid,layout));
+        CHECK(layout.source_bytes()==before);return true;
     }
     bool stage_preferences() {
         preferences.application_settings=QJsonObject{{"ui",QJsonObject{{"theme","dark"},{"camera",QJsonObject{{"zoom",2.0}}}}}};
@@ -1414,11 +1438,11 @@ class PresentationVerticalScenario {
     }
     bool preferences_and_opaque_retained() const {
         CHECK(settings["ui"].toObject()["theme"]=="dark");CHECK(settings["ui"].toObject()["camera"].toObject()["zoom"]==2.0);
-        CHECK(layout.source.bytes().find("1e9999")!=std::string_view::npos);return true;
+        CHECK(layout.source_bytes().find("1e9999")!=std::string_view::npos);return true;
     }
     bool unregistered_preference_refused() {
-        preferences.application_settings=QJsonObject{{"ui",QJsonObject{{"unknown",0}}}};const auto before=std::string(layout.source.bytes());
-        CHECK(!stage_numeric_presentation(layout,preferences,layout));CHECK(layout.source.bytes()==before);return true;
+        preferences.application_settings=QJsonObject{{"ui",QJsonObject{{"unknown",0}}}};const auto before=std::string(layout.source_bytes());
+        CHECK(!stage_numeric_presentation(layout,preferences,layout));CHECK(layout.source_bytes()==before);return true;
     }
     bool file_roundtrip() {
         CHECK(save_numeric_project(layout,path));CHECK(load_numeric_project(path,disk,restored_graph));return true;
@@ -1549,16 +1573,16 @@ class PresetVerticalScenario {
         edit_first_preset();settings.ui.pipeline_presets=QJsonArray{settings.ui.pipeline_presets[1],first,preset("third","Third")};return save_settings();
     }
     bool raw_numeric_tokens() const {
-        const auto raw=QByteArray(document.source.bytes().data(),qsizetype(document.source.bytes().size()));
+        const auto raw=QByteArray(document.source_bytes().data(),qsizetype(document.source_bytes().size()));
         for(auto token:{"9007199254740993","1e9999","18446744073709551616","-0.000E+000","1.2300E+000","18446744073709551615"})CHECK(raw.contains(token));
         return true;
     }
     bool raw_graph_depths() const {
-        const auto raw=document.source.bytes();CHECK(raw.find("\"applied_opaque\":1e9999")!=raw.npos);
+        const auto raw=document.source_bytes();CHECK(raw.find("\"applied_opaque\":1e9999")!=raw.npos);
         CHECK(raw.find("\"preset_opaque\":9007199254740993")!=raw.npos);CHECK(raw.find("\"node_opaque\":9007199254740993")!=raw.npos);return true;
     }
     bool raw_presentation_depths() const {
-        const auto raw=document.source.bytes();CHECK(raw.find("\"position_opaque\":1e9999")!=raw.npos);
+        const auto raw=document.source_bytes();CHECK(raw.find("\"position_opaque\":1e9999")!=raw.npos);
         CHECK(raw.find("\"view_opaque\":1e9999")!=raw.npos);return true;
     }
     bool reload_three_presets() {
@@ -1588,18 +1612,18 @@ class PresetVerticalScenario {
         CHECK(manager.saveNumericAs(document,graph,change,target,&error));return reload_two_presets();
     }
     bool remember_baseline() {
-        unchanged=std::string(document.source.bytes());disk_before=document.disk_baseline;
+        unchanged=std::string(document.source_bytes());disk_before=document.disk_baseline;
         return true;
     }
     bool duplicate_preset_refused() {
         auto invalid=settings.ui.pipeline_presets;invalid.append(invalid[0]);change.application_settings=QJsonObject{{"ui",QJsonObject{{"pipeline_presets",invalid}}}};
-        CHECK(!manager.saveNumeric(document,graph,change,&error));CHECK(document.source.bytes()==unchanged);
+        CHECK(!manager.saveNumeric(document,graph,change,&error));CHECK(document.source_bytes()==unchanged);
         CHECK(document.disk_baseline==disk_before);return true;
     }
     bool future_preset_refused() {
         auto invalid=settings.ui.pipeline_presets;auto future=invalid[0].toObject();future["version"]=2;invalid[0]=future;
         change.application_settings=QJsonObject{{"ui",QJsonObject{{"pipeline_presets",invalid}}}};
-        CHECK(!manager.saveNumeric(document,graph,change,&error));CHECK(document.source.bytes()==unchanged);return true;
+        CHECK(!manager.saveNumeric(document,graph,change,&error));CHECK(document.source_bytes()==unchanged);return true;
     }
     QJsonObject malformed_typed_preset() const {
         auto malformed=retained;auto edited=malformed["graph"].toObject();auto nodes=edited["nodes"].toArray();
@@ -1608,7 +1632,7 @@ class PresetVerticalScenario {
     }
     bool malformed_preset_refused() {
         change.application_settings=QJsonObject{{"ui",QJsonObject{{"pipeline_presets",QJsonArray{malformed_typed_preset()}}}}};
-        CHECK(!manager.saveNumeric(document,graph,change,&error));CHECK(document.source.bytes()==unchanged);return true;
+        CHECK(!manager.saveNumeric(document,graph,change,&error));CHECK(document.source_bytes()==unchanged);return true;
     }
     bool stage_external_conflict() {
         settings.ui.pipeline_presets.append(preset("fourth","Fourth"));
@@ -1616,7 +1640,7 @@ class PresetVerticalScenario {
         QFile external(target);CHECK(external.open(QIODevice::WriteOnly));external.write("{\"schema_version\":4,\"external\":1}");external.close();return true;
     }
     bool external_conflict_refused() {
-        CHECK(!manager.saveNumeric(document,graph,change,&error));CHECK(document.source.bytes()==unchanged);CHECK(document.disk_baseline==disk_before);return true;
+        CHECK(!manager.saveNumeric(document,graph,change,&error));CHECK(document.source_bytes()==unchanged);CHECK(document.disk_baseline==disk_before);return true;
     }
     bool opaque_roundtrip() {
         return opaque_typed_graph()&&opaque_project_source()&&write_opaque_fixture()&&reload_two_presets()
@@ -1651,12 +1675,12 @@ class ProtectedSaveAsScenario {
         QFile file(target);CHECK(file.open(QIODevice::WriteOnly|QIODevice::Truncate));CHECK(file.write(bytes)==bytes.size());file.close();return true;
     }
     void remember_active_source() {
-        source_before=std::string(document.source.bytes());baseline_before=document.disk_baseline;
+        source_before=std::string(document.source_bytes());baseline_before=document.disk_baseline;
         path_before=document.active_path;manager_before=manager.getConfigPath();
     }
     bool reject_without_publication() {
         remember_active_source();CHECK(!manager.saveNumericAs(document,edit,layout,target,&error));CHECK(!error.isEmpty());
-        CHECK(document.source.bytes()==source_before&&document.disk_baseline==baseline_before&&document.active_path==path_before&&manager.getConfigPath()==manager_before);return true;
+        CHECK(document.source_bytes()==source_before&&document.disk_baseline==baseline_before&&document.active_path==path_before&&manager.getConfigPath()==manager_before);return true;
     }
     bool retry_supported_destination() {
         QFile file(target);CHECK(file.open(QIODevice::WriteOnly|QIODevice::Truncate));
@@ -1671,7 +1695,7 @@ class ProtectedSaveAsScenario {
         CHECK(read_numeric_presentation(loaded,restored_layout));CHECK(restored_layout.positions==layout.positions);return true;
     }
     bool restore_independent_active_path() {
-        CHECK(document.source.bytes().find("1e9999")!=std::string_view::npos);
+        CHECK(document.source_bytes().find("1e9999")!=std::string_view::npos);
         CHECK(manager.saveNumericAs(document,graph,active,&error));return true;
     }
     bool protected_destination_case(const QByteArray& bytes) {
@@ -1711,7 +1735,7 @@ class PreferencesOnlyScenario {
     bool save_preferences_without_draft() {
         settings.ui.theme="dark";settings.ui.language="ru";
         CHECK(manager.saveNumericPreferences(document,settings,&error));CHECK(error.isEmpty());
-        committed=QByteArray(document.source.bytes().data(),qsizetype(document.source.bytes().size()));return true;
+        committed=QByteArray(document.source_bytes().data(),qsizetype(document.source_bytes().size()));return true;
     }
     bool applied_graph_preserved() const {
         CHECK(!committed.contains("scene_graph"));CHECK(committed.contains(applied));return true;
@@ -1743,7 +1767,7 @@ class PreferencesOnlyScenario {
         CHECK(!manager.saveNumericPreferences(document,settings,&error));CHECK(!error.isEmpty());return true;
     }
     bool refused_candidate_unpublished() const {
-        CHECK(document.disk_baseline==baseline);CHECK(QByteArray(document.source.bytes().data(),qsizetype(document.source.bytes().size()))==committed);return true;
+        CHECK(document.disk_baseline==baseline);CHECK(QByteArray(document.source_bytes().data(),qsizetype(document.source_bytes().size()))==committed);return true;
     }
 public:
     bool run() {
@@ -1770,8 +1794,8 @@ class ManagerRollbackScenario {
         CHECK(manager.loadNumeric(loaded,read,&error));CHECK(same_processing_parameters(graph.nodes[0].parameters,read.nodes[0].parameters));return true;
     }
     bool blank_path_refused() {
-        const auto old=manager.getConfigPath();const auto raw=std::string(document.source.bytes());
-        CHECK(!manager.saveNumericAs(document,graph,QString{},&error));CHECK(manager.getConfigPath()==old);CHECK(document.source.bytes()==raw);return true;
+        const auto old=manager.getConfigPath();const auto raw=std::string(document.source_bytes());
+        CHECK(!manager.saveNumericAs(document,graph,QString{},&error));CHECK(manager.getConfigPath()==old);CHECK(document.source_bytes()==raw);return true;
     }
     bool nested_save_as() {
         CHECK(manager.saveNumericAs(document,graph,next,&error));CHECK(manager.getConfigPath()==next);CHECK(document.active_path==next);return true;
@@ -1780,8 +1804,8 @@ class ManagerRollbackScenario {
         QFile external(next);CHECK(external.open(QIODevice::WriteOnly));external.write("{\"schema_version\":100}");external.close();return true;
     }
     bool conflicting_save_refused() {
-        const auto raw=std::string(document.source.bytes());CHECK(!manager.saveNumeric(document,graph,&error));
-        CHECK(document.source.bytes()==raw);CHECK(manager.getConfigPath()==next);return true;
+        const auto raw=std::string(document.source_bytes());CHECK(!manager.saveNumeric(document,graph,&error));
+        CHECK(document.source_bytes()==raw);CHECK(manager.getConfigPath()==next);return true;
     }
 public:
     bool run() {return initialize()&&initial_save()&&initial_load()&&blank_path_refused()&&nested_save_as()&&external_future_source()&&conflicting_save_refused();}
@@ -1958,7 +1982,7 @@ static bool string_encoded_array_project_roundtrip() {
     CHECK(std::get<TransformProcessingParameters>(restored.nodes[0].parameters).values.size()==2);
     CHECK(identical_array_bits(array_values(typed_array_node()),array_values(restored.nodes[0])));
     CHECK(stage_numeric_draft(source,restored,edited));
-    const auto saved=std::string(edited.source.bytes());
+    const auto saved=std::string(edited.source_bytes());
     CHECK(saved.find("f32le-base64:")!=saved.npos);
     CHECK(saved.find("numeric_array")==saved.npos);
     return true;
@@ -1968,13 +1992,13 @@ static bool malformed_string_array_project_refused() {
     NumericProjectDocument document;
     CHECK(read_numeric_project("{\"schema_version\":4,\"opaque\":1e9999}",document));
     document.active_path="retained.json";
-    const auto retained=std::string(document.source.bytes());
+    const auto retained=std::string(document.source_bytes());
     for(const char* section:{"scene_graph","pipeline_graph"}) {
         const QByteArray project="{\"schema_version\":4,\""+QByteArray(section)+"\":"+stale+"}";
         const auto result=read_numeric_project(project,document);
         CHECK(!result);
         CHECK(result.path.contains("values"));
-        CHECK(document.source.bytes()==retained && document.active_path=="retained.json");
+        CHECK(document.source_bytes()==retained && document.active_path=="retained.json");
     }
     return true;
 }
@@ -1992,7 +2016,7 @@ class VisualPresetOptionsScenario {
         visual=QJsonObject{{"version",5},{"processing_version",4},{"graph_id","main"},
             {"nodes",QJsonArray{QJsonObject{{"id",7},{"internal-data",internal}}}},{"connections",QJsonArray{}}};
         CHECK(read_numeric_project("{\"schema_version\":4,\"sentinel\":1e9999}",source));
-        sentinel=std::string(source.source.bytes());source.active_path="sentinel-path";source.disk_baseline="sentinel-disk";
+        sentinel=std::string(source.source_bytes());source.active_path="sentinel-path";source.disk_baseline="sentinel-disk";
         return true;
     }
     void set_option(const char* key,const QJsonValue& value) {
@@ -2005,7 +2029,7 @@ class VisualPresetOptionsScenario {
         return QJsonDocument(QJsonObject{{"schema_version",4},{"ui",QJsonObject{{"pipeline_presets",QJsonArray{preset}}}}}).toJson(QJsonDocument::Compact);
     }
     bool document_unpublished() const {
-        CHECK(output.source.bytes()==sentinel);CHECK(output.active_path=="sentinel-path");
+        CHECK(output.source_bytes()==sentinel);CHECK(output.active_path=="sentinel-path");
         CHECK(output.disk_baseline=="sentinel-disk");return true;
     }
     bool reader_refuses() {
@@ -2029,13 +2053,94 @@ class VisualPresetOptionsScenario {
         CHECK(stage_numeric_presentation(source,change,output));
         CHECK(decode_numeric_editor_graph(QJsonDocument(visual).toJson(QJsonDocument::Compact),editor_output));return true;
     }
+    bool rejects_non_view_target(const QString& role) {
+        visual["configuration_bindings"]=QJsonArray{QJsonObject{{"from",7},{"to",7},{"input",role},{"output",role}}};
+        preset["graph"]=visual;
+        change.application_settings={{"ui",QJsonObject{{"pipeline_presets",QJsonArray{preset}}}}};
+        return reader_refuses()&&replacement_refuses()&&editor_refuses();
+    }
 public:
     bool run() {
         return initialize()&&valid_fixture()&&invalid_option("conversion",4)&&invalid_option("conversion","bad")
-            &&invalid_option("configuration",2)&&invalid_option("configuration","bad");
+            &&invalid_option("configuration",2)&&invalid_option("configuration","bad")&&valid_fixture()
+            &&rejects_non_view_target("sample_clock")&&rejects_non_view_target("frequency_grid");
     }
 };
 static bool visual_preset_options_refusal() {VisualPresetOptionsScenario scenario;return scenario.run();}
+class ConfigurationIdentityScenario {
+    NumericProcessingGraph fixture;
+    NumericProjectDocument original;
+    QJsonObject canonical,visual;
+    bool initialize() {
+        fixture.graph_id="binding-identity";
+        ConfiguredProcessingNode view;view.id=7;view.kind="FFTView";
+        fixture.nodes.push_back(view);
+        using Role=ConfigurationRole;
+        fixture.configuration_bindings={{9,7,Role::SampleClock,Role::SampleClock},
+            {9,7,Role::FrequencyGrid,Role::SampleClock},{9,7,Role::FrequencyGrid,Role::FrequencyGrid}};
+        QByteArray graph,typed;
+        CHECK(encode_numeric_graph(fixture,graph) && encode_numeric_node(view,typed));
+        canonical=QJsonDocument::fromJson(graph).object();
+        visual=canonical;
+        const QJsonObject internal{{"model-name","FFTView"},{"numeric_processing",QString::fromUtf8(typed)}};
+        visual["nodes"]=QJsonArray{QJsonObject{{"id",7},{"internal-data",internal}}};
+        return bool(read_numeric_project("{\"schema_version\":4,\"sentinel\":1e9999}",original));
+    }
+    bool formats_accept_distinct_roles() const {
+        for(const auto* graph:{&canonical,&visual}) {
+            NumericProcessingGraph decoded;
+            CHECK(decode_numeric_editor_graph(QJsonDocument(*graph).toJson(QJsonDocument::Compact),decoded));
+            CHECK(decoded.configuration_bindings==fixture.configuration_bindings);
+            const QJsonObject preset{{"id","binding"},{"version",1},{"graph",*graph}};
+            NumericDraftPresentation settings;
+            settings.application_settings={{"ui",QJsonObject{{"pipeline_presets",QJsonArray{preset}}}}};
+            NumericProjectDocument staged;
+            CHECK(stage_numeric_presentation(original,settings,staged));
+            const auto source=staged.source_bytes();
+            CHECK(read_numeric_project(QByteArrayView(source.data(),qsizetype(source.size())),staged));
+        }
+        return true;
+    }
+    bool rejects_in_all_document_paths(const QJsonObject& graph) const {
+        const QJsonObject preset{{"id","binding"},{"version",1},{"graph",graph}};
+        NumericDraftPresentation settings;settings.application_settings={{"ui",QJsonObject{{"pipeline_presets",QJsonArray{preset}}}}};
+        auto source=settings.application_settings;source["schema_version"]=4;
+        NumericProjectDocument output;CHECK(clone_numeric_project(original,output));
+        CHECK(!read_numeric_project(QJsonDocument(source).toJson(QJsonDocument::Compact),output));
+        CHECK(output.source_bytes()==original.source_bytes());
+        CHECK(!stage_numeric_presentation(original,settings,output));
+        CHECK(output.source_bytes()==original.source_bytes());
+        NumericProcessingGraph decoded;decoded.graph_id="unpublished";
+        CHECK(!decode_numeric_editor_graph(QJsonDocument(graph).toJson(QJsonDocument::Compact),decoded));
+        return decoded.graph_id=="unpublished";
+    }
+    bool refuses_duplicate_bindings() const {
+        auto duplicated=fixture;
+        duplicated.configuration_bindings.push_back(duplicated.configuration_bindings.front());
+        QByteArray bytes="untouched";
+        CHECK(!encode_numeric_graph(duplicated,bytes) && bytes=="untouched");
+        for(auto graph:{canonical,visual}) {
+            auto links=graph.value("configuration_bindings").toArray();
+            links.append(links.at(0));
+            graph["configuration_bindings"]=links;
+            CHECK(rejects_in_all_document_paths(graph));
+        }
+        return true;
+    }
+    bool refuses_visual_edge_collisions() const {
+        auto graph=visual;
+        QJsonObject edge{{"outNodeId",9},{"outPortIndex",0},{"inNodeId",7},{"inPortIndex",0},{"configuration",0}};
+        graph["connections"]=QJsonArray{edge};
+        CHECK(rejects_in_all_document_paths(graph));
+        auto duplicate=edge;duplicate["outPortIndex"]=1;
+        graph.remove("configuration_bindings");
+        graph["connections"]=QJsonArray{edge,duplicate};
+        return rejects_in_all_document_paths(graph);
+    }
+public:
+    bool run() {return initialize()&&formats_accept_distinct_roles()&&refuses_duplicate_bindings()&&refuses_visual_edge_collisions();}
+};
+static bool configuration_binding_identity_matrix() {ConfigurationIdentityScenario scenario;return scenario.run();}
 class NetworkProjectionScenario {
     NumericProjectDocument document;
     QJsonObject output;
@@ -2056,7 +2161,7 @@ class NetworkProjectionScenario {
     bool opaque_network() {
         const QByteArray raw=R"({"schema_version":4,"root_opaque":1e9999,"network":{"opaque":1e9999,"serial":{"port_name":"COM5","baud_rate":115200,"input_node":7,"opaque":1e9999},"routes":[{"node_id":7,"host":"127.0.0.1","port":8213,"opaque":1e9999,"remote_endpoint":{"graph_id":"remote","node_id":2,"direction":"output","port_index":0,"opaque":1e9999}}]}})";
         CHECK(read_numeric_project(raw,document));CHECK(read_numeric_network_settings(document,1,output));
-        CHECK(document.source.bytes()==std::string_view(raw.constData(),std::size_t(raw.size())));
+        CHECK(document.source_bytes()==std::string_view(raw.constData(),std::size_t(raw.size())));
         return serial_preserved()&&route_preserved();
     }
     bool refuse(const QByteArray& raw,std::size_t bound=1) {
@@ -2119,11 +2224,11 @@ class DocumentVersionBoundaryScenario {
     }
     bool refuse_schema(const QByteArray& edition) {
         const QByteArray raw="{\"schema_version\":"+edition+",\"scene_graph\":"+snapshot+",\"opaque\":1e9999}";
-        CHECK(project_storage::parse_project_source(std::string_view(raw.constData(),std::size_t(raw.size())),source.source));
-        const auto retained=std::string(output.source.bytes());
+        CHECK(project_storage::parse_project_source(std::string_view(raw.constData(),std::size_t(raw.size())),NumericProjectSourceAccess::source(source)));
+        const auto retained=std::string(output.source_bytes());
         CHECK(!stage_numeric_draft(source,graph,output));
-        CHECK(output.source.bytes()==retained && output.active_path=="sentinel.json" && output.disk_baseline=="sentinel");
-        CHECK(source.source.bytes()==std::string_view(raw.constData(),std::size_t(raw.size())));
+        CHECK(output.source_bytes()==retained && output.active_path=="sentinel.json" && output.disk_baseline=="sentinel");
+        CHECK(source.source_bytes()==std::string_view(raw.constData(),std::size_t(raw.size())));
         return true;
     }
 public:
@@ -2136,32 +2241,33 @@ static bool document_version_boundary() { DocumentVersionBoundaryScenario scenar
 
 static bool second_node_raw(const NumericProjectDocument& source,std::string& raw){
     project_storage::NodeHandle scene,nodes;
-    CHECK(project_storage::find_unique_member(source.source,source.source.root(),"scene_graph",scene));
-    CHECK(project_storage::find_unique_member(source.source,scene,"nodes",nodes));
+    const auto& stored=NumericProjectSourceAccess::source(source);
+    CHECK(project_storage::find_unique_member(stored,stored.root(),"scene_graph",scene));
+    CHECK(project_storage::find_unique_member(stored,scene,"nodes",nodes));
     project_storage::NodeView array,first,second;
-    CHECK(source.source.view(nodes,array));CHECK(source.source.view(array.first_child,first));
-    CHECK(source.source.view(first.next_sibling,second));raw=std::string(second.raw);return true;
+    CHECK(stored.view(nodes,array));CHECK(stored.view(array.first_child,first));
+    CHECK(stored.view(first.next_sibling,second));raw=std::string(second.raw);return true;
 }
 static bool missing_selective_node_rolls_back(const NumericProjectDocument& source,ConfiguredProcessingNode changed,NumericProjectDocument& staged) {
-    const auto before=std::string(staged.source.bytes());changed.id=999;
-    CHECK(!stage_numeric_nodes(source,std::span(&changed,1),staged));CHECK(staged.source.bytes()==before);
+    const auto before=std::string(staged.source_bytes());changed.id=999;
+    CHECK(!stage_numeric_nodes(source,std::span(&changed,1),staged));CHECK(staged.source_bytes()==before);
     return true;
 }
 static bool selective_node_settings() {
     auto graph=sample();auto other=graph.nodes.front();other.id=8;graph.nodes.push_back(other);
     NumericProjectDocument source;CHECK(create_numeric_project(graph,{},source));
-    QByteArray raw(source.source.bytes().data(),qsizetype(source.source.bytes().size()));
+    QByteArray raw(source.source_bytes().data(),qsizetype(source.source_bytes().size()));
     raw.replace("\"id\":7","\"id\":7,\"future\":1e9999");
     CHECK(read_numeric_project(raw,source));
-    const auto original=std::string(source.source.bytes());
+    const auto original=std::string(source.source_bytes());
     std::string untouched;CHECK(second_node_raw(source,untouched));
     auto changed=graph.nodes.front();changed.enabled=false;
     NumericProjectDocument staged;CHECK(stage_numeric_nodes(source,std::span(&changed,1),staged));
     NumericProcessingGraph result;CHECK(read_numeric_draft(staged,result));
     CHECK(!result.nodes[0].enabled && result.nodes[1].enabled);
-    CHECK(staged.source.bytes().find("\"future\":1e9999")!=std::string_view::npos);
-    CHECK(staged.source.bytes().find(untouched)!=std::string_view::npos);
-    CHECK(source.source.bytes()==original);
+    CHECK(staged.source_bytes().find("\"future\":1e9999")!=std::string_view::npos);
+    CHECK(staged.source_bytes().find(untouched)!=std::string_view::npos);
+    CHECK(source.source_bytes()==original);
     return missing_selective_node_rolls_back(source,changed,staged);
 }
 static bool spectral_quantity_roundtrip() {
@@ -2254,7 +2360,8 @@ static int run_document_scenarios() {
     failures+=!retired_pcm_onset_block_refused();
     failures+=!spectral_quantity_roundtrip();
     failures+=!selective_node_settings();
-    for(auto test:{malformed_position_projection,typed_array_storage_roundtrip,typed_array_storage_refusal,string_encoded_array_project_roundtrip,malformed_string_array_project_refused,confirmed_replacement,explicit_binding_storage,exact_clipboard_and_file,refusal_and_output_rollback,unsupported_version_diagnostics,alternatives_and_commit_failure,draft_applied_and_atomic_publication,editor_snapshot_boundary,retained_layout_identity_oracles,settings_arrays_and_opaque_refusal,fresh_project_and_node_presentation,node_display_name_persistence,preset_display_snapshot_roundtrip,node_adapter_storage_and_projection,presentation_vertical,visual_preset_options_refusal,network_projection_boundary,document_version_boundary})failures+=!test();
+    failures+=!configuration_binding_identity_matrix();
+    for(auto test:{malformed_position_projection,typed_array_storage_roundtrip,typed_array_storage_refusal,string_encoded_array_project_roundtrip,malformed_string_array_project_refused,confirmed_replacement,explicit_binding_storage,exact_clipboard_and_file,refusal_and_output_rollback,unsupported_version_diagnostics,alternatives_and_commit_failure,draft_applied_and_atomic_publication,editor_snapshot_boundary,retained_layout_identity_oracles,settings_arrays_and_opaque_refusal,fresh_project_and_node_presentation,view_axis_presentation_roundtrip,node_display_name_persistence,preset_display_snapshot_roundtrip,node_adapter_storage_and_projection,presentation_vertical,visual_preset_options_refusal,network_projection_boundary,document_version_boundary})failures+=!test();
     return failures;
 }
 #ifdef NUMERIC_CONFIG_MANAGER_TESTS

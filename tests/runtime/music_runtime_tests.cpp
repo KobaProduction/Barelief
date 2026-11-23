@@ -114,16 +114,16 @@ struct Running {
 };
 void packet_queue(){
     PcmPacketQueue queue;check(queue.prepare(32768,16,4),"prepare bounded packet queue");std::array<float,8> samples{0,1,2,3,4,5,6,7},copy{};
-    auto stamp=[](std::int64_t begin,std::size_t count,std::uint64_t sequence){FrameStamp s;s.sequence=sequence;s.generation=1;s.producer_epoch=9;s.timestamp_ticks=s.sample_begin=begin;s.sample_count=count;s.has_sample_interval=true;return s;};
-    const auto before=allocations;check(queue.push(samples,stamp(0,8,1))==Status::ok,"enqueue packet");std::size_t count=0;FrameStamp out;
-    check(queue.pop(std::span(copy).first(3),count,out)==Status::ok && count==3 && out.sample_begin==0 && out.discontinuity,"first fragment stamp");
-    check(queue.pop(copy,count,out)==Status::ok && count==5 && out.sample_begin==3 && !out.discontinuity,"continuing fragment stamp");
-    check(queue.push(samples,stamp(8,8,2))==Status::ok && queue.push(samples,stamp(16,8,3))==Status::ok,"two queued packets");
-    check(queue.push(samples,stamp(24,8,4))==Status::exhausted && queue.stats().overflow_packets==1,"bounded overflow explicit");
-    check(queue.push(samples,stamp(32,8,5))==Status::ok && queue.stats().queued_samples==8,"overflow recovery discards stale queue");
-    check(queue.pop(copy,count,out)==Status::ok && out.discontinuity && out.sample_begin==32,"overflow gap provenance");
-    check(queue.push(samples,stamp(100,8,6))==Status::ok && queue.pop(copy,count,out)==Status::ok && out.discontinuity,"unhinted packet interval gap");
-    check(queue.push(samples,stamp(108,8,6))==Status::would_block,"duplicate stamp rejected");check(allocations==before,"packet queue allocation-free");
+    auto stamp=[](std::int64_t begin,std::size_t count,std::uint64_t sequence){graph_core::frames::Stamp s;s.sequence=sequence;s.generation=1;s.producer_epoch=9;s.timestamp_ticks=s.sample_begin=begin;s.sample_count=count;s.has_sample_interval=true;return s;};
+    const auto before=allocations;check(queue.push(samples,stamp(0,8,1))==graph_core::frames::Status::ok,"enqueue packet");std::size_t count=0;graph_core::frames::Stamp out;
+    check(queue.pop(std::span(copy).first(3),count,out)==graph_core::frames::Status::ok && count==3 && out.sample_begin==0 && out.discontinuity,"first fragment stamp");
+    check(queue.pop(copy,count,out)==graph_core::frames::Status::ok && count==5 && out.sample_begin==3 && !out.discontinuity,"continuing fragment stamp");
+    check(queue.push(samples,stamp(8,8,2))==graph_core::frames::Status::ok && queue.push(samples,stamp(16,8,3))==graph_core::frames::Status::ok,"two queued packets");
+    check(queue.push(samples,stamp(24,8,4))==graph_core::frames::Status::exhausted && queue.stats().overflow_packets==1,"bounded overflow explicit");
+    check(queue.push(samples,stamp(32,8,5))==graph_core::frames::Status::ok && queue.stats().queued_samples==8,"overflow recovery discards stale queue");
+    check(queue.pop(copy,count,out)==graph_core::frames::Status::ok && out.discontinuity && out.sample_begin==32,"overflow gap provenance");
+    check(queue.push(samples,stamp(100,8,6))==graph_core::frames::Status::ok && queue.pop(copy,count,out)==graph_core::frames::Status::ok && out.discontinuity,"unhinted packet interval gap");
+    check(queue.push(samples,stamp(108,8,6))==graph_core::frames::Status::would_block,"duplicate stamp rejected");check(allocations==before,"packet queue allocation-free");
     std::printf("PCM packet queue PASS: capacity_samples16 capacity_packets4 owned_heap_bytes%zu, fragment timestamps/overflow/gap/no allocations\n",queue.workspace_bytes());
 }
 void retained_feature_geometry(Running& whole){
@@ -326,18 +326,76 @@ void complex_frequency_binding(){
     ConfiguredProcessingNode view;view.id=30;view.kind="FFTView";
     view.inputs={port(PortDirection::Input,0,output(g.nodes[4]))};g.nodes.push_back(view);
     g.configuration_bindings={{4,30,ConfigurationRole::FrequencyGrid,ConfigurationRole::FrequencyGrid}};
-    check(bool(resolve_configuration_bindings(g,profile().admission,resolved)),"RFFT Bin/Component exports the actual bin Hz axis");
-    auto mismatched=output(g.nodes[4]);mismatched.coordinates[0].step={9,1};
-    g.nodes.back().inputs={port(PortDirection::Input,0,mismatched)};
-    const auto prior_id=resolved.graph_id;
-    check(resolve_configuration_bindings(g,profile().admission,resolved).error==ProcessingError::IncompatiblePorts,"RFFT frequency grid rejects unequal Hz spacing");
-    check(resolved.graph_id==prior_id && output(resolved.nodes[3]).shape.axes[1]==Axis::Component,"failed frequency binding leaves resolved graph unchanged");
-    auto matrix=output(g.nodes[4]);matrix.shape.rank=Rank::Matrix;
-    matrix.shape.axes={Axis::Time,Axis::Bin};matrix.shape.extents={ExtentBounds{0,8},ExtentBounds{2049,2049}};
-    matrix.history_element=matrix.semantic;matrix.semantic=Semantic::History;
-    matrix.coordinates={AxisCoordinates{CoordinateMode::ExplicitFloat64LE,NumericUnit::Seconds},output(g.nodes[4]).coordinates[0]};
-    g.nodes.back().kind="SpectrogramView";g.nodes.back().inputs={port(PortDirection::Input,0,matrix)};
-    check(bool(resolve_configuration_bindings(g,profile().admission,resolved)),"RFFT grid binds to History frequency columns");
+    check(bool(resolve_configuration_bindings(g,profile().admission,resolved)) &&
+        resolved.configuration_bindings.empty(),"View grid metadata does not enter the executable graph");
+    const auto clean=resolved;
+    g.configuration_bindings.push_back({999,30,ConfigurationRole::SampleClock,ConfigurationRole::SampleClock});
+    g.configuration_bindings.push_back({30,30,ConfigurationRole::FrequencyGrid,ConfigurationRole::FrequencyGrid});
+    auto budget=profile().admission;budget.max_edges=g.edges.size();
+    check(bool(resolve_configuration_bindings(g,budget,resolved)) &&
+        graph_core::same_numeric_processing_graph(clean,resolved) &&
+        graph_core::same_numeric_processing_graph(clean,g),"Invalid display associations do not affect topology or edge budget");
+    std::size_t clean_bytes=0,with_options=0;
+    // Compare equivalent raw graph storage differing only by view metadata.
+    auto baseline=g;baseline.configuration_bindings.clear();
+    auto metadata=baseline;metadata.configuration_bindings=g.configuration_bindings;
+    check(processing_graph_owned_bytes(baseline,budget,clean_bytes)==Status::ok &&
+        processing_graph_owned_bytes(metadata,budget,with_options)==Status::ok && clean_bytes==with_options,
+        "View associations do not charge executable storage");
+}
+struct ViewObserverEvents {
+    unsigned main=0,axis=0;
+    float axis_value=0;
+    static void observe(void* user,const NumericPortFrameView& event) {
+        auto& self=*static_cast<ViewObserverEvents*>(user);
+        if(event.identity.node!=3 || event.status!=Status::ok)return;
+        const auto& input=std::get<NumericView>(event.frame.payload);
+        if(event.identity.port==frequency_step_input) {
+            check(input.contract->shape.rank==Rank::Scalar &&
+                load_element(input,{0,0,0},self.axis_value)==Status::ok,"Axis callback carries the original scalar");
+            ++self.axis;
+        }else if(event.identity.port==0) {
+            check(input.contract->shape.rank==Rank::Vector && input.actual[0]==2,"Main callback retains its own vector contract");
+            ++self.main;
+        }
+    }
+};
+ConfiguredProcessingNode observer_source(NodeId id,const NumericContract& contract) {
+    ConfiguredProcessingNode source;source.id=id;source.kind="NetworkInput";
+    source.outputs={port(PortDirection::Output,0,contract)};return source;
+}
+void feed_observer(const PreparedGraph& plan,RuntimeContext& state,const ConfiguredProcessingNode& source,
+    std::span<const float> values,ViewObserverEvents& events) {
+    const auto contract=output(source);
+    FrameStamp stamp;stamp.sequence=stamp.generation=stamp.producer_epoch=1;
+    const PlaneLayout plane{0,{sizeof(float),0}};
+    auto frame=numeric_test_builders::frame(stamp,contract,std::as_bytes(values),std::span(&plane,1),{values.size(),1});
+    NumericRuntimeCallbacks callbacks;callbacks.user=&events;callbacks.sink_input=ViewObserverEvents::observe;
+    check(plan.process_numeric_ports(source.id,frame,state,{},callbacks)==Status::ok,"Feed observer ingress");
+}
+void independent_view_inputs() {
+    NumericContract scalar;scalar.channel_order=mono;scalar.unit=NumericUnit::Hertz;
+    scalar.clock={"view.axis",{1,120},120};scalar.representation.alignment=alignof(float);
+    auto vector=scalar;vector.clock={"view.main",{1,48000},48000};
+    vector.shape={Rank::Vector,{Axis::Bin,Axis::None},{ExtentBounds{2,2},ExtentBounds{}}};
+    ConfiguredProcessingNode view;view.id=3;view.kind="FFTView";
+    view.inputs={port(PortDirection::Input,0,vector),port(PortDirection::Input,frequency_step_input,scalar)};
+    const auto main=observer_source(1,vector),axis=observer_source(2,scalar);
+    auto graph=numeric_test_builders::graph("view-observer",{1,120},{main,axis,view},{{1,3},{2,3,0,frequency_step_input}});
+    const auto clean=graph;
+    graph.configuration_bindings={{999,3},{3,3,ConfigurationRole::FrequencyGrid,ConfigurationRole::FrequencyGrid}};
+    std::shared_ptr<const PreparedGraph> plan;std::unique_ptr<RuntimeContext> state;
+    check(PreparedGraph::prepare_numeric(graph,profile(),plan,state)==Status::ok,"Prepare main and axis as independent observation endpoints");
+    const auto* executable=plan->numeric_definition();
+    check(executable && executable->configuration_bindings.empty() &&
+        graph_core::same_numeric_processing_graph(*executable,clean),"Prepared graph never retains display associations");
+    ViewObserverEvents events;
+    const std::array axis_values{125.f};
+    feed_observer(*plan,*state,axis,axis_values,events);
+    check(events.axis==1 && events.main==0 && events.axis_value==125.f,"The axis alone never publishes the main plot");
+    const std::array main_values{.2f,.7f};
+    feed_observer(*plan,*state,main,main_values,events);
+    check(events.axis==1 && events.main==1,"Main plot delivery is independent of axis input timing");
 }
 void flux_boundaries(){
     Running burst(64,8,true),fragments(64,8,true);burst.feed(0,1024,true);fragments.feed(0,512,true);fragments.feed(512,512);
@@ -359,4 +417,4 @@ void* operator new(std::size_t n){++allocations;if(auto* p=std::malloc(n?n:1))re
 void* operator new[](std::size_t n){return ::operator new(n);}
 void operator delete(void* p) noexcept{std::free(p);}void operator delete[](void* p) noexcept{std::free(p);}
 void operator delete(void* p,std::size_t) noexcept{std::free(p);}void operator delete[](void* p,std::size_t) noexcept{std::free(p);}
-int main(){packet_queue();partition_and_cadence();declared_spectral_window();complex_frequency_binding();flux_boundaries();salience_grid_and_units();salience_endpoint_policy();new_projection_contracts();calibrated_magnitude_admission();normalizer_magnitude_admission();broadband_quantity_admission();disconnected_product_after_clear();}
+int main(){packet_queue();partition_and_cadence();declared_spectral_window();complex_frequency_binding();independent_view_inputs();flux_boundaries();salience_grid_and_units();salience_endpoint_policy();new_projection_contracts();calibrated_magnitude_admission();normalizer_magnitude_admission();broadband_quantity_admission();disconnected_product_after_clear();}

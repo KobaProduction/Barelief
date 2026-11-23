@@ -1,12 +1,15 @@
 #include <dsp_kernels/spectral_autocorrelation.h>
 #include <dsp_kernels/detail/source_spectral_math.h>
 #include <dsp_kernels/detail/float_publication.h>
+#include <dsp_kernels/detail/prepared_reference_fourier.h>
 #include <algorithm>
 #include <cmath>
 
 namespace dsp_kernels {
-bool PreparedSpectralAutocorrelation::configure_reference() {
-    if(!reference_fft_.prepare(config_.fft_size))return false;
+bool PreparedSpectralAutocorrelation::configure_reference(const FourierBackendFactory& factory) {
+    const auto forward=detail::reference_real_request(config_.fft_size,FourierBackendTransform::RealForward);
+    const auto inverse=detail::reference_real_request(config_.fft_size,FourierBackendTransform::RealInverse);
+    if(!backend_forward_.prepare64(forward,factory) || !backend_inverse_.prepare64(inverse,factory))return false;
     const auto bins=config_.fft_size/2+1;
     reference_input_.resize(config_.fft_size);reference_complex_.resize(2*bins);reference_spectrum_.resize(2*bins);
     reference_result_.resize(config_.fft_size);reference_values_.resize(samples_);return true;
@@ -14,7 +17,7 @@ bool PreparedSpectralAutocorrelation::configure_reference() {
 bool PreparedSpectralAutocorrelation::forward_reference(std::span<const double> input) noexcept {
     std::fill(reference_input_.begin(),reference_input_.end(),0.);
     std::copy(input.begin(),input.end(),reference_input_.begin());
-    return reference_fft_.forward(reference_input_,reference_complex_);
+    return backend_forward_.process(reference_input_,reference_complex_);
 }
 bool PreparedSpectralAutocorrelation::compress_reference() noexcept {
     for(std::size_t k=0;k<reference_complex_.size()/2;++k){
@@ -22,7 +25,7 @@ bool PreparedSpectralAutocorrelation::compress_reference() noexcept {
         if(!std::isfinite(value))return false;
         reference_spectrum_[2*k]=value;reference_spectrum_[2*k+1]=0.;
     }
-    return reference_fft_.inverse(reference_spectrum_,reference_result_);
+    return backend_inverse_.process(reference_spectrum_,reference_result_);
 }
 bool PreparedSpectralAutocorrelation::collect_reference(std::size_t samples,std::size_t lags) noexcept {
     for(std::size_t lag=0;lag<lags;++lag){

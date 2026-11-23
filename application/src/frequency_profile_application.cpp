@@ -1,4 +1,6 @@
 #include <application/frequency_profile_application.h>
+#include <pipeline/graph_value_access.h>
+#include <graph_core/processing_values.h>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -7,7 +9,7 @@
 namespace application {
 namespace {
 using namespace domain;
-using namespace signal_contracts;
+namespace frames=graph_core::frames;
 
 const ConfiguredProcessingNode* find_node(const NumericProcessingGraph& graph,NodeId id) {
     const auto found=std::find_if(graph.nodes.begin(),graph.nodes.end(),[id](const auto& node){return node.id==id;});
@@ -16,12 +18,12 @@ const ConfiguredProcessingNode* find_node(const NumericProcessingGraph& graph,No
 bool parameter(const ConfiguredProcessingNode& node,std::string_view key,ProcessingParameterView& value) {
     const ResolvedProcessingNode resolved{node.id,node.kind,NodeRole::Processor,ProcessingOperation::Transform,
         node.inputs,node.outputs,&node.parameters,node.enabled};
-    return resolve_processing_parameter(resolved,key,value)==Status::ok;
+    return graph_core::processing_values::resolve_parameter(resolved,key,value)==frames::Status::ok;
 }
 bool number(const ConfiguredProcessingNode& node,std::string_view key,double& result) {
     ProcessingParameterView value;
     if(!parameter(node,key,value))return false;
-    const auto* literal=std::get_if<NumericLiteral>(&value);
+    const auto* literal=std::get_if<frames::Number>(&value);
     if(!literal)return false;
     result=std::visit([](auto n){return double(n);},*literal);
     return std::isfinite(result);
@@ -160,7 +162,7 @@ void put(ConfiguredProcessingNode& node,const char* key,ProcessingParameterValue
 }
 }
 
-std::vector<ProfileRoute> frequency_profile_routes(const NumericProcessingGraph& graph,
+static std::vector<ProfileRoute> core_profile_routes(const NumericProcessingGraph& graph,
     const ProfileMatcher& matcher) {
     std::vector<ProfileRoute> routes;
     for(const auto& fill:graph.nodes)if(fill.kind=="ArrayFill") {
@@ -171,6 +173,10 @@ std::vector<ProfileRoute> frequency_profile_routes(const NumericProcessingGraph&
             append_routes(graph,declared,routes);
     }
     return routes;
+}
+std::vector<ProfileRoute> frequency_profile_routes(const editor_graph::NumericProcessingGraph& graph,
+    const ProfileMatcher& matcher) {
+    return core_profile_routes(pipeline::core_editor_graph(graph),matcher);
 }
 
 namespace {
@@ -188,19 +194,22 @@ bool validate_profile_application(const NumericProcessingGraph& graph,const Prof
 }
 void install_profile_coefficients(const NumericProcessingGraph& graph,const ProfileRoute& route,
     std::span<const float> gains,ProfileApplyResult& result) {
-    result.coefficients=*find_node(graph,route.coefficients);
-    result.arithmetic=*find_node(graph,route.arithmetic);
+    auto coefficients=*find_node(graph,route.coefficients);
+    auto arithmetic=*find_node(graph,route.arithmetic);
     std::vector<float> values(gains.begin()+route.gain_first_bin,
         gains.begin()+route.gain_first_bin+route.gain_count);
-    put(result.coefficients,"values",NumericArray{std::move(values)});
-    put(result.arithmetic,"operation",std::string{"multiply"});
-    put(result.arithmetic,"frame_input",NumericLiteral{std::int64_t(route.frame_input)});
+    put(coefficients,"values",NumericArray{std::move(values)});
+    put(arithmetic,"operation",std::string{"multiply"});
+    put(arithmetic,"frame_input",frames::Number{std::int64_t(route.frame_input)});
+    result.coefficients=pipeline::editor_node(coefficients);
+    result.arithmetic=pipeline::editor_node(arithmetic);
 }
 }
-ProfileApplyResult apply_frequency_profile(const NumericProcessingGraph& graph,const ProfileRoute& selected,
+ProfileApplyResult apply_frequency_profile(const editor_graph::NumericProcessingGraph& draft,const ProfileRoute& selected,
     std::span<const float> gains,const ProfileMatcher& matcher) {
     ProfileApplyResult result;
-    const auto routes=frequency_profile_routes(graph,matcher);
+    const auto graph=pipeline::core_editor_graph(draft);
+    const auto routes=core_profile_routes(graph,matcher);
     const auto found=std::ranges::find_if(routes,[&](const auto& route){
         return same_endpoints(route,selected) && route.frontend==selected.frontend &&
             route.training==selected.training;

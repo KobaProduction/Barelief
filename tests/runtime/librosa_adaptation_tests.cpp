@@ -1,3 +1,4 @@
+#include <graph_core/detail/frame_bridge.h>
 #include <core_app/numeric_librosa_rhythm.h>
 #include <dataflow_runtime/runtime.h>
 #include <dataflow_runtime/numeric_operation_binding.h>
@@ -121,7 +122,7 @@ struct Seen {
         if(id<12000 || id>12014){if(id==10007 && event.frame.stamp.available)++s.spectra;return;}
         if(!event.frame.stamp.available)return;
         check(event.status==Status::ok,"available family output successful");const auto& v=std::get<NumericView>(event.frame.payload);
-        if(id==12003){const auto valid=librosa_rhythm::snapshot_extent(v,s.frontend,s.extent);
+        if(id==12003){const auto valid=librosa_rhythm::snapshot_extent(std::get<graph_core::frames::NumericView>(graph_core::frames::detail::own_view({{},v}).payload),s.frontend,s.extent);
             if(!valid)std::fprintf(stderr,"extent rows%zu bytes%zu first%.9f last%.9f fs%u hop%u epoch%llu\n",v.actual[0],v.coordinates.axes[0].size(),time_value(v,0),time_value(v,v.actual[0]?v.actual[0]-1:0),s.frontend.sample_rate,s.frontend.hop_samples,static_cast<unsigned long long>(event.frame.stamp.producer_epoch));
             check(valid,"explicit snapshot extent from actual history times");}
         if(id==12006)s.odf(v);
@@ -475,7 +476,10 @@ void grouped_lag_detrend() {
 void tempo_octaves_and_transition() {
     using namespace dsp_kernels;std::array<float,240> envelope{};for(std::size_t i=0;i<envelope.size();i+=30)envelope[i]=1;
     TempogramSequenceConfig c;c.frame_rate=60;c.autocorrelation.window.length=120;PreparedTempogramSequence tg;check(tg.prepare(c),"prepare ACF kernel");
-    std::array<float,120> row{};check(tg.process_frame(envelope,120,row),"periodic ACF");Matrix matrix{row,120};
+    std::array<float,120> row{};check(tg.process_frame(envelope,120,row),"periodic ACF");
+    check(tg.process_frame(envelope,120) && std::ranges::equal(row,tg.view().values),"borrowed ACF row retains the authored numerical profile");
+    check(!tg.process_frame(envelope,envelope.size()) && tg.view().values.empty(),"invalid borrowed row clears prior publication");
+    Matrix matrix{row,120};
     TempoEstimatorConfig config;config.frame_rate=60;PreparedTempoEstimator estimator;check(estimator.prepare(1,120,config,true),"prepare tempo estimator diagnostics");
     std::array<float,1> bpm{};check(estimator.process({&matrix,Matrix::read},1,bpm),"tempo from ACF");check(std::abs(bpm[0]-120)<1,"known120 tempo");
     check(estimator.candidate_values()[30]==row[30] && estimator.candidate_bpm()[30]==120 && std::isinf(estimator.candidate_bpm()[0]),"exact raw evidence and candidate grid");

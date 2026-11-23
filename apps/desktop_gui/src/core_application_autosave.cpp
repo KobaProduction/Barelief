@@ -1,3 +1,4 @@
+#include <desktop/editor_project_access.h>
 #include <core/diagnostic_saves.h>
 #include "core_application_state.h"
 #include <core_app/main_window.h>

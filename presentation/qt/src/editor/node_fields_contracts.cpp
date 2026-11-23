@@ -1,11 +1,12 @@
+#include <application/editor_contracts.h>
 #include "node_field_builder.h"
 #include "numeric_graph_draft.h"
 #include <stdexcept>
 #include <string_view>
 
 namespace {
-using namespace signal_contracts;
-using namespace domain;
+using namespace application::editor_numeric;
+using namespace application::editor_graph;
 struct ContractBinding {
     PortDirection direction;PortId id;
     QString prefix() const {return QString(direction==PortDirection::Input?"input%1":"output%1").arg(id);}
@@ -47,7 +48,7 @@ void set_contract_extent(ConfiguredProcessingNode& node,ContractBinding binding,
     binding.modify(node,[axis,extent](auto& contract){contract.shape.extents[axis]={*extent,*extent};});
 }
 }
-void NodeParameterModel::appendContractCaption(const domain::ProcessingPort& port,domain::PortDirection direction) {
+void NodeParameterModel::appendContractCaption(const application::editor_graph::ProcessingPort& port,application::editor_graph::PortDirection direction) {
     const ContractBinding binding{direction,port.id};
     auto caption=makeField("",binding.prefix()+"Caption",Editor::Caption);caption.pinnable=false;caption.section=Section::Contract;
     caption.read=[this,binding]()->Value {
@@ -57,50 +58,50 @@ void NodeParameterModel::appendContractCaption(const domain::ProcessingPort& por
     };
     _fields.push_back(std::move(caption));
 }
-void NodeParameterModel::appendContractDtype(domain::PortDirection direction,domain::PortId id) {
+void NodeParameterModel::appendContractDtype(application::editor_graph::PortDirection direction,application::editor_graph::PortId id) {
     const ContractBinding binding{direction,id};QStringList names;
-    for(const auto& dtype:signal_contracts::dtype_descriptors())names.append(numeric_editor::dtype_caption(dtype.type));
-    choice(direction==domain::PortDirection::Input?"Input dtype":"Output dtype",binding.prefix()+"Dtype",names,
+    for(const auto& dtype:application::editor_numeric::dtype_descriptors())names.append(numeric_editor::dtype_caption(dtype.type));
+    choice(direction==application::editor_graph::PortDirection::Input?"Input dtype":"Output dtype",binding.prefix()+"Dtype",names,
         [binding](const auto& node){return binding.dtype(node);},
-        [binding](auto& node,int value){if(!numeric_editor::set_dtype(node,binding.direction,binding.id,signal_contracts::DType(value)))throw std::invalid_argument("dtype");});
+        [binding](auto& node,int value){if(!numeric_editor::set_dtype(node,binding.direction,binding.id,application::editor_numeric::DType(value)))throw std::invalid_argument("dtype");});
     if(_node.kind=="Converter" && direction==PortDirection::Output) {
         _fields.back().section=Section::Processing;
         _fields.back().hide_inline=false;
     }
 }
-void NodeParameterModel::appendContractShape(domain::PortDirection direction,domain::PortId id) {
+void NodeParameterModel::appendContractShape(application::editor_graph::PortDirection direction,application::editor_graph::PortId id) {
     const ContractBinding binding{direction,id};
     choice("Shape",binding.prefix()+"Rank",{"Scalar","Vector","Matrix"},
         [binding](const auto& node){return int(binding.read(node).shape.rank);},
-        [binding](auto& node,int rank){binding.modify(node,[rank](auto& contract){set_contract_rank(contract,signal_contracts::Rank(rank));});});
+        [binding](auto& node,int rank){binding.modify(node,[rank](auto& contract){set_contract_rank(contract,application::editor_numeric::Rank(rank));});});
 }
-void NodeParameterModel::appendContractExtent(domain::PortDirection direction,domain::PortId id,std::size_t axis) {
+void NodeParameterModel::appendContractExtent(application::editor_graph::PortDirection direction,application::editor_graph::PortId id,std::size_t axis) {
     const ContractBinding binding{direction,id};
     literal(axis==0?"First extent":"Second extent",binding.prefix()+QString("Extent%1").arg(axis),
-        [binding,axis](const auto& node){return signal_contracts::NumericLiteral{binding.read(node).shape.extents[axis].maximum};},
+        [binding,axis](const auto& node){return application::editor_numeric::NumericLiteral{binding.read(node).shape.extents[axis].maximum};},
         [binding,axis](auto& node,const auto& value){set_contract_extent(node,binding,axis,value);},1);
     _fields.back().available=[this,binding,axis]{return std::size_t(binding.read(_node).shape.rank)>axis;};
 }
-void NodeParameterModel::appendContractRepresentation(domain::PortDirection direction,domain::PortId id) {
+void NodeParameterModel::appendContractRepresentation(application::editor_graph::PortDirection direction,application::editor_graph::PortId id) {
     const ContractBinding binding{direction,id};
     choice("Encoding",binding.prefix()+"Encoding",{"Native","Little endian","Big endian","Packed PCM24 LE","Packed PCM24 BE"},
         [binding](const auto& node){return int(binding.read(node).representation.encoding);},
         [binding](auto& node,int encoding){binding.modify(node,[encoding](auto& contract){set_contract_encoding(contract,encoding);});});
     choice("Normalization",binding.prefix()+"Normalization",{"None","Signed unit","Unsigned unit","Float unit"},
         [binding](const auto& node){return int(binding.read(node).representation.normalization);},
-        [binding](auto& node,int value){binding.modify(node,[value](auto& contract){contract.representation.normalization=signal_contracts::Normalization(value);});});
+        [binding](auto& node,int value){binding.modify(node,[value](auto& contract){contract.representation.normalization=application::editor_numeric::Normalization(value);});});
 }
-void NodeParameterModel::appendContractPort(const domain::ProcessingPort& port,domain::PortDirection direction) {
+void NodeParameterModel::appendContractPort(const application::editor_graph::ProcessingPort& port,application::editor_graph::PortDirection direction) {
     appendContractCaption(port,direction);
-    if(_fixed_source_contract || inferred_analysis_contract(_node.kind) || numeric_editor::is_graph_view(QString::fromStdString(_node.kind)) || !std::holds_alternative<signal_contracts::NumericContract>(port.contract.view()))return;
+    if(_fixed_source_contract || inferred_analysis_contract(_node.kind) || numeric_editor::is_graph_view(QString::fromStdString(_node.kind)) || !std::holds_alternative<application::editor_numeric::NumericContract>(port.contract.view()))return;
     appendContractDtype(direction,port.id);appendContractShape(direction,port.id);
     for(std::size_t axis=0;axis<2;++axis)appendContractExtent(direction,port.id,axis);
     appendContractRepresentation(direction,port.id);
 }
 void NodeParameterModel::append_contracts_fields() {
     _field_section=Section::Contract;
-    for(auto direction:{domain::PortDirection::Input,domain::PortDirection::Output}){
-        const auto& ports=direction==domain::PortDirection::Input?_node.inputs:_node.outputs;
+    for(auto direction:{application::editor_graph::PortDirection::Input,application::editor_graph::PortDirection::Output}){
+        const auto& ports=direction==application::editor_graph::PortDirection::Input?_node.inputs:_node.outputs;
         for(const auto& port:ports)appendContractPort(port,direction);
     }
     for(auto& field:_fields)if(field.section==Section::Contract){field.pinnable=false;field.hide_inline=true;}

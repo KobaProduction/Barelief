@@ -9,7 +9,7 @@
 #include <cstdlib>
 
 namespace {
-using namespace signal_contracts;
+using namespace application::editor_numeric;
 void check(bool value,const char* why) {
     if(!value){std::fprintf(stderr,"FAIL matrix phase editor: %s\n",why);std::exit(1);}
 }
@@ -24,8 +24,8 @@ void phase_connections(const std::shared_ptr<QtNodes::NodeDelegateModelRegistry>
     auto* size_parameters=graph.delegateModel<AudioNodeModel>(size)->parameter_model();
     check(size_parameters->editLiteral("value","512",1),"explicit N source starts at 512");
     check(polar_model->parameter_model()->editLiteral("first_bin","0",0),"polar projection includes MatrixFFT DC");
-    for(const auto edge:std::array{QtNodes::ConnectionId{size,0,fft,fft_model->port_index(QtNodes::PortType::In,domain::window_size_input)},
-        QtNodes::ConnectionId{size,0,polar,polar_model->port_index(QtNodes::PortType::In,domain::window_size_input)},
+    for(const auto edge:std::array{QtNodes::ConnectionId{size,0,fft,fft_model->port_index(QtNodes::PortType::In,application::editor_graph::window_size_input)},
+        QtNodes::ConnectionId{size,0,polar,polar_model->port_index(QtNodes::PortType::In,application::editor_graph::window_size_input)},
         QtNodes::ConnectionId{fft,0,polar,0},QtNodes::ConnectionId{fft,1,polar,1}}){
         check(graph.connectionPossible(edge),"explicit N and raw Re/Im connections are admissible");graph.addConnection(edge);
         check(graph.connectionExists(edge),"explicit N and raw Re/Im routes are retained");

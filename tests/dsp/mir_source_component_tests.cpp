@@ -147,6 +147,28 @@ void essentia_admission() {
         "standalone Essentia HMM remains executable");
 }
 #endif
+class TestWindowResampler final : public ResamplerBackendFactory {
+    std::unique_ptr<ResamplerBackend> prepare(const ResamplerConfig&) const override { return {}; }
+};
+
+void reference_provider_ownership() {
+    auto registry = reference_registry();
+    const auto original = registry;
+    const auto gist = mir_fourier::make_native_kiss_backend(1u<<20);
+    const auto fourier = mir_fourier::make_pocketfft_native_service(1u<<20);
+    check(mir_native_execution::make_reference_registry({gist, fourier, {}}, registry).code == rt::Code::InvalidArgument,
+          "registry refuses a missing window resampler");
+    check(registry == original, "provider refusal must preserve the active registry");
+    auto resampler = std::make_shared<TestWindowResampler>();
+    std::weak_ptr<const ResamplerBackendFactory> registered = resampler;
+    check(mir_native_execution::make_reference_registry({gist, fourier, resampler}, registry).code == rt::Code::Ok,
+          "registry accepts explicitly selected SDK providers");
+    resampler.reset();
+    check(!registered.expired(), "registry owns its selected window resampler");
+    registry.reset();
+    check(registered.expired(), "registry releases its providers");
+}
+
 const rt::Value& value(const rt::Result& result,std::string_view name) {
     check(result.error.code==rt::Code::Ok,"typed stage succeeds");
     for(const auto& output:result.outputs)if(output.name==name)return output.value;
@@ -192,6 +214,7 @@ int main(int argc, char** argv) {
         {"--fftsg-profiles", [] { fftsg_profiles(); }},
         {"--source-resampler-state", [] { stream_state(); preserve_float_stream(); }},
         {"--silvet-registered-stream", [] { registered_silvet_stream(); }},
+        {"--reference-provider-ownership", [] { reference_provider_ownership(); }},
 #if defined(BARELIEF_MIR_WITH_ESSENTIA)
         {"--essentia-tool-admission", [] { essentia_admission(); }},
 #endif

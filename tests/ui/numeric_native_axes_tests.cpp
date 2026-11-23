@@ -1,3 +1,5 @@
+#include "../support/desktop_frame_fixture.h"
+#include <pipeline/graph_editor_access.h>
 #include "../support/performance_report.h"
 #include <core_app/graph_panel.h>
 #include <core_app/plot_composition.h>
@@ -293,7 +295,7 @@ struct NativeStreamingMeasurement {
         startOrdinal=0;
         {
             DeliveredNumericFrame current;std::uint64_t currentFilled=0;
-            require(engine.query_numeric(history,current,&startOrdinal,&currentFilled)==Status::ok && currentFilled==400,
+            require(desktop_frame_fixture::query(engine,history,current,&startOrdinal,&currentFilled)==signal_contracts::Status::ok && currentFilled==400,
                     "streaming baseline History unavailable");
         }
         nextBlock=1600;presentationUpdates=0;lastOrdinal=startOrdinal;
@@ -321,11 +323,11 @@ struct NativeStreamingMeasurement {
             if(now>=nextPresentationNs) {
                 nextPresentationNs=now+1000000000LL/120;
                 DeliveredNumericFrame streamed;std::uint64_t streamedOrdinal=0,streamedFilled=0;
-                require(engine.query_numeric(history,streamed,&streamedOrdinal,&streamedFilled)==Status::ok,
+                require(desktop_frame_fixture::query(engine,history,streamed,&streamedOrdinal,&streamedFilled)==signal_contracts::Status::ok,
                         "streaming History became unavailable");
                 if(streamedOrdinal>lastOrdinal) {
-                    require(streamedFilled==400 && adapter.accept_history_snapshot(streamed,streamedOrdinal,streamedFilled)==Status::ok &&
-                            adapter.render(history,0,panel.render_target(true))==Status::ok,"streaming native source projection failed");
+                    require(streamedFilled==400 && adapter.accept_history_snapshot(streamed,streamedOrdinal,streamedFilled)==pipeline::SessionStatus::ok &&
+                            adapter.render(history,0,panel.render_target(true))==pipeline::SessionStatus::ok,"streaming native source projection failed");
                     lastOrdinal=streamedOrdinal;++presentationUpdates;
                 }
             }
@@ -394,7 +396,7 @@ static void prepare_native_panel(GraphPanel& panel,presentation::NumericViewAdap
         panel.set_axis_permissions({true,true});
         surface=panel.active_spectrogram();require(surface,"native 3D surface");surface->set_y_range(0,2);
         auto options=surface->surface_settings();options["axis_grid"]=true;options["floor_grid"]=true;options["shadows"]=false;surface->set_surface_settings(options);
-        require(adapter.accept_history_snapshot(frame,ordinal,filled)==Status::ok&&adapter.render(history,0,panel.render_target(true))==Status::ok,"actual source projection");frame={};
+        require(adapter.accept_history_snapshot(frame,ordinal,filled)==pipeline::SessionStatus::ok&&adapter.render(history,0,panel.render_target(true))==pipeline::SessionStatus::ok,"actual source projection");frame={};
         panel.show();host=surface->findChild<QQuickWidget*>("spectrogramQuickView");
         renderer=host && host->rootObject()?host->rootObject()->findChild<SurfaceQuickItem*>():nullptr;require(host && renderer,"native QML surface item missing");
         renderer->backend()->setProperty("verifyGeometryUpload",true);renderer->update();
@@ -403,9 +405,8 @@ static void prepare_native_panel(GraphPanel& panel,presentation::NumericViewAdap
 }
 
 static void prepare_native_engine(NumericEngine& engine,const auto& capture,const domain::NumericProcessingGraph& graph,bool& reply,bool& accepted) {
-QByteArray encoded;require(bool(desktop::encode_numeric_graph(graph,encoded)),"encode actual default graph");
         engine.set_reply_handler([&](const EngineReply& value){reply=true;accepted=value.accepted;});
-        EngineCommand command;command.kind=EngineCommand::ApplyGraph;command.graph=QJsonDocument::fromJson(encoded).object();engine.submit(command);
+        EngineCommand command;command.kind=EngineCommand::ApplyGraph;command.processing=make_graph_submission(graph);engine.submit(command);
         require(wait_for([&]{return reply&&capture->running;})&&accepted&&bool(capture->audio),"apply actual graph and capture adapter");
 }
 
@@ -461,9 +462,9 @@ int main(int argc,char** argv){
         auto feedBlock=[&](std::uint64_t block){feed_native_pcm(capture,block);
         };
         for(std::uint64_t block=0;block<1600;++block)feedBlock(block);
-        const EndpointIdentity history{"main",7,domain::PortDirection::Output,0};DeliveredNumericFrame frame;std::uint64_t ordinal=0,filled=0;
-        require(engine.query_numeric(history,frame,&ordinal,&filled)==Status::ok&&filled==400&&ordinal>400,"actual History did not reach full timestamp coverage");
-        presentation::NumericViewAdapter adapter({1,{400,50,1048576,{true,32768}},{true,32768}});require(adapter.bind(history)==Status::ok,"bind actual History");
+        const EndpointIdentity history{"main",7,pipeline::PortDirection::Output,0};DeliveredNumericFrame frame;std::uint64_t ordinal=0,filled=0;
+        require(desktop_frame_fixture::query(engine,history,frame,&ordinal,&filled)==signal_contracts::Status::ok&&filled==400&&ordinal>400,"actual History did not reach full timestamp coverage");
+        presentation::NumericViewAdapter adapter({1,{400,50,1048576,{true,32768}},{true,32768}});require(adapter.bind(history)==pipeline::SessionStatus::ok,"bind actual History");
         QWidget dockHost;
         configure_native_dock_host(dockHost);
         GraphPanel panel("nativeAxes",new LineChartView,{{"kind","SpectrogramView"},{"display_mode","surface3d"}},nullptr,nullptr,

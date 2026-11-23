@@ -1,3 +1,5 @@
+#include "../support/desktop_frame_fixture.h"
+#include "../support/frame_access.h"
 #include <domain/numeric/matrix_center.h>
 #include <domain/numeric/array_processing_ports.h>
 #include <domain/numeric/array_math.h>
@@ -20,7 +22,7 @@
 #include "../support/shipped_examples_probe.h"
 #include "shipped_examples_gui_probe.h"
 #include <core_app/core_application.h>
-#include <application/graph_lifecycle.h>
+#include <graph_core/graph_lifecycle.h>
 #include <core_app/main_window.h>
 #include <core_app/scheme_editor/editor_widget.h>
 #include <core_app/scheme_editor/numeric_editor_model.h>
@@ -32,7 +34,7 @@
 #include <barelief/numeric_piano_view.h>
 #include <core_app/graph_panel.h>
 #include <barelief/abstract/abs.h>
-#include <desktop/numeric_project_document.h>
+#include <desktop/editor_project_access.h>
 #include <QFile>
 #include <QFileInfo>
 #include <QDir>
@@ -87,7 +89,7 @@ static bool startup_primary_views_open(MainWindow* window) {
     }
     return true;
 }
-static domain::NumericProcessingGraph native_mono_example(domain::NumericProcessingGraph graph) {
+static application::editor_graph::NumericProcessingGraph native_mono_example(application::editor_graph::NumericProcessingGraph graph) {
     for(auto id:{domain::NodeId{13},domain::NodeId{14}})
         if(std::any_of(graph.nodes.begin(),graph.nodes.end(),[=](const auto& node){return node.id==id&&node.kind=="AudioSource";})) {
             QString error;if(!desktop::resolve_numeric_source_format(graph,id,48000,1,numeric_editor::limits(),&error))throw std::runtime_error(error.toStdString());
@@ -121,9 +123,9 @@ static void export_startup_scenes(SchemeEditorWidget* editor,NumericEditorGraphM
     }
     capture_scene(editor,folder,"startup-fourier.png",spectrum);
 }
-static bool exact_policy(const domain::NumericProcessingGraph& graph) {
+static bool exact_policy(const application::editor_graph::NumericProcessingGraph& graph) {
     if(graph.nodes.size()!=1)return false;
-    const auto* parameters=std::get_if<domain::ConverterProcessingParameters>(&graph.nodes[0].parameters);
+    const auto* parameters=std::get_if<application::editor_graph::ConverterProcessingParameters>(&graph.nodes[0].parameters);
     if(!parameters)return false;
     const auto& p=parameters->policy;
     const auto* gain=std::get_if<std::uint64_t>(&p.scaling.gain.numerator);
@@ -195,7 +197,7 @@ static bool separated_layout(MainWindow* window,NumericEditorGraphModel* model) 
     return !rectangles.empty();
 }
 static int file_copy_save(auto& path,auto& original,auto& originalBytes,MainWindow*& window,SchemeEditorWidget*& editor) {
-        domain::NumericProcessingGraph draft;QString error;
+        application::editor_graph::NumericProcessingGraph draft;QString error;
         const bool exported=editor->numeric_draft(draft,&error,false);
         std::fprintf(stderr,"SAVE_PROBE export=%d nodes=%zu error=%s\n",int(exported),draft.nodes.size(),error.toUtf8().constData());
         auto* action=window->findChild<QAction*>("saveSettings");CHECK(action);
@@ -204,7 +206,7 @@ static int file_copy_save(auto& path,auto& original,auto& originalBytes,MainWind
         std::fprintf(stderr,"SAVE_PROBE state=%d detail=%s\n",status->property("saveState").toInt(),status->toolTip().toUtf8().constData());
         CHECK(read(original)==originalBytes);
         CHECK(status->property("saveState").toInt()==int(MainWindow::ConfigurationSaveState::Saved));
-        desktop::NumericProjectDocument saved;domain::NumericProcessingGraph loaded;CHECK(desktop::load_numeric_project(path,saved,loaded));
+        desktop::NumericProjectDocument saved;application::editor_graph::NumericProcessingGraph loaded;CHECK(desktop::load_numeric_project(path,saved,loaded));
         CHECK(loaded.nodes.size()==draft.nodes.size());std::puts("save user project copy PASS");return 0;
     }
 
@@ -265,7 +267,7 @@ static int resampler_chart(auto& original,auto& originalBytes,CoreApplication& a
 
 static void observe_resampler_packet(auto& frame,auto& mutex,auto& packets,auto& inputFrames,auto& inputGaps,auto& windowFrames,auto& windowGaps,auto& windowPrefix) {
 
-                if(!frame.context || !frame.frame)return;const auto view=frame.frame.view();if(!view.stamp.available)return;
+                if(!frame.context || !frame.frame)return;const auto view=pipeline::frame_view(frame.frame);if(!view.stamp.available)return;
                 const auto* values=std::get_if<signal_contracts::NumericView>(&view.payload);if(!values)return;
                 std::lock_guard lock(mutex);
                 if(frame.context->endpoint.node==200){++inputFrames;inputGaps+=view.stamp.discontinuity;return;}
@@ -289,7 +291,7 @@ static int file_copy_resampler(auto& argv,auto& path,auto& original,auto& origin
             }
             struct Packet {std::vector<float> values;signal_contracts::FrameStamp stamp;unsigned rate=0;};
             std::mutex mutex;std::vector<Packet> packets;unsigned inputFrames=0,inputGaps=0,windowFrames=0,windowGaps=0;std::size_t windowPrefix=0;
-            const auto tap=app.pipeline().subscribe_numeric_tap({{"main",200,domain::PortDirection::Output,0},{"main",332,domain::PortDirection::Output,0},{"main",2,domain::PortDirection::Output,0}},[&](const pipeline::DeliveredNumericFrame& frame){ return observe_resampler_packet(frame,mutex,packets,inputFrames,inputGaps,windowFrames,windowGaps,windowPrefix); },{});CHECK(tap);
+            const auto tap=app.pipeline().subscribe_numeric_tap({{"main",200,pipeline::PortDirection::Output,0},{"main",332,pipeline::PortDirection::Output,0},{"main",2,pipeline::PortDirection::Output,0}},[&](const pipeline::DeliveredNumericFrame& frame){ return observe_resampler_packet(frame,mutex,packets,inputFrames,inputGaps,windowFrames,windowGaps,windowPrefix); },{});CHECK(tap);
         return resampler_chart(original,originalBytes,app,window,model,tap,mutex,packets,inputFrames,inputGaps,windowFrames,windowGaps,windowPrefix);
         }
         return file_copy_fft(argv,path,original,originalBytes,app,window,editor);
@@ -302,16 +304,16 @@ static void observe_music_file(auto& frame,auto& failures,auto& history_id,auto&
                     if(failures.fetch_add(1)<8)std::fprintf(stderr,"MUSIC_FAILURE node=%d port=%u status=%u\n",int(frame.context->endpoint.node),unsigned(frame.context->endpoint.port),unsigned(frame.status));
                     return;
                 }
-                if(!frame.frame || !frame.frame.view().stamp.available)return;
+                if(!frame.frame || !pipeline::frame_view(frame.frame).stamp.available)return;
                 if(frame.context->endpoint.node==history_id)++rows;
                 if(frame.context->endpoint.node==note_id && frame.context->endpoint.port==3)++origins;
             }
 
 static int music_copy_measurements(auto& path,auto& original,auto& originalBytes,CoreApplication& app,MainWindow*& window) {
 
-            desktop::NumericProjectDocument inputDocument;domain::NumericProcessingGraph inputGraph,evaluated,executable;
+            desktop::NumericProjectDocument inputDocument;application::editor_graph::NumericProcessingGraph inputGraph,evaluated,executable;
             CHECK(desktop::load_numeric_project(path,inputDocument,inputGraph));
-            const auto admission=domain::resolve_numeric_parameter_bindings(inputGraph,numeric_editor::limits(),evaluated,executable);
+            const auto admission=application::editor_graph::resolve_numeric_parameter_bindings(inputGraph,numeric_editor::limits(),evaluated,executable);
             std::fprintf(stderr,"MUSIC_ADMISSION error=%u node=%d port=%u\n",unsigned(admission.error),admission.node,unsigned(admission.port));
             CHECK(bool(admission));
             install_synthetic_capture_discovery(app);window->show();
@@ -324,7 +326,7 @@ static int music_copy_measurements(auto& path,auto& original,auto& originalBytes
             });CHECK(route!=inputGraph.edges.end());
             const auto note_id=notes->id,history_id=route->to;
             std::atomic<unsigned> rows=0,failures=0,origins=0;
-            const auto tap=app.pipeline().subscribe_numeric_tap({{"main",note_id,domain::PortDirection::Output,0},{"main",note_id,domain::PortDirection::Output,1},{"main",note_id,domain::PortDirection::Output,2},{"main",note_id,domain::PortDirection::Output,3},{"main",history_id,domain::PortDirection::Output,0}},[&](const pipeline::DeliveredNumericFrame& frame){ return observe_music_file(frame,failures,history_id,note_id,rows,origins); },{});CHECK(tap);
+            const auto tap=app.pipeline().subscribe_numeric_tap({{"main",note_id,pipeline::PortDirection::Output,0},{"main",note_id,pipeline::PortDirection::Output,1},{"main",note_id,pipeline::PortDirection::Output,2},{"main",note_id,pipeline::PortDirection::Output,3},{"main",history_id,pipeline::PortDirection::Output,0}},[&](const pipeline::DeliveredNumericFrame& frame){ return observe_music_file(frame,failures,history_id,note_id,rows,origins); },{});CHECK(tap);
             const bool ready=wait_until([&]{return rows>=8 || failures>=8;},8000);
             app.pipeline().unsubscribe_numeric_tap(tap);
             std::fprintf(stderr,"MUSIC_PROBE ready=%d combined_rows=%u note_origins=%u failures=%u\n",int(ready),rows.load(),origins.load(),failures.load());
@@ -376,9 +378,9 @@ const QByteArray rejected=R"({"schema_version":4,"scene_graph":{"version":5,"pro
 }
 static int scenario_workspace_persistence(int argc,char** argv,const QString& path,const QString& next) {
         CHECK(test_fixture::isolated_gui_platform());QCoreApplication controller(argc,argv);
-        auto graph=native_mono_example(numeric_startup_graph());graph.execution_interval={1,10};
+        auto graph=native_mono_example(pipeline::editor_graph(numeric_startup_graph()));graph.execution_interval={1,10};
         // Keep the complete, coherently derived startup analysis fixture.
-        domain::NumericProcessingGraph evaluated,executable;CHECK(domain::resolve_numeric_parameter_bindings(graph,numeric_editor::limits(),evaluated,executable,2));graph=std::move(evaluated);
+        application::editor_graph::NumericProcessingGraph evaluated,executable;CHECK(application::editor_graph::resolve_numeric_parameter_bindings(graph,numeric_editor::limits(),evaluated,executable,2));graph=std::move(evaluated);
         auto removed=*std::find_if(graph.nodes.begin(),graph.nodes.end(),[](const auto& n){return n.id==8;});removed.id=18;graph.nodes.push_back(removed);graph.edges.push_back({7,18,0,0});
         desktop::NumericProjectDocument document;CHECK(desktop::create_numeric_startup_project(graph,document));CHECK(desktop::save_numeric_project(document,path));
         const auto run=workspace_acceptance_child;
@@ -481,14 +483,15 @@ static int scenario_workspace_phase(char** argv) {
         return workspace_acceptance_running_phase(app,phase,source,window,editor,model,dockFor,invalid);
 }
 
-static int matrix_bypass_add_transform(auto& graph,auto& history,auto& history_data,auto& id){
+static int matrix_bypass_add_transform(auto& graph,auto& history,auto& id){
 
-            domain::ConfiguredProcessingNode node;node.id=id;node.kind=id==23?"MatrixCenter":"MatrixWindowFunction";
-            node.enabled=false;node.parameters=domain::TransformProcessingParameters{};
+            application::editor_graph::ConfiguredProcessingNode node;node.id=id;node.kind=id==23?"MatrixCenter":"MatrixWindowFunction";
+            node.enabled=false;node.parameters=application::editor_graph::TransformProcessingParameters{};
             domain::OwnedProcessingContract output;
-            const auto& input=std::get<signal_contracts::NumericContract>(history_data);
+            const auto contract=pipeline::core_editor_owned_contract(history);
+            const auto input=std::get<signal_contracts::NumericContract>(contract.view());
             CHECK((id==23?domain::matrix_center_output_contract(input,output):domain::matrix_window_output_contract(input,output))==signal_contracts::Status::ok);
-            node.inputs={{0,domain::PortDirection::Input,history}};node.outputs={{0,domain::PortDirection::Output,output}};
+            node.inputs={{0,application::editor_graph::PortDirection::Input,history}};node.outputs={{0,application::editor_graph::PortDirection::Output,pipeline::editor_owned_contract(std::move(output))}};
             graph.nodes.push_back(std::move(node));graph.edges.push_back({7,id,0,0});
 
 return 0;
@@ -496,8 +499,8 @@ return 0;
 static int matrix_bypass_validate_frame(CoreApplication& app,auto& id){
 
             pipeline::DeliveredNumericFrame frame;
-            CHECK(wait_until([&]{return app.pipeline().query_numeric({"main",id,domain::PortDirection::Output,0},frame)==signal_contracts::Status::ok&&frame.frame&&frame.frame.view().stamp.available;},6000));
-            const auto matrix=std::get<signal_contracts::NumericView>(frame.frame.view().payload);
+            CHECK(wait_until([&]{return desktop_frame_fixture::query(app.pipeline(),{"main",id,pipeline::PortDirection::Output,0},frame)==signal_contracts::Status::ok&&frame.frame&&pipeline::frame_view(frame.frame).stamp.available;},6000));
+            const auto matrix=std::get<signal_contracts::NumericView>(pipeline::frame_view(frame.frame).payload);
             CHECK(!matrix.ring.capacity&&matrix.actual[0]==400&&matrix.actual[1]==50);
             const auto expected_quantity=id==23?signal_contracts::Quantity::Unspecified:signal_contracts::Quantity::MelEnergy;
             CHECK(matrix.contract->quantity==expected_quantity);
@@ -513,13 +516,13 @@ static int matrix_bypass_validate_frame(CoreApplication& app,auto& id){
 return 0;
 }
 static int matrix_bypass_observe(CoreApplication& app,auto& path,auto& original){
-const auto tap=app.pipeline().subscribe_numeric_tap({{"main",23,domain::PortDirection::Output,0},{"main",22,domain::PortDirection::Output,0}},[](const pipeline::DeliveredNumericFrame&){},{});
+const auto tap=app.pipeline().subscribe_numeric_tap({{"main",23,pipeline::PortDirection::Output,0},{"main",22,pipeline::PortDirection::Output,0}},[](const pipeline::DeliveredNumericFrame&){},{});
         CHECK(tap);
         struct Guard{pipeline::NumericEngine& engine;std::uint64_t tap;~Guard(){engine.unsubscribe_numeric_tap(tap);}} guard{app.pipeline(),tap};
         QObject::connect(&app.presenter(),&GuiPresenter::graph_apply_finished,&app,[](quint64,bool ok,const QString& error){if(!ok)std::fprintf(stderr,"startup rejected: %s\n",qPrintable(error));});
         CHECK(wait_until([&]{return app.presenter().client().snapshot().graph_revision>0&&!app.presenter().graph_request_pending();},6000));
         pipeline::DeliveredNumericFrame history_frame;std::uint64_t history_ordinal=0;
-        CHECK(wait_until([&]{return app.pipeline().query_numeric({"main",7,domain::PortDirection::Output,0},history_frame,&history_ordinal)==signal_contracts::Status::ok&&history_ordinal>=10;},6000));
+        CHECK(wait_until([&]{return desktop_frame_fixture::query(app.pipeline(),{"main",7,pipeline::PortDirection::Output,0},history_frame,&history_ordinal)==signal_contracts::Status::ok&&history_ordinal>=10;},6000));
         for(int id:{23,22}){if(const int failure=matrix_bypass_validate_frame(app,id);failure)return failure;}
         CHECK(read(path)==original);
         std::puts("Direct History ring -> disabled MatrixCenter typed zero / compatible MatrixWindow ring copy: ordinary matrices delivered and retained, synthetic/offscreen PASS");return 0;
@@ -527,11 +530,10 @@ const auto tap=app.pipeline().subscribe_numeric_tap({{"main",23,domain::PortDire
 }
 static int scenario_matrix_bypass(const QString& path) {
         CHECK(test_fixture::isolated_gui_platform());
-        auto graph=numeric_generator_graph();
+        auto graph=pipeline::editor_graph(numeric_generator_graph());
         const auto retained=std::find_if(graph.nodes.begin(),graph.nodes.end(),[](const auto& n){return n.id==7;});
         CHECK(retained!=graph.nodes.end());const auto history=retained->outputs[0].contract;
-        const auto history_data=history.view();
-        for(int id:{23,22}){if(const int failure=matrix_bypass_add_transform(graph,history,history_data,id);failure)return failure;}
+        for(int id:{23,22}){if(const int failure=matrix_bypass_add_transform(graph,history,id);failure)return failure;}
         desktop::NumericDraftPresentation display;
         display.application_settings={{"ui",QJsonObject{{"autosave_enabled",false}}}};
         desktop::NumericProjectDocument project;CHECK(desktop::create_numeric_project(graph,display,project));
@@ -548,7 +550,7 @@ static int scenario_export_temporal(char** argv,const QString& path) {
         display.application_settings={{"ui",QJsonObject{{"autosave_enabled",false},{"show_spectrogram",true},
             {"show_amplitudes",true},{"show_data_flow",true}}}};
         desktop::NumericProjectDocument project;
-        CHECK(desktop::create_numeric_project(numeric_temporal_fft_graph(),display,project));
+        CHECK(desktop::create_numeric_project(pipeline::editor_graph(numeric_temporal_fft_graph()),display,project));
         CHECK(desktop::save_numeric_project(project,path));
         auto encoded=path.toLocal8Bit();char executable[]="numeric_application_tests",option[]="--config";
         char* arguments[]={executable,option,encoded.data(),nullptr};int count=3;
@@ -559,7 +561,7 @@ static int scenario_export_temporal(char** argv,const QString& path) {
         auto* model=dynamic_cast<NumericEditorGraphModel*>(app._ctx.data_flow_graph.get());CHECK(model);
         CHECK(wait_until([&]{return separated_layout(window,model)&&app.presenter().client().snapshot().graph_revision>0&&!app.presenter().graph_request_pending();},6000));
         app.save_configuration_as(destination);
-        desktop::NumericProjectDocument exported;domain::NumericProcessingGraph loaded;desktop::NumericDraftPresentation saved_display;
+        desktop::NumericProjectDocument exported;application::editor_graph::NumericProcessingGraph loaded;desktop::NumericDraftPresentation saved_display;
         CHECK(desktop::load_numeric_project(destination,exported,loaded)&&desktop::read_numeric_presentation(exported,saved_display));
         CHECK(saved_display.positions.size()==int(loaded.nodes.size()));
         std::puts("Matrix transpose/window/row FFT example exported with measured non-overlapping layout; existing files untouched");return 0;
@@ -582,25 +584,25 @@ static void report_history_timeout(const char* example,domain::NodeId node,signa
 
 static int validate_temporal_ports(auto& node,auto& rate,auto& port) {
 
-                    const auto contract=port.contract.view();const auto* value=std::get_if<signal_contracts::NumericContract>(&contract);CHECK(value);
-                    if(value->shape.rank!=signal_contracts::Rank::Scalar){CHECK(value->clock.sample_rate==rate&&value->clock.tick_seconds==(signal_contracts::Ratio{1,rate}));}
+                    const auto contract=port.contract.view();const auto* value=std::get_if<application::editor_numeric::NumericContract>(&contract);CHECK(value);
+                    if(value->shape.rank!=application::editor_numeric::Rank::Scalar){CHECK(value->clock.sample_rate==rate&&value->clock.tick_seconds==(application::editor_numeric::Ratio{1,rate}));}
                     CHECK(value->channel_order.size()==1);
-                    if(node.id==4&&port.direction==domain::PortDirection::Output&&value->shape.rank==signal_contracts::Rank::Vector){
+                    if(node.id==4&&port.direction==application::editor_graph::PortDirection::Output&&value->shape.rank==application::editor_numeric::Rank::Vector){
                         CHECK(value->coordinates[0].step.numerator*4096==std::int64_t(rate)*std::int64_t(value->coordinates[0].step.denominator));}
 
 return 0;
 }
 
 static int validate_temporal_capture(auto& rate,auto& node,auto& captures,auto& admitted) {
-++captures;CHECK(node.id==13&&domain::data_outputs(node).size()==1);
-                    domain::ProcessingParameterView source_rate;CHECK(domain::resolve_processing_parameter(admitted,"sample_rate",source_rate)==signal_contracts::Status::ok);
+++captures;CHECK(node.id==13&&application::editor_graph::data_outputs(node).size()==1);
+                    application::editor_graph::ProcessingParameterView source_rate;CHECK(application::editor_graph::resolve_processing_parameter(admitted,"sample_rate",source_rate)==application::editor_numeric::Status::ok);
                     CHECK(std::visit([&](auto value){return value==rate;},std::get<signal_contracts::NumericLiteral>(source_rate)));
 return 0;
 }
 
 static int validate_temporal_clock_ports(auto& rate,auto& node,auto& clocks) {
-if(node.kind=="SampleClock"){++clocks;CHECK(std::get<domain::SampleClockProcessingParameters>(node.parameters).sample_rate==rate);}
-                if(node.kind=="InputSelector"){CHECK(node.id==200&&node.inputs.size()==4&&domain::data_outputs(node).size()==2);}
+if(node.kind=="SampleClock"){++clocks;CHECK(std::get<application::editor_graph::SampleClockProcessingParameters>(node.parameters).sample_rate==rate);}
+                if(node.kind=="InputSelector"){CHECK(node.id==200&&node.inputs.size()==4&&application::editor_graph::data_outputs(node).size()==2);}
                 for(const auto* ports:{&node.inputs,&node.outputs})for(const auto& port:*ports) { if(const int failure=validate_temporal_ports(node,rate,port);failure)return failure; }
 
 return 0;
@@ -609,18 +611,18 @@ return 0;
 static int validate_temporal_node(auto& rate,auto& node,auto& generators,auto& captures,auto& clocks) {
 
                 CHECK(node.kind!="PcmResampler"&&node.kind!="Mixer"&&node.id!=14&&node.id!=332&&node.id!=364);
-                domain::ResolvedProcessingNode admitted;CHECK(domain::resolve_processing_node(node,numeric_editor::limits(),admitted));
-                if(node.kind=="SignalGenerator"){++generators;CHECK(domain::data_outputs(node).size()==1&&node.clock_node==16);}
+                application::editor_graph::ResolvedProcessingNode admitted;CHECK(application::editor_graph::resolve_processing_node(node,numeric_editor::limits(),admitted));
+                if(node.kind=="SignalGenerator"){++generators;CHECK(application::editor_graph::data_outputs(node).size()==1&&node.clock_node==16);}
                 if(node.kind=="AudioSource"){if(const int failure=validate_temporal_capture(rate,node,captures,admitted);failure)return failure;}
                 return validate_temporal_clock_ports(rate,node,clocks);
 }
 
 static int validate_temporal_rate(auto& rate) {
 
-            auto negotiated=numeric_temporal_fft_graph(rate);
+            auto negotiated=pipeline::editor_graph(numeric_temporal_fft_graph(rate));
             QString error;CHECK(desktop::resolve_numeric_source_format(negotiated,13,rate,1,numeric_editor::limits(),&error));
-            CHECK(negotiated.execution_interval==(signal_contracts::Ratio{1,120}));
-            domain::NumericProcessingGraph resolved;CHECK(domain::resolve_configuration_bindings(negotiated,numeric_editor::limits(),resolved));
+            CHECK(negotiated.execution_interval==(application::editor_numeric::Ratio{1,120}));
+            application::editor_graph::NumericProcessingGraph resolved;CHECK(application::editor_graph::resolve_configuration_bindings(negotiated,numeric_editor::limits(),resolved));
             unsigned generators=0,captures=0,clocks=0;
             for(const auto& node:negotiated.nodes) { if(const int failure=validate_temporal_node(rate,node,generators,captures,clocks);failure)return failure; }
             CHECK(generators==1&&captures==1&&clocks==1);
@@ -632,11 +634,11 @@ static int temporal_source_contracts() {
         CHECK(test_fixture::isolated_gui_platform());
         for(unsigned rate:{44100u,48000u}) { if(const int failure=validate_temporal_rate(rate);failure)return failure; }
         {
-            auto mismatched=numeric_temporal_fft_graph();
+            auto mismatched=pipeline::editor_graph(numeric_temporal_fft_graph());
             auto& generator=mismatched.nodes.front();auto data=generator.outputs.front().contract.view();
-            std::get<signal_contracts::NumericContract>(data).dtype=signal_contracts::DType::Float64;
-            domain::OwnedProcessingContract changed;
-            CHECK(domain::own_processing_contract(data,numeric_editor::limits().frame,numeric_editor::limits().max_owned_metadata_bytes,changed)==signal_contracts::Status::ok);
+            std::get<application::editor_numeric::NumericContract>(data).dtype=application::editor_numeric::DType::Float64;
+            application::editor_graph::OwnedProcessingContract changed;
+            CHECK(application::editor_graph::own_processing_contract(data,numeric_editor::limits().frame,numeric_editor::limits().max_owned_metadata_bytes,changed)==application::editor_numeric::Status::ok);
             generator.outputs.front().contract=std::move(changed);
             QByteArray before,after;CHECK(desktop::encode_numeric_graph(mismatched,before));QString error;
             CHECK(!desktop::resolve_numeric_source_format(mismatched,13,44100,1,numeric_editor::limits(),&error));
@@ -650,9 +652,9 @@ struct TemporalOutputs {
 
     void accept(const pipeline::DeliveredNumericFrame& frame) {
         if(!frame.context || !frame.frame || frame.status!=signal_contracts::Status::ok ||
-           !frame.frame.view().stamp.available)return;
+           !pipeline::frame_view(frame.frame).stamp.available)return;
         const auto& endpoint=frame.context->endpoint;
-        if(endpoint.graph_id!="main" || endpoint.direction!=domain::PortDirection::Output || endpoint.port!=0)return;
+        if(endpoint.graph_id!="main" || endpoint.direction!=pipeline::PortDirection::Output || endpoint.port!=0)return;
         if(endpoint.node==17)matrix=frame;
         if(endpoint.node==19)row=frame;
     }
@@ -665,8 +667,8 @@ struct TemporalOutputs {
 };
 
 static void subscribe_temporal_outputs(GuiPresenter& presenter) {
-    presenter.set_editor_numeric_endpoints({{"main",17,domain::PortDirection::Output,0},
-        {"main",19,domain::PortDirection::Output,0}});
+    presenter.set_editor_numeric_endpoints({{"main",17,pipeline::PortDirection::Output,0},
+        {"main",19,pipeline::PortDirection::Output,0}});
 }
 
 static int check_temporal_outputs(CoreApplication& app,const TemporalOutputs& outputs) {
@@ -678,8 +680,8 @@ static int check_temporal_outputs(CoreApplication& app,const TemporalOutputs& ou
         shipped_probe::report_engine_snapshot("temporal delivery",app.pipeline().snapshot());
     }
     CHECK(delivered);
-    const auto matrix=std::get<signal_contracts::NumericView>(outputs.matrix.frame.view().payload);
-    const auto row=std::get<signal_contracts::NumericView>(outputs.row.frame.view().payload);
+    const auto matrix=std::get<signal_contracts::NumericView>(pipeline::frame_view(outputs.matrix.frame).payload);
+    const auto row=std::get<signal_contracts::NumericView>(pipeline::frame_view(outputs.row.frame).payload);
     CHECK(numeric_application_oracle::temporal_matrix(matrix,120.0/512.0));
     CHECK(numeric_application_oracle::positive_matrix_energy(matrix));
     CHECK(row.contract->shape.rank==signal_contracts::Rank::Vector && row.actual[0]==257);
@@ -704,7 +706,7 @@ static int apply_temporal_row(CoreApplication& app,NumericEditorGraphModel& mode
     return check_temporal_outputs(app,outputs);
 }
 
-static int run_temporal_fixture(domain::NumericProcessingGraph graph,const QString& path,unsigned rate,
+static int run_temporal_fixture(application::editor_graph::NumericProcessingGraph graph,const QString& path,unsigned rate,
     const std::function<int(CoreApplication&,NumericEditorGraphModel&)>& scenario) {
     CHECK(test_fixture::isolated_gui_platform());
     QString error;
@@ -728,7 +730,7 @@ static int run_temporal_fixture(domain::NumericProcessingGraph graph,const QStri
 
 static int scenario_temporal_fft(const QString& path) {
     if(const int result=temporal_source_contracts())return result;
-    return run_temporal_fixture(numeric_temporal_fft_graph(),path,48000,apply_temporal_row);
+    return run_temporal_fixture(pipeline::editor_graph(numeric_temporal_fft_graph()),path,48000,apply_temporal_row);
 }
 
 static int measure_temporal_window(CoreApplication& app,const TemporalOutputs& outputs,AudioNodeModel& node,
@@ -769,11 +771,11 @@ static int scenario_temporal_diagnostics(const QString& path,QByteArray rate_arg
     CHECK(rate_arg=="48000" || rate_arg=="44100");
     const auto rate=rate_arg.toUInt();
     gui_fixture::phase_trace::Session diagnostics;
-    return run_temporal_fixture(numeric_temporal_fft_graph(rate),path,rate,measure_temporal_windows);
+    return run_temporal_fixture(pipeline::editor_graph(numeric_temporal_fft_graph(rate)),path,rate,measure_temporal_windows);
 }
 
-static domain::NumericProcessingGraph selector_save_graph() {
-    auto graph=numeric_temporal_fft_graph();
+static application::editor_graph::NumericProcessingGraph selector_save_graph() {
+    auto graph=pipeline::editor_graph(numeric_temporal_fft_graph());
     const auto retained=[](domain::NodeId id){return id==1 || id==13 || id==16 || id==200;};
     std::erase_if(graph.nodes,[&](const auto& node){return !retained(node.id);});
     std::erase_if(graph.edges,[&](const auto& edge){return !retained(edge.from) || !retained(edge.to);});
@@ -781,22 +783,22 @@ static domain::NumericProcessingGraph selector_save_graph() {
     return graph;
 }
 
-static bool selector_is(const domain::NumericProcessingGraph& graph,std::uint64_t expected) {
-    const auto selector=std::ranges::find(graph.nodes,200,&domain::ConfiguredProcessingNode::id);
+static bool selector_is(const application::editor_graph::NumericProcessingGraph& graph,std::uint64_t expected) {
+    const auto selector=std::ranges::find(graph.nodes,200,&application::editor_graph::ConfiguredProcessingNode::id);
     if(selector==graph.nodes.end() || selector->kind!="InputSelector")return false;
-    const auto& values=std::get<domain::TransformProcessingParameters>(selector->parameters).values;
+    const auto& values=std::get<application::editor_graph::TransformProcessingParameters>(selector->parameters).values;
     const auto choice=std::ranges::find_if(values,[](const auto& field){return field.key=="selected_input";});
     return choice!=values.end() && std::visit([expected](auto value){return value==expected;},
         std::get<signal_contracts::NumericLiteral>(choice->value));
 }
 
 static int select_live_source(GuiPresenter& presenter,AudioNodeModel& selector) {
-    const pipeline::EndpointIdentity endpoint{"main",200,domain::PortDirection::Output,0};
+    const pipeline::EndpointIdentity endpoint{"main",200,pipeline::PortDirection::Output,0};
     pipeline::DeliveredNumericFrame latest;
     QObject observer;
     QObject::connect(&presenter,&GuiPresenter::numeric_frame_ready,&observer,[&](const auto& frame) {
         if(frame.context && frame.context->endpoint==endpoint && frame.frame &&
-            frame.status==signal_contracts::Status::ok && frame.frame.view().stamp.available)latest=frame;
+            frame.status==signal_contracts::Status::ok && pipeline::frame_view(frame.frame).stamp.available)latest=frame;
     });
     const auto before=presenter.client().snapshot().graph_revision;
     CHECK(selector.selected_input()==0 && selector.select_input(1));
@@ -824,7 +826,7 @@ static int save_selected_source(CoreApplication& app,AudioNodeModel& selector,co
     app.save_configuration_as(next);
     desktop::NumericProjectDocument saved;
     desktop::NumericDraftPresentation display;
-    domain::NumericProcessingGraph graph;
+    application::editor_graph::NumericProcessingGraph graph;
     CHECK(desktop::load_numeric_project(next,saved,graph) && desktop::read_numeric_presentation(saved,display));
     CHECK(selector_is(graph,1) && graph.execution_interval==interval);
     CHECK(display.node_presentations.value("200").toObject().value("stream_names").toArray()==names);
@@ -835,14 +837,14 @@ static int save_selected_source(CoreApplication& app,AudioNodeModel& selector,co
 static int scenario_selector_save(const QString& path,const QString& next) {
     return run_temporal_fixture(selector_save_graph(),path,48000,[&](CoreApplication& app,NumericEditorGraphModel& model) {
         auto* selector=model.delegateModel<AudioNodeModel>(200);
-        CHECK(selector && selector->numeric_node()->inputs.size()==4 && domain::data_outputs(*selector->numeric_node()).size()==2);
+        CHECK(selector && selector->numeric_node()->inputs.size()==4 && application::editor_graph::data_outputs(*selector->numeric_node()).size()==2);
         return save_selected_source(app,*selector,path,next);
     });
 }
 
 static int scenario_export_current(char** argv) {
         const QString destination=QString::fromLocal8Bit(argv[2]);CHECK(!QFile::exists(destination));
-        desktop::NumericProjectDocument project;CHECK(desktop::create_numeric_startup_project(numeric_startup_graph(),project));
+        desktop::NumericProjectDocument project;CHECK(desktop::create_numeric_startup_project(pipeline::editor_graph(numeric_startup_graph()),project));
         QJsonArray presets;
         for(const auto& example:numeric_example_graphs()) {
             QByteArray bytes;CHECK(desktop::encode_numeric_graph(example.graph,bytes));
@@ -880,13 +882,13 @@ static int current_startup(CoreApplication& app,MainWindow*& window,SchemeEditor
                 const auto generator=scene->nodeGraphicsObject(1)->sceneBoundingRect();
                 const auto capture=scene->nodeGraphicsObject(13)->sceneBoundingRect();
                 CHECK(generator.left()<=capture.left()+1 && generator.top()<capture.top());
-                CHECK(domain::has_configuration_binding(model->numeric_graph(),1,domain::ConfigurationRole::SampleClock));
+                CHECK(application::editor_graph::has_configuration_binding(model->numeric_graph(),1,application::editor_graph::ConfigurationRole::SampleClock));
                 const auto& shown=model->numeric_graph();
                 const auto source=std::find_if(shown.nodes.begin(),shown.nodes.end(),[](const auto& node){return node.id==1;});
                 const auto clock=std::find_if(shown.nodes.begin(),shown.nodes.end(),[](const auto& node){return node.id==16;});
                 CHECK(source!=shown.nodes.end() && source->clock_node==16);
                 CHECK(clock!=shown.nodes.end() && clock->kind=="SampleClock");
-                CHECK(std::any_of(shown.configuration_bindings.begin(),shown.configuration_bindings.end(),[](const auto& binding){return binding.from==16 && binding.to==1 && binding.output==domain::ConfigurationRole::SampleClock && binding.input==domain::ConfigurationRole::SampleClock;}));
+                CHECK(std::any_of(shown.configuration_bindings.begin(),shown.configuration_bindings.end(),[](const auto& binding){return binding.from==16 && binding.to==1 && binding.output==application::editor_graph::ConfigurationRole::SampleClock && binding.input==application::editor_graph::ConfigurationRole::SampleClock;}));
                 const auto imagePath=qEnvironmentVariable("NUMERIC_TEST_SCENE_IMAGE");
                 if(!imagePath.isEmpty()){
                     const auto bounds=scene->itemsBoundingRect().adjusted(-20,-20,20,20);
@@ -903,11 +905,11 @@ static int current_temporal(CoreApplication& app) {
                 auto* model=dynamic_cast<NumericEditorGraphModel*>(app._ctx.data_flow_graph.get());CHECK(model);
                 auto* selector=model->delegateModel<AudioNodeModel>(200);CHECK(selector&&selector->selected_input()==0);
                 const auto& shown=model->numeric_graph();
-                CHECK(selector->numeric_node()->inputs.size()==4 && domain::data_outputs(*selector->numeric_node()).size()==2 && selector->numeric_node()->outputs.size()==2);
-                const auto rate=std::get<signal_contracts::NumericContract>(selector->numeric_node()->outputs[1].contract.view());
-                CHECK(rate.shape.rank==signal_contracts::Rank::Scalar && rate.unit==signal_contracts::NumericUnit::Hertz);
+                CHECK(selector->numeric_node()->inputs.size()==4 && application::editor_graph::data_outputs(*selector->numeric_node()).size()==2 && selector->numeric_node()->outputs.size()==2);
+                const auto rate=std::get<application::editor_numeric::NumericContract>(selector->numeric_node()->outputs[1].contract.view());
+                CHECK(rate.shape.rank==application::editor_numeric::Rank::Scalar && rate.unit==application::editor_numeric::NumericUnit::Hertz);
                 const auto wired=[&](domain::NodeId from,domain::PortId output,domain::PortId input){return std::any_of(shown.edges.begin(),shown.edges.end(),[&](const auto& edge){return edge.from==from && edge.to==200 && edge.output_port==output && edge.input_port==input;});};
-                CHECK(wired(1,0,0) && wired(1,domain::sample_rate_output,1) && wired(13,0,2) && wired(13,domain::sample_rate_output,3));
+                CHECK(wired(1,0,0) && wired(1,application::editor_graph::sample_rate_output,1) && wired(13,0,2) && wired(13,application::editor_graph::sample_rate_output,3));
                 CHECK(selector->presentation().value("stream_names").toArray().size()==2);
                 CHECK(selector->stream_name(0)==ui::text("Generator"));
                 CHECK(selector->stream_name(1)==ui::text("Loopback"));
@@ -936,11 +938,11 @@ return 0;
 
 static void observe_stereo_frame(auto& delivered,auto& lane_mutex,auto& lanes,auto& invalid_lane) {
 
-                    if(!delivered.context||!delivered.frame||!delivered.frame.view().stamp.available)return;
-                    const auto& endpoint=delivered.context->endpoint;if(endpoint.direction!=domain::PortDirection::Output||(endpoint.node!=104&&endpoint.node!=404))return;
+                    if(!delivered.context||!delivered.frame||!pipeline::frame_view(delivered.frame).stamp.available)return;
+                    const auto& endpoint=delivered.context->endpoint;if(endpoint.direction!=pipeline::PortDirection::Output||(endpoint.node!=104&&endpoint.node!=404))return;
                     std::lock_guard lock(lane_mutex);const unsigned lane=endpoint.node==104?0:1;auto& state=lanes[lane];
                     if(state.revision!=delivered.delivery.graph_revision)state={delivered.delivery.graph_revision,0,false};
-                    const auto view=delivered.frame.view();const auto* values=std::get_if<signal_contracts::NumericView>(&view.payload);
+                    const auto view=pipeline::frame_view(delivered.frame);const auto* values=std::get_if<signal_contracts::NumericView>(&view.payload);
                     if(!values||values->contract->dtype!=signal_contracts::DType::Float32||values->actual[0]!=256){invalid_lane=true;return;}
                     for(std::size_t i=0;i<values->actual[0];++i){float value=0;if(signal_contracts::load_element(*values,{0,i,0},value)!=signal_contracts::Status::ok||!std::isfinite(value)){invalid_lane=true;return;}state.positive|=std::abs(value)>1e-12f;state.energy+=std::abs(value);}
                     if(!state.frames)state.first_sequence=view.stamp.sequence;else if(view.stamp.sequence<state.last_sequence)invalid_lane=true;state.last_sequence=view.stamp.sequence;
@@ -965,8 +967,8 @@ return 0;
 static int current_channel_signature(CoreApplication& app,auto& channel,auto& signatures) {
 
                       pipeline::DeliveredNumericFrame frame;std::uint64_t ordinal=0,filled=0;
-                      CHECK(wait_until([&]{return app.pipeline().query_numeric({"main",channel?107:7,domain::PortDirection::Output,0},frame,&ordinal,&filled)==signal_contracts::Status::ok&&ordinal>=30;}));
-                      const auto view=std::get<signal_contracts::NumericView>(frame.frame.view().payload);
+                      CHECK(wait_until([&]{return desktop_frame_fixture::query(app.pipeline(),{"main",channel?107:7,pipeline::PortDirection::Output,0},frame,&ordinal,&filled)==signal_contracts::Status::ok&&ordinal>=30;}));
+                      const auto view=std::get<signal_contracts::NumericView>(pipeline::frame_view(frame.frame).payload);
                       signatures[channel].resize(view.actual[1]);double energy=0;
                       for(std::size_t row=0;row<view.actual[0];++row)
                           for(std::size_t band=0;band<view.actual[1];++band) {
@@ -996,31 +998,31 @@ const auto current=app.presenter().client().snapshot();auto* validation=window->
                  const auto status=app.presenter().apply_status().toUtf8(),message=window->statusBar()->currentMessage().toUtf8();
                  const auto detail=validation?validation->toolTip().toUtf8():QByteArray{};
                   std::fprintf(stderr,"example=%s apply timeout before=%llu after=%llu pending=%d enabled=%d status=%s statusBar=%s validation=%s\n",example.id,(unsigned long long)revision,(unsigned long long)current.graph_revision,int(app.presenter().graph_request_pending()),int(action->isEnabled()),status.constData(),message.constData(),detail.constData());
-                  domain::NumericProcessingGraph draft,evaluated,executable;QString draftError;
+                  application::editor_graph::NumericProcessingGraph draft,evaluated,executable;QString draftError;
                   if(editor->numeric_draft(draft,&draftError)){
-                      const auto result=domain::resolve_numeric_parameter_bindings(draft,numeric_editor::limits(),evaluated,executable);
+                      const auto result=application::editor_graph::resolve_numeric_parameter_bindings(draft,numeric_editor::limits(),evaluated,executable);
                       std::fprintf(stderr,"example=%s draft resolver error=%u node=%d port=%u\n",example.id,unsigned(result.error),int(result.node),unsigned(result.port));
                   }else std::fprintf(stderr,"example=%s draft unavailable: %s\n",example.id,draftError.toUtf8().constData());
 return 0;
 }
 
-static int validate_current_history(const char* example,CoreApplication& app,auto& node) {
+static int validate_current_history(const char* example,CoreApplication& app,const auto& node) {
                 pipeline::DeliveredNumericFrame frame;std::uint64_t ordinal=0,filled=0;
                 auto status=signal_contracts::Status::unavailable;
-                const bool ready=wait_until([&]{status=app.pipeline().query_numeric({"main",node.id,domain::PortDirection::Output,0},frame,&ordinal,&filled);return status==signal_contracts::Status::ok&&ordinal>=3;});
+                const bool ready=wait_until([&]{status=desktop_frame_fixture::query(app.pipeline(),{"main",node.id,pipeline::PortDirection::Output,0},frame,&ordinal,&filled);return status==signal_contracts::Status::ok&&ordinal>=3;});
                 if(!ready)report_history_timeout(example,node.id,status,frame,ordinal,filled,app);
                 CHECK(ready);
-                CHECK(frame.frame&&frame.frame.view().stamp.available);
-                const auto& parameters=std::get<domain::HistoryProcessingParameters>(node.parameters);
+                CHECK(frame.frame&&pipeline::frame_view(frame.frame).stamp.available);
+                const auto& parameters=std::get<application::editor_graph::HistoryProcessingParameters>(node.parameters);
                 const auto capacity=parameters.capacity;
-                const auto numeric=std::get<signal_contracts::NumericView>(frame.frame.view().payload);
-                const auto expected=std::get<signal_contracts::NumericContract>(node.outputs.front().contract.view());
-                CHECK(same_contract(node.outputs.front().contract.view(),*numeric.contract));
+                const auto numeric=std::get<signal_contracts::NumericView>(pipeline::frame_view(frame.frame).payload);
+                const auto expected=std::get<application::editor_numeric::NumericContract>(node.outputs.front().contract.view());
+                CHECK(frame.frame.matches(node.outputs.front().contract.session_contract()));
                 CHECK(filled>0&&filled==std::min(ordinal,capacity));
                 CHECK(numeric.actual[0]==(parameters.filled_only?filled:capacity));
                 CHECK(numeric.actual[0]>=expected.shape.extents[0].minimum&&numeric.actual[0]<=expected.shape.extents[0].maximum);
                 CHECK(numeric.actual[1]>=expected.shape.extents[1].minimum&&numeric.actual[1]<=expected.shape.extents[1].maximum);
-                CHECK(signal_contracts::validate_view(frame.frame.view(),numeric_editor::limits().frame)==signal_contracts::Status::ok);
+                CHECK(signal_contracts::validate_view(pipeline::frame_view(frame.frame),pipeline::core_editor_limits(numeric_editor::limits()).frame)==signal_contracts::Status::ok);
                 double sum=0;CHECK(shipped_probe::Observation::energy(numeric,sum));
 return 0;
 }
@@ -1040,7 +1042,7 @@ static int reference_parameter_fields(NumericEditorGraphModel* model) {
     return 0;
 }
 
-static int reference_layout(NumericEditorGraphModel* model,const domain::NumericProcessingGraph& draft) {
+static int reference_layout(NumericEditorGraphModel* model,const application::editor_graph::NumericProcessingGraph& draft) {
     for(const auto id:{20,25,26,27}){
         const auto* node=model->delegateModel<AudioNodeModel>(id);
         CHECK(node && !node->presentation().contains("display_name"));
@@ -1053,9 +1055,10 @@ static int reference_layout(NumericEditorGraphModel* model,const domain::Numeric
         const auto* node=model->delegateModel<AudioNodeModel>(order.node);
         CHECK(node && node->presentation().value("input_port_order").toArray()==expected);
     }
-    const auto is_parameterized_input=[](const domain::Edge& edge){return edge.to==25 || edge.to==36;};
+    const auto is_parameterized_input=[](const application::editor_graph::Edge& edge){return edge.to==25 || edge.to==36;};
+    const auto expected=pipeline::editor_graph(preset.graph);
     CHECK(std::ranges::is_permutation(draft.edges | std::views::filter(is_parameterized_input),
-        preset.graph.edges | std::views::filter(is_parameterized_input)));
+        expected.edges | std::views::filter(is_parameterized_input)));
     return 0;
 }
 
@@ -1100,7 +1103,7 @@ static int current_example_outputs(auto& example,CoreApplication& app,MainWindow
 if(QByteArray(example.id)=="reference-beat")return current_reference(app,window,editor);
 if(QByteArray(example.id)=="startup") { if(const int failure=current_startup(app,window,editor);failure)return failure; }
             if(QByteArray(example.id)=="temporal-fft") { if(const int failure=current_temporal(app);failure)return failure; }
-            for(const auto& node:example.graph.nodes)if(node.kind=="Spectrogram") {if(const int failure=validate_current_history(example.id,app,node);failure)return failure;}
+            for(const auto& node:example.graph.nodes)if(node.kind=="Spectrogram") {if(const int failure=validate_current_history(example.id,app,pipeline::editor_node(node));failure)return failure;}
             if(QByteArray(example.id)=="stereo-sources") { if(const int failure=current_stereo(app);failure)return failure; }
               if(QByteArray(example.id)=="two-streams") { if(const int failure=current_stream_measurements(app);failure)return failure; }
             std::printf("Current example %s: actual menu Apply and all History branches PASS\n",example.id);
@@ -1151,11 +1154,11 @@ static int scenario_verify_project(char** argv,const QString& path) {
         install_synthetic_capture_discovery(app);
         app._ctx.file_configs.ui.autosave_enabled=false;
         auto* model=dynamic_cast<NumericEditorGraphModel*>(app._ctx.data_flow_graph.get());CHECK(model);
-        domain::NumericProcessingGraph graph;QString error;CHECK(model->export_numeric_graph(graph,&error));
+        application::editor_graph::NumericProcessingGraph graph;QString error;CHECK(model->export_numeric_graph(graph,&error));
         CHECK(wait_until([&]{return !app.presenter().graph_request_pending() && app.presenter().saved_graph_warning().isEmpty() && app.presenter().client().snapshot().statuses.value("analyzer").state==pipeline::State::Running;}));
         pipeline::DeliveredNumericFrame frame;std::uint64_t ordinal=0,filled=0;
-        CHECK(wait_until([&]{return app.pipeline().query_numeric({"main",7,domain::PortDirection::Output,0},frame,&ordinal,&filled)==signal_contracts::Status::ok && ordinal>10;}));
-        const auto view=std::get<signal_contracts::NumericView>(frame.frame.view().payload);
+        CHECK(wait_until([&]{return desktop_frame_fixture::query(app.pipeline(),{"main",7,pipeline::PortDirection::Output,0},frame,&ordinal,&filled)==signal_contracts::Status::ok && ordinal>10;}));
+        const auto view=std::get<signal_contracts::NumericView>(pipeline::frame_view(frame.frame).payload);
         CHECK(view.actual[0]==400 && filled<=400 && model->delegateModel<AudioNodeModel>(17)->numeric_node()->kind=="SpectrogramView");
         CHECK(read(source)==original);
         std::puts("Repaired project actual editor/engine/400-row History acceptance PASS; source file untouched by verification");return 0;
@@ -1165,8 +1168,8 @@ static int startup_menu_locale(auto& locale,QComboBox*& language,QAction*& demo,
 
             language->setCurrentIndex(locale);QCoreApplication::processEvents();
             CHECK(demo->text()==ui::text("Spectrogram and rhythm: Loopback"));
-            CHECK(menu->title()==(locale==0?QString::fromUtf8("РџСЂРµСЃРµС‚С‹"):QStringLiteral("Presets")));
-            CHECK(display_menu->title()==(locale==0?QString::fromUtf8("РћС‚РѕР±СЂР°Р¶РµРЅРёРµ"):QStringLiteral("Display")));
+            CHECK(menu->title()==(locale==0?QString::fromUtf8("Р СџРЎР‚Р ВµРЎРѓР ВµРЎвЂљРЎвЂ№"):QStringLiteral("Presets")));
+            CHECK(display_menu->title()==(locale==0?QString::fromUtf8("Р С›РЎвЂљР С•Р В±РЎР‚Р В°Р В¶Р ВµР Р…Р С‘Р Вµ"):QStringLiteral("Display")));
 
 return 0;
 }
@@ -1184,7 +1187,7 @@ export_startup_scenes(window->findChild<SchemeEditorWidget*>(),model);
 static int startup_menu_apply(CoreApplication& app,MainWindow*& window,NumericEditorGraphModel*& model,auto& path,auto& original_file,auto& old_builtin,auto& stored_presets,QComboBox*& language,auto& original_language,QAction*& demo){
 CHECK(wait_until([&]{return app.presenter().client().snapshot().graph_revision>0 && !app.presenter().graph_request_pending();}));const auto startup_revision=app.presenter().client().snapshot().graph_revision;
         language->setCurrentIndex(original_language);demo->trigger();
-        CHECK(model->numeric_graph().nodes.size()==numeric_startup_graph().nodes.size()&&model->numeric_graph().edges.size()==native_mono_example(numeric_startup_graph()).edges.size());
+        CHECK(model->numeric_graph().nodes.size()==numeric_startup_graph().nodes.size()&&model->numeric_graph().edges.size()==native_mono_example(pipeline::editor_graph(numeric_startup_graph())).edges.size());
         CHECK(app._ctx.file_configs.ui.pipeline_presets==stored_presets&&read(path)==original_file);
         CHECK(startup_primary_views_open(window));
         const auto visibleGraph=model->numeric_graph();CHECK(std::none_of(visibleGraph.nodes.begin(),visibleGraph.nodes.end(),[](const auto& n){return n.kind=="MelView";}));
@@ -1220,9 +1223,9 @@ static int scenario_startup_menu(char** argv,const QString& path) {
         display.application_settings=QJsonObject{{"ui",QJsonObject{{"autosave_enabled",false},{"pipeline_auto_apply",false},
             {"show_raw_samples",false},{"show_amplitudes",false},{"show_test_amplitudes",false},{"show_spectrogram",false}}}};
         if(old_builtin) {
-            CHECK(desktop::create_numeric_startup_project(numeric_generator_graph(),fixture));
+            CHECK(desktop::create_numeric_startup_project(pipeline::editor_graph(numeric_generator_graph()),fixture));
             CHECK(desktop::stage_numeric_presentation(fixture,display,fixture));
-        } else CHECK(desktop::create_numeric_project(numeric_generator_graph(),display,fixture));
+        } else CHECK(desktop::create_numeric_project(pipeline::editor_graph(numeric_generator_graph()),display,fixture));
         CHECK(desktop::save_numeric_project(fixture,path));const auto original_file=read(path);
         auto encoded=path.toLocal8Bit();char executable[]="numeric_application_tests",option[]="--config";
         char* arguments[]={executable,option,encoded.data(),nullptr};int count=3;
@@ -1240,9 +1243,9 @@ static int startup_selector_fixture(auto& path,auto& original){
             auto ui=example_presentation(example,QStringLiteral("local"),QString::fromStdString(example.graph.graph_id));
             ui["autosave_enabled"]=false;ui["pipeline_auto_apply"]=false;
             display.application_settings=QJsonObject{{"ui",ui}};
-            for(const auto& node:numeric_startup_graph().nodes)
+            for(const auto& node:pipeline::editor_graph(numeric_startup_graph()).nodes)
                 display.positions[QString::number(node.id)]=QJsonObject{{"x",double(node.id%4)*420},{"y",double(node.id/4)*260}};
-            CHECK(desktop::create_numeric_startup_project(numeric_startup_graph(),fixture));
+            CHECK(desktop::create_numeric_startup_project(pipeline::editor_graph(numeric_startup_graph()),fixture));
             CHECK(desktop::stage_numeric_presentation(fixture,display,fixture));CHECK(desktop::save_numeric_project(fixture,path));original=read(path);
 
 return 0;
@@ -1272,7 +1275,7 @@ static int shipped_rejected_admission(auto& persisted,auto& candidate,auto& diag
     invalid.edges.push_back({7,17,0,0});
     CHECK(candidate.set_numeric_graph(invalid,&diagnostic));
     const auto retained=candidate.numeric_graph();
-    CHECK(std::find(retained.edges.begin(),retained.edges.end(),domain::Edge{7,17,0,0})!=retained.edges.end());
+    CHECK(std::find(retained.edges.begin(),retained.edges.end(),application::editor_graph::Edge{7,17,0,0})!=retained.edges.end());
     const auto rejected=std::find_if(retained.nodes.begin(),retained.nodes.end(),[](const auto& n){return n.id==17;});
     CHECK(rejected!=retained.nodes.end()&&!candidate.node_error(*rejected).isEmpty());
     CHECK(!candidate.export_numeric_graph(executable,&diagnostic));CHECK(!diagnostic.isEmpty());
@@ -1288,7 +1291,7 @@ static int shipped_persisted_admission(auto& shipped,NumericEditorGraphModel*& m
             CHECK(desktop::read_numeric_application_settings(project,settings));
             const auto presets=settings["ui"].toObject()["pipeline_presets"].toArray();
             CHECK(presets.size()==1);
-            domain::NumericProcessingGraph persisted;
+            application::editor_graph::NumericProcessingGraph persisted;
             CHECK(desktop::decode_numeric_graph(QJsonDocument(presets[0].toObject()["graph"].toObject()).toJson(),persisted));
             NumericEditorGraphModel candidate(model->dataModelRegistry());QString diagnostic;
             CHECK(candidate.set_numeric_graph(persisted,&diagnostic));
@@ -1309,9 +1312,9 @@ static QSet<QPair<int,int>> shipped_positions(NumericEditorGraphModel* model) {
     }
     return positions;
 }
-static bool shipped_graph_matches(const domain::NumericProcessingGraph& graph,const char* label,QString& error) {
-    auto expected=numeric_startup_graph();
-    for(const auto& example:numeric_example_graphs())if(QByteArray(label)==example.id)expected=example.graph;
+static bool shipped_graph_matches(const application::editor_graph::NumericProcessingGraph& graph,const char* label,QString& error) {
+    auto expected=pipeline::editor_graph(numeric_startup_graph());
+    for(const auto& example:numeric_example_graphs())if(QByteArray(label)==example.id)expected=pipeline::editor_graph(example.graph);
     const auto channels=2u;
     for(const auto& source:graph.nodes)if(source.kind=="AudioSource"&&source.id!=1)
         if(!desktop::resolve_numeric_source_format(expected,source.id,48000,channels,numeric_editor::limits(),&error))return false;
@@ -1327,20 +1330,48 @@ static bool shipped_current_assertions(const char* label,CoreApplication& app,Ma
     }
     return true;
 }
+static int imported_view_axes(CoreApplication& app,SchemeEditorWidget* editor) {
+    namespace graph=application::editor_graph;
+    auto* current=dynamic_cast<NumericEditorGraphModel*>(app._ctx.data_flow_graph.get());
+    CHECK(current);
+    NumericEditorGraphModel fixture(current->dataModelRegistry());
+    const auto view=fixture.addNode("FFTView");
+    auto preset_graph=fixture.numeric_graph();
+    preset_graph.configuration_bindings={{999,graph::NodeId(view)},
+        {graph::NodeId(view),graph::NodeId(view),graph::ConfigurationRole::FrequencyGrid,graph::ConfigurationRole::FrequencyGrid}};
+    QByteArray snapshot;
+    CHECK(desktop::encode_numeric_graph(preset_graph,snapshot));
+    auto canonical=QJsonDocument::fromJson(snapshot).object();
+    auto nodes=canonical.value("nodes").toArray();
+    auto node=nodes[0].toObject();auto parameters=node.value("parameters").toObject();
+    parameters["values"]=QJsonArray{QJsonObject{{"key","first_bin"},{"value",QJsonObject{{"dtype","uint64"},{"decimal","7"}}}}};
+    node["parameters"]=parameters;nodes[0]=node;canonical["nodes"]=nodes;
+    auto& presets=app._ctx.file_configs.ui.pipeline_presets;
+    const auto previous_presets=presets;
+    presets.append(QJsonObject{{"version",1},{"id","view-axis-import-regression"},{"graph",canonical}});
+    const auto loaded=editor->load_preset("view-axis-import-regression");
+    presets=previous_presets;
+    CHECK(loaded);
+    auto* model=dynamic_cast<NumericEditorGraphModel*>(app._ctx.data_flow_graph.get());
+    CHECK(model && model->numeric_graph().configuration_bindings==preset_graph.configuration_bindings);
+    CHECK(model->delegateModel<AudioNodeModel>(view)->presentation().value("first_bin").toInt()==7);
+    return 0;
+}
+
 static int shipped_saved_preset(CoreApplication& app,SchemeEditorWidget* editor,auto& inspect) {
     CHECK(editor->load_preset("builtin-test-signal"));
     CHECK(wait_until([&]{return !app.presenter().graph_request_pending();}));
     CHECK(inspect("My-presets/builtin-test-signal"));
-    return 0;
+    return imported_view_axes(app,editor);
 }
 
 static bool inspect_shipped_example(auto& label,SchemeEditorWidget*& editor,NumericEditorGraphModel*& model,auto& gui_workflow,CoreApplication& app,MainWindow*& window) {
-    domain::NumericProcessingGraph graph;QString error;
+    application::editor_graph::NumericProcessingGraph graph;QString error;
     if(!editor->numeric_draft(graph,&error)){std::fprintf(stderr,"%s draft: %s\n",label,qPrintable(error));return false;}
     if(!shipped_graph_matches(graph,label,error))return false;
     const auto positions=shipped_positions(model);
     if(positions.size()!=int(graph.nodes.size())){std::fprintf(stderr,"%s overlapping startup positions: %d\n",label,int(positions.size()));return false;}
-    const bool delivered=gui_workflow?measure_shipped_gui(app,window,label):measure_shipped_example(graph,label,pipeline::AudioSourceKind::TestSignal);
+    const bool delivered=gui_workflow?measure_shipped_gui(app,window,label):measure_shipped_example(pipeline::core_editor_graph(graph),label,pipeline::AudioSourceKind::TestSignal);
     if(gui_workflow&&delivered&&!shipped_current_assertions(label,app,window,editor))return false;
     std::fflush(stdout);
     return delivered;
@@ -1377,16 +1408,16 @@ static bool flush_gui_turns(QObject& witness) {
 }
 static int saved_builtin_labels(CoreApplication& app,const QString& path,const NumericExampleGraph& example) {
     app.save_configuration_as(path);CHECK(QFile::exists(path));
-    desktop::NumericProjectDocument saved;domain::NumericProcessingGraph graph;desktop::NumericDraftPresentation display;
+    desktop::NumericProjectDocument saved;application::editor_graph::NumericProcessingGraph graph;desktop::NumericDraftPresentation display;
     CHECK(desktop::load_numeric_project(path,saved,graph)&&desktop::read_numeric_presentation(saved,display));
     for(const auto& name:example.node_names)
         CHECK(display.node_presentations[QString::number(name.node)].toObject()["display_name_key"]=="Batch label");
     return 0;
 }
 static int builtin_label_payload(CoreApplication& app,NumericEditorGraphModel* model,const NumericExampleGraph& example,
-                                 const domain::NumericProcessingGraph& before,std::uint64_t revision) {
+                                 const application::editor_graph::NumericProcessingGraph& before,std::uint64_t revision) {
     for(const auto& name:example.node_names)CHECK(model->delegateModel<AudioNodeModel>(name.node)->presentation()["display_name_key"]=="Batch label");
-    CHECK(application::same_numeric_processing_graph(before,model->numeric_graph()));
+    CHECK(application::editor_graph::same_numeric_processing_graph(before,model->numeric_graph()));
     CHECK(!app.presenter().graph_request_pending()&&app.presenter().client().snapshot().graph_revision==revision);
     return 0;
 }
@@ -1457,7 +1488,7 @@ static int scenario_shipped_examples(char** argv,const QString& path) {
     NumericEditorGraphModel* model=nullptr;MainWindow* window=nullptr;SchemeEditorWidget* editor=nullptr;
     if(const int failure=shipped_example_surface(app,model,window,editor);failure)return failure;
     if(selected=="admission"){
-        for(const auto& shipped:{numeric_default_graph(),numeric_generator_graph(),numeric_startup_graph()}){if(const int failure=shipped_persisted_admission(shipped,model);failure)return failure;}
+        for(const auto& shipped:{pipeline::editor_graph(numeric_default_graph()),pipeline::editor_graph(numeric_generator_graph()),pipeline::editor_graph(numeric_startup_graph())}){if(const int failure=shipped_persisted_admission(shipped,model);failure)return failure;}
         return 0;
     }
     return shipped_ui_examples(path,gui_workflow,app,model,window,editor,selected);
@@ -1467,7 +1498,7 @@ static int first_run_performance(CoreApplication& app,auto& graph) {
         const auto tracePath=qEnvironmentVariable("NUMERIC_TEST_PERFORMANCE_REPORT");
         if(!tracePath.isEmpty()){
             std::atomic<unsigned> sourceFrames{0};
-            const auto sourceTap=app.pipeline().subscribe_numeric_tap({{"main",1,domain::PortDirection::Output,0}},[&](const pipeline::DeliveredNumericFrame& frame){if(frame.frame && frame.frame.view().stamp.available)sourceFrames.fetch_add(1,std::memory_order_relaxed);},{});
+            const auto sourceTap=app.pipeline().subscribe_numeric_tap({{"main",1,pipeline::PortDirection::Output,0}},[&](const pipeline::DeliveredNumericFrame& frame){if(frame.frame && pipeline::frame_view(frame.frame).stamp.available)sourceFrames.fetch_add(1,std::memory_order_relaxed);},{});
             CHECK(sourceTap);
             struct SourceTapGuard{pipeline::NumericEngine& engine;std::uint64_t token;~SourceTapGuard(){engine.unsubscribe_numeric_tap(token);}} sourceGuard{app.pipeline(),sourceTap};
             QElapsedTimer warmup;warmup.start();CHECK(wait_until([&]{return warmup.elapsed()>=750;},2000));
@@ -1483,9 +1514,9 @@ static int first_run_performance(CoreApplication& app,auto& graph) {
         std::puts("missing-config mono audio/Fs selector, local resampler and automatic live delivery PASS");return 0;
     }
 
-static bool first_run_scalar_view(const domain::ConfiguredProcessingNode& node) {
-    const auto kind=domain::node_kind(node.kind);
-    return kind && domain::is_scalar_view(*kind) && node.inputs.size()==2;
+static bool first_run_scalar_view(const application::editor_graph::ConfiguredProcessingNode& node) {
+    const auto kind=application::editor_graph::node_kind(node.kind);
+    return kind && application::editor_graph::is_scalar_view(*kind) && node.inputs.size()==2;
 }
 
 static int first_run_scalar_controls(auto& scalar,auto& scoreControlsChecked) {
@@ -1517,8 +1548,8 @@ static int first_run_score_views(CoreApplication& app,NumericEditorGraphModel*& 
         return first_run_performance(app,graph);
 }
 
-static bool set_low_row_parameter(domain::ConfiguredProcessingNode& node,const char* key,domain::ProcessingParameterValue value) {
-    auto* parameters=std::get_if<domain::TransformProcessingParameters>(&node.parameters);
+static bool set_low_row_parameter(application::editor_graph::ConfiguredProcessingNode& node,const char* key,application::editor_graph::ProcessingParameterValue value) {
+    auto* parameters=std::get_if<application::editor_graph::TransformProcessingParameters>(&node.parameters);
     if(!parameters)return false;
     const auto field=std::find_if(parameters->values.begin(),parameters->values.end(),[key](const auto& candidate){return candidate.key==key;});
     if(field==parameters->values.end())parameters->values.push_back({key,std::move(value)});else field->value=std::move(value);
@@ -1540,17 +1571,17 @@ static int reject_isolated_low_reduction(AudioNodeModel* row) {
 
 static int first_run_low_rows(CoreApplication& app,NumericEditorGraphModel*& model,auto& graph,MainWindow*& window,AudioNodeModel*& rowModel,AudioNodeModel*& noteModel,auto& rowNumber,auto& rowGeometry,auto& rowEdit) {
         CHECK(rowEdit("low pass-through baseline",[&]{return edit_low_row_mode(model,rowModel,"pass_through",0);}));
-std::array<domain::OwnedProcessingContract,4> beforeLow;std::array<std::size_t,4> passSections{};
-        CHECK(domain::musical_spectrogram_output_contracts(*rowModel->numeric_node(),std::get<signal_contracts::NumericContract>(rowModel->numeric_node()->inputs[0].contract.view()),beforeLow,&passSections)==signal_contracts::Status::ok);
+std::array<application::editor_graph::OwnedProcessingContract,4> beforeLow;std::array<std::size_t,4> passSections{};
+        CHECK(application::editor_graph::musical_spectrogram_output_contracts(*rowModel->numeric_node(),std::get<application::editor_numeric::NumericContract>(rowModel->numeric_node()->inputs[0].contract.view()),beforeLow,&passSections)==application::editor_numeric::Status::ok);
         if(const int failure=reject_isolated_low_reduction(rowModel);failure)return failure;
         CHECK(rowEdit("low mean with explicit count",[&]{return edit_low_row_mode(model,rowModel,"mean",std::max<std::size_t>(1,passSections[0]));}));
         CHECK(rowNumber(*rowModel->numeric_node(),"low_count")==std::max<std::size_t>(1,passSections[0]));
         CHECK(rowEdit("low count 4",[&]{return rowModel->parameter_model()->editLiteral("low_count","4",0);}));
         CHECK(rowEdit("low pass through with explicit zero count",[&]{return edit_low_row_mode(model,rowModel,"pass_through",0);}));
         CHECK(rowNumber(*rowModel->numeric_node(),"low_count")==0 && rowGeometry());
-        std::array<domain::OwnedProcessingContract,4> finalRows;std::array<std::size_t,4> finalSections{};
-        CHECK(domain::musical_spectrogram_output_contracts(*rowModel->numeric_node(),std::get<signal_contracts::NumericContract>(rowModel->numeric_node()->inputs[0].contract.view()),finalRows,&finalSections)==signal_contracts::Status::ok);
-        CHECK(finalSections[0]==passSections[0] && finalSections[1]==16 && finalSections[2]==4 && finalSections[3]==0 && std::get<signal_contracts::NumericContract>(noteModel->numeric_node()->outputs[0].contract.view()).shape.extents[0].maximum==13);
+        std::array<application::editor_graph::OwnedProcessingContract,4> finalRows;std::array<std::size_t,4> finalSections{};
+        CHECK(application::editor_graph::musical_spectrogram_output_contracts(*rowModel->numeric_node(),std::get<application::editor_numeric::NumericContract>(rowModel->numeric_node()->inputs[0].contract.view()),finalRows,&finalSections)==application::editor_numeric::Status::ok);
+        CHECK(finalSections[0]==passSections[0] && finalSections[1]==16 && finalSections[2]==4 && finalSections[3]==0 && std::get<application::editor_numeric::NumericContract>(noteModel->numeric_node()->outputs[0].contract.view()).shape.extents[0].maximum==13);
         return first_run_score_views(app,model,graph,window,noteModel);
 }
 
@@ -1566,7 +1597,7 @@ static int first_run_row_edits(CoreApplication& app,NumericEditorGraphModel*& mo
 }
 
 static bool musical_scalar_agreement(NumericEditorGraphModel*& model,auto& noteId,auto& current,auto& note) {
-using namespace signal_contracts;
+using namespace application::editor_numeric;
             unsigned scores=0;
             for(const auto& n:current->nodes)if(first_run_scalar_view(n)){
                 if(!n.enabled)return false;
@@ -1581,7 +1612,7 @@ using namespace signal_contracts;
         }
 
 static bool musical_history_geometry(NumericEditorGraphModel*& model,auto& noteId,auto& current,auto& note,auto& total) {
-using namespace signal_contracts;
+using namespace application::editor_numeric;
             const auto history=std::find_if(current->nodes.begin(),current->nodes.end(),[](const auto& n){return n.id==7;});
             const auto view=std::find_if(current->nodes.begin(),current->nodes.end(),[](const auto& n){return n.id==8;});
             const auto joined=std::find_if(current->nodes.begin(),current->nodes.end(),[](const auto& n){return n.kind=="ArrayConcat";});
@@ -1590,21 +1621,21 @@ using namespace signal_contracts;
             if(!same_contract(history->inputs[0].contract.view(),joined->outputs[0].contract.view()) || !same_contract(history->outputs[0].contract.view(),view->inputs[0].contract.view()))return false;
             const auto matrix=std::get<NumericContract>(history->outputs[0].contract.view());
             if(matrix.shape.extents[0].maximum!=512 || matrix.shape.extents[1].maximum!=total || matrix.dtype!=DType::Float32)return false;
-    if(std::find(current->edges.begin(),current->edges.end(),domain::Edge{joined->id,history->id,0,0})==current->edges.end() ||
-               std::find(current->edges.begin(),current->edges.end(),domain::Edge{history->id,view->id,0,0})==current->edges.end())return false;
+    if(std::find(current->edges.begin(),current->edges.end(),application::editor_graph::Edge{joined->id,history->id,0,0})==current->edges.end() ||
+               std::find(current->edges.begin(),current->edges.end(),application::editor_graph::Edge{history->id,view->id,0,0})==current->edges.end())return false;
 return musical_scalar_agreement(model,noteId,current,note);
 }
 
 static bool musical_row_geometry(CoreApplication& app,NumericEditorGraphModel*& model,auto& noteId,auto& rowNumber) {
 
-            using namespace signal_contracts;const auto current=app.presenter().applied_numeric_graph();if(!current)return false;
+            using namespace application::editor_numeric;const auto current=app.presenter().applied_numeric_graph();if(!current)return false;
             const auto row=std::find_if(current->nodes.begin(),current->nodes.end(),[](const auto& n){return n.id==6;});
-            if(row==current->nodes.end() || domain::data_outputs(*row).size()!=1 || row->inputs.size()!=2)return false;
+            if(row==current->nodes.end() || application::editor_graph::data_outputs(*row).size()!=1 || row->inputs.size()!=2)return false;
             const auto note=std::find_if(current->nodes.begin(),current->nodes.end(),[&](const auto& n){return n.id==noteId;});if(note==current->nodes.end() || note->outputs.size()!=4 || note->inputs.size()!=2)return false;
-            const auto input=std::get<NumericContract>(row->inputs[0].contract.view());std::array<domain::OwnedProcessingContract,4> expected;std::array<std::size_t,4> sections{};
-            if(domain::musical_spectrogram_output_contracts(*row,input,expected,&sections)!=Status::ok)return false;
-            for(unsigned p=0;p<domain::data_outputs(*row).size();++p)if(row->outputs[p].id!=p || !same_contract(row->outputs[p].contract.view(),expected[p].view()))return false;
-            std::array<domain::OwnedProcessingContract,4> noteExpected;std::array<std::size_t,4> noteSections{};if(domain::musical_spectrogram_output_contracts(*note,std::get<NumericContract>(note->inputs[0].contract.view()),noteExpected,&noteSections)!=Status::ok)return false;
+            const auto input=std::get<NumericContract>(row->inputs[0].contract.view());std::array<application::editor_graph::OwnedProcessingContract,4> expected;std::array<std::size_t,4> sections{};
+            if(application::editor_graph::musical_spectrogram_output_contracts(*row,input,expected,&sections)!=Status::ok)return false;
+            for(unsigned p=0;p<application::editor_graph::data_outputs(*row).size();++p)if(row->outputs[p].id!=p || !same_contract(row->outputs[p].contract.view(),expected[p].view()))return false;
+            std::array<application::editor_graph::OwnedProcessingContract,4> noteExpected;std::array<std::size_t,4> noteSections{};if(application::editor_graph::musical_spectrogram_output_contracts(*note,std::get<NumericContract>(note->inputs[0].contract.view()),noteExpected,&noteSections)!=Status::ok)return false;
             for(unsigned p=0;p<4;++p)if(!same_contract(note->outputs[p].contract.view(),noteExpected[p].view()))return false;
             const auto total=sections[0]+sections[1]+sections[2]+noteSections[3];
             const auto notes=std::get<NumericContract>(note->outputs[0].contract.view());
@@ -1614,8 +1645,8 @@ return musical_history_geometry(model,noteId,current,note,total);
 
 static std::uint64_t processing_row_number(auto& node,auto& key) {
 
-            domain::ResolvedProcessingNode resolved;domain::ProcessingParameterView value;
-            if(!domain::resolve_processing_node(node,numeric_editor::limits(),resolved) || domain::resolve_processing_parameter(resolved,key,value)!=signal_contracts::Status::ok || !std::holds_alternative<signal_contracts::NumericLiteral>(value))return UINT64_MAX;
+            application::editor_graph::ResolvedProcessingNode resolved;application::editor_graph::ProcessingParameterView value;
+            if(!application::editor_graph::resolve_processing_node(node,numeric_editor::limits(),resolved) || application::editor_graph::resolve_processing_parameter(resolved,key,value)!=application::editor_numeric::Status::ok || !std::holds_alternative<signal_contracts::NumericLiteral>(value))return UINT64_MAX;
             return std::visit([](auto n){return std::uint64_t(n);},std::get<signal_contracts::NumericLiteral>(value));
         }
 
@@ -1625,13 +1656,13 @@ static bool edit_musical_row(CoreApplication& app,MainWindow*& window,auto& labe
             const auto prior_parameters=(edited?edited:rowModel)->numeric_node()->parameters;
             if(!edit()){std::fprintf(stderr,"row control rejected: %s status=%s\n",label,qPrintable(app.presenter().apply_status()));return false;}
             const auto desired=*(edited?edited:rowModel)->numeric_node();
-            const bool unchanged=domain::same_processing_parameters(prior_parameters,desired.parameters);
+            const bool unchanged=application::editor_graph::same_processing_parameters(prior_parameters,desired.parameters);
             const bool ready=wait_until([&]{
                 const auto revision=app.presenter().client().snapshot().graph_revision;
                 if(app.presenter().graph_request_pending() || (unchanged?revision!=prior:revision<=prior))return false;
                 const auto current=app.presenter().applied_numeric_graph();if(!current)return false;
                 const auto row=std::find_if(current->nodes.begin(),current->nodes.end(),[&](const auto& n){return n.id==desired.id;});
-                return row!=current->nodes.end() && domain::same_processing_parameters(row->parameters,desired.parameters) && rowGeometry();
+                return row!=current->nodes.end() && application::editor_graph::same_processing_parameters(row->parameters,desired.parameters) && rowGeometry();
             },5000);
             if(!ready){auto* validation=window->findChild<QLabel*>("pipelineValidation");std::fprintf(stderr,"row control timeout: %s prior=%llu current=%llu pending=%d status=%s validation=%s\n",label,(unsigned long long)prior,(unsigned long long)app.presenter().client().snapshot().graph_revision,int(app.presenter().graph_request_pending()),qPrintable(app.presenter().apply_status()),validation?qPrintable(validation->toolTip()):"");}
             return ready;
@@ -1647,7 +1678,7 @@ static int first_run_musical(CoreApplication& app,NumericEditorGraphModel*& mode
         auto* rowModel=model->delegateModel<AudioNodeModel>(6);CHECK(rowModel && rowModel->numeric_node()->kind=="BroadbandRow");
         AudioNodeModel* noteModel=nullptr;for(const auto items_21=model->allNodeIds();const auto id:items_21)if(auto* candidate=model->delegateModel<AudioNodeModel>(id);candidate && candidate->numeric_node()->kind=="NoteSpectrum")noteModel=candidate;CHECK(noteModel);
         const auto noteId=noteModel->numeric_node()->id;
-        const auto rowNumber=[&](const domain::ConfiguredProcessingNode& node,const char* key){ return processing_row_number(node,key); };
+        const auto rowNumber=[&](const application::editor_graph::ConfiguredProcessingNode& node,const char* key){ return processing_row_number(node,key); };
         const auto rowGeometry=[&]()->bool { return musical_row_geometry(app,model,noteId,rowNumber); };
         const auto rowEdit=[&](const char* label,const auto& edit,AudioNodeModel* edited=nullptr)->bool {return edit_musical_row(app,window,label,edit,edited,rowModel,rowGeometry);};
         return first_run_row_edits(app,model,graph,window,rowModel,noteModel,rowNumber,rowGeometry,rowEdit);
@@ -1655,23 +1686,23 @@ static int first_run_musical(CoreApplication& app,NumericEditorGraphModel*& mode
 
 static int validate_window_calibration(auto& n) {
 
-            domain::ResolvedProcessingNode r;domain::ProcessingParameterView gain;CHECK(domain::resolve_processing_node(n,numeric_editor::limits(),r));CHECK(domain::resolve_processing_parameter(r,"coherent_gain",gain)==signal_contracts::Status::ok);
+            application::editor_graph::ResolvedProcessingNode r;application::editor_graph::ProcessingParameterView gain;CHECK(application::editor_graph::resolve_processing_node(n,numeric_editor::limits(),r));CHECK(application::editor_graph::resolve_processing_parameter(r,"coherent_gain",gain)==application::editor_numeric::Status::ok);
             const auto cg=std::visit([](auto v){return double(v);},std::get<signal_contracts::NumericLiteral>(gain));CHECK(std::abs(cg-(.54*2048-.46))<1e-3);
-            CHECK(domain::resolve_processing_parameter(r,"power_gain",gain)==signal_contracts::Status::ok);
+            CHECK(application::editor_graph::resolve_processing_parameter(r,"power_gain",gain)==application::editor_numeric::Status::ok);
             const auto energy=std::visit([](auto v){return double(v);},std::get<signal_contracts::NumericLiteral>(gain));CHECK(std::abs(energy-(.3974*2048-.391))<1e-3);
-            CHECK(std::any_of(n.inputs.begin(),n.inputs.end(),[](const auto& port){return port.id==domain::window_size_input;}));
-            CHECK(domain::numeric_parameter_key(n.kind,domain::window_size_input)=="fft_size");
-            domain::ProcessingParameterView size;
-            CHECK(domain::resolve_processing_parameter(r,"fft_size",size)==signal_contracts::Status::ok);
+            CHECK(std::any_of(n.inputs.begin(),n.inputs.end(),[](const auto& port){return port.id==application::editor_graph::window_size_input;}));
+            CHECK(application::editor_graph::numeric_parameter_key(n.kind,application::editor_graph::window_size_input)=="fft_size");
+            application::editor_graph::ProcessingParameterView size;
+            CHECK(application::editor_graph::resolve_processing_parameter(r,"fft_size",size)==application::editor_numeric::Status::ok);
             CHECK(std::holds_alternative<signal_contracts::NumericLiteral>(size)&&std::visit([](auto value){return value==2048;},std::get<signal_contracts::NumericLiteral>(size)));
 
 return 0;
 }
 
-static int set_first_spectrum_text(domain::NumericProcessingGraph& graph,int id,const char* kind,const char* key,const char* value) {
+static int set_first_spectrum_text(application::editor_graph::NumericProcessingGraph& graph,int id,const char* kind,const char* key,const char* value) {
     const auto node=std::find_if(graph.nodes.begin(),graph.nodes.end(),[id](const auto& candidate){return candidate.id==id;});
     CHECK(node!=graph.nodes.end()&&node->kind==kind);
-    auto* parameters=std::get_if<domain::TransformProcessingParameters>(&node->parameters);CHECK(parameters);
+    auto* parameters=std::get_if<application::editor_graph::TransformProcessingParameters>(&node->parameters);CHECK(parameters);
     const auto field=std::find_if(parameters->values.begin(),parameters->values.end(),[key](const auto& candidate){return candidate.key==key;});
     if(field==parameters->values.end())parameters->values.push_back({key,std::string(value)});else field->value=std::string(value);
     return 0;
@@ -1685,8 +1716,8 @@ static int edit_first_spectrum_representation(CoreApplication& app,AudioNodeMode
     if(const int failure=set_first_spectrum_text(requested,id,"AmplitudePhase","representation",value);failure)return failure;
     if(const int failure=set_first_spectrum_text(requested,6,"BroadbandRow","input_representation",value);failure)return failure;
     if(const int failure=set_first_spectrum_text(requested,1006,"NoteSpectrum","input_representation",value);failure)return failure;
-    domain::NumericProcessingGraph evaluated,executable;
-    CHECK(domain::resolve_numeric_parameter_bindings(requested,numeric_editor::limits(),evaluated,executable,id));
+    application::editor_graph::NumericProcessingGraph evaluated,executable;
+    CHECK(application::editor_graph::resolve_numeric_parameter_bindings(requested,numeric_editor::limits(),evaluated,executable,id));
     CHECK(model->edit_nodes(evaluated.nodes));
     projection=model->delegateModel<AudioNodeModel>(QtNodes::NodeId(id));CHECK(projection);
     return 0;
@@ -1697,20 +1728,20 @@ static int isolated_first_spectrum_draft(CoreApplication& app,NumericEditorGraph
     CHECK(projection->parameter_model()->edit("representation",0));
     auto exported=original;QString error;
     CHECK(!model->export_numeric_graph(exported,&error)&&!error.isEmpty());
-    CHECK(application::same_numeric_processing_graph(original,exported));
+    CHECK(application::editor_graph::same_numeric_processing_graph(original,exported));
     CHECK(!app.presenter().graph_request_pending()&&app.presenter().client().snapshot().graph_revision==revision);
-    const auto working=app.presenter().applied_numeric_graph();CHECK(working&&application::same_numeric_processing_graph(original,*working));
+    const auto working=app.presenter().applied_numeric_graph();CHECK(working&&application::editor_graph::same_numeric_processing_graph(original,*working));
     CHECK(model->edit_nodes(original.nodes));
-    CHECK(wait_until([&]{const auto restored=app.presenter().applied_numeric_graph();return !app.presenter().graph_request_pending()&&restored&&application::same_numeric_processing_graph(original,*restored);},5000));
+    CHECK(wait_until([&]{const auto restored=app.presenter().applied_numeric_graph();return !app.presenter().graph_request_pending()&&restored&&application::editor_graph::same_numeric_processing_graph(original,*restored);},5000));
     projection=model->delegateModel<AudioNodeModel>(QtNodes::NodeId(id));CHECK(projection);
     return 0;
 }
 
-static int rejected_spectrum_contract(domain::NumericProcessingGraph& requested,domain::NodeId id,const char* representation) {
+static int rejected_spectrum_contract(application::editor_graph::NumericProcessingGraph& requested,domain::NodeId id,const char* representation) {
     for(const auto& [node,kind,key]:std::array{std::tuple{id,"AmplitudePhase","representation"},std::tuple{6,"BroadbandRow","input_representation"},std::tuple{1006,"NoteSpectrum","input_representation"}})
         if(const int failure=set_first_spectrum_text(requested,node,kind,key,representation);failure)return failure;
-    domain::NumericProcessingGraph evaluated,executable;
-    const auto result=domain::resolve_numeric_parameter_bindings(requested,numeric_editor::limits(),evaluated,executable,id);
+    application::editor_graph::NumericProcessingGraph evaluated,executable;
+    const auto result=application::editor_graph::resolve_numeric_parameter_bindings(requested,numeric_editor::limits(),evaluated,executable,id);
     CHECK(!result&&result.node==1102&&result.port==0);
     return 0;
 }
@@ -1723,12 +1754,12 @@ static int rejected_first_spectrum_representation(CoreApplication& app,AudioNode
     if(const int failure=rejected_spectrum_contract(requested,id,representations[mode]);failure)return failure;
     const auto revision=app.presenter().client().snapshot().graph_revision;
     QString error;CHECK(!model->edit_nodes(requested.nodes,&error)&&!error.isEmpty());
-    CHECK(application::same_numeric_processing_graph(original,model->numeric_graph()));
+    CHECK(application::editor_graph::same_numeric_processing_graph(original,model->numeric_graph()));
     auto exported=original;QString export_error;
     CHECK(model->export_numeric_graph(exported,&export_error)&&export_error.isEmpty());
-    CHECK(application::same_numeric_processing_graph(original,exported));
+    CHECK(application::editor_graph::same_numeric_processing_graph(original,exported));
     CHECK(!app.presenter().graph_request_pending()&&app.presenter().client().snapshot().graph_revision==revision);
-    const auto working=app.presenter().applied_numeric_graph();CHECK(working&&application::same_numeric_processing_graph(original,*working));
+    const auto working=app.presenter().applied_numeric_graph();CHECK(working&&application::editor_graph::same_numeric_processing_graph(original,*working));
     CHECK(!app.presenter().graph_request_pending()&&model->node_error(*model->delegateModel<AudioNodeModel>(id)->numeric_node()).isEmpty());
     projection=model->delegateModel<AudioNodeModel>(id);CHECK(projection);
     return 0;
@@ -1743,7 +1774,7 @@ static int validate_spectrum_representation(auto& mode,CoreApplication& app,Audi
             if(const int failure=edit_first_spectrum_representation(app,projectionModel,mode);failure)return failure;
             CHECK(wait_until([&]{const auto current=app.presenter().client().snapshot().graph_revision;return (unchanged?current==revision:current>revision) && !app.presenter().graph_request_pending();},5000));
             const auto current=app.presenter().applied_numeric_graph();CHECK(current);
-            for(const auto& n:current->nodes)if(n.kind=="AmplitudePhase" || n.id==15){CHECK(std::get<signal_contracts::NumericContract>(n.outputs[0].contract.view()).quantity==quantities[mode]);}
+            for(const auto& n:current->nodes)if(n.kind=="AmplitudePhase" || n.id==15){CHECK(std::get<application::editor_numeric::NumericContract>(n.outputs[0].contract.view()).quantity==quantities[mode]);}
 
 return 0;
 }
@@ -1752,7 +1783,7 @@ static int first_run_spectrum_controls(CoreApplication& app,NumericEditorGraphMo
 const auto spectral=std::find_if(changedWindow->nodes.begin(),changedWindow->nodes.end(),[](const auto& n){return n.kind=="AmplitudePhase";});CHECK(spectral!=changedWindow->nodes.end());
         auto* projectionModel=model->delegateModel<AudioNodeModel>(spectral->id);CHECK(projectionModel);
         const auto* representation=projectionModel->parameter_model()->field("representation");CHECK(representation && representation->primary && representation->options.size()==7);
-        const signal_contracts::Quantity quantities[]{signal_contracts::Quantity::SpectrumWindowScaledMagnitude,signal_contracts::Quantity::SpectrumPeakAmplitude,signal_contracts::Quantity::SpectrumPower,signal_contracts::Quantity::SpectrumPsd,signal_contracts::Quantity::SpectrumRmsAmplitude,signal_contracts::Quantity::SpectrumBinPower,signal_contracts::Quantity::SpectrumWindowScaledMagnitude};
+        const application::editor_numeric::Quantity quantities[]{application::editor_numeric::Quantity::SpectrumWindowScaledMagnitude,application::editor_numeric::Quantity::SpectrumPeakAmplitude,application::editor_numeric::Quantity::SpectrumPower,application::editor_numeric::Quantity::SpectrumPsd,application::editor_numeric::Quantity::SpectrumRmsAmplitude,application::editor_numeric::Quantity::SpectrumBinPower,application::editor_numeric::Quantity::SpectrumWindowScaledMagnitude};
         if(const int failure=isolated_first_spectrum_draft(app,model,projectionModel);failure)return failure;
         for(int mode=0;mode<7;++mode){ if(const int failure=validate_spectrum_representation(mode,app,projectionModel,quantities);failure)return failure; }
         const auto beforeRestoreAmplitude=app.presenter().client().snapshot().graph_revision;
@@ -1762,7 +1793,7 @@ const auto spectral=std::find_if(changedWindow->nodes.begin(),changedWindow->nod
 }
 
 static int validate_first_spectrum_node(auto& n) {
-CHECK(n.kind!="Reroute" && n.kind!="FrequencyNormalizer");if(n.kind=="ArrayMultiply"){CHECK(n.inputs.size()==2 && domain::data_outputs(n).size()==1);}
+CHECK(n.kind!="Reroute" && n.kind!="FrequencyNormalizer");if(n.kind=="ArrayMultiply"){CHECK(n.inputs.size()==2 && application::editor_graph::data_outputs(n).size()==1);}
 return 0;
 }
 
@@ -1778,24 +1809,24 @@ static int first_run_spectrum(CoreApplication& app,NumericEditorGraphModel*& mod
 }
 
 static int validate_first_resampler_node(auto& node) {
-CHECK(domain::data_outputs(node).size()==1);CHECK(std::any_of(node.inputs.begin(),node.inputs.end(),[](const auto& port){return port.id==domain::input_sample_rate_input;}));CHECK(std::get<signal_contracts::NumericContract>(domain::data_outputs(node)[0].contract.view()).clock.sample_rate==32000);
+CHECK(application::editor_graph::data_outputs(node).size()==1);CHECK(std::any_of(node.inputs.begin(),node.inputs.end(),[](const auto& port){return port.id==application::editor_graph::input_sample_rate_input;}));CHECK(std::get<application::editor_numeric::NumericContract>(application::editor_graph::data_outputs(node)[0].contract.view()).clock.sample_rate==32000);
 return 0;
 }
 
 static int report_first_window_failure(CoreApplication& app,NumericEditorGraphModel*& model,auto& applied,auto& beforeWindowRevision) {
 
-            const auto draft=model->numeric_graph();domain::NumericProcessingGraph evaluated,executable;const auto admission=domain::resolve_numeric_parameter_bindings(draft,numeric_editor::limits(),evaluated,executable);
+            const auto draft=model->numeric_graph();application::editor_graph::NumericProcessingGraph evaluated,executable;const auto admission=application::editor_graph::resolve_numeric_parameter_bindings(draft,numeric_editor::limits(),evaluated,executable);
             std::fprintf(stderr,"first-run window: prior=%llu current=%llu pending=%d status=%s admission=%u node=%d port=%u\n",static_cast<unsigned long long>(beforeWindowRevision),static_cast<unsigned long long>(app.presenter().client().snapshot().graph_revision),int(app.presenter().graph_request_pending()),qPrintable(app.presenter().apply_status()),unsigned(admission.error),admission.node,unsigned(admission.port));
             for(const auto& n:draft.nodes)if(n.id==2 || n.id==4 || n.kind=="ArrayLength" || n.kind=="WindowFunction" || n.kind=="ArrayMultiply" || n.kind=="ArrayFill"){
-                std::fprintf(stderr,"draft node=%d kind=%s",n.id,n.kind.c_str());for(const auto& p:n.outputs){const auto value=p.contract.view();if(const auto* c=std::get_if<signal_contracts::NumericContract>(&value))std::fprintf(stderr," out%u=%llu",unsigned(p.id),static_cast<unsigned long long>(c->shape.extents[0].maximum));}std::fprintf(stderr,"\n");
+                std::fprintf(stderr,"draft node=%d kind=%s",n.id,n.kind.c_str());for(const auto& p:n.outputs){const auto value=p.contract.view();if(const auto* c=std::get_if<application::editor_numeric::NumericContract>(&value))std::fprintf(stderr," out%u=%llu",unsigned(p.id),static_cast<unsigned long long>(c->shape.extents[0].maximum));}std::fprintf(stderr,"\n");
             }
-            if(const auto applied=app.presenter().applied_numeric_graph())for(const auto& n:applied->nodes)if(n.id==2 || n.id==4)std::fprintf(stderr,"applied node=%d output=%llu\n",n.id,static_cast<unsigned long long>(std::get<signal_contracts::NumericContract>(n.outputs[0].contract.view()).shape.extents[0].maximum));
+            if(const auto applied=app.presenter().applied_numeric_graph())for(const auto& n:applied->nodes)if(n.id==2 || n.id==4)std::fprintf(stderr,"applied node=%d output=%llu\n",n.id,static_cast<unsigned long long>(std::get<application::editor_numeric::NumericContract>(n.outputs[0].contract.view()).shape.extents[0].maximum));
 
 return 0;
 }
 
-static void first_run_fft_literal(domain::ConfiguredProcessingNode& node,const char* key) {
-    auto& fields=std::get<domain::TransformProcessingParameters>(node.parameters).values;
+static void first_run_fft_literal(application::editor_graph::ConfiguredProcessingNode& node,const char* key) {
+    auto& fields=std::get<application::editor_graph::TransformProcessingParameters>(node.parameters).values;
     const auto found=std::find_if(fields.begin(),fields.end(),[key](const auto& field){return field.key==key;});
     const signal_contracts::NumericLiteral size{std::uint64_t{2048}};
     if(found==fields.end())fields.push_back({key,size});else found->value=size;
@@ -1807,8 +1838,8 @@ static int first_run_window_geometry(NumericEditorGraphModel* model) {
     const auto polar=std::find_if(requested.nodes.begin(),requested.nodes.end(),[](const auto& node){return node.id==5&&node.kind=="AmplitudePhase";});
     CHECK(window!=requested.nodes.end()&&fourier!=requested.nodes.end()&&polar!=requested.nodes.end());
     first_run_fft_literal(*window,"size");first_run_fft_literal(*fourier,"fft_size");first_run_fft_literal(*polar,"fft_size");
-    domain::NumericProcessingGraph evaluated,executable;
-    CHECK(bool(domain::resolve_numeric_parameter_bindings(requested,numeric_editor::limits(),evaluated,executable,2)));
+    application::editor_graph::NumericProcessingGraph evaluated,executable;
+    CHECK(bool(application::editor_graph::resolve_numeric_parameter_bindings(requested,numeric_editor::limits(),evaluated,executable,2)));
     CHECK(model->edit_nodes(evaluated.nodes));
     return 0;
 }
@@ -1816,20 +1847,20 @@ static int first_run_window_geometry(NumericEditorGraphModel* model) {
 static int first_run_window_resize(CoreApplication& app,NumericEditorGraphModel*& model,auto& graph,MainWindow*& window,auto& applied) {
 const auto beforeWindowRevision=app.presenter().client().snapshot().graph_revision;
         if(const int failure=first_run_window_geometry(model);failure)return failure;
-        const bool windowApplied=wait_until([&]{return app.presenter().client().snapshot().graph_revision>beforeWindowRevision && !app.presenter().graph_request_pending() && std::get<signal_contracts::NumericContract>(model->delegateModel<AudioNodeModel>(4)->numeric_node()->outputs[0].contract.view()).shape.extents[0].maximum==1024;},5000);
+        const bool windowApplied=wait_until([&]{return app.presenter().client().snapshot().graph_revision>beforeWindowRevision && !app.presenter().graph_request_pending() && std::get<application::editor_numeric::NumericContract>(model->delegateModel<AudioNodeModel>(4)->numeric_node()->outputs[0].contract.view()).shape.extents[0].maximum==1024;},5000);
         if(!windowApplied){if(const int failure=report_first_window_failure(app,model,applied,beforeWindowRevision);failure)return failure;}
         CHECK(windowApplied);
         return first_run_spectrum(app,model,graph,window);
 }
 
-static bool first_run_current_analysis_kind(const domain::ConfiguredProcessingNode& node) {
+static bool first_run_current_analysis_kind(const application::editor_graph::ConfiguredProcessingNode& node) {
     if(node.kind=="Mel"||node.kind=="ComplexPolar")return false;
     return node.kind!="UInt32Constant" && node.kind!="BarkWeighting";
 }
-static bool first_run_has_role(const domain::NumericProcessingGraph& graph,domain::NodeId id,const char* kind) {
+static bool first_run_has_role(const application::editor_graph::NumericProcessingGraph& graph,domain::NodeId id,const char* kind) {
     return std::any_of(graph.nodes.begin(),graph.nodes.end(),[&](const auto& node){return node.id==id && node.kind==kind;});
 }
-static int first_run_current_analysis_roles(const domain::NumericProcessingGraph& graph) {
+static int first_run_current_analysis_roles(const application::editor_graph::NumericProcessingGraph& graph) {
     for(const auto& [id,kind]:std::array{std::pair{domain::NodeId{4},"RealFourier"},std::pair{domain::NodeId{5},"AmplitudePhase"},
         std::pair{domain::NodeId{15},"ArrayMultiply"},std::pair{domain::NodeId{6},"BroadbandRow"},std::pair{domain::NodeId{1006},"NoteSpectrum"},
         std::pair{domain::NodeId{7},"Spectrogram"},std::pair{domain::NodeId{1007},"ArrayConcat"},std::pair{domain::NodeId{1102},"RhythmAnalyzer"}})
@@ -1846,14 +1877,14 @@ static int first_run_window(CoreApplication& app,NumericEditorGraphModel*& model
         for(const auto& node:applied->nodes)if(node.id==332){if(const int failure=validate_first_resampler_node(node);failure)return failure;}
         if(const int failure=first_run_current_analysis_roles(*applied);failure)return failure;
         const auto step=std::find_if(applied->nodes.begin(),applied->nodes.end(),[](const auto& n){return n.kind=="FrequencyStep";});CHECK(step!=applied->nodes.end());
-        CHECK(std::get<signal_contracts::NumericContract>(step->outputs[0].contract.view()).dtype==signal_contracts::DType::Float64);
-        CHECK(std::any_of(applied->edges.begin(),applied->edges.end(),[&](const auto& edge){return edge.from==step->id && edge.input_port==domain::frequency_step_input;}));
+        CHECK(std::get<application::editor_numeric::NumericContract>(step->outputs[0].contract.view()).dtype==application::editor_numeric::DType::Float64);
+        CHECK(std::any_of(applied->edges.begin(),applied->edges.end(),[&](const auto& edge){return edge.from==step->id && edge.input_port==application::editor_graph::frequency_step_input;}));
         return first_run_window_resize(app,model,graph,window,applied);
 }
 
 static void observe_rate_packet(auto& frame,auto& observed) {
 
-                if(!frame.frame || !frame.frame.view().stamp.available)return;const auto view=frame.frame.view();const auto* values=std::get_if<signal_contracts::NumericView>(&view.payload);if(!values)return;
+                if(!frame.frame || !pipeline::frame_view(frame.frame).stamp.available)return;const auto view=pipeline::frame_view(frame.frame);const auto* values=std::get_if<signal_contracts::NumericView>(&view.payload);if(!values)return;
                 std::lock_guard lock(observed->mutex);if(observed->latest.delivery.graph_revision!=frame.delivery.graph_revision){observed->count=0;observed->sequence=0;observed->positive=observed->invalid=false;}
                 observed->invalid|=view.stamp.sequence<=observed->sequence;observed->sequence=view.stamp.sequence;
                 for(std::size_t i=0;i<values->actual[0];++i){float x=0;observed->invalid|=signal_contracts::load_element(*values,{0,i,0},x)!=signal_contracts::Status::ok || !std::isfinite(x);observed->positive|=std::abs(x)>1e-6f;}
@@ -1863,7 +1894,7 @@ static void observe_rate_packet(auto& frame,auto& observed) {
 static int first_run_rate_delivery(auto& rate,GraphPanel*& frequencyPanel,auto& observed,auto& revision) {
 CHECK(wait_until([&]{auto* chart=frequencyPanel->active_chart();return chart && chart->value_count()>0 && std::abs(chart->projected_x_coordinate(0)-double(rate)/4096)<1e-9 && std::abs(chart->projected_x_coordinate(1)-2.*double(rate)/4096)<1e-9;},3000));
             CHECK(wait_until([&]{std::lock_guard lock(observed->mutex);return observed->latest.delivery.graph_revision>revision && observed->count>=3;},3000));
-            {std::lock_guard lock(observed->mutex);CHECK(!observed->invalid && observed->positive);CHECK(std::get<signal_contracts::NumericView>(observed->latest.frame.view().payload).contract->clock.sample_rate==rate);}
+            {std::lock_guard lock(observed->mutex);CHECK(!observed->invalid && observed->positive);CHECK(std::get<signal_contracts::NumericView>(pipeline::frame_view(observed->latest.frame).payload).contract->clock.sample_rate==rate);}
 
 return 0;
 }
@@ -1871,9 +1902,9 @@ return 0;
 static int first_run_rate_contract(CoreApplication& app,auto& rate,GraphPanel*& frequencyPanel,auto& observed,auto& revision) {
 const auto appliedRate=app.presenter().applied_numeric_graph();CHECK(appliedRate);
             const auto actual=std::find_if(appliedRate->nodes.begin(),appliedRate->nodes.end(),[](const auto& n){return n.id==332;});CHECK(actual!=appliedRate->nodes.end());
-            CHECK(std::get<signal_contracts::NumericContract>(actual->outputs[0].contract.view()).clock.sample_rate==rate);
+            CHECK(std::get<application::editor_numeric::NumericContract>(actual->outputs[0].contract.view()).clock.sample_rate==rate);
             CHECK(std::none_of(appliedRate->nodes.begin(),appliedRate->nodes.end(),[](const auto& n){return n.kind=="SpectrumAxis";}));
-            CHECK(std::any_of(appliedRate->edges.begin(),appliedRate->edges.end(),[](const auto& edge){return edge.to==10 && edge.input_port==domain::frequency_step_input;}));
+            CHECK(std::any_of(appliedRate->edges.begin(),appliedRate->edges.end(),[](const auto& edge){return edge.to==10 && edge.input_port==application::editor_graph::frequency_step_input;}));
             return first_run_rate_delivery(rate,frequencyPanel,observed,revision);
 }
 
@@ -1881,18 +1912,18 @@ static int first_run_rate(CoreApplication& app,auto& rate,GraphPanel*& frequency
 
             struct RateFrames{std::mutex mutex;pipeline::DeliveredNumericFrame latest;unsigned count=0;std::uint64_t sequence=0;bool positive=false,invalid=false;};
             const auto observed=std::make_shared<RateFrames>();
-            const auto token=app.pipeline().subscribe_numeric_tap({{"main",332,domain::PortDirection::Output,0}},[observed](const pipeline::DeliveredNumericFrame& frame){ return observe_rate_packet(frame,observed); },{});CHECK(token);
+            const auto token=app.pipeline().subscribe_numeric_tap({{"main",332,pipeline::PortDirection::Output,0}},[observed](const pipeline::DeliveredNumericFrame& frame){ return observe_rate_packet(frame,observed); },{});CHECK(token);
             struct TapGuard{pipeline::NumericEngine& engine;std::uint64_t token;~TapGuard(){engine.unsubscribe_numeric_tap(token);}} guard{app.pipeline(),token};
             auto* rateEdit=resamplerModel->embeddedWidget()->findChild<QLineEdit*>("output_rate");CHECK(rateEdit);
             const auto revision=app.presenter().client().snapshot().graph_revision;
             rateEdit->setText(QString::number(rate));rateEdit->setModified(true);CHECK(QMetaObject::invokeMethod(rateEdit,"editingFinished",Qt::DirectConnection));
             const bool applied=wait_until([&]{return app.presenter().client().snapshot().graph_revision>revision && !app.presenter().graph_request_pending();},5000);
             if(!applied){
-                auto* model=dynamic_cast<NumericEditorGraphModel*>(app._ctx.data_flow_graph.get());domain::NumericProcessingGraph graph;QString error;
+                auto* model=dynamic_cast<NumericEditorGraphModel*>(app._ctx.data_flow_graph.get());application::editor_graph::NumericProcessingGraph graph;QString error;
                 if(model)model->export_numeric_graph(graph,&error);
                 std::fprintf(stderr,"first-run rate%u revision=%llu pending=%d status=%s field=%s export=%s\n",rate,(unsigned long long)app.presenter().client().snapshot().graph_revision,int(app.presenter().graph_request_pending()),qPrintable(app.presenter().apply_status()),qPrintable(resamplerModel->parameter_model()->editState("output_rate").error),qPrintable(error));
-                domain::NumericProcessingGraph evaluated,executable;
-                const auto diagnostic=domain::resolve_numeric_parameter_bindings(model->numeric_graph(),numeric_editor::limits(),evaluated,executable,332);
+                application::editor_graph::NumericProcessingGraph evaluated,executable;
+                const auto diagnostic=application::editor_graph::resolve_numeric_parameter_bindings(model->numeric_graph(),numeric_editor::limits(),evaluated,executable,332);
                 std::fprintf(stderr,"first-run route diagnostic error=%d node=%d port=%u reason=%d parameter=%.*s\n",int(diagnostic.error),int(diagnostic.node),unsigned(diagnostic.port),int(diagnostic.reason),int(diagnostic.parameter.size()),diagnostic.parameter.data());
             }
             CHECK(applied);
@@ -1902,9 +1933,9 @@ static int first_run_rate(CoreApplication& app,auto& rate,GraphPanel*& frequency
 static int first_run_identity_coefficients(CoreApplication& app,NumericEditorGraphModel* model) {
     auto* coefficients=model->delegateModel<AudioNodeModel>(1005);CHECK(coefficients);
     auto identity=*coefficients->numeric_node();
-    auto& parameters=std::get<domain::TransformProcessingParameters>(identity.parameters).values;
+    auto& parameters=std::get<application::editor_graph::TransformProcessingParameters>(identity.parameters).values;
     for(auto& parameter:parameters){
-        if(parameter.key=="values")parameter.value=domain::NumericArray{};
+        if(parameter.key=="values")parameter.value=application::editor_graph::NumericArray{};
         if(parameter.key=="frontend_declared")parameter.value=false;
     }
     const auto before=app.presenter().client().snapshot().graph_revision;
@@ -1926,7 +1957,7 @@ static int first_run_resampling(CoreApplication& app,NumericEditorGraphModel*& m
 static void observe_first_source(auto& delivered,auto& pcm_frames,auto& nonzero) {
 
             if(!delivered.context||delivered.context->endpoint.node!=1||!delivered.frame)return;
-            const auto frame=delivered.frame.view();const auto* numeric=std::get_if<signal_contracts::NumericView>(&frame.payload);if(!numeric||!frame.stamp.available)return;
+            const auto frame=pipeline::frame_view(delivered.frame);const auto* numeric=std::get_if<signal_contracts::NumericView>(&frame.payload);if(!numeric||!frame.stamp.available)return;
             float value=0;if(signal_contracts::load_element(*numeric,{0,100,0},value)==signal_contracts::Status::ok){++pcm_frames;nonzero|=std::abs(value)>1e-6f;}
         }
 
@@ -1946,7 +1977,7 @@ static int first_run_delivery(CoreApplication& app,NumericEditorGraphModel*& mod
         QObject::connect(&app.presenter(),&GuiPresenter::graph_apply_finished,&applyWitness,[&](quint64,bool ok,const QString& error){accepted|=ok;rejected|=!ok;if(!ok)std::fprintf(stderr,"first-run Apply: %s\n",qPrintable(error));});
         const auto observeSource=[&](const pipeline::DeliveredNumericFrame& delivered){return observe_first_source(delivered,pcm_frames,nonzero);};
         QObject sourceWitness;
-        const auto initialSourceTap=app.pipeline().subscribe_numeric_tap({{"main",1,domain::PortDirection::Output,0}},[&](pipeline::DeliveredNumericFrame delivered){QMetaObject::invokeMethod(&sourceWitness,[&,delivered]{observeSource(delivered);},Qt::QueuedConnection);},{});
+        const auto initialSourceTap=app.pipeline().subscribe_numeric_tap({{"main",1,pipeline::PortDirection::Output,0}},[&](pipeline::DeliveredNumericFrame delivered){QMetaObject::invokeMethod(&sourceWitness,[&,delivered]{observeSource(delivered);},Qt::QueuedConnection);},{});
         CHECK(initialSourceTap);
         struct InitialSourceGuard{pipeline::NumericEngine& engine;std::uint64_t token;~InitialSourceGuard(){engine.unsubscribe_numeric_tap(token);}} initialSourceGuard{app.pipeline(),initialSourceTap};
         CHECK(wait_until([&]{QSet<QPair<int,int>> positions;for(const auto items_23=model->allNodeIds();auto id:items_23){const auto p=model->nodeData(id,QtNodes::NodeRole::Position).toPointF();positions.insert({qRound(p.x()),qRound(p.y())});}return positions.size()==numeric_startup_graph().nodes.size();}));
@@ -1954,7 +1985,7 @@ static int first_run_delivery(CoreApplication& app,NumericEditorGraphModel*& mod
 }
 
 static int first_run_tones_and_ui(CoreApplication& app,NumericEditorGraphModel*& model,auto& graph,auto& generator) {
-const auto& tones=std::get<domain::SignalGeneratorProcessingParameters>(generator->parameters).oscillators;
+const auto& tones=std::get<application::editor_graph::SignalGeneratorProcessingParameters>(generator->parameters).oscillators;
         CHECK(tones.size()==8 && tones[0].frequency_hz==73.25 && tones[0].amplitude==0.045);
         CHECK(numeric_default_graph().nodes[0].kind=="AudioSource");
         CHECK(app._ctx.file_configs.ui.pipeline_presets.size()==1);
@@ -1965,11 +1996,11 @@ const auto& tones=std::get<domain::SignalGeneratorProcessingParameters>(generato
 
 static int first_run_graph_contracts(CoreApplication& app,NumericEditorGraphModel*& model,auto& graph,auto& clock) {
         CHECK(clock!=graph.nodes.end() && clock->kind=="SampleClock");
-        CHECK(std::get<domain::SampleClockProcessingParameters>(clock->parameters).sample_rate==48000);
-        const auto selector=std::find_if(graph.nodes.begin(),graph.nodes.end(),[](const auto& n){return n.kind=="InputSelector";});CHECK(selector!=graph.nodes.end() && selector->inputs.size()==4 && domain::data_outputs(*selector).size()==2);
+        CHECK(std::get<application::editor_graph::SampleClockProcessingParameters>(clock->parameters).sample_rate==48000);
+        const auto selector=std::find_if(graph.nodes.begin(),graph.nodes.end(),[](const auto& n){return n.kind=="InputSelector";});CHECK(selector!=graph.nodes.end() && selector->inputs.size()==4 && application::editor_graph::data_outputs(*selector).size()==2);
         const auto generator=std::find_if(graph.nodes.begin(),graph.nodes.end(),[](const auto& n){return n.id==1;});CHECK(generator!=graph.nodes.end()&&generator->kind=="SignalGenerator");
-        CHECK(domain::has_configuration_binding(graph,1,domain::ConfigurationRole::SampleClock));
-        domain::NumericProcessingGraph resolved;CHECK(domain::resolve_configuration_bindings(graph,numeric_editor::limits(),resolved));
+        CHECK(application::editor_graph::has_configuration_binding(graph,1,application::editor_graph::ConfigurationRole::SampleClock));
+        application::editor_graph::NumericProcessingGraph resolved;CHECK(application::editor_graph::resolve_configuration_bindings(graph,numeric_editor::limits(),resolved));
         const auto resolved_generator=std::find_if(resolved.nodes.begin(),resolved.nodes.end(),[](const auto& n){return n.id==1;});CHECK(resolved_generator!=resolved.nodes.end()&&resolved_generator->clock_node==16);
         return first_run_tones_and_ui(app,model,graph,generator);
 }
@@ -1981,16 +2012,16 @@ return 0;
 
 static int first_run_native_source(const auto& graph,domain::NodeId id) {
             const auto source=std::find_if(graph.nodes.begin(),graph.nodes.end(),[=](const auto& n){return n.id==id;});
-            CHECK(source!=graph.nodes.end()&&domain::data_outputs(*source).size()==2);
-            for(const auto& port:domain::data_outputs(*source)) {
-                const auto pcm=std::get<signal_contracts::NumericContract>(port.contract.view());
-                CHECK(port.id<2 && pcm.shape.rank==signal_contracts::Rank::Vector && pcm.channel_order.size()==1);
+            CHECK(source!=graph.nodes.end()&&application::editor_graph::data_outputs(*source).size()==2);
+            for(const auto& port:application::editor_graph::data_outputs(*source)) {
+                const auto pcm=std::get<application::editor_numeric::NumericContract>(port.contract.view());
+                CHECK(port.id<2 && pcm.shape.rank==application::editor_numeric::Rank::Vector && pcm.channel_order.size()==1);
             }
-            const auto ratePort=std::find_if(source->outputs.begin(),source->outputs.end(),[](const auto& port){return port.id==domain::sample_rate_output;});
+            const auto ratePort=std::find_if(source->outputs.begin(),source->outputs.end(),[](const auto& port){return port.id==application::editor_graph::sample_rate_output;});
             CHECK(ratePort!=source->outputs.end());
-            const auto rate=std::get<signal_contracts::NumericContract>(ratePort->contract.view());
-            CHECK(rate.dtype==signal_contracts::DType::UInt32 && rate.shape.rank==signal_contracts::Rank::Scalar);
-            CHECK(std::none_of(graph.edges.begin(),graph.edges.end(),[=](const auto& e){return e.from==id&&e.output_port!=0&&e.output_port!=domain::sample_rate_output;}));
+            const auto rate=std::get<application::editor_numeric::NumericContract>(ratePort->contract.view());
+            CHECK(rate.dtype==application::editor_numeric::DType::UInt32 && rate.shape.rank==application::editor_numeric::Rank::Scalar);
+            CHECK(std::none_of(graph.edges.begin(),graph.edges.end(),[=](const auto& e){return e.from==id&&e.output_port!=0&&e.output_port!=application::editor_graph::sample_rate_output;}));
     return 0;
 }
 
@@ -2000,7 +2031,7 @@ for(auto id:{domain::NodeId{13}}) {
         }
         for(auto id:{domain::NodeId{2}}){
             const auto buffer=std::find_if(graph.nodes.begin(),graph.nodes.end(),[=](const auto& n){return n.id==id;});CHECK(buffer!=graph.nodes.end());
-            const auto output=std::get<signal_contracts::NumericContract>(buffer->outputs[0].contract.view());
+            const auto output=std::get<application::editor_numeric::NumericContract>(buffer->outputs[0].contract.view());
             CHECK(output.shape.extents[0].maximum==(id==2?4096:512));
         }
         return first_run_graph_contracts(app,model,graph,clock);
@@ -2030,11 +2061,11 @@ static int scenario_first_run(const QString& path,const QByteArray& stage) {
         auto* model=dynamic_cast<NumericEditorGraphModel*>(app._ctx.data_flow_graph.get());CHECK(model);
         const auto graph=model->numeric_graph();
         if(graph.nodes.size()!=numeric_startup_graph().nodes.size())std::fprintf(stderr,"startup import warning=%s\n",qPrintable(app.presenter().saved_graph_warning()));
-        CHECK(graph.nodes.size()==numeric_startup_graph().nodes.size() && graph.edges.size()==native_mono_example(numeric_startup_graph()).edges.size());
+        CHECK(graph.nodes.size()==numeric_startup_graph().nodes.size() && graph.edges.size()==native_mono_example(pipeline::editor_graph(numeric_startup_graph())).edges.size());
         const auto capture=std::find_if(graph.nodes.begin(),graph.nodes.end(),[](const auto& n){return n.id==13;});
         const auto clock=std::find_if(graph.nodes.begin(),graph.nodes.end(),[](const auto& n){return n.id==16;});
         CHECK(capture!=graph.nodes.end() && capture->kind=="AudioSource");
-        const auto expected=native_mono_example(numeric_startup_graph());
+        const auto expected=native_mono_example(pipeline::editor_graph(numeric_startup_graph()));
         CHECK(std::is_permutation(graph.configuration_bindings.begin(),graph.configuration_bindings.end(),expected.configuration_bindings.begin(),expected.configuration_bindings.end()));
         return first_run_stage(stage,app,model,graph,clock);
 }
@@ -2048,7 +2079,7 @@ static int scenario_reload_project(char** argv) {
         auto* model=dynamic_cast<NumericEditorGraphModel*>(app._ctx.data_flow_graph.get());
         CHECK(model && model->has_numeric_nodes() && model->nodeExists(7));
         const auto graph=model->numeric_graph(); CHECK(graph.nodes.size()==1);
-        CHECK(std::get<std::uint64_t>(std::get<domain::ConverterProcessingParameters>(graph.nodes[0].parameters).policy.scaling.gain.numerator)==std::numeric_limits<std::uint64_t>::max());
+        CHECK(std::get<std::uint64_t>(std::get<application::editor_graph::ConverterProcessingParameters>(graph.nodes[0].parameters).policy.scaling.gain.numerator)==std::numeric_limits<std::uint64_t>::max());
         CHECK(exact_policy(graph));
         CHECK(model->delegateModel<AudioNodeModel>(7)->presentation()["inline_parameters"].toArray()==QJsonArray{"enabled"});
         CHECK(app._ctx.file_configs.ui.pipeline_presets.size()==2);
@@ -2060,7 +2091,7 @@ static int scenario_reload_project(char** argv) {
 static int rejected_cancel_and_reload(auto& path,auto& next,CoreApplication& app,MainWindow*& diagnosticWindow,auto& replaced) {
 const auto nextBeforeCancel=read(next);CHECK(save_without_overwrite([&]{app.save_configuration_as(next);}));CHECK(read(path)==replaced && read(next)==nextBeforeCancel);
         CHECK(app.presenter().file_protection_warning().isEmpty());
-        desktop::NumericProjectDocument recovered;domain::NumericProcessingGraph recovered_graph;
+        desktop::NumericProjectDocument recovered;application::editor_graph::NumericProcessingGraph recovered_graph;
         CHECK(desktop::load_numeric_project(next,recovered,recovered_graph));CHECK(std::any_of(recovered_graph.nodes.begin(),recovered_graph.nodes.end(),[](const auto& n){return n.id==1&&n.kind=="SignalGenerator";}));
         CHECK(save_without_overwrite([&]{emit diagnosticWindow->on_config_updated();}));CHECK(read(path)==replaced);
         std::puts("numeric rejected startup PASS"); return 0;
@@ -2069,7 +2100,7 @@ const auto nextBeforeCancel=read(next);CHECK(save_without_overwrite([&]{app.save
 static int rejected_replacement(auto& path,auto& next,auto& rejected,CoreApplication& app,MainWindow*& diagnosticWindow) {
 const auto replaced=read(path);CHECK(replaced!=rejected && !replaced.isEmpty());
         CHECK(app.presenter().file_protection_warning().isEmpty());
-        desktop::NumericProjectDocument replacement;domain::NumericProcessingGraph replacementGraph;CHECK(desktop::load_numeric_project(path,replacement,replacementGraph));
+        desktop::NumericProjectDocument replacement;application::editor_graph::NumericProcessingGraph replacementGraph;CHECK(desktop::load_numeric_project(path,replacement,replacementGraph));
         app.save_configuration_as(next);CHECK(QFile::exists(next)&&read(path)==replaced);
         return rejected_cancel_and_reload(path,next,app,diagnosticWindow,replaced);
 }
@@ -2077,7 +2108,7 @@ const auto replaced=read(path);CHECK(replaced!=rejected && !replaced.isEmpty());
 static int rejected_recovery(auto& path,auto& next,auto& rejected,CoreApplication& app,MainWindow*& diagnosticWindow,auto& saveAction,SchemeEditorWidget*& diagnosticEditor) {
         // The product has no capture source; use the explicit fixture for this
         // stored-contract versus native-execution export regression.
-        QString fixtureError;CHECK(diagnosticEditor->load_numeric_draft(numeric_startup_graph(),&fixtureError));
+        QString fixtureError;CHECK(diagnosticEditor->load_numeric_draft(pipeline::editor_graph(numeric_startup_graph()),&fixtureError));
         unsigned discoveryCalls=0;
         auto* saveModel=dynamic_cast<NumericEditorGraphModel*>(app._ctx.data_flow_graph.get());CHECK(saveModel);
         saveModel->set_capture_device_provider([&discoveryCalls](int,QString*) {
@@ -2085,7 +2116,7 @@ static int rejected_recovery(auto& path,auto& next,auto& rejected,CoreApplicatio
             return QJsonArray{QJsonObject{{"id","synthetic-capture"},{"name","Synthetic capture"},{"is_default",true},{"native_sample_rate",1},{"native_channels",1}}};
         });
         discoveryCalls=0; // Provider installation itself synchronizes device formats.
-        domain::NumericProcessingGraph storageDraft;QString storageError;
+        application::editor_graph::NumericProcessingGraph storageDraft;QString storageError;
         CHECK(diagnosticEditor->numeric_draft(storageDraft,&storageError,false));CHECK(discoveryCalls==0);
         CHECK(!diagnosticEditor->numeric_draft(storageDraft,&storageError));CHECK(discoveryCalls>0);
         // UI diagnostics may query devices while the modal runs. Saving must
@@ -2152,6 +2183,14 @@ static int scenario_reject_project(const QString& path,const QString& next) {
         return rejected_save_warning(path,next,app,rejected,diagnosticWindow);
 }
 
+static bool load_editor_project(const ConfigManager& manager,desktop::NumericProjectDocument& document,
+    application::editor_graph::NumericProcessingGraph& graph,QString* error) {
+    domain::NumericProcessingGraph persisted;
+    if(!manager.loadNumeric(document,persisted,error))return false;
+    graph=pipeline::editor_graph(persisted);
+    return true;
+}
+
 static int default_floating_save(auto& next,auto& document,auto& graph,auto& error,MainWindow*& window,SchemeEditorWidget*& editor,auto& saveAction) {
     auto* flowDock=window->workspaceDock("dataFlowDock");CHECK(flowDock);
     flowDock->setFloating(true);
@@ -2162,7 +2201,7 @@ static int default_floating_save(auto& next,auto& document,auto& graph,auto& err
     CHECK(window->data_flow_editor()==editor);
     CHECK(save_without_overwrite([&]{trigger_save_action(window,saveAction);}));
     CHECK(window->findChild<QLabel*>("configurationSaveStatus")->property("saveState").toInt()==int(MainWindow::ConfigurationSaveState::Saved));
-    CHECK(ConfigManager(next).loadNumeric(document,graph,&error) && graph.nodes.empty());
+    CHECK(load_editor_project(ConfigManager(next),document,graph,&error) && graph.nodes.empty());
     std::puts("canonical numeric application/presets/restart PASS"); return 0;
 }
 
@@ -2171,7 +2210,7 @@ auto* saveAction=window->findChild<QAction*>("saveSettings");CHECK(saveAction);
     CHECK(saveAction->shortcut()==QKeySequence("Ctrl+S"));
     CHECK(QFile::remove(next)); // Only this test's temporary destination.
     CHECK(save_without_overwrite([&]{trigger_save_action(window,saveAction);}));
-    CHECK(ConfigManager(next).loadNumeric(document,graph,&error) && graph.nodes.empty());
+    CHECK(load_editor_project(ConfigManager(next),document,graph,&error) && graph.nodes.empty());
         return default_floating_save(next,document,graph,error,window,editor,saveAction);
 }
 
@@ -2180,14 +2219,14 @@ app._ctx.editor_draft_modified=true; CHECK(respond_to_overwrite(false,[&]{emit w
     CHECK(read(next)=="{\"schema_version\":100}"); CHECK(app._ctx.editor_draft_modified);
     CHECK(app.presenter().client().snapshot().graph_revision==startup_revision);
     CHECK(respond_to_overwrite(true,[&]{emit window->on_config_updated();}));
-    CHECK(ConfigManager(next).loadNumeric(document,graph,&error) && graph.nodes.empty());
+    CHECK(load_editor_project(ConfigManager(next),document,graph,&error) && graph.nodes.empty());
     return default_explicit_save(next,document,graph,error,window,editor);
 }
 
 static int default_external_overwrite(auto& next,auto& document,auto& graph,auto& error,CoreApplication& app,MainWindow*& window,SchemeEditorWidget*& editor,auto& startup_revision) {
     graph.nodes.clear(); CHECK(editor->load_numeric_draft(graph,&error));
     CHECK(save_without_overwrite([&]{emit window->on_config_updated();}));
-    CHECK(ConfigManager(next).loadNumeric(document,graph,&error)); CHECK(graph.nodes.empty());
+    CHECK(load_editor_project(ConfigManager(next),document,graph,&error)); CHECK(graph.nodes.empty());
     QFile external(next); CHECK(external.open(QIODevice::WriteOnly)); external.write("{\"schema_version\":100}"); external.close();
     return default_overwrite_confirmation(next,document,graph,error,app,window,editor,startup_revision);
 }
@@ -2206,9 +2245,9 @@ const auto before_restart=read(next);
 
 static int default_restart(auto& next,auto& document,auto& graph,auto& error,CoreApplication& app,MainWindow*& window,SchemeEditorWidget*& editor,auto& settings,auto& startup_revision) {
     app.save_configuration_as(next);
-    CHECK(ConfigManager(next).loadNumeric(document,graph,&error));
+    CHECK(load_editor_project(ConfigManager(next),document,graph,&error));
     CHECK(exact_policy(graph));
-    std::optional<domain::NumericProcessingGraph> applied;
+    std::optional<application::editor_graph::NumericProcessingGraph> applied;
     CHECK(desktop::read_numeric_applied(document,applied));CHECK(applied && exact_policy(*applied));
     CHECK(read(next).contains("1e9999") && read(next).contains("\"extension\":7"));
     CHECK(ConfigManager(next).readNumericSettings(document,settings,&error));
@@ -2219,7 +2258,7 @@ static int default_restart(auto& next,auto& document,auto& graph,auto& error,Cor
 static int default_repeated_preset(auto& next,auto& document,auto& graph,auto& manager,auto& error,CoreApplication& app,MainWindow*& window,SchemeEditorWidget*& editor,auto& settings,auto& startup_revision) {
 CHECK(editor->save_preset("repeat"));
     CHECK(wait_for_saved(window));
-    CHECK(manager.loadNumeric(document,graph,&error));
+    CHECK(load_editor_project(manager,document,graph,&error));
     CHECK(manager.readNumericSettings(document,settings,&error));
     CHECK(settings.ui.pipeline_presets.size()==3);
     QString repeat_id;
@@ -2236,7 +2275,7 @@ static int default_load_presets(auto& next,auto& document,auto& graph,auto& mana
     CHECK(editor->numeric_draft(graph,&error)); CHECK(graph.nodes.size()==1);
     CHECK(exact_policy(graph));
     CHECK(model->delegateModel<AudioNodeModel>(7)->presentation()["inline_parameters"].toArray()==QJsonArray{"enabled"});
-    CHECK(std::get<std::uint64_t>(std::get<domain::ConverterProcessingParameters>(graph.nodes[0].parameters).policy.scaling.gain.numerator)==std::numeric_limits<std::uint64_t>::max());
+    CHECK(std::get<std::uint64_t>(std::get<application::editor_graph::ConverterProcessingParameters>(graph.nodes[0].parameters).policy.scaling.gain.numerator)==std::numeric_limits<std::uint64_t>::max());
     CHECK(editor->remove_preset(first_id));
     return default_repeated_preset(next,document,graph,manager,error,app,window,editor,settings,startup_revision);
 }
@@ -2244,14 +2283,14 @@ static int default_load_presets(auto& next,auto& document,auto& graph,auto& mana
 static int default_named_presets(auto& path,auto& next,auto& document,auto& graph,auto& manager,auto& error,auto& presentation,CoreApplication& app,NumericEditorGraphModel*& model,MainWindow*& window,SchemeEditorWidget*& editor,auto& startup_revision,auto& settings) {
 CHECK(editor->save_preset("first"));
     CHECK(wait_for_saved(window));
-    CHECK(manager.loadNumeric(document,graph,&error));
+    CHECK(load_editor_project(manager,document,graph,&error));
     CHECK(manager.readNumericSettings(document,settings,&error));
     CHECK(settings.ui.pipeline_presets.size()==2);
     const auto first_bytes=read(path);
     CHECK(editor->save_preset("second"));
     CHECK(wait_for_saved(window));
     CHECK(read(path)!=first_bytes);
-    CHECK(manager.loadNumeric(document,graph,&error));
+    CHECK(load_editor_project(manager,document,graph,&error));
     CHECK(manager.readNumericSettings(document,settings,&error));
     CHECK(settings.ui.pipeline_presets.size()==3);
     app._ctx.file_configs.ui.pipeline_presets=settings.ui.pipeline_presets;
@@ -2262,7 +2301,7 @@ static int default_save_preferences(auto& path,auto& next,auto& document,auto& g
     app._ctx.file_configs.ui.language="en";
     app._ctx.file_configs.ui.camera=QJsonObject{{"x",42}};
     CHECK(save_without_overwrite([&]{emit window->on_config_updated();})); // Normal Ctrl+S has no warning.
-    CHECK(manager.loadNumeric(document,graph,&error));
+    CHECK(load_editor_project(manager,document,graph,&error));
     FileSaveApplicationConfig settings;
     CHECK(manager.readNumericSettings(document,settings,&error));
     CHECK(settings.ui.language=="en" && settings.ui.camera["x"].toDouble()==42);
@@ -2281,7 +2320,7 @@ static int default_autosave(auto& path,auto& next,auto& document,auto& graph,aut
     app._ctx.editor_draft_modified=true;
     emit editor->numeric_draft_changed(); // Actual autosave callback, not execution.
     CHECK(wait_for_saved(window));
-    CHECK(manager.loadNumeric(document,graph,&error)); CHECK(!graph.nodes[0].enabled);
+    CHECK(load_editor_project(manager,document,graph,&error)); CHECK(!graph.nodes[0].enabled);
     CHECK(read(path).contains("1e9999") && read(path).contains("18446744073709551615"));
     CHECK(desktop::read_numeric_presentation(document,presentation));
     CHECK(presentation.positions["7"].toObject()["x"].toDouble()==99);
@@ -2299,7 +2338,7 @@ CHECK(model->nodeData(7,QtNodes::NodeRole::Position).toPointF()==QPointF(321,654
     CHECK(app.presenter().client().snapshot().graph_revision==startup_revision);
     CHECK(editor->numeric_draft(graph,&error));
     CHECK(exact_policy(graph));
-    CHECK(std::get<std::uint64_t>(std::get<domain::ConverterProcessingParameters>(graph.nodes[0].parameters).policy.scaling.gain.numerator)==std::numeric_limits<std::uint64_t>::max());
+    CHECK(std::get<std::uint64_t>(std::get<application::editor_graph::ConverterProcessingParameters>(graph.nodes[0].parameters).policy.scaling.gain.numerator)==std::numeric_limits<std::uint64_t>::max());
         return default_autosave(path,next,document,graph,manager,error,presentation,app,model,window,editor,startup_revision);
 }
 
@@ -2322,22 +2361,22 @@ static int default_application(auto& path,auto& next,auto& document,auto& graph,
 static int scenario_default(const QString& path,const QString& next) {
     desktop::NumericProjectDocument document;
     CHECK(desktop::read_numeric_project(R"({"schema_version":4,"opaque":{"exact":1e9999,"integer":18446744073709551615},"ui":{"autosave_enabled":true,"show_spectrogram":false,"pipeline_presets":[{"version":1,"id":"opaque-preset","name":"opaque","opaque":1e9999,"graph":{"version":5,"processing_version":4,"graph_id":"main","nodes":[],"connections":[],"configuration_bindings":[]}}],"editor_view":{"version":1,"scale":1,"center_x":123,"center_y":456,"extension":1e9999}},"pipeline_graph":{"version":5,"processing_version":4,"graph_id":"main","nodes":[],"connections":[],"configuration_bindings":[],"extension":7}})",document));
-    domain::NumericProcessingGraph graph; graph.graph_id="main";
+    application::editor_graph::NumericProcessingGraph graph; graph.graph_id="main";
     auto node=numeric_editor::default_node("Converter"); node.id=7;
-    std::get<domain::ConverterProcessingParameters>(node.parameters).policy.scaling.gain.numerator=std::numeric_limits<std::uint64_t>::max();
-    auto& exact=std::get<domain::ConverterProcessingParameters>(node.parameters).policy;
+    std::get<application::editor_graph::ConverterProcessingParameters>(node.parameters).policy.scaling.gain.numerator=std::numeric_limits<std::uint64_t>::max();
+    auto& exact=std::get<application::editor_graph::ConverterProcessingParameters>(node.parameters).policy;
     exact.scaling.offset.numerator=std::numeric_limits<std::int64_t>::min();
     exact.nan_replacement=std::bit_cast<float>(std::uint32_t{0x7fc00001});
     exact.negative_inf_replacement=std::bit_cast<double>(std::uint64_t{0x8000000000000000});
     graph.nodes.push_back(node);
     ConfigManager manager(path); QString error;
-    CHECK(manager.saveNumeric(document,graph,&error));
+    CHECK(manager.saveNumeric(document,pipeline::core_editor_graph(graph),&error));
     desktop::NumericDraftPresentation presentation;
     presentation.positions["7"]=QJsonObject{{"x",321},{"y",654}};
     presentation.node_presentations["7"]=QJsonObject{{"inline_parameters",QJsonArray{"enabled"}}};
     desktop::NumericProjectDocument positioned;
     CHECK(desktop::stage_numeric_presentation(document,presentation,positioned));
-    auto positioned_bytes=QByteArray(positioned.source.bytes().data(),static_cast<qsizetype>(positioned.source.bytes().size()));
+    auto positioned_bytes=QByteArray(positioned.source_bytes().data(),static_cast<qsizetype>(positioned.source_bytes().size()));
     positioned_bytes.replace("\"presentation\":{","\"presentation\":{\"opaque_flags\":9007199254740993,");
     CHECK(desktop::read_numeric_project(positioned_bytes,positioned));
     CHECK(desktop::save_numeric_project(positioned,path));

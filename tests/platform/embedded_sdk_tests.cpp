@@ -1,6 +1,8 @@
 // Retained SDK helper behavior through the canonical numeric API.
 // Transport/replay fences live in embedded_numeric_session_tests.
 #include <embedded_support/synthetic_pipeline.h>
+#include <graph_core/control_exchange.h>
+#include <graph_core/data_exchange.h>
 #include "../support/test_assertions.h"
 #include <dsp_kernels/dsp.h>
 #include <cmath>
@@ -11,7 +13,7 @@
 using signal_contracts::Status;
 namespace es=embedded_support;
 namespace sc=signal_contracts;
-namespace nd=bdsp_protocol::numeric_data;
+namespace nd=graph_core::data_exchange;
 namespace {int failures=0;bool tracking=false;std::size_t allocations=0;}
 void* operator new(std::size_t n){if(tracking)++allocations;auto* p=std::malloc(n?n:1);if(!p)std::abort();return p;}
 void operator delete(void* p) noexcept {std::free(p);}
@@ -50,7 +52,7 @@ void describe_preparation(const es::Profile& profile,Status prepared) {
     const auto bound=domain::resolve_numeric_parameter_bindings(graph,device.runtime.admission,evaluated,executable,-1,&device.runtime.preparation_values);
     std::printf("SDK bindings error=%u node=%d port=%u\n",unsigned(bound.error),bound.node,unsigned(bound.port));
     if(!bound)return;
-    std::array<std::size_t,2*bdsp_protocol::numeric_control::device_limits().nodes> workspace{};
+    std::array<std::size_t,2*graph_core::control_exchange::device_limits().nodes> workspace{};
     domain::ProcessingGraphAdmission accepted;
     const auto admitted=domain::admit_processing_graph(executable,device.runtime.admission,es::numeric_capabilities(device),workspace,accepted);
     std::printf("SDK admission error=%u node=%d port=%u\n",unsigned(admitted.error),admitted.node,unsigned(admitted.port));

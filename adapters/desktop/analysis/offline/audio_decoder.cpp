@@ -14,7 +14,7 @@
 namespace desktop_analysis::offline {
 struct AudioDecoder::Impl {
     ma_decoder decoder{};bool opened=false;ma_uint64 frames=0;
-    dsp_kernels::ChannelPolicy policy=dsp_kernels::ChannelPolicy::Mean;
+    application::frequency_analysis::ChannelPolicy policy=application::frequency_analysis::ChannelPolicy::Mean;
     std::uint32_t selected=0;std::vector<float> interleaved;
     ~Impl(){if(opened)ma_decoder_uninit(&decoder);}
     bool initialize(const QString& path,QString& error){
@@ -27,16 +27,16 @@ struct AudioDecoder::Impl {
         if(status!=MA_SUCCESS){error=QString::fromUtf8(ma_result_description(status));return false;}
         opened=true;return true;
     }
-    bool configure_channels(dsp_kernels::ChannelPolicy requested,std::uint32_t index,QString& error){
+    bool configure_channels(application::frequency_analysis::ChannelPolicy requested,std::uint32_t index,QString& error){
         if(!decoder.outputChannels||decoder.outputChannels>256||
-           (requested==dsp_kernels::ChannelPolicy::Select&&index>=decoder.outputChannels)){
+           (requested==application::frequency_analysis::ChannelPolicy::Select&&index>=decoder.outputChannels)){
             error="Invalid analysis channel selection";return false;
         }
         policy=requested;selected=index;interleaved.resize(std::size_t(decoder.outputChannels)*4096);
         ma_decoder_get_length_in_pcm_frames(&decoder,&frames);return true;
     }
     float mono_sample(std::span<const float> values)const {
-        if(policy==dsp_kernels::ChannelPolicy::Select)return values[selected];
+        if(policy==application::frequency_analysis::ChannelPolicy::Select)return values[selected];
         double sum=0;for(float value:values)sum+=value;return float(sum/values.size());
     }
     void copy_mono(std::span<float> mono,std::size_t count)const {
@@ -46,8 +46,8 @@ struct AudioDecoder::Impl {
 };
 AudioDecoder::AudioDecoder():impl_(std::make_unique<Impl>()){}
 AudioDecoder::~AudioDecoder()=default;
-bool AudioDecoder::open(const QString& path,QString& error,dsp_kernels::ChannelPolicy policy,std::uint32_t channel_index) {
-    if(policy!=dsp_kernels::ChannelPolicy::Mean && policy!=dsp_kernels::ChannelPolicy::Select){error="Invalid channel policy";return false;}
+bool AudioDecoder::open(const QString& path,QString& error,application::frequency_analysis::ChannelPolicy policy,std::uint32_t channel_index) {
+    if(policy!=application::frequency_analysis::ChannelPolicy::Mean && policy!=application::frequency_analysis::ChannelPolicy::Select){error="Invalid channel policy";return false;}
     auto next=std::make_unique<Impl>();
     if(!next->initialize(path,error)||!next->configure_channels(policy,channel_index,error))return false;
     impl_=std::move(next);return true;

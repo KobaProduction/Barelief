@@ -1,3 +1,5 @@
+#include "../support/numeric_delivery_access.h"
+#include "../support/frame_access.h"
 #include <pipeline/numeric_projection.h>
 #include "../support/test_assertions.h"
 #include <cstdio>
@@ -25,8 +27,8 @@ struct Pools {
 };
 std::shared_ptr<const pipeline::NumericDeliveryContext> context(const DataContract& contract,int node=4,std::uint16_t port=0) {
     auto result=std::make_shared<pipeline::NumericDeliveryContext>();
-    result->endpoint={"numeric.graph",node,domain::PortDirection::Output,port};
-    CHECK(domain::own_processing_contract(contract,limits,8192,result->contract)==Status::ok);return result;
+    result->endpoint={"numeric.graph",node,pipeline::PortDirection::Output,port};
+    CHECK(pipeline::own_processing_contract(contract,limits,8192,result->contract)==Status::ok);return result;
 }
 NumericContract scalar_contract(DType dtype) {
     NumericContract contract;
@@ -47,7 +49,7 @@ template<class T> class ScalarDeliveryScenario {
     MutableNumericView writable() {
         return {&contract,std::span(bytes).first(sizeof(T)),planes,{1,1},{},{}};
     }
-    NumericView retained() const {return std::get<NumericView>(owner.frame.view().payload);}
+    const pipeline::SessionFrame& retained() const {return owner.frame;}
     void write(T value) {
         auto view=writable();
         CHECK(store_element(view,{},value)==Status::ok);
@@ -62,11 +64,11 @@ template<class T> class ScalarDeliveryScenario {
     void detach_source() {
         bytes.fill(std::byte{0});
         contract.clock.domain={};
-        CHECK(pipeline::read_numeric_literal(retained(),{},literal)==Status::ok);
+        CHECK(retained().read_number(0,0,0,literal)==Status::ok);
     }
     void retained_identity(const char* text) const {
         CHECK(pipeline::exact_scalar_text(literal)==text);
-        CHECK(retained().contract->clock.domain=="clock");
+        CHECK(retained().description()->clock=="clock");
     }
     void strict_literal(bool exact) const {
         float projected=-7;
@@ -87,13 +89,13 @@ template<class T> class ScalarDeliveryScenario {
     void strict_projection(bool exact) const {
         std::array<float,1> target{-8};
         pipeline::FloatProjectionReport report{42,13};
-        CHECK(pipeline::project_numeric_float(retained(),0,{false,1},target,report)==(exact?Status::ok:Status::incompatible_contract));
+        CHECK(pipeline::project_numeric_float(retained(),*retained().description(),0,{false,1},target,report)==(exact?Status::ok:Status::incompatible_contract));
         if(!exact)refused_projection(target,report);
     }
     void lossy_projection(bool exact) const {
         std::array<float,1> target{-8};
         pipeline::FloatProjectionReport report{42,13};
-        CHECK(pipeline::project_numeric_float(retained(),0,{true,1},target,report)==Status::ok);
+        CHECK(pipeline::project_numeric_float(retained(),*retained().description(),0,{true,1},target,report)==Status::ok);
         CHECK(report.elements==1 && report.inexact_elements==std::size_t(!exact));
     }
     void fill_mailbox(Mailbox& mailbox) const {
@@ -160,7 +162,8 @@ void all_dtypes() {
     unsigned_dtypes();
     floating_dtypes();
 }
-void append_quadratic_times(pipeline::ScalarPresentation& timed,FrameStamp& stamp) {
+void append_quadratic_times(pipeline::ScalarPresentation& timed,pipeline::SessionFrameStamp& stamp) {
+    stamp.available=true;
     stamp.producer_epoch=99;
     for(std::uint64_t i=0;i<140;++i) {
         stamp.sequence=i;
@@ -169,17 +172,17 @@ void append_quadratic_times(pipeline::ScalarPresentation& timed,FrameStamp& stam
     }
 }
 void verify_source_clock(const pipeline::ScalarPresentation& timed) {
-    const auto seconds=timed.relative_seconds(ClockContract{"source",{1,1000},1000});
+    const auto seconds=timed.relative_seconds("source",1,1000);
     CHECK(seconds.size()==128 && seconds.front()==(144.-19321.)/1000. && seconds.back()==0);
-    CHECK(timed.relative_seconds(ClockContract{}).empty());
+    CHECK(timed.relative_seconds({},1,1).empty());
 }
-void repeated_time_has_no_seconds(pipeline::ScalarPresentation& timed,FrameStamp& stamp) {
+void repeated_time_has_no_seconds(pipeline::ScalarPresentation& timed,pipeline::SessionFrameStamp& stamp) {
     stamp.sequence=140;
     stamp.timestamp_ticks=19321;
     timed.accept(stamp,std::uint64_t{8});
-    CHECK(timed.relative_seconds(ClockContract{"source",{1,1000},1000}).empty());
+    CHECK(timed.relative_seconds("source",1,1000).empty());
 }
-void large_timestamp_delta(pipeline::ScalarPresentation& timed,FrameStamp& stamp) {
+void large_timestamp_delta(pipeline::ScalarPresentation& timed,pipeline::SessionFrameStamp& stamp) {
     timed.clear();
     stamp.sequence=0;
     stamp.timestamp_ticks=std::numeric_limits<std::int64_t>::max()-1;
@@ -187,11 +190,11 @@ void large_timestamp_delta(pipeline::ScalarPresentation& timed,FrameStamp& stamp
     stamp.sequence=1;
     ++stamp.timestamp_ticks;
     timed.accept(stamp,std::uint64_t{2});
-    CHECK(timed.relative_seconds(ClockContract{"source",{1,1000},1000})==std::vector<double>({-.001,0}));
+    CHECK(timed.relative_seconds("source",1,1000)==std::vector<double>({-.001,0}));
 }
 void scalar_time_lifecycle() {
     pipeline::ScalarPresentation timed;
-    FrameStamp stamp;
+    pipeline::SessionFrameStamp stamp;
     append_quadratic_times(timed,stamp);
     verify_source_clock(timed);
     repeated_time_has_no_seconds(timed,stamp);
@@ -199,8 +202,9 @@ void scalar_time_lifecycle() {
 }
 class ScalarRingScenario {
     pipeline::ScalarPresentation scalar;
-    FrameStamp stamp;
+    pipeline::SessionFrameStamp stamp;
     void first_frame() {
+        stamp.available=true;
         stamp.discontinuity=true;
         CHECK(scalar.accept(stamp,std::uint64_t{9007199254740993ULL}));
         CHECK(scalar.size()==1);
@@ -383,7 +387,7 @@ class HistoryDeliveryScenario {
     void verify_axes() const {
         const auto axes=trail.render_axes();
         CHECK(!axes.seconds && axes.ages==std::vector<double>({0,1,2}));
-        CHECK(axes.column_coordinates && axes.column_unit==NumericUnit::Hertz && axes.columns==std::vector<double>({70,80}));
+        CHECK(axes.column_coordinates && axes.column_unit==pipeline::SessionNumericUnit::Hertz && axes.columns==std::vector<double>({70,80}));
     }
     void gap_resets_rows() {
         make(6,3,12);
@@ -490,7 +494,7 @@ class StructuredDeliveryScenario {
     void detach_source() {
         packet.fill(std::byte{0});
         schema.assign("changed");
-        const auto retained=std::get<StructuredView>(owner.frame.view().payload);
+        const auto retained=std::get<StructuredView>(pipeline::frame_view(owner.frame).payload);
         CHECK(retained.contract->schema=="wled.audio-sync" && retained.contract->version==2 && retained.contract->encoding=="LE");
         CHECK(retained.bytes.size()==44 && retained.bytes[3]==std::byte{99});
     }
@@ -501,7 +505,7 @@ class StructuredDeliveryScenario {
         CHECK(owner.delivery.graph_revision==1);
     }
     void exhaust_pool() {
-        const auto frame=owner.frame.view();
+        const auto frame=pipeline::frame_view(owner.frame);
         CHECK(pipeline::retain_numeric_delivery(ctx,{3,1},frame,Status::ok,limits,p,m,only)==Status::ok);
         CHECK(pipeline::retain_numeric_delivery(ctx,{4,1},frame,Status::ok,limits,p,m,only)==Status::exhausted);
         CHECK(only.delivery.graph_revision==3 && only.frame);
@@ -537,7 +541,7 @@ void verify_index_axes(const pipeline::HistoryPresentation& history) {
     const auto axes=history.render_axes();
     CHECK(!axes.seconds);
     CHECK(history.render_snapshot()==std::vector<std::vector<float>>({{0,0},{0,0},{0,0}}));
-    CHECK(!axes.column_coordinates && axes.column_unit==NumericUnit::Unspecified && axes.columns==std::vector<double>({0,1}));
+    CHECK(!axes.column_coordinates && axes.column_unit==pipeline::SessionNumericUnit::Unspecified && axes.columns==std::vector<double>({0,1}));
 }
 void index_axis_case(Axis axis,Semantic semantic) {
     NumericContract contract;
@@ -590,7 +594,7 @@ class PaddedSnapshotScenario {
     const std::array<float,10> values{91,92,93,94,95,96,1,2,3,4};
     const std::array<PlaneLayout,1> planes{{{0,{8,4}}}};
     std::array<std::byte,40> times{};
-    pipeline::DeliveredNumericFrame snapshot{context(history),{2,1},{},Status::ok};
+    pipeline::DeliveredNumericFrame snapshot{context(history),{2,1},{},pipeline::SessionStatus::ok};
     pipeline::HistoryPresentation trail{{8,2,136,{true,2}}};
     void initialize_coordinates() {
         for(const auto [row,value]:std::array{std::pair{3,12.},std::pair{4,12.5}}) {
@@ -646,7 +650,7 @@ struct SnapshotResizeScenario {
         const std::array<float,10> values{91,92,93,94,95,96,1,2,3,4};
         const std::array<PlaneLayout,1> planes{{{0,{8,4}}}};
         const NumericView view{&history,std::as_bytes(std::span(values)),planes,{5,2},{5,0},{}};
-        pipeline::DeliveredNumericFrame snapshot{context(history),{2,1},{},Status::ok};
+        pipeline::DeliveredNumericFrame snapshot{context(history),{2,1},{},pipeline::SessionStatus::ok};
         CHECK(retain_frame({FrameStamp{},view},limits,pools.p,pools.m,snapshot.frame)==Status::ok);
         CHECK(trail.accept_snapshot(snapshot,10,2)==Status::ok);
     }
@@ -681,7 +685,7 @@ pipeline::HistoryAxes declared_column_axes(const AxisCoordinates& coordinates) {
 void generic_column_coordinates() {
     for(const auto unit:{NumericUnit::Radians,NumericUnit::Values,NumericUnit::Unspecified}) {
         const auto axes=declared_column_axes({CoordinateMode::Regular,unit,{-3,1},{2,1}});
-        CHECK(axes.column_coordinates && axes.column_unit==unit);
+        CHECK(axes.column_coordinates && axes.column_unit==pipeline::SessionNumericUnit(unit));
         CHECK(axes.columns==std::vector<double>({-3,-1}));
     }
 }
@@ -724,7 +728,7 @@ class HistoryResynchronizationScenario {
         stamp.sequence=10;
         stamp.timestamp_ticks=999999;
         stamp.producer_epoch=1;
-        pipeline::DeliveredNumericFrame snapshot{ctx,{1,1},{},Status::ok};
+        pipeline::DeliveredNumericFrame snapshot{ctx,{1,1},{},pipeline::SessionStatus::ok};
         CHECK(retain_frame({stamp,matrix},limits,pools.p,pools.m,snapshot.frame)==Status::ok);
         CHECK(trail.accept_snapshot(snapshot,10,3)==Status::ok);
     }
@@ -782,7 +786,7 @@ class HistoryResynchronizationScenario {
         encode_test_coordinate(11.5,std::span(times).subspan(16,8));
     }
     void accept_resync() {
-        pipeline::DeliveredNumericFrame snapshot{ctx,{1,1},{},Status::ok};
+        pipeline::DeliveredNumericFrame snapshot{ctx,{1,1},{},pipeline::SessionStatus::ok};
         CHECK(retain_frame({stamp,matrix},limits,pools.p,pools.m,snapshot.frame)==Status::ok);
         CHECK(trail.accept_snapshot(snapshot,11,3)==Status::ok);
     }
@@ -840,7 +844,7 @@ struct ByteSnapshotScenario {
     }
     void compare_snapshot() {
         for(std::size_t plane=0;plane<2;++plane) {
-            pipeline::DeliveredNumericFrame snapshot{context(contract),{1,1},{},Status::ok};
+            pipeline::DeliveredNumericFrame snapshot{context(contract),{1,1},{},pipeline::SessionStatus::ok};
             CHECK(retain_frame({FrameStamp{},view()},limits,pools.p,pools.m,snapshot.frame)==Status::ok);
             CHECK(trail.accept_snapshot(snapshot,7,2,plane)==Status::ok);
             const auto projected=trail.render_snapshot();
@@ -883,7 +887,7 @@ void reusable_snapshot_refusal() {
         values.back()=iteration==1?std::numeric_limits<float>::quiet_NaN():6.f;
         const NumericView view{&contract,std::as_bytes(std::span(values)),planes,{3,2},{3,0}};
         FrameStamp stamp;stamp.sequence=3+iteration;
-        pipeline::DeliveredNumericFrame snapshot{ctx,{1,1},{},Status::ok};
+        pipeline::DeliveredNumericFrame snapshot{ctx,{1,1},{},pipeline::SessionStatus::ok};
         CHECK(retain_frame({stamp,view},limits,pools.p,pools.m,snapshot.frame)==Status::ok);
         CHECK(trail.accept_snapshot(snapshot,stamp.sequence,3)==(iteration==1?Status::malformed:Status::ok));
         const std::vector<std::vector<float>> expected{{iteration==2?9.f:1.f,2},{3,4},{5,6}};

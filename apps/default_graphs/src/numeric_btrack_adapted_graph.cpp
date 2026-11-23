@@ -1,29 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#include <rhythm_graph_adapters/preset_stage.h>
 #include <core_app/numeric_adapted_reference_graphs.h>
 #include "adapted_reference_builder.h"
 #include <rhythm_graph_adapters/btrack_composition.h>
 
 namespace btrack_adapted {
 namespace {
-using namespace domain;using namespace signal_contracts;using namespace adapted_reference_builder;using examples::transform;
+using graph_core::preset_graph::literal;
+using namespace domain;using namespace graph_core::frames;using namespace adapted_reference_builder;using examples::transform;
 TransformProcessingParameters settings(const rhythm_frontend::Profile& p,const Config& c) {
     const auto history=rhythm_frontend::frames_for_seconds(c.context_seconds,p);
     if(!history)throw std::invalid_argument("Adapted BTrack context duration");
-    return transform({{"sample_rate",NumericLiteral{std::uint64_t(p.sample_rate)}},{"hop_samples",NumericLiteral{std::uint64_t(p.hop_samples)}},
-        {"frame_samples",NumericLiteral{std::uint64_t(p.fft_size)}},{"history_size",NumericLiteral{std::uint64_t(history)}},
-        {"method",NumericLiteral{std::uint64_t(c.method)}},{"minimum_bpm",NumericLiteral{c.minimum_bpm}},
-        {"maximum_bpm",NumericLiteral{c.maximum_bpm}},{"preferred_bpm",NumericLiteral{c.preferred_bpm}},
-        {"alpha",NumericLiteral{c.alpha}},{"tightness",NumericLiteral{c.tightness}},
-        {"refresh_frames",NumericLiteral{std::uint64_t(rhythm_frontend::grid_refresh_frames(p))}}});
+    return transform({{"sample_rate",literal(std::uint64_t(p.sample_rate))},{"hop_samples",literal(std::uint64_t(p.hop_samples))},
+        {"frame_samples",literal(std::uint64_t(p.fft_size))},{"history_size",literal(std::uint64_t(history))},
+        {"method",literal(rhythm_graph_adapters::preset::descriptor_parameter(c.method))},{"minimum_bpm",literal(c.minimum_bpm)},
+        {"maximum_bpm",literal(c.maximum_bpm)},{"preferred_bpm",literal(c.preferred_bpm)},
+        {"alpha",literal(c.alpha)},{"tightness",literal(c.tightness)},
+        {"refresh_frames",literal(std::uint64_t(rhythm_frontend::grid_refresh_frames(p)))}});
 }
 }
 Ports append(examples::Builder& b,const rhythm_frontend::Ports& f,const rhythm_frontend::Profile& p,const Config& c,domain::NodeId id) {
     if(!rhythm_frontend::valid_profile(p) || !rhythm_frontend::matches_profile(b,f,p))throw std::invalid_argument("Adapted BTrack frontend profile");
-    const auto s=settings(p,c);const auto maker=rhythm_graph_adapters::make_btrack_operation_node;
+    const auto s=settings(p,c);const auto maker=rhythm_graph_adapters::preset::PortStage::BTrack;
     if(unsigned(c.method)<2)stage(b,id,"AdaptedBTrackOnset",maker,s,{{f.unwindowed_pcm}});
     else stage(b,id,"AdaptedBTrackOnset",maker,s,{{f.magnitude},{f.phase,1}});
     b.chain(id+1,"NumberAccumulator",id,HistoryProcessingParameters{rhythm_frontend::frames_for_seconds(c.context_seconds,p)},2);
-    b.chain(id+2,"FrameStride",id+1,transform({{"every_n",NumericLiteral{std::uint64_t(rhythm_frontend::grid_refresh_frames(p))}},{"materialize",true}}));
+    b.chain(id+2,"FrameStride",id+1,transform({{"every_n",literal(std::uint64_t(rhythm_frontend::grid_refresh_frames(p)))},{"materialize",true}}));
     stage(b,id+3,"AdaptedBTrackHistoryResample",maker,s,{{{id+2,0}}});
     stage(b,id+4,"AdaptedBTrackCombObservation",maker,s,{{{id+3,0}}});
     stage(b,id+5,"AdaptedBTrackBeatDecision",maker,s,{{{id,1}},{{id+4,0},1}});

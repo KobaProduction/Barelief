@@ -2,6 +2,7 @@
 #include <pipeline/engine_port.h>
 #include <pipeline/audio_source.h>
 #include <desktop/qt_byte_transport.h>
+#include <graph_core/frame.h>
 #include <QObject>
 #include <QUuid>
 #include <memory>
@@ -17,11 +18,6 @@ public:
      LocalEngineFactory local_engine_factory=nullptr);
  ~NumericDesktopHost() override;
  NumericEngine* local_engine() const;
- // Owner-thread local capability check reads the immutable execution profile
- // without waiting for the worker. The host must outlive the synchronous call.
- // Remote unknown capabilities remain authoritative at Apply; this query does
- // not impose the desktop profile.
- domain::ProcessingDiagnostic validate_numeric_node(const domain::ConfiguredProcessingNode&) const;
  // Zero refuses admission before dispatch when all128 completion slots are
  // outstanding. Every admitted nonzero request keeps its correlated reply.
  quint64 submit(EngineCommand) override;
@@ -38,15 +34,18 @@ public:
  void set_numeric_history_snapshot_handler(std::function<void(DeliveredNumericFrame,std::uint64_t,std::uint64_t)>)override;
  void request_numeric_snapshots() override;
  void request_numeric_snapshot(const EndpointIdentity&) override;
- void set_numeric_preview_cadence_hz(int) override;
+ void set_numeric_preview_cadence_hz(int);
+ std::optional<SessionAdmissionLimits> admission_limits() const override;
+ std::optional<EngineDiagnostic> check_node(SessionNodeView) const override;
+ std::vector<AudioCaptureDevice> capture_devices(int,QString* error=nullptr) const override;
  void configure_registry(QHostAddress,quint16,int timeout_ms=1000);
  void disconnect_registry();
  void set_registry_capabilities(QJsonObject);
  void set_registry_identity(QUuid);
- signal_contracts::Status feed_numeric(domain::NodeId,const signal_contracts::DataFrameView&);
- signal_contracts::Status feed_numeric_owned(domain::NodeId,const signal_contracts::OwnedDataFrame&,
+ graph_core::frames::Status feed_frame(std::int32_t,const graph_core::frames::View&);
+ graph_core::frames::Status feed_owned_frame(std::int32_t,const graph_core::frames::OwnedFrame&,
      std::optional<std::uint64_t> ordinal={},std::shared_ptr<const void> owner={},std::optional<std::uint64_t> filled_count={});
- signal_contracts::Status query_numeric(const EndpointIdentity&,DeliveredNumericFrame&,std::uint64_t* ordinal=nullptr,std::uint64_t* filled_count=nullptr);
+ SessionStatus query_numeric(const EndpointIdentity&,DeliveredNumericFrame&,std::uint64_t* ordinal=nullptr,std::uint64_t* filled_count=nullptr);
  bool listen(QHostAddress,quint16,bool allow_mutations=true);
  quint16 server_port()const;
  void close_server();

@@ -1,13 +1,14 @@
-# Lossless document parsing is an outer adapter; it is not a DSP SDK dependency.
-add_library(numeric_array_codec STATIC src/numeric_array_codec.cpp)
-target_compile_features(numeric_array_codec PUBLIC cxx_std_20)
-set_target_properties(numeric_array_codec PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
-target_include_directories(numeric_array_codec PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>)
-target_link_libraries(numeric_array_codec PUBLIC domain_model)
-install(TARGETS numeric_array_codec EXPORT portable_sdk_targets ARCHIVE DESTINATION lib)
-install(FILES include/project_storage/numeric_array_codec.h DESTINATION include/project_storage)
+include("${CMAKE_CURRENT_LIST_DIR}/sources.cmake")
+if(NOT TARGET numeric_array_codec)
+    # Lossless document parsing is an outer adapter; it is not a DSP SDK dependency.
+    add_library(numeric_array_codec STATIC ${numeric_array_codec_sources})
+    target_compile_features(numeric_array_codec PUBLIC cxx_std_20)
+    set_target_properties(numeric_array_codec PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    target_include_directories(numeric_array_codec PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:include>)
+    target_link_libraries(numeric_array_codec PUBLIC domain_model)
+endif()
 
 add_library(project_storage STATIC src/project_source.cpp)
 target_compile_features(project_storage PUBLIC cxx_std_20)

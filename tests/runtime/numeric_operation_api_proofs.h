@@ -3,6 +3,8 @@
 #include <dataflow_runtime/runtime.h>
 #include <signal_contracts/data_frame.h>
 #include <concepts>
+#include <memory>
+#include <span>
 #include <type_traits>
 #include <utility>
 
@@ -27,10 +29,14 @@ template<class T> concept HasMetadataGetter =
     requires(T value){value.contract();} || requires(T value){value.frame();} ||
     requires(T value){value.sample_rate();} || requires(T value){value.get();};
 
-template<class T> concept HasRuntimeProvider =
-    requires(T value){value.operation_factory;} || requires(T value){value.fourier_backend;} ||
+template<class T> concept HasRuntimeAuthority =
+    requires(T value){value.operation_factory;} ||
     requires(T value){value.resampler_backend;} || requires(T value){value.runtime;} ||
-    requires(T value){value.context;} || requires(T value){value.callback;};
+    requires(T value){value.context;} || requires(T value){value.callback;} ||
+    requires(T value){value.preparation_values;};
+template<class T> concept HasFourierProvider =
+    requires(T value){value.fourier_backend;} || requires(T value){value.additional_fourier_backends;};
+template<class T> concept HasRuntimeProvider = HasRuntimeAuthority<T> || HasFourierProvider<T>;
 
 template<class T> concept HasPayloadGetter =
     requires(T value){value.value;} || requires(T value){value.value();} ||
@@ -79,7 +85,13 @@ static_assert(!HasPayloadGetter<NumericOperationOrigin>);
 static_assert(!HasFrameMetadata<NumericOperationCoordinateWriter>);
 static_assert(!HasMetadataGetter<NumericOperationCoordinateWriter>);
 static_assert(!HasPayloadGetter<NumericOperationCoordinateWriter>);
-static_assert(!HasRuntimeProvider<NumericOperationProfile>);
+static_assert(!HasRuntimeAuthority<NumericOperationProfile>);
+static_assert(HasFourierProvider<NumericOperationProfile>);
+static_assert(std::same_as<decltype(NumericOperationProfile::fourier_backend),const dsp_kernels::FourierBackendFactory*>);
+static_assert(std::same_as<decltype(NumericOperationProfile::additional_fourier_backends),
+    std::span<const std::shared_ptr<const dsp_kernels::FourierBackendFactory>>>);
+static_assert(!HasRuntimeProvider<NumericOperationInput>);
+static_assert(!HasRuntimeProvider<NumericOperationOutput>);
 static_assert(!HasFrameMetadata<NumericOperationProfile>);
 static_assert(!HasMetadataGetter<NumericOperationProfile>);
 static_assert(!HasMetadataGetter<NumericOperationResources>);

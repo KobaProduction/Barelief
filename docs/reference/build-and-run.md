@@ -14,16 +14,42 @@ GUI дополнительно использует Widgets, Qml, Quick, QuickWi
 | --- | --- | --- |
 | `release` | Desktop Release | `cmake-build-release` |
 | `debug` | Desktop Debug | `cmake-build-debug` |
-| `sdk` | Portable SDK, без Qt, exceptions и RTTI | `cmake-build-sdk` |
+| `sdk` | Portable SDK, без Qt, exceptions и RTTI, FFT 4096 | `cmake-build-sdk` |
+| `sdk-pc` | PC SDK Release, FFT 16384, host-провайдеры и MIRReferences | `cmake-build-sdk/pc` |
+| `core-pc` | Переносимый Core Release с установленным PC SDK | `cmake-build-sdk/core` |
+| `dev` | Developer quality context с исходниками Core и SDK | `cmake-build-dev` |
+
+Для чистой Release-сборки используйте один compiler/toolchain для всех трёх шагов.
 
 ```powershell
+cmake --preset sdk-pc
+cmake --build --preset sdk-pc
+ctest --preset sdk-pc --output-on-failure
+cmake --install cmake-build-sdk/pc
+
+cmake --preset core-pc
+cmake --build --preset core-pc
+ctest --preset core-pc --output-on-failure
+cmake --install cmake-build-sdk/core
+
 cmake --preset release
 cmake --build --preset release
 ctest --preset release
 ```
 
-Для Debug или SDK заменить имя preset. SDK устанавливается командой
-`cmake --install cmake-build-sdk` в `cmake-build-sdk/install`.
+Release импортирует SDK из `cmake-build-sdk/pc-install` и Core из
+`cmake-build-sdk/core-install`. Для отдельного префикса задайте
+`PortableDSP_DIR` и `BareliefCore_DIR` через локальный preset. SDK задаёт ABI,
+ёмкость FFT и список поставленных файлов со SHA‑256. Core фиксирует хеш того
+SDK, с которым собран. Desktop install включает исполняемые приложения, их
+runtime и лицензии. Установленные SDK и Core имеют собственные префиксы.
+Для CI тот же порядок с тестами внешнего потребителя выполняет
+`scripts/build-pc-dependencies.py`.
+Сценарий проверяет отказ с другим ABI при том же компиляторе. Полный MIR
+профиль проверяет регистрацию и линковку реестра Core с Essentia и без неё.
+
+Ограниченный SDK устанавливается командой `cmake --install cmake-build-sdk`
+в `cmake-build-sdk/install`.
 
 Для MinGW на Windows установленный LLD можно использовать вместо GNU ld,
 сохраняя компилятор, ABI и проверки. Это локальная настройка CMake cache;
@@ -38,6 +64,27 @@ cmake --build --preset debug
 
 Для возврата к GNU ld задайте `-DCMAKE_EXE_LINKER_FLAGS_DEBUG=`.
 Замена линковщика требует повторной проверки собранных программ.
+
+Для повседневной проверки переносимых контрактов, DSP, кодеков и вычислений
+представления соберите цели с меткой `unit` и запустите профиль:
+
+```powershell
+cmake --build --preset release --target barelief-unit-tests
+ctest --preset release-unit
+```
+
+Для portable SDK используйте build preset `sdk` и test preset `sdk-unit`.
+Для запуска SDK-тестов на Windows с MinGW добавьте каталог `bin` выбранного
+компилятора в `PATH`, чтобы тестовые процессы нашли DLL этого toolchain.
+В `unit` входят проверенные сценарии в памяти без GUI, Qt event loop, сети,
+устройств и дочерних процессов. Метки `contracts`, `dsp`, `protocol` и
+`presentation` отражают подсистему. После подготовки целей можно запустить
+отдельный случай или подсистему:
+
+```powershell
+ctest --preset sdk-pc -R '^correlation_tests$'
+ctest --test-dir cmake-build-release -L '^unit$' -L '^protocol$' --output-on-failure --no-tests=error
+```
 
 Формат сообщений реестра проверяет `aggregator_wire_tests` в памяти.
 `aggregator_tests` проверяет регистрацию, переподключение и отмену через TCP
@@ -58,21 +105,63 @@ loopback и входит в `release-integration`.
 Имена CTest обозначают сценарии. Один executable может предоставлять несколько
 отдельных запусков.
 
-Обычные `release`, `debug` и `sdk` CTest presets выбирают короткие
-`quick` unit/component/core/node проверки. Все тесты остаются
-зарегистрированными; более широкие прогоны выбираются явно:
+Для проверки публичного запуска консольного приложения используйте smoke.
+Он запускает `pipeline_cli` с синтетическим источником и конфигурацией пакета.
+Успешный выход подтверждает, что CLI принял и применил схему.
 
 ```powershell
-ctest --preset release-kernel       # численные DSP kernels
-ctest --preset release-node         # контракты и допуск узлов без Qt UI
+cmake --build --preset release --target pipeline_cli
+ctest --preset release-smoke
+```
+
+Обычные `release`, `debug` и `sdk` CTest presets выбирают `quick`. Этот
+набор включает быстрые unit и интеграционные проверки, например TCP loopback.
+Метки уровня `unit` и `integration`, назначения `smoke` и `regression`,
+и отбора `quick` и `long` описывают разные свойства. Все сценарии остаются
+доступны для адресного запуска по имени после сборки соответствующей цели.
+Для более широких проверок сначала соберите соответствующий SDK, Core или desktop:
+
+```powershell
+ctest --preset release-kernel       # численные DSP kernels из sdk-pc
+ctest --preset release-node         # контракты и допуск узлов из core-pc
 ctest --preset release-integration  # взаимодействие подсистем, включая UI
 ctest --preset release-ui           # UI primitives и широкие UI-сценарии
 ctest --preset release-audit        # сбор машинных UI evidence
 ctest --preset release-long         # длительные DSP/analysis/component проверки
-ctest --preset release-all          # все зарегистрированные CTest
-ctest --preset local-push           # quick-проверки локального pre-push
-ctest --preset release-validation   # полный обязательный набор перед релизом
+ctest --preset release-all          # все зарегистрированные Desktop CTest
+ctest --preset local-push           # тот же отбор, что использует pre-push
+ctest --preset release-validation   # все Desktop CTest перед релизом
 ```
+
+Полная проверка PC перед релизом включает `sdk-pc`, `core-pc` и
+`release-validation` с одним набором артефактов SDK/Core.
+
+Для характеристики полного исследовательского графа соберите
+`rhythm_reference_runner` в Release с `BARELIEF_MIR_NATIVE_REFERENCES=ON`.
+Запускайте 1/2/4 потока на одинаковом входе, длительности и конфигурации,
+используя отдельный новый каталог вывода для каждого запуска:
+
+```powershell
+./cmake-build-release/bin/rhythm_reference_runner.exe --full-comparison --synthetic --duration 12000 --comparison-threads 1 --output <fresh-directory>
+./cmake-build-release/bin/rhythm_reference_runner.exe --comparison-capacity --synthetic --duration 12000 --comparison-threads 1 --output <another-fresh-directory>
+```
+
+Повторите обе команды с `--comparison-threads 2` и `4`. Сверьте хеши PCM,
+графа и executable, настройки профиля, полноту обработки и ошибки узлов.
+`measurements.json` содержит наблюдения всех методов и стоимость публикации
+кадров. Отдельный `capacity.json` измеряет ту же обработку без сбора выходных
+наблюдений и пооперационных часов. Сравнивайте повторения в одном режиме.
+Инструментированное время и capacity имеют разный состав затрат. Завершите
+сборку, lint и другие тесты до измерений. Сохраняйте число повторений,
+порядок запусков, фактическое время обработки, стоимость входных пакетов,
+резервы памяти и ожидания очереди вместе с исходными JSON.
+
+Количество потоков включает диспетчер. Дополнительные потоки исполняют
+выбранную независимую темпограмму, остальные части полного графа сохраняют
+свой порядок исполнения. Измерение характеризует эту конфигурацию и не
+задаёт обязательной частоты кадров или задержки. Контракты режимов и
+управляемого доказательства перекрытия описаны в
+[руководстве полного сравнения](../guides/full-rhythm-comparison.md).
 
 Для `RhythmAnalyzer` выбирайте проверку по изменённой границе.
 `rhythm_kernel_tests` проверяет алгоритм с входными данными в памяти.
@@ -94,10 +183,10 @@ ctest --preset release-integration -R '^numeric_desktop_host_local_history$'
 ctest --preset release-integration -R '^numeric_desktop_host_remote_history$'
 ```
 
-Локальный `pre-push` запускает `local-push`: только `quick`, с исключением
-`integration`, `audit`, `native` и `long`. Перед push нужно собрать актуальный
-Release; hook использует CTest из этой сборки и отвергает неподготовленный
-build-каталог или пустой набор тестов. clang-tidy, Clazy и checkdeps сохраняются.
+Локальный `pre-push` использует настроенную сборку Release. Через Ninja он
+обновляет цели `barelief-quick-tests` и их зависимости, затем запускает
+`local-push` с точным отбором `quick`. Ошибка сборки, пустой набор или ошибка
+теста блокируют gate. Отдельные clang-tidy, Clazy и checkdeps сохраняются.
 
 Обычные branch/PR CI-прогоны используют тот же быстрый отбор. Workflow
 `Release validation` запускается при продвижении проверенного коммита в ветку
@@ -226,6 +315,8 @@ admission. Успешный Apply меняет рабочую схему; Persis
 | `--duration MS` | Завершает после MS; 0 означает непрерывную работу |
 | `--analysis-rate N[/D]` | Положительная частота анализа, например `120` или `30000/1001` |
 | `--analysis-interval-ms MS` | Интервал 1…60000 мс; несовместим с `--analysis-rate` |
+| `--dsp-workers N` | Бюджет исполнения 1, 2 или 4, включая поток-владелец. По умолчанию 1 |
+| `--ready-task-node ID` | Стабильный ID узла пилотной фоновой обработки. Обязателен при `--dsp-workers` больше 1 |
 | `--server` | Открывает CONTROL/DATA server только для локального engine |
 | `--listen ADDRESS`, `--port PORT` | Адрес и порт сервера ядра; defaults `127.0.0.1`, `8213` |
 | `--allow-mutations` | Разрешает удалённые processing-команды server |
@@ -273,8 +364,10 @@ runtime/Apply; при bounded duration отсутствие успешного A
 Пользовательское приложение — Barelief, исполняемый файл — `Barelief.exe`;
 CMake target остаётся `core_app`. Общий `cmake/GitVersion.cmake` задаёт версию
 приложения, SDK, Windows VERSIONINFO и CPack из Git. `build-identity.json`
-содержит точный SHA и признак изменённых исходников; он устанавливается рядом
-с приложением и прикладывается отдельным sidecar к каждому пакету.
+содержит SHA исходников, признак изменений и SHA‑256 артефактов SDK и Core.
+Файл устанавливается рядом с приложением и прикладывается к каждому пакету.
+Перед публикацией CI заново сверяет инвентари и файлы из установленных
+артефактов каждой платформы с данными пакета.
 Разработчик и издатель — Koba Production,
 репозиторий — `KobaProduction/Barelief`.
 Имя рабочего каталога существующего checkout не определяет название продукта.
@@ -302,8 +395,8 @@ QML-импорты и включает необходимые модули. Дл
 в [workflow](../../.github/workflows/windows.yml).
 
 В WSL используйте отдельную Linux-копию исходников: Windows и Linux не должны
-делить CMake cache или каталог сборки. Задайте `QT_ROOT` для Linux Qt и выполните
-`cmake --preset release`, затем `cmake --build --preset release`. Desktop FFT
+делить CMake cache или каталог сборки. Задайте `QT_ROOT` для Linux Qt и выполните описанную выше последовательность
+`sdk-pc` → `core-pc` → `release`. Desktop FFT
 capacity в preset равна 16384; `BUILD_GUI=OFF` отключает только GUI.
 
 Тесты по умолчанию используют `offscreen`. Для оконных сценариев Linux задайте

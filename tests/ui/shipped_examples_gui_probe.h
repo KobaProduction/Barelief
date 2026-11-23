@@ -1,4 +1,5 @@
 #pragma once
+#include "../support/frame_access.h"
 #include "../support/shipped_examples_probe.h"
 #include <algorithm>
 #include <core_app/core_application.h>
@@ -11,7 +12,7 @@
 #include <core_app/scheme_editor/editor_geometry.h>
 #include <QGraphicsView>
 #include <QMouseEvent>
-#include <desktop/numeric_project_document.h>
+#include <desktop/editor_project_access.h>
 #include <barelief/ui_text.h>
 #include <barelief/abstract/abs.h>
 #include <barelief/spectrograms/spectrogram_graph.h>
@@ -78,13 +79,13 @@ struct RawWindowObservation {
     std::uint64_t first=0,last=0;
     void observe(const DeliveredNumericFrame& frame) {
         std::lock_guard lock(mutex);
-        if(!frame.frame || !frame.frame.view().stamp.available) {
+        if(!frame.frame || !pipeline::frame_view(frame.frame).stamp.available) {
             ++unavailable;
-            if(frame.status==Status::exhausted)++exhausted;
+            if(frame.status==pipeline::SessionStatus::exhausted)++exhausted;
             return;
         }
-        if(!available)first=frame.frame.view().stamp.sequence;
-        last=frame.frame.view().stamp.sequence;
+        if(!available)first=pipeline::frame_view(frame.frame).stamp.sequence;
+        last=pipeline::frame_view(frame.frame).stamp.sequence;
         ++available;
     }
     void report() {
@@ -107,7 +108,7 @@ struct RawScalarObservation {
     unsigned unavailable=0,exhausted=0;
     template<class T> static bool finite_scalar(const NumericView& view) {
         T value=0;
-        return load_element(view,{0,0,0},value)==Status::ok&&std::isfinite(double(value));
+        return load_element(view,{0,0,0},value)==signal_contracts::Status::ok&&std::isfinite(double(value));
     }
     static bool valid_value(const NumericView& view,DType dtype) {
         if(!view.contract||view.contract->dtype!=dtype||view.contract->shape.rank!=Rank::Scalar)return false;
@@ -133,12 +134,12 @@ struct RawScalarObservation {
         entry.last=stamp.sequence;++entry.count;
     }
     bool readable(const DeliveredNumericFrame& frame) {
-        if(frame.status==Status::exhausted)++exhausted;
-        if(frame.status!=Status::ok||!frame.frame||!frame.frame.view().stamp.available){++unavailable;return false;}
+        if(frame.status==pipeline::SessionStatus::exhausted)++exhausted;
+        if(frame.status!=pipeline::SessionStatus::ok||!frame.frame||!pipeline::frame_view(frame.frame).stamp.available){++unavailable;return false;}
         return true;
     }
     void observe_readable(Entry& entry,const DeliveredNumericFrame& frame) {
-        const auto frame_view=frame.frame.view();
+        const auto frame_view=pipeline::frame_view(frame.frame);
         const auto* view=std::get_if<NumericView>(&frame_view.payload);
         if(!view||!valid_value(*view,entry.dtype)){
             if(!bad){std::fprintf(stderr,"raw scalar invalid node=%d port=%u reason=payload/dtype/rank/read/finiteness\n",int(entry.endpoint.node),unsigned(entry.endpoint.port));shipped_probe::report_numeric_frame("raw scalar invalid",frame);}
@@ -153,8 +154,8 @@ struct RawScalarObservation {
         auto entry=std::find_if(entries.begin(),entries.end(),[&](const auto& item){return item.endpoint==frame.context->endpoint;});
         if(entry==entries.end())return;
         if(!readable(frame)) {
-            entry->missing|=frame.status==Status::unavailable ||
-                (frame.status==Status::ok&&frame.frame&&!frame.frame.view().stamp.available);
+            entry->missing|=frame.status==pipeline::SessionStatus::unavailable ||
+                (frame.status==pipeline::SessionStatus::ok&&frame.frame&&!pipeline::frame_view(frame.frame).stamp.available);
             return;
         }
         observe_readable(*entry,frame);
@@ -215,7 +216,7 @@ class ShippedGuiProbe {
     }
 bool reuse_applied_graph(std::uint64_t before) {
         if(const auto active=presenter.applied_numeric_graph();active&&!presenter.graph_request_pending()&&before){
-            expected=*active;revision=before;epoch=presenter.client().snapshot().epoch;return true;
+            expected=pipeline::core_editor_graph(*active);revision=before;epoch=presenter.client().snapshot().epoch;return true;
         }
         return false;
     }
@@ -226,15 +227,15 @@ void register_scalar_stage(const EndpointIdentity& endpoint,const NumericContrac
     }
 
     void register_numeric_stage(const auto& node,const auto& port,bool view,const NumericContract& numeric) {
-        EndpointIdentity endpoint{expected.graph_id,node.id,view?domain::PortDirection::Input:domain::PortDirection::Output,port.id};
+        EndpointIdentity endpoint{expected.graph_id,node.id,view?pipeline::PortDirection::Input:pipeline::PortDirection::Output,port.id};
         stages.push_back({endpoint,numeric.shape.rank,numeric.dtype,
             numeric.shape.extents[numeric.shape.rank==Rank::Matrix?1:0].maximum,numeric.shape.extents[0].maximum});
         stages.back().extents=numeric.shape.extents;
-        stages.back().zero_required=shipped_probe::inactive_route_endpoint(expected,node.id,endpoint.direction,port.id);
+        stages.back().zero_required=shipped_probe::inactive_route_endpoint(expected,node.id,domain::PortDirection(endpoint.direction),port.id);
         stages.back().history=numeric.semantic==Semantic::History;
-        stages.back().positive_required=!shipped_probe::evidence_table_endpoint(expected,node.id,endpoint.direction,port.id);
+        stages.back().positive_required=!shipped_probe::evidence_table_endpoint(expected,node.id,domain::PortDirection(endpoint.direction),port.id);
         if(node.kind=="TempoEvidence")evidence.node=node.id;
-        stages.back().optional=shipped_probe::allows_missing(expected,node.id,endpoint.direction,port.id,expected.nodes.size());
+        stages.back().optional=shipped_probe::allows_missing(expected,node.id,domain::PortDirection(endpoint.direction),port.id,expected.nodes.size());
         endpoints.push_back(endpoint);
         register_scalar_stage(endpoint,numeric);
     }
@@ -259,14 +260,14 @@ void register_scalar_stage(const EndpointIdentity& endpoint,const NumericContrac
         presenter.apply_pipeline_graph({});
         if(!wait([&]{return apply_ready(before)&&gui.matches(presenter.client().snapshot());}))return false;
         if(!presenter.applied_numeric_graph())return false;
-        expected=*presenter.applied_numeric_graph();
+        expected=pipeline::core_editor_graph(*presenter.applied_numeric_graph());
         revision=presenter.client().snapshot().graph_revision;
         epoch=presenter.client().snapshot().epoch;
         return true;
     }
-    bool record_prepared_value(domain::PreparationValueCapability capability,Status status,const NumericLiteral& value) {
-        if(status==Status::unavailable&&capability.kind==domain::PreparationValueKind::Routed)return false;
-        if(status!=Status::ok){bad=true;return true;}
+    bool record_prepared_value(domain::PreparationValueCapability capability,signal_contracts::Status status,const NumericLiteral& value) {
+        if(status==signal_contracts::Status::unavailable&&capability.kind==domain::PreparationValueKind::Routed)return false;
+        if(status!=signal_contracts::Status::ok){bad=true;return true;}
         bad|=!std::visit([](auto scalar){return std::isfinite(double(scalar));},value);
         ++prepared_values;return true;
     }
@@ -301,7 +302,7 @@ void register_scalar_stage(const EndpointIdentity& endpoint,const NumericContrac
     }
     void fail(const Stage& stage,const DeliveredNumericFrame& frame,const char* reason) {
             if(!bad){std::fprintf(stderr,"GUI %s stage%d:%u invalid: %s producer=%llu/%llu sequence=%llu prior=%llu/%llu/%llu\n",label,int(stage.endpoint.node),unsigned(stage.endpoint.port),reason,
-                (unsigned long long)frame.frame.view().stamp.producer_epoch,(unsigned long long)frame.frame.view().stamp.generation,(unsigned long long)frame.frame.view().stamp.sequence,
+                (unsigned long long)pipeline::frame_view(frame.frame).stamp.producer_epoch,(unsigned long long)pipeline::frame_view(frame.frame).stamp.generation,(unsigned long long)pipeline::frame_view(frame.frame).stamp.sequence,
                 (unsigned long long)stage.producer_epoch,(unsigned long long)stage.generation,(unsigned long long)stage.last);
             shipped_probe::report_numeric_frame("GUI invalid frame",frame);}
             bad=true;
@@ -309,7 +310,7 @@ void register_scalar_stage(const EndpointIdentity& endpoint,const NumericContrac
     template<class T> bool scalar_energy(Stage& stage,const DeliveredNumericFrame& frame,const NumericView& numeric,
                                         const char* reason,double& energy,bool square=false) {
         T value=0;
-        if(load_element(numeric,{0,0,0},value)!=Status::ok || (square&&!std::isfinite(value))) {
+        if(load_element(numeric,{0,0,0},value)!=signal_contracts::Status::ok || (square&&!std::isfinite(value))) {
             fail(stage,frame,reason);
             return false;
         }
@@ -326,7 +327,7 @@ void register_scalar_stage(const EndpointIdentity& endpoint,const NumericContrac
         const auto columns=stage.rank==Rank::Matrix&&!stage.history?numeric.actual[1]:std::size_t{1};
         for(std::size_t column=0;column<columns;++column) {
             Value value=0;
-            if(load_element(numeric,{0,row,column},value)!=Status::ok||!std::isfinite(value)) {
+            if(load_element(numeric,{0,row,column},value)!=signal_contracts::Status::ok||!std::isfinite(value)) {
                 fail(stage,frame,"Float32 read or finiteness");return false;
             }
             energy+=double(value)*value;
@@ -352,7 +353,7 @@ void register_scalar_stage(const EndpointIdentity& endpoint,const NumericContrac
         }
     }
     void sequence(Stage& stage,const DeliveredNumericFrame& frame,double energy) {
-        const auto view=frame.frame.view();
+        const auto view=pipeline::frame_view(frame.frame);
         // Sequence belongs to a producer/generation; restarting one requires five new frames.
         if(stage.count && (view.stamp.producer_epoch!=stage.producer_epoch || view.stamp.generation!=stage.generation)) {
             stage.count=0;stage.positive=false;
@@ -365,7 +366,7 @@ void register_scalar_stage(const EndpointIdentity& endpoint,const NumericContrac
         stage.last=view.stamp.sequence;++stage.count;stage.positive|=energy>1e-12;
     }
     void available(Stage& stage,const DeliveredNumericFrame& frame) {
-        const auto view=frame.frame.view();
+        const auto view=pipeline::frame_view(frame.frame);
         const auto* numeric=std::get_if<NumericView>(&view.payload);
         if(!numeric||numeric->contract->dtype!=stage.dtype) {fail(stage,frame,"payload or dtype mismatch");return;}
         double energy=0;
@@ -379,11 +380,11 @@ void register_scalar_stage(const EndpointIdentity& endpoint,const NumericContrac
         auto stage=std::find_if(stages.begin(),stages.end(),[&](const auto& item){return item.endpoint==frame.context->endpoint;});
         if(stage==stages.end() || stage->history!=compact)return;
         ++stage->received;
-        if(!frame.frame || !frame.frame.view().stamp.available) {
+        if(!frame.frame || !pipeline::frame_view(frame.frame).stamp.available) {
             ++stage->unavailable;
-            stage->missing|=frame.status==Status::unavailable ||
-                (frame.status==Status::ok&&frame.frame&&!frame.frame.view().stamp.available);
-            if(frame.status==Status::exhausted)++stage->exhausted;
+            stage->missing|=frame.status==pipeline::SessionStatus::unavailable ||
+                (frame.status==pipeline::SessionStatus::ok&&frame.frame&&!pipeline::frame_view(frame.frame).stamp.available);
+            if(frame.status==pipeline::SessionStatus::exhausted)++stage->exhausted;
             return;
         }
         available(*stage,frame);
@@ -391,7 +392,7 @@ void register_scalar_stage(const EndpointIdentity& endpoint,const NumericContrac
     std::uint64_t declared_history_capacity(const EndpointIdentity& endpoint) const {
         const auto node=std::find_if(expected.nodes.begin(),expected.nodes.end(),[&](const auto& value){return value.id==endpoint.node;});
         if(node==expected.nodes.end())return 0;
-        const auto& ports=endpoint.direction==domain::PortDirection::Input?node->inputs:node->outputs;
+        const auto& ports=endpoint.direction==pipeline::PortDirection::Input?node->inputs:node->outputs;
         const auto port=std::find_if(ports.begin(),ports.end(),[&](const auto& value){return value.id==endpoint.port;});
         if(port==ports.end())return 0;
         const auto contract=port->contract.view();const auto* numeric=std::get_if<NumericContract>(&contract);
@@ -422,8 +423,8 @@ void register_scalar_stage(const EndpointIdentity& endpoint,const NumericContrac
     }
     void start_raw_window() {
         rawWindow=std::make_shared<RawWindowObservation>();
-        if(std::any_of(stages.begin(),stages.end(),[](const auto& stage){return stage.endpoint.node==102 && stage.endpoint.direction==domain::PortDirection::Output && stage.endpoint.port==0;}))
-            rawWindowTap=app.pipeline().subscribe_numeric_tap({{expected.graph_id,102,domain::PortDirection::Output,0}},
+        if(std::any_of(stages.begin(),stages.end(),[](const auto& stage){return stage.endpoint.node==102 && stage.endpoint.direction==pipeline::PortDirection::Output && stage.endpoint.port==0;}))
+            rawWindowTap=app.pipeline().subscribe_numeric_tap({{expected.graph_id,102,pipeline::PortDirection::Output,0}},
                 [raw=rawWindow,revision=revision,epoch=epoch](const DeliveredNumericFrame& frame) {
                     if(frame.delivery.graph_revision==revision && frame.delivery.epoch==epoch)raw->observe(frame);
                 },{});
@@ -536,7 +537,7 @@ class StartupSelectorProbe {
         auto* body=selector->embeddedWidget();
         editor=window->findChild<SchemeEditorWidget*>();
         if(!editor||selector->selected_input()!=1||body->findChild<QWidget*>("pipelineDataStatus"))return false;
-        if(selector->numeric_node()->inputs.size()!=4 || domain::data_outputs(*selector->numeric_node()).size()!=2 || selector->grouped_channels(QtNodes::PortType::In)!=2)return false;
+        if(selector->numeric_node()->inputs.size()!=4 || application::editor_graph::data_outputs(*selector->numeric_node()).size()!=2 || selector->grouped_channels(QtNodes::PortType::In)!=2)return false;
         inspectorScene=editor->findChild<QtNodes::DataFlowGraphicsScene*>();
         if(!inspectorScene)return false;
         emit inspectorScene->nodeSelected(1);
@@ -574,26 +575,26 @@ class StartupSelectorProbe {
         }
         return false;
     }
-    bool prepared_lane(const domain::ConfiguredProcessingNode& node,domain::PortId port) const {
+    bool prepared_lane(const application::editor_graph::ConfiguredProcessingNode& node,domain::PortId port) const {
         const auto graph=presenter.applied_numeric_graph();
         if(!graph)return false;
         NumericLiteral value;
-        return domain::resolve_preparation_value(*graph,node.id,port,value)==Status::ok&&
+        return domain::resolve_preparation_value(pipeline::core_editor_graph(*graph),node.id,port,value)==signal_contracts::Status::ok&&
             std::visit([](auto v){return std::isfinite(static_cast<double>(v))&&v>0;},value);
     }
-    bool live_lane(const domain::ConfiguredProcessingNode& node,std::size_t lane,
+    bool live_lane(const application::editor_graph::ConfiguredProcessingNode& node,std::size_t lane,
                    const QString& count,const QString& value) const {
         const auto& port=node.outputs[lane];
         const auto contract=port.contract.view();
-        const auto* numeric=std::get_if<NumericContract>(&contract);
-        if(numeric&&numeric->shape.rank==Rank::Scalar&&numeric->dtype==DType::UInt32) {
+        const auto* numeric=std::get_if<application::editor_numeric::NumericContract>(&contract);
+        if(numeric&&numeric->shape.rank==application::editor_numeric::Rank::Scalar&&numeric->dtype==application::editor_numeric::DType::UInt32) {
             return count==QStringLiteral("—")&&value==QStringLiteral("—")&&prepared_lane(node,port.id);
         }
         bool countOk=false,valueOk=false;
         const auto n=count.toULongLong(&countOk);const auto v=value.toDouble(&valueOk);
         return countOk&&n>0&&valueOk&&std::isfinite(v);
     }
-    bool live_card(QWidget* widget,const domain::ConfiguredProcessingNode& node) const {
+    bool live_card(QWidget* widget,const application::editor_graph::ConfiguredProcessingNode& node) const {
         const auto* count=widget?widget->findChild<QLabel*>("previewValues"):nullptr;
         const auto* first=widget?widget->findChild<QLabel*>("previewExactValue"):nullptr;
         if(!widget||!count||!first||!widget->property("previewActivity").toString().isEmpty())return false;
@@ -606,7 +607,7 @@ class StartupSelectorProbe {
     void print_diagnostic() {
         if(!accepted)shipped_probe::report_engine_snapshot("startup selector failure",app.pipeline().snapshot());
         const auto snapshot=presenter.client().snapshot();
-        domain::NumericProcessingGraph selectorDraft;QString selectorDraftError;
+        application::editor_graph::NumericProcessingGraph selectorDraft;QString selectorDraftError;
         const bool validDraft=editor->numeric_draft(selectorDraft,&selectorDraftError);
         std::fprintf(stderr,"selector draft group=%u valid=%d error=%s undo=%d fft_frames=%u\n",unsigned(selector->selected_input()),int(validDraft),qPrintable(selectorDraftError),editor->history().count(),fft_frames);
         print_applied_group();
@@ -616,7 +617,7 @@ class StartupSelectorProbe {
         const auto active=presenter.applied_numeric_graph();
         if(!active)return;
         for(const auto& node:active->nodes)if(node.id==200)
-            for(const auto& p:std::get<domain::TransformProcessingParameters>(node.parameters).values)if(p.key=="selected_input")
+            for(const auto& p:std::get<application::editor_graph::TransformProcessingParameters>(node.parameters).values)if(p.key=="selected_input")
                 std::fprintf(stderr,"selector applied group=%llu\n",(unsigned long long)std::visit([](auto value){return std::uint64_t(value);},std::get<NumericLiteral>(p.value)));
     }
     bool valid_delivery(const DeliveredNumericFrame& frame) const {
@@ -628,13 +629,13 @@ class StartupSelectorProbe {
     bool numeric_energy(const NumericView& numeric,double& energy) {
         for(std::size_t p=0;p<1;++p)for(std::size_t i=0;i<numeric.actual[0];++i) {
             float x=0;
-            if(load_element(numeric,{p,i,0},x)!=Status::ok||!std::isfinite(x)){bad=true;return false;}
+            if(load_element(numeric,{p,i,0},x)!=signal_contracts::Status::ok||!std::isfinite(x)){bad=true;return false;}
             energy+=double(x)*x;
         }
         return true;
     }
     void observe_fft(const DeliveredNumericFrame& frame) {
-        const auto view=frame.frame.view();
+        const auto view=pipeline::frame_view(frame.frame);
         const auto* numeric=std::get_if<NumericView>(&view.payload);
         if(view.stamp.available&&numeric&&numeric->actual[0]>0) {
             double energy=0;
@@ -644,7 +645,7 @@ class StartupSelectorProbe {
     }
     void observe_pcm(const DeliveredNumericFrame& frame) {
         const auto endpoint=frame.context->endpoint;
-        const auto view=frame.frame.view();
+        const auto view=pipeline::frame_view(frame.frame);
         if(!view.stamp.available){if(endpoint.node==200)++unavailable_frames;return;}
         const auto* numeric=std::get_if<NumericView>(&view.payload);
         if(!numeric||numeric->contract->semantic!=Semantic::PCM||numeric->contract->dtype!=DType::Float32||
@@ -661,19 +662,19 @@ class StartupSelectorProbe {
     void observe(const DeliveredNumericFrame& frame) {
         if(!valid_delivery(frame))return;
         const auto endpoint=frame.context->endpoint;
-        if(endpoint.node==10&&endpoint.direction==PortDirection::Input&&endpoint.port==0){observe_fft(frame);return;}
-        if(endpoint.direction!=PortDirection::Output||endpoint.port!=0)return;
+        if(endpoint.node==10&&endpoint.direction==pipeline::PortDirection::Input&&endpoint.port==0){observe_fft(frame);return;}
+        if(endpoint.direction!=pipeline::PortDirection::Output||endpoint.port!=0)return;
         if(endpoint.node!=1&&endpoint.node!=13&&endpoint.node!=200)return;
         observe_pcm(frame);
     }
     void observe_history(const DeliveredNumericHistoryRow& row) {
         const auto current=presenter.client().snapshot();
         if(row.event!=NumericHistoryEvent::Row||!row.compact.context||row.compact.context->endpoint.node!=7||
-           row.compact.context->endpoint.direction!=PortDirection::Output||row.compact.delivery.graph_revision!=current.graph_revision||
+           row.compact.context->endpoint.direction!=pipeline::PortDirection::Output||row.compact.delivery.graph_revision!=current.graph_revision||
            row.compact.delivery.epoch!=current.epoch||
            (revision?row.compact.delivery.graph_revision!=revision:row.compact.delivery.graph_revision<=transition_after))return;
         bad|=row.accepted_row_ordinal<=ordinal||row.filled_count!=std::min(row.accepted_row_ordinal,std::uint64_t{512})||row.capacity!=512;
-        const auto sequence=row.compact.frame.view().stamp.sequence;
+        const auto sequence=pipeline::frame_view(row.compact.frame).stamp.sequence;
         bad|=sequence<=history_sequence;
         ordinal=row.accepted_row_ordinal;history_sequence=sequence;
     }
@@ -681,7 +682,7 @@ class StartupSelectorProbe {
         QObject::connect(&presenter,&GuiPresenter::numeric_frame_ready,&witness,
             [&](const auto& frame){if(frame.context&&frame.context->endpoint.node==10)observe(frame);});
         const auto rawTap=app.pipeline().subscribe_numeric_tap(
-            {{"main",1,PortDirection::Output,0},{"main",13,PortDirection::Output,0},{"main",200,PortDirection::Output,0},{"main",7,PortDirection::Output,0}},
+            {{"main",1,pipeline::PortDirection::Output,0},{"main",13,pipeline::PortDirection::Output,0},{"main",200,pipeline::PortDirection::Output,0},{"main",7,pipeline::PortDirection::Output,0}},
             [&](DeliveredNumericFrame frame){QMetaObject::invokeMethod(&witness,[&,frame]{observe(frame);},Qt::QueuedConnection);},
             [&](DeliveredNumericHistoryRow row){QMetaObject::invokeMethod(&witness,[&,row]{observe_history(row);},Qt::QueuedConnection);});
         rawGuard.emplace(app.pipeline(),rawTap,true);
@@ -698,7 +699,7 @@ class StartupSelectorProbe {
         const auto active=presenter.applied_numeric_graph();
         if(!active)return false;
         for(const auto& node:active->nodes)if(node.id==200)
-            for(const auto& parameter:std::get<domain::TransformProcessingParameters>(node.parameters).values)
+            for(const auto& parameter:std::get<application::editor_graph::TransformProcessingParameters>(node.parameters).values)
                 if(parameter.key=="selected_input")return std::visit([choice](auto value){return value==choice;},std::get<NumericLiteral>(parameter.value));
         return false;
     }
@@ -811,7 +812,7 @@ class StartupSelectorProbe {
         model->addConnection({1,0,200,4});
         model->addConnection({1,source->port_index(QtNodes::PortType::Out,domain::sample_rate_output),200,5});
         QCoreApplication::processEvents();
-        const auto configInputs=unsigned(selector->configuration_port(QtNodes::PortType::In,domain::ConfigurationRole::SampleClock)!=QtNodes::InvalidPortIndex)+unsigned(selector->configuration_port(QtNodes::PortType::In,domain::ConfigurationRole::FrequencyGrid)!=QtNodes::InvalidPortIndex);
+        const auto configInputs=unsigned(selector->configuration_port(QtNodes::PortType::In,application::editor_graph::ConfigurationRole::SampleClock)!=QtNodes::InvalidPortIndex)+unsigned(selector->configuration_port(QtNodes::PortType::In,application::editor_graph::ConfigurationRole::FrequencyGrid)!=QtNodes::InvalidPortIndex);
         if(selector->numeric_node()->inputs.size()==6&&selector->nPorts(QtNodes::PortType::In)==6+configInputs&&model->connectionExists({1,0,200,4})&&model->connectionExists({1,source->port_index(QtNodes::PortType::Out,domain::sample_rate_output),200,5}))return true;
         std::fprintf(stderr,"selector growth inputs=%zu ports=%u config=%u edge6=%d edge7=%d possible6=%d possible7=%d\n",selector->numeric_node()->inputs.size(),selector->nPorts(QtNodes::PortType::In),configInputs,int(model->connectionExists({1,0,200,6})),int(model->connectionExists({1,source->port_index(QtNodes::PortType::Out,domain::sample_rate_output),200,7})),int(model->connectionPossible({1,0,200,6})),int(model->connectionPossible({1,source->port_index(QtNodes::PortType::Out,domain::sample_rate_output),200,7})));
         return false;
@@ -836,10 +837,10 @@ class StartupSelectorProbe {
         const auto active=presenter.applied_numeric_graph();
         if(!active||presenter.graph_request_pending()||presenter.client().snapshot().graph_revision<=before_pending)return false;
         for(const auto& node:active->nodes)if(node.id==200) {
-            domain::ResolvedProcessingNode resolved;
-            domain::ProcessingParameterView value;
-            return bool(domain::resolve_processing_node(node,numeric_editor::limits(),resolved))&&
-                   domain::resolve_processing_parameter(resolved,"selected_input",value)==Status::ok&&
+            application::editor_graph::ResolvedProcessingNode resolved;
+            application::editor_graph::ProcessingParameterView value;
+            return bool(application::editor_graph::resolve_processing_node(node,numeric_editor::limits(),resolved))&&
+                   application::editor_graph::resolve_processing_parameter(resolved,"selected_input",value)==application::editor_numeric::Status::ok&&
                    std::visit([](auto x){return x==0;},std::get<NumericLiteral>(value));
         }
         return false;
@@ -868,7 +869,7 @@ class StartupSelectorProbe {
         if(!graph)return {};
         const auto row=std::find_if(graph->nodes.begin(),graph->nodes.end(),[](const auto& node){return node.kind=="ArrayConcat";});
         if(row==graph->nodes.end())return {};
-        return std::get<NumericContract>(row->outputs[0].contract.view()).shape.extents[0].maximum;
+        return std::get<application::editor_numeric::NumericContract>(row->outputs[0].contract.view()).shape.extents[0].maximum;
     }
     std::optional<float> surface_peak(std::size_t bands) const {
         float peak=0;
@@ -1061,7 +1062,7 @@ class ExampleAutosaveProbe {
     }
     bool reject_draft(AudioNodeModel* node,const auto& good) {
         auto invalid=good;
-        std::get<domain::TransformProcessingParameters>(invalid.parameters).values={{"size",signal_contracts::NumericLiteral{std::uint64_t{63}}}};
+        std::get<application::editor_graph::TransformProcessingParameters>(invalid.parameters).values={{"size",signal_contracts::NumericLiteral{std::uint64_t{63}}}};
         node->set_numeric_node(invalid);
         // Invalid edits remain in the editable draft and are autosaved, while the
         // last successfully applied graph must remain untouched and running.

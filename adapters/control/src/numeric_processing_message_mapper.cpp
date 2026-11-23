@@ -11,6 +11,37 @@
 namespace control::numeric {
 namespace nc=bdsp_protocol::numeric_control;
 namespace {
+using Error=domain::ProcessingError;
+constexpr std::array diagnostic_categories{
+    Error::None,Error::UnsupportedVersion,Error::Limit,Error::InvalidNode,Error::UnknownKind,
+    Error::InvalidParameters,Error::InvalidPort,Error::InvalidContract,Error::IncompatiblePorts,
+    Error::MultipleInputs,Error::MissingEndpoint,Error::Cycle,Error::UnsupportedCombination,
+    Error::ResourceLimit,Error::InsufficientWorkspace,Error::PreparationValueUnavailable,
+    Error::PreparationTypeMismatch,Error::FrontendMismatch,Error::PreparationValueInvalid,
+    Error::PreparationValueOutOfRange};
+}
+std::optional<std::uint8_t> project_processing_diagnostic_category(domain::ProcessingError category) noexcept {
+    const auto found=std::ranges::find(diagnostic_categories,category);
+    if(found==diagnostic_categories.begin() || found==diagnostic_categories.end())return {};
+    return std::uint8_t(found-diagnostic_categories.begin());
+}
+std::optional<domain::ProcessingError> processing_diagnostic_category(const nc::Message& message) noexcept {
+    if(!std::holds_alternative<nc::Reply>(message.body))return {};
+    for(const auto& extension:message.extensions) {
+        if(extension.tag!=ProcessingDiagnosticCategoryTag || extension.bytes.size()!=1)continue;
+        const auto value=extension.bytes.front();
+        if(value && value<diagnostic_categories.size())return diagnostic_categories[value];
+    }
+    return {};
+}
+// CONTROL v4 assigns these reason symbols explicitly.
+domain::ProcessingReason own_diagnostic_reason(nc::DiagnosticReason reason) noexcept {
+    return static_cast<domain::ProcessingReason>(reason);
+}
+nc::DiagnosticReason project_diagnostic_reason(domain::ProcessingReason reason) noexcept {
+    return static_cast<nc::DiagnosticReason>(reason);
+}
+namespace {
 nc::Result failure(nc::Status s) { nc::Result r; r.status=s; return r; }
 bool array_parameter(std::string_view key) {
     return key=="values" || key=="gains" || key=="weights" || key=="boundaries_hz" ||
@@ -20,7 +51,7 @@ bool own_parameter_value(const nc::Parameter& source,domain::ProcessingParameter
     if(const auto* text=std::get_if<std::string_view>(&source.value)) {
         if(!array_parameter(source.key)){out=std::string(*text);return true;}
         domain::NumericArray array;
-        if(project_storage::parse_numeric_array(*text,array)!=signal_contracts::Status::ok)return false;
+        if(project_storage::parse_numeric_array(*text,array)!=project_storage::NumericArrayStatus::ok)return false;
         out=std::move(array);return true;
     }
     if(const auto* number=std::get_if<nc::Literal>(&source.value))out=*number;
@@ -39,7 +70,16 @@ template<class To> bool copy_values(std::span<const nc::Parameter> from, To& to)
 namespace {
 struct ParameterOwner {
  domain::ProcessingParameters& destination;
- template<class T> bool operator()(const T& source) const {destination=source;return true;}
+ bool operator()(const nc::ConverterParameters& source) const {
+  destination=domain::ConverterProcessingParameters{source.policy};return true;
+ }
+ bool operator()(const nc::RouteParameters& source) const {
+  destination=domain::RouteProcessingParameters{source.outputs,source.selected,source.open,source.channels_per_stream};
+  return true;
+ }
+ bool operator()(const nc::HistoryParameters& source) const {
+  destination=domain::HistoryProcessingParameters{source.capacity,source.filled_only};return true;
+ }
  bool operator()(const nc::EndpointParameters& source) const {
   domain::EndpointProcessingParameters value;
   if(!copy_values(source.values,value))return false;
@@ -52,7 +92,9 @@ struct ParameterOwner {
  }
  bool operator()(const nc::ReductionParameters& source) const {
   domain::ReduceProcessingParameters value;
-  value.operation=source.operation;value.channels=source.channels;value.rows=source.rows;
+  value.operation=static_cast<domain::NumericReduction>(source.operation);
+  value.channels=static_cast<domain::ReductionChannels>(source.channels);
+  value.rows=static_cast<domain::ReductionRows>(source.rows);
   value.selected_channels.assign(source.selected_channels.begin(),source.selected_channels.end());
   value.precision_loss=source.precision_loss;value.rounding=source.rounding;
   destination=std::move(value);return true;
@@ -66,9 +108,11 @@ struct ParameterOwner {
   destination=domain::SampleClockProcessingParameters{source.sample_rate,std::string(source.domain)};return true;
  }
  bool operator()(const nc::MixerParameters& source) const {
-  domain::MixerProcessingParameters value;value.mode=source.mode;
-  value.weights.assign(source.weights.begin(),source.weights.end());
-  value.fifo_milliseconds=source.fifo_milliseconds;value.consumption=source.consumption;
+  domain::MixerProcessingParameters value;value.mode=static_cast<domain::MixerMode>(source.mode);
+  value.weights.clear();value.weights.reserve(source.weights.size());
+  for(const auto& weight:source.weights)value.weights.push_back({weight.port,weight.weight});
+  value.fifo_milliseconds=source.fifo_milliseconds;
+  value.consumption=static_cast<domain::MixerConsumption>(source.consumption);
   destination=std::move(value);return true;
  }
 };
@@ -82,8 +126,13 @@ nc::Result validate_wire_graph(const nc::Graph& graph,const nc::Limits& limits) 
 domain::NumericProcessingGraph graph_envelope(const nc::Graph& source) {
  domain::NumericProcessingGraph graph;graph.graph_id=source.graph_id;graph.versions={source.versions.graph,source.versions.processing};
  graph.execution_interval=source.execution_interval;graph.nodes.reserve(source.nodes.size());
- graph.edges.assign(source.edges.begin(),source.edges.end());
- graph.configuration_bindings.assign(source.configuration_bindings.begin(),source.configuration_bindings.end());
+ graph.edges.reserve(source.edges.size());
+ for(const auto& edge:source.edges)
+  graph.edges.push_back({edge.from,edge.to,edge.output_port,edge.input_port,edge.conversion});
+ graph.configuration_bindings.reserve(source.configuration_bindings.size());
+ for(const auto& binding:source.configuration_bindings)
+  graph.configuration_bindings.push_back({binding.from,binding.to,
+    static_cast<domain::ConfigurationRole>(binding.output),static_cast<domain::ConfigurationRole>(binding.input)});
  return graph;
 }
 struct GraphOwner {
@@ -92,7 +141,7 @@ struct GraphOwner {
  nc::Result ports(std::span<const nc::Port> source,std::vector<domain::ProcessingPort>& destination) {
   destination.reserve(source.size());
   for(const auto& port:source) {
-   domain::ProcessingPort value;value.id=port.id;value.direction=port.direction;
+   domain::ProcessingPort value;value.id=port.id;value.direction=static_cast<domain::PortDirection>(port.direction);
    const auto status=domain::own_processing_contract(port.contract,limits.frame,limits.arena_bytes-owned,value.contract);
    if(status!=signal_contracts::Status::ok || value.contract.owned_bytes()>limits.arena_bytes-owned)return failure(nc::Status::Limit);
    owned+=value.contract.owned_bytes();destination.push_back(std::move(value));
@@ -195,7 +244,16 @@ struct ValueProjection {
 struct ParameterProjection {
  std::vector<nc::Parameter>& values;
  std::vector<std::string>& encoded;
- template<class T> nc::Parameters operator()(const T& value) const {return value;}
+ std::vector<nc::MixerInputWeight>& weights;
+ nc::Parameters operator()(const domain::ConverterProcessingParameters& value) const {
+  return nc::ConverterParameters{value.policy};
+ }
+ nc::Parameters operator()(const domain::RouteProcessingParameters& value) const {
+  return nc::RouteParameters{value.outputs,value.selected,value.open,value.channels_per_stream};
+ }
+ nc::Parameters operator()(const domain::HistoryProcessingParameters& value) const {
+  return nc::HistoryParameters{value.capacity,value.filled_only};
+ }
  void fields(std::span<const domain::ProcessingParameter> source) const {
   encoded.reserve(source.size());
   for(const auto& field:source)values.push_back({field.key,std::visit(ValueProjection{encoded},field.value)});
@@ -207,17 +265,29 @@ struct ParameterProjection {
   fields(value.values);return nc::TransformParameters{values};
  }
  nc::Parameters operator()(const domain::ReduceProcessingParameters& value) const {
-  return nc::ReductionParameters{value.operation,value.channels,value.rows,value.selected_channels,value.precision_loss,value.rounding};
+  return nc::ReductionParameters{static_cast<nc::NumericReduction>(value.operation),
+    static_cast<nc::ReductionChannels>(value.channels),static_cast<nc::ReductionRows>(value.rows),
+    value.selected_channels,value.precision_loss,value.rounding};
  }
  nc::Parameters operator()(const domain::SignalGeneratorProcessingParameters& value) const{return nc::GeneratorParameters{value.oscillators};}
  nc::Parameters operator()(const domain::SampleClockProcessingParameters& value) const{return nc::ClockParameters{value.sample_rate,value.domain};}
  nc::Parameters operator()(const domain::MixerProcessingParameters& value) const {
-  return nc::MixerParameters{value.mode,value.weights,value.fifo_milliseconds,value.consumption};
+  weights.reserve(value.weights.size());
+  for(const auto& weight:value.weights)weights.push_back({weight.port,weight.weight});
+  return nc::MixerParameters{static_cast<nc::MixerMode>(value.mode),weights,value.fifo_milliseconds,
+    static_cast<nc::MixerConsumption>(value.consumption)};
  }
 };
 void project_ports(std::span<const domain::ProcessingPort> source,std::vector<nc::Port>& destination) {
- for(const auto& port:source)destination.push_back({port.id,port.direction,port.contract.view()});
+ for(const auto& port:source)destination.push_back({port.id,static_cast<nc::PortDirection>(port.direction),port.contract.view()});
 }
+}
+nc::Result ParametersProjection::assign(const domain::ProcessingParameters& source,const nc::Limits& limits) {
+    ProjectionBounds bounds{limits};
+    if(!std::visit([&](const auto& parameter){return bounds(parameter);},source))return failure(nc::Status::Limit);
+    values_.clear();encoded_.clear();weights_.clear();
+    wire=std::visit(ParameterProjection{values_,encoded_,weights_},source);
+    return {};
 }
 struct GraphProjection::Storage {
  domain::NumericProcessingGraph graph;
@@ -225,24 +295,34 @@ struct GraphProjection::Storage {
  std::vector<std::vector<nc::Port>> inputs,outputs;
  std::vector<std::vector<nc::Parameter>> parameters;
  std::vector<std::vector<std::string>> encoded_arrays;
+ std::vector<std::vector<nc::MixerInputWeight>> weights;
+ std::vector<nc::Edge> edges;
+ std::vector<nc::ConfigurationBinding> bindings;
  nc::Graph wire;
  void prepare(const domain::NumericProcessingGraph& source) {
   graph=source;const auto count=graph.nodes.size();nodes.reserve(count);
-  inputs.resize(count);outputs.resize(count);parameters.resize(count);encoded_arrays.resize(count);
+  inputs.resize(count);outputs.resize(count);parameters.resize(count);encoded_arrays.resize(count);weights.resize(count);
  }
  void project_node(std::size_t index) {
   const auto& source=graph.nodes[index];nc::Node node;
   node.id=source.id;node.kind=source.kind;node.enabled=source.enabled;
   project_ports(source.inputs,inputs[index]);project_ports(source.outputs,outputs[index]);
   node.inputs=inputs[index];node.outputs=outputs[index];
-  node.parameters=std::visit(ParameterProjection{parameters[index],encoded_arrays[index]},source.parameters);
+  node.parameters=std::visit(ParameterProjection{parameters[index],encoded_arrays[index],weights[index]},source.parameters);
   nodes.push_back(node);
  }
  void project() {
   for(std::size_t index=0;index<graph.nodes.size();++index)project_node(index);
+  edges.reserve(graph.edges.size());
+  for(const auto& edge:graph.edges)
+   edges.push_back({edge.from,edge.to,edge.output_port,edge.input_port,edge.conversion});
+  bindings.reserve(graph.configuration_bindings.size());
+  for(const auto& binding:graph.configuration_bindings)
+   bindings.push_back({binding.from,binding.to,
+    static_cast<nc::ConfigurationRole>(binding.output),static_cast<nc::ConfigurationRole>(binding.input)});
   const nc::GraphVersions versions{bdsp_protocol::document_version,graph.versions.graph,graph.versions.processing,
       bdsp_protocol::control_version,bdsp_protocol::processing_data_version};
-  wire={graph.graph_id,versions,nodes,graph.edges,graph.execution_interval,graph.configuration_bindings};
+  wire={graph.graph_id,versions,nodes,edges,graph.execution_interval,bindings};
  }
 };
 GraphProjection::GraphProjection()=default;
@@ -264,7 +344,7 @@ nc::Reply maximum_reply(const nc::Graph& graph,const nc::Capabilities& capabilit
  nc::Reply reply;reply.command=nc::CommandId::Capabilities;reply.error=nc::Error::Validation;
  reply.diagnostic.node=std::numeric_limits<std::int32_t>::min();
  reply.diagnostic.port=std::numeric_limits<std::uint16_t>::max();reply.diagnostic.edge=maximum;
- reply.diagnostic.parameter=parameter;reply.diagnostic.reason=domain::ProcessingReason::ProfileEncoding;reply.state.lifecycle=nc::Lifecycle::Running;reply.state.run_intent=true;
+ reply.diagnostic.parameter=parameter;reply.diagnostic.reason=nc::DiagnosticReason::ProfileEncoding;reply.state.lifecycle=nc::Lifecycle::Running;reply.state.run_intent=true;
  reply.state.revision=reply.state.token=maximum;reply.state.applied=graph;
  reply.state.resources={maximum,maximum,maximum,maximum,maximum};reply.capabilities=capabilities;return reply;
 }
@@ -288,7 +368,10 @@ nc::Result reply_envelope_fits(const domain::NumericProcessingGraph& graph,const
  nc::Message message;
  message.client=message.session=message.epoch=message.request=message.expected_revision=std::numeric_limits<std::uint64_t>::max();
  message.body=maximum_reply(projection.wire(),capabilities,parameter);
- std::array<std::uint8_t,16> revisions{};nc::Extension extension{1024,revisions};message.extensions=std::span(&extension,1);
+ std::array<std::uint8_t,16> revisions{};
+ const std::array<std::uint8_t,1> category{1};
+ const std::array extensions{nc::Extension{1024,revisions},nc::Extension{ProcessingDiagnosticCategoryTag,category}};
+ message.extensions=std::span(extensions).first(supports_processing_diagnostic_category(limits)?2:1);
  return measure_reply_envelope(message,limits);
 }
 }

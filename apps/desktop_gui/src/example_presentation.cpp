@@ -1,3 +1,5 @@
+#include <core_app/editor_example_graph.h>
+#include <application/editor_contracts.h>
 #include <core_app/example_presentation.h>
 #include <core_app/plot_composition.h>
 #include <core_app/scheme_editor/numeric_editor_model.h>
@@ -8,17 +10,17 @@
 #include <QJsonDocument>
 #include <algorithm>
 namespace {
-QString view_key(const QString& device,const QString& graph,domain::NodeId id) {
+QString view_key(const QString& device,const QString& graph,application::editor_graph::NodeId id) {
     return QString::fromLatin1(QJsonDocument(QJsonArray{device,graph,id}).toJson(QJsonDocument::Compact).toHex());
 }
-QJsonArray sections_for(const NumericExampleGraph& example,domain::NodeId view) {
+QJsonArray sections_for(const NumericExampleGraph& example,application::editor_graph::NodeId view) {
     QJsonArray result;
     for(const auto& section:example.sections)if(section.view==view)
         result.append(QJsonObject{{"label",QString::fromUtf8(section.label)},
             {"begin",qint64(section.begin)},{"count",qint64(section.count)}});
     return result;
 }
-void configure_compact_layout(QJsonObject& view,const NumericExampleGraph& example,domain::NodeId id) {
+void configure_compact_layout(QJsonObject& view,const NumericExampleGraph& example,application::editor_graph::NodeId id) {
     for(const auto& layout:example.compact_layouts)if(layout.view==id) {
         QJsonArray boundaries;for(double value:layout.broadband_centers_hz)boundaries.append(value);
         auto sections=sections_for(example,id);if(!sections.isEmpty())sections.removeLast();
@@ -54,7 +56,7 @@ void apply_stream_labels(NumericEditorGraphModel* model,const NumericExampleStre
     presentation["stream_names"]=labels;
     node->set_presentation(presentation);
 }
-QJsonArray port_order_json(const std::vector<domain::PortId>& ports) {
+QJsonArray port_order_json(const std::vector<application::editor_graph::PortId>& ports) {
     QJsonArray result;
     for(const auto port:ports)result.append(int(port));
     return result;
@@ -82,7 +84,7 @@ void configure_research_modes(QJsonObject& view,std::string_view kind) {
     if(kind=="ClassicSpectrogramView")view["plot_modes"]=QJsonArray{"classic2d"};
 }
 QJsonObject matrix_view_preferences(const NumericExampleGraph& example,const QString& device,const QString& graph,
-    const domain::ConfiguredProcessingNode& node) {
+    const application::editor_graph::ConfiguredProcessingNode& node) {
     const auto id=node.id;
         QJsonObject view{{"node",id},{"device",device},{"graph",graph},
             {"kind",QString::fromStdString(node.kind)},{"instance",0},{"open",true},
@@ -97,9 +99,10 @@ QJsonObject matrix_view_preferences(const NumericExampleGraph& example,const QSt
 
 QJsonObject example_view_preferences(const NumericExampleGraph& example,const QString& device,const QString& graph) {
     QJsonObject preferences;
+    const auto editor=editor_example_graph(example);
     for(const auto id:example.audio_matrix_views) {
-        const auto node=std::find_if(example.graph.nodes.begin(),example.graph.nodes.end(),[=](const auto& value){return value.id==id;});
-        if(node==example.graph.nodes.end())continue;
+        const auto node=std::find_if(editor.nodes.begin(),editor.nodes.end(),[=](const auto& value){return value.id==id;});
+        if(node==editor.nodes.end())continue;
         const auto key=view_key(device,graph,id);
         preferences[key]=matrix_view_preferences(example,device,graph,*node);
     }
@@ -111,10 +114,20 @@ QJsonObject example_presentation(const NumericExampleGraph& example,const QStrin
         {"show_raw_samples",true},{"show_amplitudes",true},{"show_test_amplitudes",true},
         {"show_spectrogram",true},{"show_data_flow",true}};
 }
-void apply_example_labels(NumericEditorGraphModel* model,const NumericExampleGraph& example) {
-    if(!model)return;
+static void apply_piano_first_note(NumericEditorGraphModel* model,int id,unsigned first) {
+    auto* node=model->delegateModel<AudioNodeModel>(id);
+    if(!node)return;
+    auto options=node->presentation();options["first_midi"]=int(first);
+    node->set_presentation(options);
+}
+static void apply_example_node_labels(NumericEditorGraphModel* model,const NumericExampleGraph& example) {
     for(const auto& names:example.scalar_names)apply_scalar_labels(model,names);
     for(const auto& stream:example.streams)apply_stream_labels(model,stream);
     for(const auto& name:example.node_names)apply_node_label(model,name);
+}
+void apply_example_labels(NumericEditorGraphModel* model,const NumericExampleGraph& example) {
+    if(!model)return;
+    apply_example_node_labels(model,example);
     for(const auto& order:example.port_orders)apply_port_order(model,order);
+    for(const auto& [id,first]:example.piano_first_notes)apply_piano_first_note(model,id,first);
 }

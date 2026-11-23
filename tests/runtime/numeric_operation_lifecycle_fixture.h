@@ -148,11 +148,11 @@ inline NumericProcessingGraph graph_for(const ConfiguredProcessingNode& node) {
 struct Running {
     NumericProcessingGraph graph;GraphExecutor executor{profile()};Capture capture;std::uint64_t sequence=0;
     explicit Running(ConfiguredProcessingNode node):graph(graph_for(node)) {auto prepared=prepare(graph);apply(std::move(prepared));}
-    application::PreparedExecution prepare(const NumericProcessingGraph& next) {
-        auto p=profile();application::PreparedExecution result;
+    graph_core::PreparedExecution prepare(const NumericProcessingGraph& next) {
+        auto p=profile();graph_core::PreparedExecution result;
         require(executor.prepare_numeric(next,{p.admission,p.resources},result)==Status::ok,"prepare numeric lifecycle graph");return result;
     }
-    void apply(application::PreparedExecution&& next) {require(executor.apply(std::move(next))==Status::ok,"apply prepared lifecycle graph");}
+    void apply(graph_core::PreparedExecution&& next) {require(executor.apply(std::move(next))==Status::ok,"apply prepared lifecycle graph");}
     template<class T> void push(NodeId source,std::span<const T> values) {
         const auto value=std::get<NumericContract>(graph.nodes[std::size_t(source-1)].outputs[0].contract.view());
         std::array<T,64> storage{};const auto maximum=std::size_t(value.shape.extents[0].maximum);

@@ -2,7 +2,7 @@
 
 #include <core_app/main_window.h>
 #include <core_app/scheme_editor/editor_widget.h>
-#include <desktop/numeric_project_document.h>
+#include <desktop/editor_project_access.h>
 #include <QtNodes/DataFlowGraphicsScene>
 #include <QtNodes/GraphicsView>
 #include <QApplication>
@@ -16,7 +16,7 @@ namespace editor_ui_test_fixture {
 using Check = void (*)(bool, const char*);
 
 inline bool save_project(const QString& path,
-                         const domain::NumericProcessingGraph& graph,
+                         const auto& graph,
                          const desktop::NumericDraftPresentation& presentation,
                          Check check) {
     desktop::NumericProjectDocument document;

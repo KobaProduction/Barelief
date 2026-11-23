@@ -1,6 +1,8 @@
+#include "../support/numeric_delivery_access.h"
 #include "../support/test_assertions.h"
 #include "numeric_render_fixture.h"
 #include <core_app/numeric_view_adapter.h>
+#include <core_app/plot_composition.h>
 #include <barelief/charts/line.h>
 #include <barelief/charts/freq.h>
 #include <barelief/ui_text.h>
@@ -33,8 +35,8 @@ struct Storage {
 };
 auto context(const NumericContract& contract,int node) {
     auto result=std::make_shared<pipeline::NumericDeliveryContext>();
-    result->endpoint={"display-regression",node,domain::PortDirection::Input,0};
-    CHECK(domain::own_processing_contract(contract,limits,4096,result->contract)==Status::ok);
+    result->endpoint={"display-regression",node,pipeline::PortDirection::Input,0};
+    CHECK(pipeline::own_processing_contract(contract,limits,4096,result->contract)==Status::ok);
     return result;
 }
 NumericContract scalar_contract() {
@@ -68,7 +70,7 @@ void hidden_scalar_and_contract_transition() {
     CHECK(!metrics.value_available(0));target.visible=true;
     CHECK(adapter.render(ctx->endpoint,0,target)==Status::ok);CHECK(metrics.exact_value(0)=="129");
     CHECK(adapter.render(other->endpoint,0,target)==Status::ok);CHECK(metrics.exact_value(9)=="1129" && metrics.exact_value(0)=="129");
-    pipeline::DeliveredNumericFrame unavailable{ctx,{1,1},{},Status::unavailable};
+    pipeline::DeliveredNumericFrame unavailable{ctx,{1,1},{},pipeline::SessionStatus::unavailable};
     CHECK(adapter.accept(unavailable)==Status::unavailable);
     CHECK(adapter.render(ctx->endpoint,0,target)==Status::unavailable);
     CHECK(!metrics.value_available(0) && metrics.exact_value(9)=="1129");
@@ -95,7 +97,7 @@ void unavailable_history_projection(presentation::NumericViewAdapter& adapter,co
     SpectrogramGraph surface;target=render_fixture::Target{nullptr,&surface,&label,target.visible};
     CHECK(adapter.render(ctx->endpoint,0,target)==Status::malformed);
     CHECK(surface.projected_history_frames()==3);
-    pipeline::DeliveredNumericFrame unavailable{ctx,{3,5},{},Status::unavailable};
+    pipeline::DeliveredNumericFrame unavailable{ctx,{3,5},{},pipeline::SessionStatus::unavailable};
     CHECK(adapter.accept_history_snapshot(unavailable,6,3)==Status::unavailable);
     CHECK(adapter.render(ctx->endpoint,0,target)==Status::unavailable);
     CHECK(label.text()==ui::text("Renderer projection unavailable"));
@@ -113,7 +115,7 @@ auto hidden_history_snapshot(Storage& storage,const NumericContract& history,con
         for(std::size_t i=0;i<filled;++i){values[(3-filled+i)*2]=ordinal-filled+i+1;values[(3-filled+i)*2+1]=ordinal-filled+i+2;}
         const std::array<PlaneLayout,1> planes{{{0,{16,8}}}};
         FrameStamp stamp;stamp.sequence=ordinal;stamp.producer_epoch=8;
-        pipeline::DeliveredNumericFrame result{ctx,{3,5},{},Status::ok};
+        pipeline::DeliveredNumericFrame result{ctx,{3,5},{},pipeline::SessionStatus::ok};
         CHECK(retain_frame({stamp,NumericView{&history,std::as_bytes(std::span(values)),planes,{3,2},{3,0}}},limits,storage.p,storage.m,result.frame)==Status::ok);
         return result;
 }
@@ -170,7 +172,7 @@ void scalar_timed_readout() {
     CHECK(adapter.render(ctx->endpoint,0,render_fixture::Target{nullptr,nullptr,nullptr,true,nullptr,&pie})==Status::incompatible_contract);
     CHECK(adapter.accept(scalar(storage,ctx,contract,141,std::numeric_limits<std::uint64_t>::max()))==Status::ok);
     CHECK(adapter.render(ctx->endpoint,0,target)==Status::ok);CHECK(metrics.exact_value(0)=="18446744073709551615");
-    pipeline::DeliveredNumericFrame unavailable{ctx,{1,1},{},Status::unavailable};
+    pipeline::DeliveredNumericFrame unavailable{ctx,{1,1},{},pipeline::SessionStatus::unavailable};
     CHECK(adapter.accept(unavailable)==Status::unavailable);CHECK(adapter.render(ctx->endpoint,0,target)==Status::unavailable);
     CHECK(!metrics.value_available(0));
     CHECK(adapter.accept(scalar(storage,ctx,contract,142,40,{1,1},400))==Status::ok);
@@ -248,7 +250,7 @@ void explicit_matrix_axes(NumericContract& contract,render_fixture::Target& targ
     encode(band_coordinates,0,70);encode(band_coordinates,1,95);for(std::size_t bin=0;bin<3;++bin)encode(bin_coordinates,bin,double(bin)*.25);
     const auto ctx=deliver(4,band_coordinates,bin_coordinates);
     CHECK(surface.projected_axis_metadata().column(2)==.5 && image.row_coordinate(1)==95);
-    pipeline::DeliveredNumericFrame unavailable{ctx,{1,1},{},Status::unavailable};
+    pipeline::DeliveredNumericFrame unavailable{ctx,{1,1},{},pipeline::SessionStatus::unavailable};
     CHECK(adapter.accept(unavailable)==Status::unavailable && adapter.render(ctx->endpoint,0,target)==Status::unavailable);
     CHECK(surface.projected_history_frames()==0 && image.value_count()==0);}
 
@@ -399,7 +401,7 @@ void number_history_vector_line_projection() {
     FrameStamp stamp;stamp.producer_epoch=9;stamp.sequence=4;stamp.timestamp_ticks=4;
     // Full history snapshots use retain_frame (rather than the live-frame
     // delivery function, which deliberately rejects ring storage).
-    pipeline::DeliveredNumericFrame frame{ctx,{1,1},{},Status::ok};
+    pipeline::DeliveredNumericFrame frame{ctx,{1,1},{},pipeline::SessionStatus::ok};
     const auto retained=retain_frame({stamp,numeric},limits,storage.p,storage.m,frame.frame);
     CHECK(retained==Status::ok);
     LineChartView chart;render_fixture::Target target{&chart,nullptr,nullptr,true};
@@ -410,7 +412,7 @@ void number_history_vector_line_projection() {
         std::span(&plane,1),{4,1},{4,2,{}},
         {{std::as_bytes(std::span(partial_seconds)),{}}}};
     auto partial_stamp=stamp;partial_stamp.sequence=3;
-    pipeline::DeliveredNumericFrame partial{ctx,{1,1},{},Status::ok};
+    pipeline::DeliveredNumericFrame partial{ctx,{1,1},{},pipeline::SessionStatus::ok};
     CHECK(retain_frame({partial_stamp,partial_view},limits,storage.p,storage.m,partial.frame)==Status::ok);
     CHECK(adapter.accept_history_snapshot(partial,3,2)==Status::ok);
     CHECK(adapter.render(ctx->endpoint,0,target)==Status::ok);
@@ -561,7 +563,7 @@ void fft_product_and_phase_axes() {
             static void output(void* self,const NumericPortFrameView& event){
                 auto& o=*static_cast<Observation*>(self);const bool isPhase=event.identity.node==4 && event.identity.port==1;
                 if(!event.frame.stamp.available || (!isPhase && event.identity.node!=5))return;
-                auto context=std::make_shared<pipeline::NumericDeliveryContext>();context->endpoint={"fft-axis-pipeline",event.identity.node,PortDirection::Output,event.identity.port};
+                auto context=std::make_shared<pipeline::NumericDeliveryContext>();context->endpoint={"fft-axis-pipeline",event.identity.node,pipeline::PortDirection::Output,event.identity.port};
                 context->retention_owner=o.arena;
                 CHECK(own_processing_contract(*std::get<NumericView>(event.frame.payload).contract,o.limits,65536,context->contract)==Status::ok);
                 CHECK(pipeline::retain_numeric_delivery(context,{1,1},event.frame,event.status,o.limits,o.arena->p,o.arena->m,isPhase?o.phase:o.spectrum)==Status::ok);
@@ -674,7 +676,7 @@ void send_resize_history(Storage& storage,const NumericContract& history,const a
         // A hot notice alone never appends a graph-owned row.
         pipeline::DeliveredNumericHistoryRow notice;notice.compact.context=ctx;notice.compact.delivery={ordinal,1};
         CHECK(adapter.accept(notice)==Status::would_block);
-        pipeline::DeliveredNumericFrame snapshot{ctx,{ordinal,1},{},Status::ok};stamp.sequence=ordinal;
+        pipeline::DeliveredNumericFrame snapshot{ctx,{ordinal,1},{},pipeline::SessionStatus::ok};stamp.sequence=ordinal;
         NumericView view{&history,std::as_bytes(std::span(values)),full_planes,{capacity,2},{capacity,0},{{times,{}}}};
         CHECK(retain_frame({stamp,view},limits,storage.p,storage.m,snapshot.frame)==Status::ok);
         CHECK(adapter.accept_history_snapshot(snapshot,ordinal,filled)==Status::ok);
@@ -699,7 +701,7 @@ void resize_history_cases(Storage& storage,NumericContract& history,auto& ctx,pr
     CHECK(surface.projected_axis_metadata().time_coordinates && surface.projected_axis_metadata().ages==std::vector<double>({0,4}));
     CHECK(surface.camera_state()==camera && surface.projected_scene_geometry().scaleX==footprint.scaleX);
     NumericView unavailable{&history};stamp.available=false;
-    pipeline::DeliveredNumericFrame marker{ctx,{6,1},{},Status::unavailable};
+    pipeline::DeliveredNumericFrame marker{ctx,{6,1},{},pipeline::SessionStatus::unavailable};
     CHECK(retain_frame({stamp,unavailable},limits,storage.p,storage.m,marker.frame)==Status::ok);
     CHECK(adapter.accept_history_snapshot(marker,4,2)==Status::would_block);
     CHECK(adapter.render(ctx->endpoint,0,target)==Status::ok);
@@ -720,7 +722,7 @@ void fixed_capacity_history_and_resize() {
     const std::array<float,8> zero{};const std::array<std::byte,32> zero_times{};
     NumericView full{&history,std::as_bytes(std::span(zero)),full_planes,{4,2},{4,0},{{zero_times,{}}}};
     FrameStamp stamp;stamp.producer_epoch=7;
-    pipeline::DeliveredNumericFrame initial{ctx,{1,1},{},Status::unavailable};
+    pipeline::DeliveredNumericFrame initial{ctx,{1,1},{},pipeline::SessionStatus::unavailable};
     CHECK(adapter.accept_history_snapshot(initial,0,0)==Status::unavailable);
     CHECK(adapter.render(ctx->endpoint,0,target)==Status::unavailable);
     CHECK(surface.projected_history_frames()==0); // No GUI-generated matrix without core payload.
@@ -729,7 +731,7 @@ void fixed_capacity_history_and_resize() {
     CHECK(adapter.render(ctx->endpoint,0,target)==Status::unavailable);
     CHECK(surface.projected_history_frames()==4 && surface.projected_history_capacity()==4);
     CHECK(surface.projected_status().contains("unavailable"));
-    initial.status=Status::ok;
+    initial.status=pipeline::SessionStatus::ok;
     CHECK(adapter.accept_history_snapshot(initial,0,0)==Status::ok);
     CHECK(adapter.render(ctx->endpoint,0,target)==Status::ok);
     CHECK(surface.projected_history_frames()==4 && surface.projected_history_capacity()==4 && label.text().contains("0"));
@@ -751,7 +753,7 @@ void verify_initial_history_trail(pipeline::HistoryPresentation& trail,const pip
     const auto* reused_storage=reusable[0].data();trail.render_snapshot_into(reusable);
     CHECK(reusable==rows && reusable[0].data()==reused_storage);
     const auto axes=trail.render_axes();CHECK(axes.seconds && axes.ages==std::vector<double>({0,.25,.5}));
-    CHECK(axes.column_coordinates && axes.column_unit==NumericUnit::Hertz && axes.columns==std::vector<double>({70,95}));
+    CHECK(axes.column_coordinates && axes.column_unit==pipeline::SessionNumericUnit::Hertz && axes.columns==std::vector<double>({70,95}));
 }
 void verify_history_axis_switches(presentation::NumericViewAdapter& adapter,
     const std::shared_ptr<const pipeline::NumericDeliveryContext>& ctx,const pipeline::DeliveredNumericFrame& snapshot,
@@ -811,7 +813,7 @@ void advance_history_snapshot(Storage& storage,const NumericContract& history,
     const std::array<std::uint64_t,6> fresh_values{2,3,3,4,4,5};
     const auto fresh_times=coordinates(std::array<double,3>{.75,1.,1.25});
     NumericView fresh{&history,std::as_bytes(std::span(fresh_values)),planes,{3,2},{3,0},{{fresh_times,columns}}};
-    pipeline::DeliveredNumericFrame fresh_snapshot{ctx,{3,5},{},Status::ok};
+    pipeline::DeliveredNumericFrame fresh_snapshot{ctx,{3,5},{},pipeline::SessionStatus::ok};
     CHECK(retain_frame({stamp,fresh},limits,storage.p,storage.m,fresh_snapshot.frame)==Status::ok);
     CHECK(trail.accept_snapshot(fresh_snapshot,81,3)==Status::ok);
     CHECK(trail.render_snapshot()[0][0]==2 && trail.render_snapshot()[2][1]==5);
@@ -839,7 +841,7 @@ void cold_history_resynchronization() {
     const auto columns=coordinates(std::array<double,2>{70.,95.});
     NumericView full{&history,std::as_bytes(std::span(values)),planes,{3,2},{3,1},{{times,columns}}};
     FrameStamp stamp;stamp.sequence=500;stamp.producer_epoch=8;stamp.generation=17;
-    pipeline::DeliveredNumericFrame snapshot{ctx,{3,5},{},Status::ok};
+    pipeline::DeliveredNumericFrame snapshot{ctx,{3,5},{},pipeline::SessionStatus::ok};
     CHECK(retain_frame({stamp,full},limits,storage.p,storage.m,snapshot.frame)==Status::ok);
     // Hot callbacks still refuse the full matrix.
     pipeline::DeliveredNumericFrame forbidden;
@@ -932,7 +934,7 @@ void piano_visibility_fences(NumericPianoView& piano,presentation::NumericViewAd
     CHECK(piano.presentation_model()->state().value("levels").toList().value(9).toDouble()==1);
     ui::Theme::instance().set(oldTheme);ui::Language::instance().set(oldLanguage);
     piano.set_first_midi(70);CHECK(piano.value_count()==0);piano.set_first_midi(60);CHECK(adapter.render(ctx->endpoint,0,target)==Status::ok);
-    auto unavailable=frame;unavailable.status=Status::unavailable;CHECK(adapter.accept(unavailable)==Status::unavailable);CHECK(adapter.render(ctx->endpoint,0,target)==Status::unavailable && piano.value_count()==0);
+    auto unavailable=frame;unavailable.status=pipeline::SessionStatus::unavailable;CHECK(adapter.accept(unavailable)==Status::unavailable);CHECK(adapter.render(ctx->endpoint,0,target)==Status::unavailable && piano.value_count()==0);
     CHECK(!piano.set_values({-1}) && piano.value_count()==0);
 }
 
@@ -994,7 +996,7 @@ NumericContract generic_negative_history_contract(){
 pipeline::DeliveredNumericFrame generic_negative_history_frame(Storage& storage){
     const auto contract=generic_negative_history_contract();auto ctx=context(contract,87);
     const std::array<float,4> values{1,2,3,4};const std::array<PlaneLayout,1> planes{{{0,{8,4}}}};
-    pipeline::DeliveredNumericFrame frame{ctx,{1,1},{},Status::ok};
+    pipeline::DeliveredNumericFrame frame{ctx,{1,1},{},pipeline::SessionStatus::ok};
     CHECK(retain_frame({{},NumericView{&contract,std::as_bytes(std::span(values)),planes,{2,2}}},limits,storage.p,storage.m,frame.frame)==Status::ok);
     return frame;
 }
@@ -1018,6 +1020,20 @@ void generic_negative_history_coordinates(){
     CHECK(image.source_axis_metadata().column_title_key=="Column coordinate (Z)" && image.source_axis_metadata().columns==std::vector<double>({-3,-1}));
     generic_history_index_mapping(adapter,target,frame.context->endpoint,surface);
 }
+static void view_shape_rules() {
+    namespace editor=application::editor_numeric;
+    editor::NumericContract value;
+    value.channel_order=std::span(channels);
+    CHECK(presentation::accepts_plot_contract("ScalarView",value));
+    CHECK(presentation::accepts_plot_contract("FFTView",value));
+    CHECK(!presentation::accepts_plot_contract("SpectrogramView",value));
+    value.shape.rank=editor::Rank::Matrix;
+    CHECK(presentation::accepts_plot_contract("SpectrogramView",value));
+    CHECK(!presentation::accepts_plot_contract("ScalarView",value));
+    CHECK(!presentation::accepts_plot_contract("CompactSpectrogramView",value));
+    value.dtype=editor::DType::UInt8;value.semantic=editor::Semantic::History;value.shape.extents[1]={96,96};
+    CHECK(presentation::accepts_plot_contract("CompactSpectrogramView",value));
+}
 int main(int argc,char** argv) {
     recycled_snapshot_leases();
     QApplication app(argc,argv);ui::Language::instance().set("en");
@@ -1025,6 +1041,7 @@ int main(int argc,char** argv) {
     QFontDatabase::addApplicationFont(QDir(qEnvironmentVariable("WINDIR")).filePath("Fonts/segoeui.ttf"));app.setFont(QFont("Segoe UI",9));
 #endif
     generic_negative_history_coordinates();
+    view_shape_rules();
     value_scale_metadata();
     piano_projection();
     for(bool pooled:{false,true}) {

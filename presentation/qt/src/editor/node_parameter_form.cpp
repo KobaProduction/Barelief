@@ -1,3 +1,4 @@
+#include <application/editor_contracts.h>
 #include "core_app/scheme_editor/node_parameter_form.h"
 #include "core_app/ui/field_row.h"
 #include "core_app/ui/collapsible_section.h"
@@ -36,7 +37,7 @@ QString optionLabel(const NodeParameterModel::Option& option) {
 QVariant optionData(const NodeParameterModel::Value& value) {
     return std::visit([](const auto& item)->QVariant {
         using T=std::decay_t<decltype(item)>;
-        if constexpr(std::is_same_v<T,signal_contracts::NumericLiteral>)return {};
+        if constexpr(std::is_same_v<T,application::editor_numeric::NumericLiteral>)return {};
         else return QVariant::fromValue(item);
     },value);
 }

@@ -1,3 +1,4 @@
+include_rules = ['-dsp_kernels', '-signal_contracts', '-bdsp_protocol', '-wled_protocol', '-BDSP', '-graph_core/detail']
 # Prepared MIR connects to the existing local research composition.
 specific_include_rules = {
     r"^research_gui_engine[.]cpp$": [

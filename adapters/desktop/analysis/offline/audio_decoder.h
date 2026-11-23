@@ -1,6 +1,6 @@
 #pragma once
 #include <QString>
-#include <dsp_kernels/frequency_profile.h>
+#include <application/frequency_analysis.h>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -12,7 +12,7 @@ class AudioDecoder {
     AudioDecoder();
     ~AudioDecoder();
     bool open(const QString& path, QString& error,
-              dsp_kernels::ChannelPolicy policy=dsp_kernels::ChannelPolicy::Mean,
+              application::frequency_analysis::ChannelPolicy policy=application::frequency_analysis::ChannelPolicy::Mean,
               std::uint32_t channel_index=0);
     bool read(std::span<float> mono, std::size_t& frames, QString& error);
     std::uint32_t sample_rate() const;

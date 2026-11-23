@@ -100,7 +100,7 @@ def run_track(args, track, roots, binary_hash):
             "processed_extents": measurement["processed_extents"], "reference_semantics": reference["provenance"],
             "configuration_id": measurement["configuration_id"], "profile_id": measurement["profile"]["id"],
             "runner_exit_code": completed.returncode, "complete": measurement["complete"], "processing_status": measurement["processing_status"],
-            "frame_cpu_us": measurement["telemetry"]["frame_cpu_us"], "packet_cpu_us": measurement["telemetry"]["packet_cpu_us"]}
+            "frame_cpu_us": measurement["telemetry"]["frame_cpu_us"], "packet_elapsed_us": measurement["telemetry"]["packet_elapsed_us"]}
 
 
 def main():

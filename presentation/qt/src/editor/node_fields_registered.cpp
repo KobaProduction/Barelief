@@ -1,12 +1,12 @@
+#include <application/editor_contracts.h>
 #include "node_field_builder.h"
 #include "parameter_field_specs.h"
 #include "numeric_graph_draft.h"
-#include <project_storage/numeric_array_codec.h>
-#include <domain/numeric/matrix_center.h>
+#include <application/editor_storage.h>
 #include <algorithm>
 #include <array>
 #include <stdexcept>
-using namespace domain;using namespace signal_contracts;
+using namespace application::editor_graph;using namespace application::editor_numeric;
 namespace {
 bool matches_parameter_kind(const ProcessingParameterValue& value,ParameterValueKind kind) {
     switch(kind) {
@@ -37,13 +37,13 @@ QString parameter_choice_text(const ProcessingParameterValue& value) {
     return number?QString::number(std::visit([](auto v){return double(v);},*number),'g',16):QString::fromStdString(std::get<std::string>(value));
 }
 std::optional<int> parameter_literal_type(const ConfiguredProcessingNode& node,const ParameterDescriptor& descriptor,const ProcessingParameterValue& value) {
-    if(descriptor.value_kind==ParameterValueKind::Integer)return domain::numeric_constant_kind(node.kind)?1:0;
-    if(descriptor.value_kind==ParameterValueKind::Number && !domain::numeric_constant_kind(node.kind))return int(std::get<NumericLiteral>(value).index());
+    if(descriptor.value_kind==ParameterValueKind::Integer)return application::editor_graph::numeric_constant_kind(node.kind)?1:0;
+    if(descriptor.value_kind==ParameterValueKind::Number && !application::editor_graph::numeric_constant_kind(node.kind))return int(std::get<NumericLiteral>(value).index());
     return std::nullopt;
 }
 NumericArray parse_parameter_array(const QString& text) {
     NumericArray value;
-    if(project_storage::parse_numeric_array(text.toStdString(),value)!=Status::ok)throw std::invalid_argument("array values");
+    if(application::editor_storage::parse_numeric_array(text.toStdString(),value)!=Status::ok)throw std::invalid_argument("array values");
     return value;
 }
 }
@@ -103,7 +103,6 @@ bool NodeParameterModel::parameterVisible(const ParameterDescriptor& descriptor)
     if(_bound_parameters.contains(QString::fromUtf8(descriptor.key.data(),int(descriptor.key.size()))))return false;
     if(_node.kind=="AudioSource" && descriptor.key=="sample_rate")return false;
     if(_node.kind=="InputSelector" && descriptor.key=="channels_per_stream")return false;
-    if(_node.kind=="FFTView" && descriptor.key=="bin_hz")return false;
     if(descriptor.key=="window_coefficients")return false;
     return specializedParameterVisible(descriptor);
 }
@@ -111,7 +110,7 @@ void NodeParameterModel::append_registered_fields() {
     const auto kind=node_kind(_node.kind);
     if(!std::holds_alternative<EndpointProcessingParameters>(_node.parameters) &&
        !std::holds_alternative<TransformProcessingParameters>(_node.parameters))return;
-    const auto descriptors=kind?parameter_descriptors(*kind):_research_parameters;
+    const auto descriptors=kind?parameter_descriptors(*kind):std::span<const ParameterDescriptor>(_research_parameters);
     if(_fixed_source_contract)_field_section=Section::Processing;
     for(const auto& descriptor:descriptors)if(parameterVisible(descriptor))appendParameterField(descriptor);
 }

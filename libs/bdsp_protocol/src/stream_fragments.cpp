@@ -35,14 +35,18 @@ static Status fragment_admission(std::span<const std::uint8_t> fragment,std::siz
     return Status::ok;
 }
 Status FrameAssembler::accept(std::span<const std::uint8_t> fragment,std::span<const std::uint8_t> &complete) noexcept {
+    return accept_fragment(storage_,total_,received_,fragment,complete);
+}
+Status accept_fragment(std::span<std::uint8_t> storage,std::size_t& total,std::size_t& received,
+                       std::span<const std::uint8_t> fragment,std::span<const std::uint8_t>& complete) noexcept {
     complete={};
     FragmentHeader header{};
-    const auto admitted=fragment_admission(fragment,storage_.size(),total_,received_,header);
-    if(admitted!=Status::ok){reset();return admitted;}
-    if(header.offset==0){reset();total_=header.total;}
-    std::memcpy(storage_.data()+header.offset,fragment.data()+8,header.chunk);
-    received_+=header.chunk;
-    if(received_!=total_)return Status::would_block;
-    complete=storage_.first(total_);reset();return Status::ok;
+    const auto admitted=fragment_admission(fragment,storage.size(),total,received,header);
+    if(admitted!=Status::ok){total=received=0;return admitted;}
+    if(header.offset==0){received=0;total=header.total;}
+    std::memcpy(storage.data()+header.offset,fragment.data()+8,header.chunk);
+    received+=header.chunk;
+    if(received!=total)return Status::would_block;
+    complete=storage.first(total);total=received=0;return Status::ok;
 }
 }

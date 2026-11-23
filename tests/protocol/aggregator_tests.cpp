@@ -25,9 +25,8 @@ static void verify_slow_peer_broadcast(QCoreApplication& app,const QList<TcpBDSP
         QObject::connect(healthy_socket,&QTcpSocket::disconnected,&witness,[&]{healthy_disconnected=true;});
         component_update_state_packet_t state{healthy_cfg.uuid.toBytes(),ComponentState::active};
         auto state_bytes=aggregator_wire::encode(state);
-        BDSP::packet_context_t context{};
-        context.packet_id=static_cast<uint8_t>(PacketType::component_state_change);
-        context.data_ptr=reinterpret_cast<uint8_t *>(state_bytes.data()); context.size=state_bytes.size();
+        const graph_core::PacketView context{static_cast<uint8_t>(PacketType::component_state_change),
+            {reinterpret_cast<const uint8_t*>(state_bytes.constData()),std::size_t(state_bytes.size())}};
         emit healthy_socket->on_got_packet(context,healthy_socket);
         require(wait_for([&]{return disconnected_events==2&&active_events==1;}),"Overflow lost or duplicated broadcast events");
         require(!healthy_disconnected&&healthy.is_registered()&&healthy.is_connected(),"Overflow retired the healthy peer");
@@ -81,7 +80,7 @@ static void overflow_broadcast(QCoreApplication& app) {
 
 static void refusal_timeout_cancellation(QCoreApplication& app,quint16 port) {
         TcpBDSPSocket malformed; bool explicit_error=false;
-        QObject::connect(&malformed,&TcpBDSPSocket::on_got_packet,&app,[&](BDSP::packet_context_t &packet){ if(packet.packet_id==static_cast<uint8_t>(PacketType::error)) explicit_error=true; });
+        QObject::connect(&malformed,&TcpBDSPSocket::on_got_packet,&app,[&](graph_core::PacketView packet){ if(packet.id==static_cast<uint8_t>(PacketType::error)) explicit_error=true; });
         malformed.connectToHost(QHostAddress::LocalHost,port);
         require(wait_for([&]{return malformed.state()==QAbstractSocket::ConnectedState;}),"Raw socket connect failed");
         uint8_t byte=0; malformed.send_data(static_cast<uint8_t>(PacketType::component_registration),&byte,1);

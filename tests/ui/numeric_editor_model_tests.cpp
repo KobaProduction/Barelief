@@ -1,3 +1,6 @@
+#include "test_evidence.h"
+#include <pipeline/graph_value_access.h>
+#include "../support/frame_access.h"
 #include <domain/numeric/matrix_center.h>
 #include <desktop/numeric_source_format.h>
 #include <core_app/numeric_default_graph.h>
@@ -12,7 +15,7 @@
 
 #include "barelief/ui_text.h"
 
-#include <desktop/numeric_project_document.h>
+#include <desktop/editor_project_access.h>
 
 #include <QApplication>
 #include <QImage>
@@ -79,7 +82,7 @@ namespace {
 int failures=0;
 
 void check(bool ok,const char* text){if(!ok){std::fprintf(stderr,"FAIL %s\n",text);++failures;}}
-void disappearing_native_output(NumericEditorGraphModel& model,const domain::NumericProcessingGraph& graph,
+void disappearing_native_output(NumericEditorGraphModel& model,const application::editor_graph::NumericProcessingGraph& graph,
     const QJsonObject& adapters,QJsonArray& devices,QUndoStack& history){
     const auto before=model.save();const auto undo=history.index();
     devices[0]=QJsonObject{{"id","native-A"},{"is_default",false},{"native_sample_rate",44100},{"native_channels",1}};
@@ -110,17 +113,17 @@ void sparse_port_publication(std::shared_ptr<QtNodes::NodeDelegateModelRegistry>
     history.undo();check(graph.save()==before,"Sparse input Undo restores original stable endpoints");
     history.redo();verify_sparse_metrics_edges(graph,first,second,metrics);
 }
-void set_parameter(domain::ConfiguredProcessingNode& node,const char* key,domain::ProcessingParameterValue value){
-    auto& fields=std::get<domain::TransformProcessingParameters>(node.parameters).values;
+void set_parameter(application::editor_graph::ConfiguredProcessingNode& node,const char* key,application::editor_graph::ProcessingParameterValue value){
+    auto& fields=std::get<application::editor_graph::TransformProcessingParameters>(node.parameters).values;
     const auto found=std::find_if(fields.begin(),fields.end(),[&](const auto& field){return field.key==key;});
     if(found==fields.end())fields.push_back({key,std::move(value)});else found->value=std::move(value);
 }
-std::size_t ordinary_inputs(const domain::ConfiguredProcessingNode& node){
-    return std::count_if(node.inputs.begin(),node.inputs.end(),[&](const auto& port){return domain::numeric_parameter_key(node.kind,port.id).empty();});
+std::size_t ordinary_inputs(const application::editor_graph::ConfiguredProcessingNode& node){
+    return std::count_if(node.inputs.begin(),node.inputs.end(),[&](const auto& port){return application::editor_graph::numeric_parameter_key(node.kind,port.id).empty();});
 }
 bool edit_row(NodeParameterModel* model,int row){return model->editLiteral("row",QString::number(row),0);}
 double literal_field(NodeParameterModel* model,const char* key){
-    const auto value=model->field(key)->read();const auto* literal=std::get_if<signal_contracts::NumericLiteral>(&value);
+    const auto value=model->field(key)->read();const auto* literal=std::get_if<application::editor_numeric::NumericLiteral>(&value);
     check(literal,"literal field has typed numeric value");return literal?std::visit([](auto number){return double(number);},*literal):0;
 }
 
@@ -133,13 +136,14 @@ void coefficient_port_identity(QApplication& app){
         QObject::connect(&generator,&QtNodes::NodeDelegateModel::portsAboutToBeDeleted,&app,[&](auto,auto,auto){++aboutToDelete;});
         QObject::connect(&generator,&QtNodes::NodeDelegateModel::portsDeleted,&app,[&]{++deleted;});
         auto changed=*generator.numeric_node();
-        set_parameter(changed,"size",signal_contracts::NumericLiteral{std::uint64_t{2048}});
-        domain::OwnedProcessingContract bank;const auto input=changed.inputs[0].contract.view();
-        check(domain::array_generator_output_contract(changed,std::get<signal_contracts::NumericContract>(input),bank)==signal_contracts::Status::ok,"resize coefficient bank contract");changed.outputs[0].contract=std::move(bank);
-        check(domain::attach_numeric_parameter_ports(changed,numeric_editor::limits())==signal_contracts::Status::ok,"retain the coefficient-only window contract after resize");
+        set_parameter(changed,"size",application::editor_numeric::NumericLiteral{std::uint64_t{2048}});
+        domain::OwnedProcessingContract bank;
+        const auto input=pipeline::core_editor_owned_contract(changed.inputs.front().contract);
+        check(domain::array_generator_output_contract(pipeline::core_editor_node(changed),std::get<signal_contracts::NumericContract>(input.view()),bank)==signal_contracts::Status::ok,"resize coefficient bank contract");changed.outputs[0].contract=pipeline::editor_owned_contract(std::move(bank));
+        check(application::editor_graph::attach_numeric_parameter_ports(changed,numeric_editor::limits())==application::editor_numeric::Status::ok,"retain the coefficient-only window contract after resize");
         generator.set_numeric_node(changed);
         check(aboutToDelete==0 && deleted==0 && generator.nPorts(QtNodes::PortType::Out)==1,"contract resize preserves stable port identities without QtNodes deletion/shift events");
-        check(std::get<signal_contracts::NumericContract>(generator.numeric_node()->outputs[0].contract.view()).shape.extents[0].maximum==2048,"coefficient bank exposes updated geometry");
+        check(std::get<application::editor_numeric::NumericContract>(generator.numeric_node()->outputs[0].contract.view()).shape.extents[0].maximum==2048,"coefficient bank exposes updated geometry");
     }
 
 void axis_range_controls(){
@@ -168,11 +172,11 @@ void source_rate_dependencies(const std::shared_ptr<QtNodes::NodeDelegateModelRe
         const auto source=rates.addNode("SignalGenerator"),buffer=rates.addNode("Window");
         auto* generator=rates.delegateModel<AudioNodeModel>(source);auto* window=rates.delegateModel<AudioNodeModel>(buffer);
         rates.addConnection({source,0,buffer,0});
-        rates.addConnection({source,generator->port_index(QtNodes::PortType::Out,domain::sample_rate_output),buffer,window->port_index(QtNodes::PortType::In,domain::input_sample_rate_input)});
+        rates.addConnection({source,generator->port_index(QtNodes::PortType::Out,application::editor_graph::sample_rate_output),buffer,window->port_index(QtNodes::PortType::In,application::editor_graph::input_sample_rate_input)});
         auto changed=*generator->numeric_node();check(numeric_editor::clock_node(changed,{"local",{1,44100},44100}),"prepare explicit source Fs edit");
         check(rates.edit_node(source,changed),"source Fs edit with explicit numeric dependency reconciles atomically");
-        check(std::get<signal_contracts::NumericContract>(window->numeric_node()->outputs[0].contract.view()).clock.sample_rate==44100,"window clock follows explicit source Fs change");
-        domain::NumericProcessingGraph exported;check(rates.export_numeric_graph(exported),"source Fs edit produces valid complete graph");
+        check(std::get<application::editor_numeric::NumericContract>(window->numeric_node()->outputs[0].contract.view()).clock.sample_rate==44100,"window clock follows explicit source Fs change");
+        application::editor_graph::NumericProcessingGraph exported;check(rates.export_numeric_graph(exported),"source Fs edit produces valid complete graph");
         const auto clock=rates.addNode("SampleClock");changed=*generator->numeric_node();changed.clock_node=clock;check(rates.edit_node(source,changed),"bind source with explicit Fs dependency");
         changed=*generator->numeric_node();check(numeric_editor::clock_node(changed,{"local",{1,44100},44100}),"prepare bound source override");const auto bound_before=rates.save();
         check(rates.edit_node(source,changed) && rates.save()==bound_before,"explicit synchronization binding wins over a conflicting derived source contract");
@@ -185,8 +189,8 @@ void capture_endpoint_guard(const std::shared_ptr<QtNodes::NodeDelegateModelRegi
         const auto source=capture.addNode("AudioSource"),buffer=capture.addNode("Window");
         auto* physical=capture.delegateModel<AudioNodeModel>(source);auto* window=capture.delegateModel<AudioNodeModel>(buffer);
         check(capture.edit_adapter(source,{{"device_identity","render-A"}}),"pin loopback endpoint for source guard");
-        capture.addConnection({source,0,buffer,0});capture.addConnection({source,physical->port_index(QtNodes::PortType::Out,domain::sample_rate_output),buffer,window->port_index(QtNodes::PortType::In,domain::input_sample_rate_input)});
-        const auto change_kind=[](auto& node){auto& fields=std::get<domain::EndpointProcessingParameters>(node.parameters).values;for(auto& f:fields)if(f.key=="source"){f.value=signal_contracts::NumericLiteral{std::int64_t{1}};return;}fields.push_back({"source",signal_contracts::NumericLiteral{std::int64_t{1}}});};
+        capture.addConnection({source,0,buffer,0});capture.addConnection({source,physical->port_index(QtNodes::PortType::Out,application::editor_graph::sample_rate_output),buffer,window->port_index(QtNodes::PortType::In,application::editor_graph::input_sample_rate_input)});
+        const auto change_kind=[](auto& node){auto& fields=std::get<application::editor_graph::EndpointProcessingParameters>(node.parameters).values;for(auto& f:fields)if(f.key=="source"){f.value=application::editor_numeric::NumericLiteral{std::int64_t{1}};return;}fields.push_back({"source",application::editor_numeric::NumericLiteral{std::int64_t{1}}});};
         auto changed=*physical->numeric_node();change_kind(changed);const auto before=capture.save();
         check(!capture.edit_node(source,changed) && capture.save()==before,"explicit Fs dependencies cannot bypass pinned capture endpoint guard");
         check(capture.edit_adapter(source,{}),"restore default endpoint");changed=*physical->numeric_node();change_kind(changed);check(numeric_editor::set_sample_rate(changed,44100),"prepare simultaneous source/rate edit");const auto default_before=capture.save();
@@ -202,11 +206,11 @@ void fourier_port_roundtrip(const std::shared_ptr<QtNodes::NodeDelegateModelRegi
         check(a->numeric_node()->outputs.size()==2 && b->numeric_node()->outputs.size()==2,"Both FFT kinds expose two complete planes");
         for(const auto edge:std::array{QtNodes::ConnectionId{real,0,polar,0},QtNodes::ConnectionId{real,1,polar,1}}){
             check(fourier.connectionPossible(edge),"Fourier Re/Im can feed the polar projection");fourier.addConnection(edge);check(fourier.connectionExists(edge),"Polar connection persists");}
-        domain::NumericProcessingGraph graph;QString error;const bool exported=fourier.export_numeric_graph(graph,&error);
+        application::editor_graph::NumericProcessingGraph graph;QString error;const bool exported=fourier.export_numeric_graph(graph,&error);
         if(!exported)std::fprintf(stderr,"Fourier/polar export diagnostic: %s\n",qPrintable(error));
         check(exported,"Fourier/polar graph exports");
         QByteArray encoded;check(bool(desktop::encode_numeric_graph(graph,encoded)),"Fourier graph serializes");
-        domain::NumericProcessingGraph restored;check(bool(desktop::decode_numeric_graph(encoded,restored)),"Fourier graph deserializes");
+        application::editor_graph::NumericProcessingGraph restored;check(bool(desktop::decode_numeric_graph(encoded,restored)),"Fourier graph deserializes");
         desktop::NumericProjectDocument document;
         check(desktop::create_numeric_project(restored,{},document) && desktop::read_numeric_draft(document,restored),"Fourier project round-trip");
         NumericEditorGraphModel roundtrip(registry);check(roundtrip.set_numeric_graph(restored),"Fourier/polar ports restore atomically");
@@ -220,9 +224,9 @@ void routing_point_roundtrip(const std::shared_ptr<QtNodes::NodeDelegateModelReg
         }
         auto* model=routes.delegateModel<AudioNodeModel>(route);check(model && !model->embeddedWidget(),"Routing point has no processor body");
         check(!model->parameter_model()->supportsBypass(),"Routing point has no DSP execution toggle");
-        domain::NumericProcessingGraph graph;check(routes.export_numeric_graph(graph),"Routing topology exports");
+        application::editor_graph::NumericProcessingGraph graph;check(routes.export_numeric_graph(graph),"Routing topology exports");
         QByteArray encoded;check(bool(desktop::encode_numeric_graph(graph,encoded)),"Routing point serializes");
-        domain::NumericProcessingGraph restored;check(bool(desktop::decode_numeric_graph(encoded,restored)),"Routing point deserializes");
+        application::editor_graph::NumericProcessingGraph restored;check(bool(desktop::decode_numeric_graph(encoded,restored)),"Routing point deserializes");
         NumericEditorGraphModel roundtrip(registry);check(roundtrip.set_numeric_graph(restored),"Routing point restores with ordinary wires");
     }
 
@@ -237,14 +241,14 @@ void numeric_primitive_roundtrip(const std::shared_ptr<QtNodes::NodeDelegateMode
             check(numbers.connectionPossible(edge),"Ordinary UInt32 scalar connects through a routing point");numbers.addConnection(edge);check(numbers.connectionExists(edge),"Numeric scalar route persists");
         }
         const auto* scalar=numbers.delegateModel<AudioNodeModel>(route)->numeric_node();
-        const auto data=scalar->outputs[0].contract.view();check(std::get<signal_contracts::NumericContract>(data).dtype==signal_contracts::DType::UInt32 && std::get<signal_contracts::NumericContract>(data).shape.rank==signal_contracts::Rank::Scalar,"Routing point adopts scalar dtype and geometry");
+        const auto data=scalar->outputs[0].contract.view();check(std::get<application::editor_numeric::NumericContract>(data).dtype==application::editor_numeric::DType::UInt32 && std::get<application::editor_numeric::NumericContract>(data).shape.rank==application::editor_numeric::Rank::Scalar,"Routing point adopts scalar dtype and geometry");
         const auto window=numbers.addNode("Window"),length=numbers.addNode("ArrayLength"),rate=numbers.addNode("SampleRate");
         for(const auto edge:std::array{QtNodes::ConnectionId{window,0,length,0},QtNodes::ConnectionId{window,0,rate,0}}){
             check(numbers.connectionPossible(edge),"Numeric array metadata connects to a buffer output");numbers.addConnection(edge);check(numbers.connectionExists(edge),"Array metadata wire persists");
         }
-        domain::NumericProcessingGraph graph;check(numbers.export_numeric_graph(graph),"Fs and dimensions export without synchronization bindings");
+        application::editor_graph::NumericProcessingGraph graph;check(numbers.export_numeric_graph(graph),"Fs and dimensions export without synchronization bindings");
         QByteArray encoded;check(bool(desktop::encode_numeric_graph(graph,encoded)),"Numeric primitive graph serializes");
-        domain::NumericProcessingGraph restored;check(bool(desktop::decode_numeric_graph(encoded,restored)),"Numeric primitive graph deserializes");
+        application::editor_graph::NumericProcessingGraph restored;check(bool(desktop::decode_numeric_graph(encoded,restored)),"Numeric primitive graph deserializes");
         NumericEditorGraphModel roundtrip(registry);check(roundtrip.set_numeric_graph(restored),"Numeric primitives restore with ordinary ports");
     }
 
@@ -252,20 +256,20 @@ void parameter_wire_geometry(const std::shared_ptr<QtNodes::NodeDelegateModelReg
         NumericEditorGraphModel parameters(registry);QUndoStack history;parameters.set_undo_stack(&history);
         const auto window=parameters.addNode("Window"),fft=parameters.addNode("RealFourier"),length=parameters.addNode("ArrayLength");
         auto* buffer=parameters.delegateModel<AudioNodeModel>(window);
-        check(buffer->port_index(QtNodes::PortType::In,domain::window_size_input)!=QtNodes::InvalidPortIndex,"Window exposes an explicit optional N command port");
+        check(buffer->port_index(QtNodes::PortType::In,application::editor_graph::window_size_input)!=QtNodes::InvalidPortIndex,"Window exposes an explicit optional N command port");
         check(buffer->parameter_model()->field("size")->primary,"Window size is directly editable on card");
         parameters.addConnection({window,0,fft,0});parameters.addConnection({window,0,length,0});
         auto* fftNode=parameters.delegateModel<AudioNodeModel>(fft);
-        parameters.addConnection({length,0,fft,fftNode->port_index(QtNodes::PortType::In,domain::window_size_input)});
+        parameters.addConnection({length,0,fft,fftNode->port_index(QtNodes::PortType::In,application::editor_graph::window_size_input)});
         check(buffer->parameter_model()->editLiteral("size","2048",0),"Local window size updates FFT and measured array length");
-        auto size=[&]{const auto value=parameters.delegateModel<AudioNodeModel>(fft)->numeric_node()->outputs[0].contract.view();return std::get<signal_contracts::NumericContract>(value).shape.extents[0].maximum;};
+        auto size=[&]{const auto value=parameters.delegateModel<AudioNodeModel>(fft)->numeric_node()->outputs[0].contract.view();return std::get<application::editor_numeric::NumericContract>(value).shape.extents[0].maximum;};
         check(size()==1025,"Real Fourier follows local window size");
         history.undo();check(size()==2049,"Local window size undo");history.redo();check(size()==1025,"Local window size redo");
-        domain::NumericProcessingGraph exported;check(parameters.export_numeric_graph(exported),"Measured-size graph exports");
+        application::editor_graph::NumericProcessingGraph exported;check(parameters.export_numeric_graph(exported),"Measured-size graph exports");
         NumericEditorGraphModel restored(registry);check(restored.set_numeric_graph(exported),"Measured-size graph restores");
         const auto number=parameters.addNode("Number");auto* value=parameters.delegateModel<AudioNodeModel>(number);
         check(value->parameter_model()->editLiteral("value","-1.25",3),"Generic Number accepts float64 negative fraction");
-        check(std::get<signal_contracts::NumericContract>(value->numeric_node()->outputs[0].contract.view()).dtype==signal_contracts::DType::Float64,"Number type follows selected primitive dtype");
+        check(std::get<application::editor_numeric::NumericContract>(value->numeric_node()->outputs[0].contract.view()).dtype==application::editor_numeric::DType::Float64,"Number type follows selected primitive dtype");
 
     }
 
@@ -279,7 +283,7 @@ void surviving_widget_localization(){
 
 void temporal_window_edit(NumericEditorGraphModel& temporal,QtNodes::NodeId window,AudioNodeModel* windowModel,NodeParameterModel* windowParameters){
         int unrelated_validations=0,wire_changes=0,immediate_requests=0;
-        temporal.set_node_validator([&](const domain::ConfiguredProcessingNode& n){if(n.id!=domain::NodeId(window))++unrelated_validations;return domain::ProcessingDiagnostic{};});
+        temporal.set_node_validator([&](const application::editor_graph::ConfiguredProcessingNode& n){if(n.id!=application::editor_graph::NodeId(window))++unrelated_validations;return std::optional<pipeline::EngineDiagnostic>{};});
         const auto deleted=QObject::connect(&temporal,&QtNodes::DataFlowGraphModel::connectionDeleted,&temporal,[&]{++wire_changes;});
         const auto created=QObject::connect(&temporal,&QtNodes::DataFlowGraphModel::connectionCreated,&temporal,[&]{++wire_changes;});
         const auto immediate=QObject::connect(&temporal,&NumericEditorGraphModel::immediate_apply_requested,&temporal,[&]{++immediate_requests;});
@@ -292,18 +296,18 @@ void temporal_window_edit(NumericEditorGraphModel& temporal,QtNodes::NodeId wind
 
 }
 std::unique_ptr<QWidget> temporal_center_edit(NumericEditorGraphModel& temporal,QUndoStack& undo,QtNodes::NodeId center,AudioNodeModel* centerModel,NodeParameterModel* centerParameters){
-        check(centerParameters->onBlock("method") && std::get<int>(centerParameters->field("method")->read())==int(domain::MatrixCenterMethod::Mean) && centerModel->numeric_node()->enabled,"Centering defaults to visible mean subtraction");
+        check(centerParameters->onBlock("method") && std::get<int>(centerParameters->field("method")->read())==int(application::editor_graph::MatrixCenterMethod::Mean) && centerModel->numeric_node()->enabled,"Centering defaults to visible mean subtraction");
         std::unique_ptr<QWidget> centerForm(centerModel->parameter_widget());
         auto* offsetControl=centerForm->findChild<QWidget*>("offset");
         check(offsetControl && !offsetControl->isEnabled(),"Manual offset control is disabled for mean subtraction");
         undo.clear();const auto centerBefore=temporal.save();
         const auto centerEdges=temporal.numeric_graph().edges;int centerOtherValidations=0,centerWireChanges=0,centerImmediate=0;
-        temporal.set_node_validator([&](const domain::ConfiguredProcessingNode& n){if(n.id!=domain::NodeId(center))++centerOtherValidations;return domain::ProcessingDiagnostic{};});
+        temporal.set_node_validator([&](const application::editor_graph::ConfiguredProcessingNode& n){if(n.id!=application::editor_graph::NodeId(center))++centerOtherValidations;return std::optional<pipeline::EngineDiagnostic>{};});
         const auto centerDeleted=QObject::connect(&temporal,&QtNodes::DataFlowGraphModel::connectionDeleted,&temporal,[&]{++centerWireChanges;});
         const auto centerCreated=QObject::connect(&temporal,&QtNodes::DataFlowGraphModel::connectionCreated,&temporal,[&]{++centerWireChanges;});
         const auto centerApplied=QObject::connect(&temporal,&NumericEditorGraphModel::immediate_apply_requested,&temporal,[&]{++centerImmediate;});
-        check(centerParameters->edit("method",int(domain::MatrixCenterMethod::Midrange)) && !offsetControl->isEnabled(),"Midrange centering leaves the manual offset disabled");
-        check(centerParameters->edit("method",int(domain::MatrixCenterMethod::ManualOffset)) && offsetControl->isEnabled() && centerParameters->editLiteral("offset","2.5",3),"Manual centering enables its exact numeric offset");
+        check(centerParameters->edit("method",int(application::editor_graph::MatrixCenterMethod::Midrange)) && !offsetControl->isEnabled(),"Midrange centering leaves the manual offset disabled");
+        check(centerParameters->edit("method",int(application::editor_graph::MatrixCenterMethod::ManualOffset)) && offsetControl->isEnabled() && centerParameters->editLiteral("offset","2.5",3),"Manual centering enables its exact numeric offset");
         check(!centerParameters->editLiteral("offset","1e100",3),"Manual centering refuses an offset outside finite Float32 range");
         check(centerOtherValidations==0 && centerWireChanges==0 && centerImmediate==3 && temporal.numeric_graph().edges==centerEdges,"Centering parameter edits retain ports and wires and request immediate Apply");
         QObject::disconnect(centerDeleted);QObject::disconnect(centerCreated);QObject::disconnect(centerApplied);temporal.set_node_validator({});
@@ -315,19 +319,19 @@ return centerForm;
 void temporal_geometry_edits(NumericEditorGraphModel& temporal,QUndoStack& undo,QtNodes::NodeId mel,QtNodes::NodeId history,QtNodes::NodeId transpose,QtNodes::NodeId center,QtNodes::NodeId window,QtNodes::NodeId fft,QtNodes::NodeId row,QtNodes::NodeId map,QtNodes::NodeId line,AudioNodeModel* rowModel,NodeParameterModel* fftParameters,NodeParameterModel* rowParameters,const QString& temporalRejection,const auto& matrix){
         undo.clear();const auto before=temporal.save();
         check(fftParameters->editLiteral("fft_size","256",0),"Connected FFT size change accepted");
-        check(matrix().shape.extents[1].maximum==129 && std::get<signal_contracts::NumericContract>(rowModel->numeric_node()->outputs[0].contract.view()).shape.extents[0].maximum==129 &&
-            std::get<signal_contracts::NumericContract>(temporal.delegateModel<AudioNodeModel>(line)->numeric_node()->inputs[0].contract.view()).shape.extents[0].maximum==129,"FFT shape changes propagate through row selection to vector view");
+        check(matrix().shape.extents[1].maximum==129 && std::get<application::editor_numeric::NumericContract>(rowModel->numeric_node()->outputs[0].contract.view()).shape.extents[0].maximum==129 &&
+            std::get<application::editor_numeric::NumericContract>(temporal.delegateModel<AudioNodeModel>(line)->numeric_node()->inputs[0].contract.view()).shape.extents[0].maximum==129,"FFT shape changes propagate through row selection to vector view");
         const auto after=temporal.save();undo.undo();check(temporal.save()==before,"Temporal shape edit undo is atomic");undo.redo();check(temporal.save()==after,"Temporal shape edit redo is atomic");
         auto* melParameters=temporal.delegateModel<AudioNodeModel>(mel)->parameter_model();
         check(edit_row(rowParameters,49),"Select final band before upstream reduction");undo.clear();const auto beforeReduction=temporal.save();
         check(melParameters->editLiteral("bands","8",0) && temporal.save()!=beforeReduction && undo.count()==1,"Upstream edit can retain an incompatible selected band in draft");
-        domain::NumericProcessingGraph refused;check(!temporal.export_numeric_graph(refused),"invalid selected-band draft cannot execute");
+        application::editor_graph::NumericProcessingGraph refused;check(!temporal.export_numeric_graph(refused),"invalid selected-band draft cannot execute");
         undo.undo();check(temporal.save()==beforeReduction,"Undo restores the valid band geometry atomically");
         check(edit_row(rowParameters,0),"Choose valid band before upstream reduction");undo.clear();const auto compatibleBefore=temporal.save();
         const bool reducedBands=melParameters->editLiteral("bands","32",0);
         if(!reducedBands)std::fprintf(stderr,"Temporal upstream reduction rejected: %s\n",qPrintable(temporalRejection));
         check(reducedBands,"Upstream Mel band count can change with temporal views connected");
-        const auto contractOf=[&](QtNodes::NodeId node,bool output){const auto* value=temporal.delegateModel<AudioNodeModel>(node)->numeric_node();return std::get<signal_contracts::NumericContract>((output?value->outputs:value->inputs)[0].contract.view());};
+        const auto contractOf=[&](QtNodes::NodeId node,bool output){const auto* value=temporal.delegateModel<AudioNodeModel>(node)->numeric_node();return std::get<application::editor_numeric::NumericContract>((output?value->outputs:value->inputs)[0].contract.view());};
         check(contractOf(mel,true).shape.extents[0].maximum==32 && contractOf(history,false).shape.extents[0].maximum==32 && contractOf(history,true).shape.extents[1].maximum==32 &&
             contractOf(transpose,false).shape.extents[1].maximum==32 && contractOf(transpose,true).shape.extents[0].maximum==32 && contractOf(center,false).shape.extents[0].maximum==32 && contractOf(center,true).shape.extents[0].maximum==32 && contractOf(window,false).shape.extents[0].maximum==32 && contractOf(window,true).shape.extents[0].maximum==32 && contractOf(fft,false).shape.extents[0].maximum==32 && contractOf(fft,true).shape.extents[0].maximum==32 && contractOf(row,false).shape.extents[0].maximum==32 && contractOf(map,false).shape.extents[0].maximum==32,
             "Mel geometry propagates through separate transpose, window, FFT, row and matrix view");
@@ -350,44 +354,44 @@ void temporal_matrix_chain(const std::shared_ptr<QtNodes::NodeDelegateModelRegis
         for(const auto edge:std::array{QtNodes::ConnectionId{mel,0,history,0},QtNodes::ConnectionId{history,0,transpose,0},QtNodes::ConnectionId{transpose,0,center,0},QtNodes::ConnectionId{center,0,window,0},QtNodes::ConnectionId{window,0,fft,0},QtNodes::ConnectionId{fft,0,map,0},QtNodes::ConnectionId{fft,0,row,0},QtNodes::ConnectionId{row,0,line,0}}) {
             check(temporal.connectionPossible(edge),"Temporal analysis connection preflight");temporal.addConnection(edge);check(temporal.connectionExists(edge),"Temporal analysis connection accepted");
         }
-        const auto matrix=[&]{return std::get<signal_contracts::NumericContract>(fftModel->numeric_node()->outputs[0].contract.view());};
-        check(matrix().shape.axes[0]==signal_contracts::Axis::Band && matrix().shape.axes[1]==signal_contracts::Axis::Bin && matrix().shape.extents[0].maximum==50 && matrix().shape.extents[1].maximum==257,"Matrix row FFT output is a band-by-bin ordinary matrix");
-        const auto transposed=std::get<signal_contracts::NumericContract>(transposeModel->numeric_node()->outputs[0].contract.view());
-        const auto centered=std::get<signal_contracts::NumericContract>(centerModel->numeric_node()->outputs[0].contract.view());
-        check(centered.shape==transposed.shape && centered.coordinates==transposed.coordinates && centered.clock.domain==transposed.clock.domain && centered.clock.sample_rate==transposed.clock.sample_rate && centered.clock.tick_seconds==transposed.clock.tick_seconds && centered.semantic==signal_contracts::Semantic::Numeric && centered.representation.normalization==signal_contracts::Normalization::None,"Centering preserves matrix geometry and physical coordinates without a normalization claim");
-        check(transposed.shape.axes[0]==signal_contracts::Axis::Band && transposed.shape.axes[1]==signal_contracts::Axis::Time && transposed.shape.extents[1].maximum==200 && std::get<signal_contracts::NumericContract>(fftModel->numeric_node()->inputs[0].contract.view()).shape.extents[1].maximum==200,"Separate transpose and window preserve the real History capacity before zero padding");
+        const auto matrix=[&]{return std::get<application::editor_numeric::NumericContract>(fftModel->numeric_node()->outputs[0].contract.view());};
+        check(matrix().shape.axes[0]==application::editor_numeric::Axis::Band && matrix().shape.axes[1]==application::editor_numeric::Axis::Bin && matrix().shape.extents[0].maximum==50 && matrix().shape.extents[1].maximum==257,"Matrix row FFT output is a band-by-bin ordinary matrix");
+        const auto transposed=std::get<application::editor_numeric::NumericContract>(transposeModel->numeric_node()->outputs[0].contract.view());
+        const auto centered=std::get<application::editor_numeric::NumericContract>(centerModel->numeric_node()->outputs[0].contract.view());
+        check(centered.shape==transposed.shape && centered.coordinates==transposed.coordinates && centered.clock.domain==transposed.clock.domain && centered.clock.sample_rate==transposed.clock.sample_rate && centered.clock.tick_seconds==transposed.clock.tick_seconds && centered.semantic==application::editor_numeric::Semantic::Numeric && centered.representation.normalization==application::editor_numeric::Normalization::None,"Centering preserves matrix geometry and physical coordinates without a normalization claim");
+        check(transposed.shape.axes[0]==application::editor_numeric::Axis::Band && transposed.shape.axes[1]==application::editor_numeric::Axis::Time && transposed.shape.extents[1].maximum==200 && std::get<application::editor_numeric::NumericContract>(fftModel->numeric_node()->inputs[0].contract.view()).shape.extents[1].maximum==200,"Separate transpose and window preserve the real History capacity before zero padding");
         check(rowParameters->field("row")->numeric_maximum.value_or(-1)==49 && edit_row(rowParameters,49) && !edit_row(rowParameters,50) && edit_row(rowParameters,0),"Every valid band can be selected and out-of-range selection is refused");
         temporal_window_edit(temporal,window,windowModel,windowParameters);
         auto centerForm=temporal_center_edit(temporal,undo,center,centerModel,centerParameters);
         temporal_geometry_edits(temporal,undo,mel,history,transpose,center,window,fft,row,map,line,rowModel,fftParameters,rowParameters,temporalRejection,matrix);
-        desktop::NumericProjectDocument project;domain::NumericProcessingGraph restored;
+        desktop::NumericProjectDocument project;application::editor_graph::NumericProcessingGraph restored;
         check(desktop::create_numeric_project(temporal.numeric_graph(),{},project) && desktop::read_numeric_draft(project,restored),"Separate matrix chain project round-trip");
         NumericEditorGraphModel reloaded(registry);check(reloaded.set_numeric_graph(restored),"Separate matrix chain saved graph can be restored");
         check(literal_field(reloaded.delegateModel<AudioNodeModel>(row)->parameter_model(),"row")==0,"Selected band survives project reload");
         auto* reloadedCenter=reloaded.delegateModel<AudioNodeModel>(center)->parameter_model();
-        check(std::get<int>(reloadedCenter->field("method")->read())==int(domain::MatrixCenterMethod::ManualOffset) && std::get<double>(std::get<signal_contracts::NumericLiteral>(reloadedCenter->field("offset")->read()))==2.5,"Centering method and manual offset survive project reload");
+        check(std::get<int>(reloadedCenter->field("method")->read())==int(application::editor_graph::MatrixCenterMethod::ManualOffset) && std::get<double>(std::get<application::editor_numeric::NumericLiteral>(reloadedCenter->field("offset")->read()))==2.5,"Centering method and manual offset survive project reload");
         for(const auto* language:{"ru","en"}) {ui::Language::instance().set(language);check(transposeModel->caption()==ui::text("Matrix transpose") && centerModel->caption()==ui::text("Matrix row centering") && windowModel->caption()==ui::text("Matrix window function") && fftModel->caption()==ui::text("Matrix row FFT") && rowModel->caption()==ui::text("Matrix row selector"),"Separate matrix controls use shared localization");}
         ui::Language::instance().set("en");
     }
 
 void explicit_clock_bindings(const std::shared_ptr<QtNodes::NodeDelegateModelRegistry>& registry){
-        NumericEditorGraphModel clocks(registry);domain::NumericProcessingGraph exported;QString error;
+        NumericEditorGraphModel clocks(registry);application::editor_graph::NumericProcessingGraph exported;QString error;
         const auto unbound=clocks.addNode("Mixer");
         const auto* unbound_mixer=clocks.delegateModel<AudioNodeModel>(unbound)->numeric_node();
         check(unbound_mixer->clock_node<0 &&
-              std::get<domain::MixerProcessingParameters>(unbound_mixer->parameters).consumption==domain::MixerConsumption::ClockedFifo &&
+              std::get<application::editor_graph::MixerProcessingParameters>(unbound_mixer->parameters).consumption==application::editor_graph::MixerConsumption::ClockedFifo &&
               !clocks.export_numeric_graph(exported,&error),"A FIFO mixer without synchronization is rejected before Apply");
         clocks.deleteNode(unbound);
         const auto clock=clocks.addNode("SampleClock");
         const auto generator=clocks.addNode("SignalGenerator"),mixer=clocks.addNode("Mixer");
         check(clocks.delegateModel<AudioNodeModel>(generator)->numeric_node()->clock_node==-1 &&
-              clocks.delegateModel<AudioNodeModel>(mixer)->numeric_node()->clock_node==domain::NodeId(clock),"Generator starts internally; FIFO mixer uses the explicit editor synchronization source");
+              clocks.delegateModel<AudioNodeModel>(mixer)->numeric_node()->clock_node==application::editor_graph::NodeId(clock),"Generator starts internally; FIFO mixer uses the explicit editor synchronization source");
         auto synchronized=*clocks.delegateModel<AudioNodeModel>(generator)->numeric_node();synchronized.clock_node=clock;
         check(clocks.edit_node(generator,synchronized),"Generator can explicitly join shared synchronization");
         check(clocks.export_numeric_graph(exported,&error),"Explicit unique clock defaults export successfully");
         check(exported.configuration_bindings.size()==2,"Configuration dependency wires export separately from numeric edges");
         const auto* clockModel=clocks.delegateModel<AudioNodeModel>(clock);const auto* generatorModel=clocks.delegateModel<AudioNodeModel>(generator);
-        const QtNodes::ConnectionId configEdge{clock,clockModel->configuration_port(QtNodes::PortType::Out,domain::ConfigurationRole::SampleClock),generator,generatorModel->configuration_port(QtNodes::PortType::In,domain::ConfigurationRole::SampleClock)};
+        const QtNodes::ConnectionId configEdge{clock,clockModel->configuration_port(QtNodes::PortType::Out,application::editor_graph::ConfigurationRole::SampleClock),generator,generatorModel->configuration_port(QtNodes::PortType::In,application::editor_graph::ConfigurationRole::SampleClock)};
         check(clocks.connectionExists(configEdge) && clocks.saveConnection(configEdge).contains("configuration"),"Visible typed clock pin has persistent config wire");
         NumericEditorGraphModel roundtrip(registry);check(roundtrip.set_numeric_graph(exported),"Explicit bindings import atomically");check(roundtrip.numeric_graph().configuration_bindings==exported.configuration_bindings,"Configuration bindings survive editor import/export");
 
@@ -406,7 +410,7 @@ void configuration_visual_import(NumericEditorGraphModel& configUndo,const std::
         check(exactImport,"Strict visual import preserves prepared downstream contracts independently of configuration-wire order");
 
 }
-void configuration_exact_undo(NumericEditorGraphModel& configUndo,const domain::NumericProcessingGraph& before){
+void configuration_exact_undo(NumericEditorGraphModel& configUndo,const application::editor_graph::NumericProcessingGraph& before){
         const auto restored=configUndo.numeric_graph();bool same=before.nodes.size()==restored.nodes.size();for(std::size_t i=0;same && i<before.nodes.size();++i){QByteArray a,b;desktop::encode_numeric_node(before.nodes[i],a);desktop::encode_numeric_node(restored.nodes[i],b);same=a==b && before.nodes[i].clock_node==restored.nodes[i].clock_node;if(!same)std::fprintf(stderr,"Config undo mismatch id=%lld beforeClock=%lld restoredClock=%lld before=%s restored=%s\n",static_cast<long long>(before.nodes[i].id),static_cast<long long>(before.nodes[i].clock_node),static_cast<long long>(restored.nodes[i].clock_node),a.constData(),b.constData());}check(same,"Config undo restores exact before processing state");
 
 }
@@ -418,12 +422,12 @@ void configuration_wire_undo(const std::shared_ptr<QtNodes::NodeDelegateModelReg
         configUndo.addConnection({generator,0,window,0});configUndo.addConnection({window,0,view,0});
         const auto* generatorPorts=configUndo.delegateModel<AudioNodeModel>(generator);
         const auto* windowPorts=configUndo.delegateModel<AudioNodeModel>(window);
-        configUndo.addConnection({generator,generatorPorts->port_index(QtNodes::PortType::Out,domain::sample_rate_output),window,
-            windowPorts->port_index(QtNodes::PortType::In,domain::input_sample_rate_input)});
+        configUndo.addConnection({generator,generatorPorts->port_index(QtNodes::PortType::Out,application::editor_graph::sample_rate_output),window,
+            windowPorts->port_index(QtNodes::PortType::In,application::editor_graph::input_sample_rate_input)});
         const auto* c=configUndo.delegateModel<AudioNodeModel>(clock);const auto* g=configUndo.delegateModel<AudioNodeModel>(generator);
-        const QtNodes::ConnectionId edge{clock,c->configuration_port(QtNodes::PortType::Out,domain::ConfigurationRole::SampleClock),generator,g->configuration_port(QtNodes::PortType::In,domain::ConfigurationRole::SampleClock)};
+        const QtNodes::ConnectionId edge{clock,c->configuration_port(QtNodes::PortType::Out,application::editor_graph::ConfigurationRole::SampleClock),generator,g->configuration_port(QtNodes::PortType::In,application::editor_graph::ConfigurationRole::SampleClock)};
         const auto before=configUndo.numeric_graph();const auto undo=configUndo.connectionUndoState(edge);configUndo.addConnection(edge);
-        const auto rate=[&](QtNodes::NodeId id){const auto* node=configUndo.delegateModel<AudioNodeModel>(id)->numeric_node();const auto data=(node->outputs.empty()?node->inputs.front():node->outputs.front()).contract.view();return std::get<signal_contracts::NumericContract>(data).clock.sample_rate;};
+        const auto rate=[&](QtNodes::NodeId id){const auto* node=configUndo.delegateModel<AudioNodeModel>(id)->numeric_node();const auto data=(node->outputs.empty()?node->inputs.front():node->outputs.front()).contract.view();return std::get<application::editor_numeric::NumericContract>(data).clock.sample_rate;};
         check(configUndo.connectionExists(edge) && rate(generator)==44100 && rate(window)==44100 && rate(view)==44100,"Config wire adapts source and downstream contracts");
         configuration_visual_import(configUndo,registry);
         check(configUndo.undoConnection(edge,undo),"Configuration connection undo succeeds");
@@ -434,12 +438,12 @@ void configuration_wire_undo(const std::shared_ptr<QtNodes::NodeDelegateModelReg
         int removals=0;QObject::connect(&configUndo,&NumericEditorGraphModel::atomic_edit_finished,&configUndo,[&]{++removals;});
         check(configUndo.deleteConnection(edge),"Manual configuration wire deletion succeeds");
         check(rate(generator)==44100 && rate(window)==44100 && configUndo.delegateModel<AudioNodeModel>(generator)->numeric_node()->clock_node==-1,"Manual deletion clears assignment cache without reverting numeric Fs");
-        const auto remaining=configUndo.numeric_graph();check(domain::has_configuration_binding(remaining,mixer,domain::ConfigurationRole::SampleClock) && configUndo.delegateModel<AudioNodeModel>(mixer)->numeric_node()->clock_node==domain::NodeId(clock),"Manual deletion preserves other configuration bindings and caches");
+        const auto remaining=configUndo.numeric_graph();check(application::editor_graph::has_configuration_binding(remaining,mixer,application::editor_graph::ConfigurationRole::SampleClock) && configUndo.delegateModel<AudioNodeModel>(mixer)->numeric_node()->clock_node==application::editor_graph::NodeId(clock),"Manual deletion preserves other configuration bindings and caches");
         check(removals==1,"Manual deletion publishes dependency invalidation");
 
     }
 
-void native_import_refusals(NumericEditorGraphModel& native,QUndoStack& history,QJsonArray& devices,const domain::NumericProcessingGraph& imported,QString& error,domain::NumericProcessingGraph& exported){
+void native_import_refusals(NumericEditorGraphModel& native,QUndoStack& history,QJsonArray& devices,const application::editor_graph::NumericProcessingGraph& imported,QString& error,application::editor_graph::NumericProcessingGraph& exported){
         const auto before=native.save();const auto undoBefore=history.index();
         devices[0]=QJsonObject{{"id","native-A"},{"is_default",true},{"native_sample_rate",999},{"native_channels",3}};
         check(!native.set_numeric_graph(imported,&error) && !error.isEmpty() && native.save()==before && history.index()==undoBefore,
@@ -448,14 +452,14 @@ void native_import_refusals(NumericEditorGraphModel& native,QUndoStack& history,
         devices[1]=QJsonObject{{"id","native-B"},{"is_default",true},{"native_sample_rate",32000},{"native_channels",1}};
         auto saved=native.numeric_graph();saved.edges[0].output_port=2;
         desktop::NumericDraftPresentation display;display.node_adapters={{"1",QJsonObject{{"device_identity","native-A"}}}};
-        desktop::NumericProjectDocument project;domain::NumericProcessingGraph roundtrip;desktop::NumericDraftPresentation restored;
+        desktop::NumericProjectDocument project;application::editor_graph::NumericProcessingGraph roundtrip;desktop::NumericDraftPresentation restored;
         check(desktop::create_numeric_project(saved,display,project) && desktop::read_numeric_draft(project,roundtrip) &&
             desktop::read_numeric_presentation(project,restored),"Pinned multichannel project roundtrip");
         check(native.set_numeric_graph(roundtrip,&error,restored.node_adapters) &&
-            native.numeric_graph().edges==saved.edges && domain::data_outputs(*native.delegateModel<AudioNodeModel>(1)->numeric_node()).size()==3 &&
+            native.numeric_graph().edges==saved.edges && application::editor_graph::data_outputs(*native.delegateModel<AudioNodeModel>(1)->numeric_node()).size()==3 &&
             native.delegateModel<AudioNodeModel>(1)->adapter().value("device_identity")=="native-A",
             "Default mono device must not remove saved pinned output three before adapter import");
-        check(native.export_numeric_graph(exported,&error) && exported.edges==saved.edges && domain::data_outputs(exported.nodes[0]).size()==3,
+        check(native.export_numeric_graph(exported,&error) && exported.edges==saved.edges && application::editor_graph::data_outputs(exported.nodes[0]).size()==3,
             "Pinned output three survives Apply without silent rewiring");
         const auto pinnedBefore=native.save();const auto pinnedUndo=history.index();
         disappearing_native_output(native,roundtrip,restored.node_adapters,devices,history);
@@ -469,16 +473,20 @@ void native_format_admission(const std::shared_ptr<QtNodes::NodeDelegateModelReg
         QJsonArray devices{QJsonObject{{"id","native-A"},{"is_default",true},{"native_sample_rate",44100},{"native_channels",3}},
             QJsonObject{{"id","native-B"},{"native_sample_rate",32000},{"native_channels",1}}};
         native.set_admission_limits(numeric_editor::limits());native.set_capture_device_provider([&](int,QString*){return devices;});
-        domain::NumericProcessingGraph imported;imported.graph_id="main";
+        application::editor_graph::NumericProcessingGraph imported;imported.graph_id="main";
         auto source=numeric_editor::default_node("AudioSource");source.id=1;
         auto view=numeric_editor::default_node("AudioView");view.id=2;view.inputs[0].contract=source.outputs[0].contract;
         imported.nodes={source,view};imported.edges={{1,2,0,0}};QString error;
+        using Role=application::editor_graph::ConfigurationRole;
+        imported.configuration_bindings={{1,2,Role::SampleClock,Role::SampleClock},{1,2,Role::FrequencyGrid,Role::FrequencyGrid}};
         check(native.set_numeric_graph(imported,&error),"Native-format import must preflight before publication");
+        check(native.numeric_graph().configuration_bindings==imported.configuration_bindings,
+            "Native import preserves both durable view roles while changing source format");
         auto* audio=native.delegateModel<AudioNodeModel>(1);
-        check(audio && domain::data_outputs(*audio->numeric_node()).size()==3 &&
-            std::get<signal_contracts::NumericContract>(audio->numeric_node()->outputs[0].contract.view()).clock.sample_rate==44100,
+        check(audio && application::editor_graph::data_outputs(*audio->numeric_node()).size()==3 &&
+            std::get<application::editor_numeric::NumericContract>(audio->numeric_node()->outputs[0].contract.view()).clock.sample_rate==44100,
             "Imported draft displays actual source outputs and native Fs");
-        domain::NumericProcessingGraph exported;QByteArray shown,applied;
+        application::editor_graph::NumericProcessingGraph exported;QByteArray shown,applied;
         const bool exportedNative=native.export_numeric_graph(exported,&error);
         const auto shownResult=desktop::encode_numeric_graph(native.numeric_graph(),shown);
         const auto appliedResult=desktop::encode_numeric_graph(exported,applied);
@@ -487,12 +495,14 @@ void native_format_admission(const std::shared_ptr<QtNodes::NodeDelegateModelReg
             std::fprintf(stderr,"native import/export diagnostic error=%s exported=%d shownError=%s appliedError=%s shown=%s applied=%s\n",
                 qPrintable(error),int(exportedNative),qPrintable(shownResult.error),qPrintable(appliedResult.error),shown.constData(),applied.constData());
         check(exportedNative && encodedShown && encodedApplied && shown==applied,"Apply must export exactly the displayed native draft");
-        check(native.edit_adapter(1,{{"device_identity","native-B"}}) && domain::data_outputs(*audio->numeric_node()).size()==1 &&
-            std::get<signal_contracts::NumericContract>(audio->numeric_node()->outputs[0].contract.view()).clock.sample_rate==32000,
+        check(native.edit_adapter(1,{{"device_identity","native-B"}}) && application::editor_graph::data_outputs(*audio->numeric_node()).size()==1 &&
+            std::get<application::editor_numeric::NumericContract>(audio->numeric_node()->outputs[0].contract.view()).clock.sample_rate==32000,
             "Pinned native device changes displayed shape and Fs atomically");
+        check(native.numeric_graph().configuration_bindings==imported.configuration_bindings,
+            "A subsequent native format edit retains both saved view roles");
         // Import contains no adapter preferences: its default is not the prior
         // document's pinned device, even when node IDs coincide.
-        check(native.set_numeric_graph(imported,&error) && domain::data_outputs(*native.delegateModel<AudioNodeModel>(1)->numeric_node()).size()==3,
+        check(native.set_numeric_graph(imported,&error) && application::editor_graph::data_outputs(*native.delegateModel<AudioNodeModel>(1)->numeric_node()).size()==3,
             "New draft must not inherit prior pinned device by coincident node ID");
 native_import_refusals(native,history,devices,imported,error,exported);
 
@@ -649,21 +659,24 @@ void view_contract_adoption(const std::shared_ptr<QtNodes::NodeDelegateModelRegi
             auto* node=views.delegateModel<AudioNodeModel>(target);
             check(!node->parameter_model()->field("input0Rank") && !node->parameter_model()->field("input0Extent0") && !node->parameter_model()->field("input0Dtype"),"View dimensions/types belong to upstream contract");
             const auto before=views.save();check(views.connectionPossible(edge),"View accepts its structural rank without semantic gate");scene.undoStack().push(new QtNodes::ConnectCommand(&scene,edge));
-            check(signal_contracts::same_contract(views.delegateModel<AudioNodeModel>(source)->numeric_node()->outputs[0].contract.view(),node->numeric_node()->inputs[0].contract.view()),"Compatible view adopts full producer contract");
+            check(application::editor_numeric::same_contract(views.delegateModel<AudioNodeModel>(source)->numeric_node()->outputs[0].contract.view(),node->numeric_node()->inputs[0].contract.view()),"Compatible view adopts full producer contract");
             check(!node->portCaption(QtNodes::PortType::In,0).contains("4096") && !node->portCaption(QtNodes::PortType::In,0).contains("400"),"View labels expose dtype and rank without dimensions");
             scene.undoStack().undo();check(views.save()==before,"Rank-compatible connect Undo restores entire document");scene.undoStack().redo();
             const auto other=views.addNode(sourceKind=="Window"?"Spectrogram":"Window"),emptyTarget=views.addNode(kind);const auto unchanged=views.save();
-            check(views.connectionPossible({other,0,emptyTarget,0}) && views.save()==unchanged,"Rank mismatch remains structurally connectable without mutating the draft during hover");
-            views.addConnection({other,0,emptyTarget,0});
-            domain::NumericProcessingGraph invalidDraft;
+            const QtNodes::ConnectionId mismatch{other,0,emptyTarget,0};
+            check(views.connectionPossible(mismatch) && views.save()==unchanged,"Rank mismatch remains structurally connectable without mutating the draft during hover");
+            views.addConnection(mismatch);
+            application::editor_graph::NumericProcessingGraph invalidDraft;
+            check(!views.connection_failure(mismatch).isEmpty(),"Rank mismatch remains visible on the passive connection");
+            check(views.numeric_graph().edges.size()==2,"Passive rank mismatch remains in the durable draft");
             check(!views.export_numeric_graph(invalidDraft),"Rank-incompatible draft refuses executable export");
         }
         NumericEditorGraphModel metrics(registry);metrics.set_admission_limits(numeric_editor::limits());QUndoStack undo;metrics.set_undo_stack(&undo);
         const auto id=metrics.addNode("ScalarView");auto* metric=metrics.delegateModel<AudioNodeModel>(id);
         check(metric->add_scalar_input() && metric->numeric_node()->inputs.size()==2,"Metrics support independent scalar inputs");
         check(metric->edit_scalar_input_name(1,"Exact count") && metric->set_scalar_input_enabled(1,false),"Metric names and visibility are editable presentation");
-        auto numeric=metrics.numeric_graph();auto contract=std::get<signal_contracts::NumericContract>(numeric.nodes[0].inputs[1].contract.view());contract.dtype=signal_contracts::DType::UInt64;
-        check(numeric_editor::set_contract(numeric.nodes[0],domain::PortDirection::Input,1,contract) && metrics.edit_node(id,numeric.nodes[0]),"Metric inputs have independent primitive dtype contracts");
+        auto numeric=metrics.numeric_graph();auto contract=std::get<application::editor_numeric::NumericContract>(numeric.nodes[0].inputs[1].contract.view());contract.dtype=application::editor_numeric::DType::UInt64;
+        check(numeric_editor::set_contract(numeric.nodes[0],application::editor_graph::PortDirection::Input,1,contract) && metrics.edit_node(id,numeric.nodes[0]),"Metric inputs have independent primitive dtype contracts");
         const auto beforeRemove=metrics.save();const auto undoBefore=undo.index();check(metric->remove_scalar_input(1) && metric->numeric_node()->inputs.size()==1 && undo.index()==undoBefore+1,"Metric removal is one topology plus presentation Undo");
         undo.undo();check(metrics.save()==beforeRemove,"Metric removal Undo restores names visibility and contract");
         auto copied=metrics.saveNode(id);copied["id"]=70;metrics.loadNode(copied);check(metrics.delegateModel<AudioNodeModel>(70)->presentation()==metric->presentation(),"Metric clipboard retains input names and visibility");
@@ -674,19 +687,19 @@ void preview_extraction(const std::shared_ptr<QtNodes::NodeDelegateModelRegistry
         const auto source=extraction.addNode("NetworkInput"),extractor=extraction.addNode("IndexExtract"),metric=extraction.addNode("ScalarView");
         auto producer=*extraction.delegateModel<AudioNodeModel>(source)->numeric_node();
         const auto matrixTemplate=numeric_editor::default_node("Spectrogram");
-        auto matrix=std::get<signal_contracts::NumericContract>(matrixTemplate.outputs[0].contract.view());
-        matrix.dtype=signal_contracts::DType::UInt64;matrix.semantic=signal_contracts::Semantic::Numeric;matrix.representation.normalization=signal_contracts::Normalization::None;
-        check(numeric_editor::set_contract(producer,domain::PortDirection::Output,0,matrix) && extraction.edit_node(source,producer),"Extractor matrix UInt64 producer fixture");
+        auto matrix=std::get<application::editor_numeric::NumericContract>(matrixTemplate.outputs[0].contract.view());
+        matrix.dtype=application::editor_numeric::DType::UInt64;matrix.semantic=application::editor_numeric::Semantic::Numeric;matrix.representation.normalization=application::editor_numeric::Normalization::None;
+        check(numeric_editor::set_contract(producer,application::editor_graph::PortDirection::Output,0,matrix) && extraction.edit_node(source,producer),"Extractor matrix UInt64 producer fixture");
         const auto before=extraction.save();const QtNodes::ConnectionId edge{source,0,extractor,0};
         check(extraction.connectionPossible(edge),"Extractor adopts matrix rank and exact primitive source metadata");scene.undoStack().push(new QtNodes::ConnectCommand(&scene,edge));
         const auto* adopted=extraction.delegateModel<AudioNodeModel>(extractor)->numeric_node();
-        const auto scalar=std::get<signal_contracts::NumericContract>(adopted->outputs[0].contract.view());
-        if(scalar.shape.rank!=signal_contracts::Rank::Scalar || scalar.dtype!=signal_contracts::DType::UInt64 || scalar.channel_order.size()!=1)
+        const auto scalar=std::get<application::editor_numeric::NumericContract>(adopted->outputs[0].contract.view());
+        if(scalar.shape.rank!=application::editor_numeric::Rank::Scalar || scalar.dtype!=application::editor_numeric::DType::UInt64 || scalar.channel_order.size()!=1)
             std::fprintf(stderr,"IndexExtract derived rank=%d dtype=%d channels=%zu\n",int(scalar.shape.rank),int(scalar.dtype),scalar.channel_order.size());
-        check(signal_contracts::same_contract(adopted->inputs[0].contract.view(),producer.outputs[0].contract.view()) && scalar.shape.rank==signal_contracts::Rank::Scalar && scalar.dtype==signal_contracts::DType::UInt64 && scalar.channel_order.size()==1,"Extractor derives an exact independent scalar output");
+        check(application::editor_numeric::same_contract(adopted->inputs[0].contract.view(),producer.outputs[0].contract.view()) && scalar.shape.rank==application::editor_numeric::Rank::Scalar && scalar.dtype==application::editor_numeric::DType::UInt64 && scalar.channel_order.size()==1,"Extractor derives an exact independent scalar output");
         check(extraction.connectionPossible({extractor,0,metric,0}),"Extracted scalar feeds metrics");
         const auto accepted=extraction.save();auto malformed=*adopted;
-        std::get<domain::TransformProcessingParameters>(malformed.parameters).values.push_back({"channel_index",signal_contracts::NumericLiteral{std::numeric_limits<double>::infinity()}});
+        std::get<application::editor_graph::TransformProcessingParameters>(malformed.parameters).values.push_back({"channel_index",application::editor_numeric::NumericLiteral{std::numeric_limits<double>::infinity()}});
         check(!extraction.edit_node(extractor,malformed) && extraction.save()==accepted,"Malformed extractor channel refuses atomically before numeric conversion");
         scene.undoStack().undo();check(extraction.save()==before,"Extractor adoption Undo restores all endpoint contracts");
     }
@@ -695,15 +708,15 @@ void native_source_contract(const std::shared_ptr<QtNodes::NodeDelegateModelRegi
         NumericEditorGraphModel native(registry);
         const auto source=native.addNode("AudioSource"),resampler=native.addNode("PcmResampler");
         native.addConnection({source,0,resampler,0});
-        native.addConnection({source,native.delegateModel<AudioNodeModel>(source)->port_index(QtNodes::PortType::Out,domain::sample_rate_output),resampler,native.delegateModel<AudioNodeModel>(resampler)->port_index(QtNodes::PortType::In,domain::input_sample_rate_input)});
+        native.addConnection({source,native.delegateModel<AudioNodeModel>(source)->port_index(QtNodes::PortType::Out,application::editor_graph::sample_rate_output),resampler,native.delegateModel<AudioNodeModel>(resampler)->port_index(QtNodes::PortType::In,application::editor_graph::input_sample_rate_input)});
         auto* model=native.delegateModel<AudioNodeModel>(resampler);
         check(model->parameter_model()->editLiteral("output_rate","32000",0) && model->parameter_model()->setBypassed(true),"Native-format fixture has disabled resampler with retained target");
-        domain::NumericProcessingGraph graph;QString error;
+        application::editor_graph::NumericProcessingGraph graph;QString error;
         check(native.export_numeric_graph(graph,&error),"Native-format fixture exports");
         check(desktop::resolve_numeric_source_format(graph,source,44100,2,numeric_editor::limits(),&error),"Native source Fs change accepts disabled resampler");
         const auto resolved=std::find_if(graph.nodes.begin(),graph.nodes.end(),[&](const auto& node){return node.id==resampler;});
-        check(resolved!=graph.nodes.end() && signal_contracts::same_physical_contract(resolved->inputs.front().contract.view(),resolved->outputs.front().contract.view()) && std::get<signal_contracts::NumericContract>(resolved->outputs.front().contract.view()).clock.sample_rate==44100,"Native negotiation retains exact bypass geometry and physical Fs");
-        bool targetRetained=false;if(resolved!=graph.nodes.end())for(const auto& parameter:std::get<domain::TransformProcessingParameters>(resolved->parameters).values)if(parameter.key=="output_rate")targetRetained=std::visit([](auto value){return value==32000;},std::get<signal_contracts::NumericLiteral>(parameter.value));
+        check(resolved!=graph.nodes.end() && application::editor_numeric::same_physical_contract(resolved->inputs.front().contract.view(),resolved->outputs.front().contract.view()) && std::get<application::editor_numeric::NumericContract>(resolved->outputs.front().contract.view()).clock.sample_rate==44100,"Native negotiation retains exact bypass geometry and physical Fs");
+        bool targetRetained=false;if(resolved!=graph.nodes.end())for(const auto& parameter:std::get<application::editor_graph::TransformProcessingParameters>(resolved->parameters).values)if(parameter.key=="output_rate")targetRetained=std::visit([](auto value){return value==32000;},std::get<application::editor_numeric::NumericLiteral>(parameter.value));
         check(targetRetained,"Native Fs negotiation preserves requested resampling target");
     }
 
@@ -711,14 +724,14 @@ void source_rate_undo(const std::shared_ptr<QtNodes::NodeDelegateModelRegistry>&
         NumericEditorGraphModel rates(registry);QUndoStack history;rates.set_undo_stack(&history);
         const auto genericSource=rates.addNode("NetworkInput"),accumulator=rates.addNode("Window");
         auto generic=*rates.delegateModel<AudioNodeModel>(genericSource)->numeric_node();
-        auto samples=std::get<signal_contracts::NumericContract>(generic.outputs[0].contract.view());
-        samples.semantic=signal_contracts::Semantic::Numeric;samples.shape.extents[0]={768,768};samples.clock.tick_seconds={1,44100};samples.clock.sample_rate=44100;
-        check(numeric_editor::set_contract(generic,domain::PortDirection::Output,0,samples) && rates.edit_node(genericSource,generic),"Retagged sample-vector source fixture");
+        auto samples=std::get<application::editor_numeric::NumericContract>(generic.outputs[0].contract.view());
+        samples.semantic=application::editor_numeric::Semantic::Numeric;samples.shape.extents[0]={768,768};samples.clock.tick_seconds={1,44100};samples.clock.sample_rate=44100;
+        check(numeric_editor::set_contract(generic,application::editor_graph::PortDirection::Output,0,samples) && rates.edit_node(genericSource,generic),"Retagged sample-vector source fixture");
         rates.addConnection({genericSource,0,accumulator,0});
         const auto* accumulated=rates.delegateModel<AudioNodeModel>(accumulator)->numeric_node();
         const QtNodes::ConnectionId draftEdge{genericSource,0,accumulator,0};
         check(rates.connectionExists(draftEdge) && rates.connection_visual_state(draftEdge)==3 && !rates.connection_failure(draftEdge).isEmpty() &&
-              std::get<signal_contracts::NumericContract>(accumulated->outputs[0].contract.view()).shape.extents[0].maximum==4096,
+              std::get<application::editor_numeric::NumericContract>(accumulated->outputs[0].contract.view()).shape.extents[0].maximum==4096,
               "Incompatible source geometry remains a diagnosed draft while Window owns its output size");
     }
 
@@ -736,13 +749,13 @@ void clock_rate_dependency(const std::shared_ptr<QtNodes::NodeDelegateModelRegis
         scene.undoStack().push(new QtNodes::PasteCommand(&scene,QPointF{900,700}));
         const auto copied_graph=rates.numeric_graph();
         const auto edge=std::find_if(copied_graph.edges.begin(),copied_graph.edges.end(),[&](const auto& route){
-            return route.from!=domain::NodeId(a) && route.to!=domain::NodeId(b);
+            return route.from!=application::editor_graph::NodeId(a) && route.to!=application::editor_graph::NodeId(b);
         });
         check(edge!=copied_graph.edges.end(),"Connected paste creates a route between new node IDs");
         if(edge==copied_graph.edges.end())return;
         const auto ca=QtNodes::NodeId(edge->from),cb=QtNodes::NodeId(edge->to);
         const QtNodes::ConnectionId pasted{ca,0,cb,0};
-        check(edge->output_port==domain::processing_output && edge->input_port==domain::processing_input &&
+        check(edge->output_port==application::editor_graph::processing_output && edge->input_port==application::editor_graph::processing_input &&
               rates.connectionExists(pasted) && rates.connection_policy(pasted)==3,"Connected paste preserves typed endpoints and route policy");
         check(rates.delegateModel<AudioNodeModel>(ca)->caption()==rates.delegateModel<AudioNodeModel>(a)->caption() &&
               rates.delegateModel<AudioNodeModel>(cb)->caption()==rates.delegateModel<AudioNodeModel>(b)->caption(),"Paste copies user presentation");
@@ -756,9 +769,9 @@ void resampler_refused_settings(){
         check(!numeric_editor::set_sample_rate(malformed,44100),"Malformed resampler rate edit must fail without indexing a missing input");
         auto belowResampler=numeric_editor::default_node("PcmResampler");
         const auto initialResampler=belowResampler.outputs[0].contract;
-        check(!numeric_editor::set_sample_rate(belowResampler,1000) && signal_contracts::same_contract(initialResampler.view(),belowResampler.outputs[0].contract.view()),"Resampler rejects 1000 Hz without changing its contract");
-        auto unsupported=numeric_editor::default_node("PcmResampler");auto lowClock=std::get<signal_contracts::NumericContract>(unsupported.inputs[0].contract.view());lowClock.clock.tick_seconds={1,8000};lowClock.clock.sample_rate=8000;
-        check(numeric_editor::set_contract(unsupported,domain::PortDirection::Input,0,lowClock) && !numeric_editor::set_sample_rate(unsupported,192000),"Editor refuses unsupported resampling ratios before device-specific validation");
+        check(!numeric_editor::set_sample_rate(belowResampler,1000) && application::editor_numeric::same_contract(initialResampler.view(),belowResampler.outputs[0].contract.view()),"Resampler rejects 1000 Hz without changing its contract");
+        auto unsupported=numeric_editor::default_node("PcmResampler");auto lowClock=std::get<application::editor_numeric::NumericContract>(unsupported.inputs[0].contract.view());lowClock.clock.tick_seconds={1,8000};lowClock.clock.sample_rate=8000;
+        check(numeric_editor::set_contract(unsupported,application::editor_graph::PortDirection::Input,0,lowClock) && !numeric_editor::set_sample_rate(unsupported,192000),"Editor refuses unsupported resampling ratios before device-specific validation");
 
 }
 void resampler_connection_undo(NumericEditorGraphModel& rates,QtNodes::NodeId resampler,QtNodes::NodeId fresh,const QJsonObject& beforeConnection,QtNodes::DataFlowGraphicsScene& scene){
@@ -766,7 +779,7 @@ void resampler_connection_undo(NumericEditorGraphModel& rates,QtNodes::NodeId re
         scene.undoStack().push(new QtNodes::ConnectCommand(&scene,edge));
         check(rates.connectionExists(edge),"Connection adapts default downstream clock and PCM block bounds");
         scene.undoStack().push(new QtNodes::DisconnectCommand(&scene,edge));
-        const auto disconnected=std::get<signal_contracts::NumericContract>(rates.delegateModel<AudioNodeModel>(fresh)->numeric_node()->inputs[0].contract.view());
+        const auto disconnected=std::get<application::editor_numeric::NumericContract>(rates.delegateModel<AudioNodeModel>(fresh)->numeric_node()->inputs[0].contract.view());
         check(!rates.connectionExists(edge) && disconnected.clock.sample_rate==32000,"Ordinary disconnect retains known clock for typed-zero continuity");
         scene.undoStack().undo();check(rates.connectionExists(edge),"Undo disconnect must restore the connection with its current contract");
         scene.undoStack().undo();check(rates.save()==beforeConnection,"Undo connection creation restores adapted downstream contracts atomically");
@@ -788,7 +801,7 @@ void resampler_card_render(NumericEditorGraphModel& rates,QtNodes::NodeId resamp
             ui::Theme::instance().set(theme);QCoreApplication::processEvents();geometry.recomputeSize(resampler);card->updateQWidgetEmbedPos();
             const auto bounds=card->sceneBoundingRect();QImage image(bounds.size().toSize()+QSize(24,24),QImage::Format_ARGB32_Premultiplied);image.fill(QApplication::palette().color(QPalette::Window));
             QPainter painter(&image);scene.render(&painter,QRectF(12,12,bounds.width(),bounds.height()),bounds);painter.end();
-            const QDir evidence(QDir(QString::fromUtf8(QT_TESTCASE_SOURCEDIR)).absoluteFilePath("../.agent-workspace"));
+            const auto evidence=test_fixture::evidence_directory("editor-model");
             check(image.save(evidence.filePath("blocks17-resampler-"+language+"-"+theme+".png")),"Own scene renderer image saved");
             if(language=="en")check(image.save(evidence.filePath("blocks17-resampler-"+theme+".png")),"English scene renderer image saved");
         }
@@ -803,12 +816,12 @@ void resampler_inline_bypass(NumericEditorGraphModel& rates,QtNodes::NodeId resa
         auto* body=resamplerModel->embeddedWidget();auto* rateEdit=body->findChild<QLineEdit*>("output_rate");
         check(rateEdit!=nullptr,"Resampler inline card exposes a real rate editor");
         if(rateEdit){rateEdit->setText("36000");rateEdit->setModified(true);QMetaObject::invokeMethod(rateEdit,"editingFinished",Qt::DirectConnection);}
-        check(std::get<signal_contracts::NumericContract>(resamplerModel->numeric_node()->outputs[0].contract.view()).clock.sample_rate==36000,"Actual inline field commits 36000 Hz");
+        check(std::get<application::editor_numeric::NumericContract>(resamplerModel->numeric_node()->outputs[0].contract.view()).clock.sample_rate==36000,"Actual inline field commits 36000 Hz");
         check(resamplerModel->parameter_model()->setBypassed(true),"Resampler bypass can be enabled");
-        check(signal_contracts::same_physical_contract(resamplerModel->numeric_node()->inputs[0].contract.view(),resamplerModel->numeric_node()->outputs[0].contract.view()),"Resampler bypass preserves input geometry and Fs");
-        check(std::visit([](auto v){return double(v);},std::get<signal_contracts::NumericLiteral>(resamplerModel->parameter_model()->field("output_rate")->read()))==36000,"Configured target remains visible while bypassed");
+        check(application::editor_numeric::same_physical_contract(resamplerModel->numeric_node()->inputs[0].contract.view(),resamplerModel->numeric_node()->outputs[0].contract.view()),"Resampler bypass preserves input geometry and Fs");
+        check(std::visit([](auto v){return double(v);},std::get<application::editor_numeric::NumericLiteral>(resamplerModel->parameter_model()->field("output_rate")->read()))==36000,"Configured target remains visible while bypassed");
         check(resamplerModel->parameter_model()->setBypassed(false),"Resampler processing resumes");
-        check(std::get<signal_contracts::NumericContract>(resamplerModel->numeric_node()->outputs[0].contract.view()).clock.sample_rate==36000,"Leaving bypass restores the requested 36000 Hz");
+        check(std::get<application::editor_numeric::NumericContract>(resamplerModel->numeric_node()->outputs[0].contract.view()).clock.sample_rate==36000,"Leaving bypass restores the requested 36000 Hz");
         resampler_card_render(rates,resampler,selector,sink,body,scene);
 
 }
@@ -817,35 +830,35 @@ void resampler_editor(const std::shared_ptr<QtNodes::NodeDelegateModelRegistry>&
         resampler_refused_settings();
         const auto source=rates.addNode("SignalGenerator"),resampler=rates.addNode("PcmResampler"),window=rates.addNode("Window"),sink=rates.addNode("WindowView");
         rates.addConnection({source,0,resampler,0});
-        rates.addConnection({source,rates.delegateModel<AudioNodeModel>(source)->port_index(QtNodes::PortType::Out,domain::sample_rate_output),resampler,
-            rates.delegateModel<AudioNodeModel>(resampler)->port_index(QtNodes::PortType::In,domain::input_sample_rate_input)});
+        rates.addConnection({source,rates.delegateModel<AudioNodeModel>(source)->port_index(QtNodes::PortType::Out,application::editor_graph::sample_rate_output),resampler,
+            rates.delegateModel<AudioNodeModel>(resampler)->port_index(QtNodes::PortType::In,application::editor_graph::input_sample_rate_input)});
         rates.addConnection({resampler,0,window,0});
-        rates.addConnection({resampler,rates.delegateModel<AudioNodeModel>(resampler)->port_index(QtNodes::PortType::Out,domain::sample_rate_output),window,
-            rates.delegateModel<AudioNodeModel>(window)->port_index(QtNodes::PortType::In,domain::input_sample_rate_input)});
+        rates.addConnection({resampler,rates.delegateModel<AudioNodeModel>(resampler)->port_index(QtNodes::PortType::Out,application::editor_graph::sample_rate_output),window,
+            rates.delegateModel<AudioNodeModel>(window)->port_index(QtNodes::PortType::In,application::editor_graph::input_sample_rate_input)});
         rates.addConnection({window,0,sink,0});
         const auto sampleClock=rates.addNode("SampleClock");auto bound=*rates.delegateModel<AudioNodeModel>(source)->numeric_node();bound.clock_node=sampleClock;check(rates.edit_node(source,bound),"Explicit resampling source clock binding");
         auto* resamplerModel=rates.delegateModel<AudioNodeModel>(resampler);
         check(rates.delegateModel<AudioNodeModel>(sampleClock)->parameter_model()->edit("clockSampleRate",44100),"Source rate propagates up to explicit resampler boundary");
-        const auto resampleInput=std::get<signal_contracts::NumericContract>(resamplerModel->numeric_node()->inputs[0].contract.view());
-        const auto resampleOutput=std::get<signal_contracts::NumericContract>(resamplerModel->numeric_node()->outputs[0].contract.view());
+        const auto resampleInput=std::get<application::editor_numeric::NumericContract>(resamplerModel->numeric_node()->inputs[0].contract.view());
+        const auto resampleOutput=std::get<application::editor_numeric::NumericContract>(resamplerModel->numeric_node()->outputs[0].contract.view());
         if(resampleInput.clock.sample_rate!=44100 || resampleOutput.clock.sample_rate!=48000)
-            std::fprintf(stderr,"Resampler initial rates source=%u input=%u output=%u sourceFs=%d downstreamFs=%d\n",std::get<signal_contracts::NumericContract>(rates.delegateModel<AudioNodeModel>(source)->numeric_node()->outputs[0].contract.view()).clock.sample_rate,resampleInput.clock.sample_rate,resampleOutput.clock.sample_rate,
-                int(rates.connectionExists({source,rates.delegateModel<AudioNodeModel>(source)->port_index(QtNodes::PortType::Out,domain::sample_rate_output),resampler,resamplerModel->port_index(QtNodes::PortType::In,domain::input_sample_rate_input)})),
-                int(rates.connectionExists({resampler,resamplerModel->port_index(QtNodes::PortType::Out,domain::sample_rate_output),window,rates.delegateModel<AudioNodeModel>(window)->port_index(QtNodes::PortType::In,domain::input_sample_rate_input)})));
+            std::fprintf(stderr,"Resampler initial rates source=%u input=%u output=%u sourceFs=%d downstreamFs=%d\n",std::get<application::editor_numeric::NumericContract>(rates.delegateModel<AudioNodeModel>(source)->numeric_node()->outputs[0].contract.view()).clock.sample_rate,resampleInput.clock.sample_rate,resampleOutput.clock.sample_rate,
+                int(rates.connectionExists({source,rates.delegateModel<AudioNodeModel>(source)->port_index(QtNodes::PortType::Out,application::editor_graph::sample_rate_output),resampler,resamplerModel->port_index(QtNodes::PortType::In,application::editor_graph::input_sample_rate_input)})),
+                int(rates.connectionExists({resampler,resamplerModel->port_index(QtNodes::PortType::Out,application::editor_graph::sample_rate_output),window,rates.delegateModel<AudioNodeModel>(window)->port_index(QtNodes::PortType::In,application::editor_graph::input_sample_rate_input)})));
         check(resampleInput.clock.sample_rate==44100 && resampleOutput.clock.sample_rate==48000 && resampleOutput.shape.extents[0].maximum==(256*48000+44100-1)/44100+1,"Resampler retains its own output rate and admitted variable block geometry");
         check(resamplerModel->parameter_model()->field("output_rate") && resamplerModel->parameter_model()->editLiteral("output_rate","32000",0),"Resampler exposes editable output sample rate");
-        const auto downstream=std::get<signal_contracts::NumericContract>(rates.delegateModel<AudioNodeModel>(window)->numeric_node()->outputs[0].contract.view());
-        if(downstream.clock.sample_rate!=32000)std::fprintf(stderr,"Resampler downstream rates window=%u resampler=%u\n",downstream.clock.sample_rate,std::get<signal_contracts::NumericContract>(resamplerModel->numeric_node()->outputs[0].contract.view()).clock.sample_rate);
+        const auto downstream=std::get<application::editor_numeric::NumericContract>(rates.delegateModel<AudioNodeModel>(window)->numeric_node()->outputs[0].contract.view());
+        if(downstream.clock.sample_rate!=32000)std::fprintf(stderr,"Resampler downstream rates window=%u resampler=%u\n",downstream.clock.sample_rate,std::get<application::editor_numeric::NumericContract>(resamplerModel->numeric_node()->outputs[0].contract.view()).clock.sample_rate);
         check(downstream.clock.sample_rate==32000,"Resampler output-rate change re-clocks its downstream chain");
         const auto fresh=rates.addNode("AudioView");const auto beforeConnection=rates.save();
         QtNodes::DataFlowGraphicsScene scene(rates);
         resampler_connection_undo(rates,resampler,fresh,beforeConnection,scene);
-        check(resamplerModel->port_index(QtNodes::PortType::In,domain::target_sample_rate_input)==QtNodes::InvalidPortIndex,"No external resampler target command input");
-        check(resamplerModel->port_index(QtNodes::PortType::Out,domain::sample_rate_output)!=QtNodes::InvalidPortIndex,"Resampler publishes Fs on the right");
+        check(resamplerModel->port_index(QtNodes::PortType::In,application::editor_graph::target_sample_rate_input)==QtNodes::InvalidPortIndex,"No external resampler target command input");
+        check(resamplerModel->port_index(QtNodes::PortType::Out,application::editor_graph::sample_rate_output)!=QtNodes::InvalidPortIndex,"Resampler publishes Fs on the right");
         check(resamplerModel->parameter_model()->editLiteral("output_rate","96000",0),"Local resampler target edit");
-        const auto boundOutput=std::get<signal_contracts::NumericContract>(resamplerModel->numeric_node()->outputs[0].contract.view());
+        const auto boundOutput=std::get<application::editor_numeric::NumericContract>(resamplerModel->numeric_node()->outputs[0].contract.view());
         check(boundOutput.clock.sample_rate==96000 && resamplerModel->numeric_node()->clock_node==-1,"Local setting changes output Fs");
-        domain::NumericProcessingGraph resolvedTarget;QString targetError;const auto targetPrepared=rates.export_numeric_graph(resolvedTarget,&targetError);
+        application::editor_graph::NumericProcessingGraph resolvedTarget;QString targetError;const auto targetPrepared=rates.export_numeric_graph(resolvedTarget,&targetError);
         if(!targetPrepared)std::fprintf(stderr,"Resampler export rejected: %s\n",targetError.toUtf8().constData());
         check(targetPrepared,"Local resampler target agrees with prepared contract");
         resampler_inline_bypass(rates,resampler,sink,resamplerModel,scene);
@@ -859,7 +872,7 @@ void delivery_diagnostics(NumericEditorGraphModel& graph,QUndoStack& undo){
         const QtNodes::ConnectionId edge{source,0,view,0};graph.addConnection(edge);
         check(graph.connection_visual_state(edge)==0,"Exact connection is observed before its contract changes");
         auto changed=*target->numeric_node();
-        check(numeric_editor::set_dtype(changed,domain::PortDirection::Input,0,signal_contracts::DType::UInt16) && graph.edit_node(view,changed),
+        check(numeric_editor::set_dtype(changed,application::editor_graph::PortDirection::Input,0,application::editor_numeric::DType::UInt16) && graph.edit_node(view,changed),
               "Connected converter retains an explicit UInt16 input contract");
         if(!graph.connectionExists(edge) || graph.connection_visual_state(edge)!=2 || !graph.connection_effects(edge).contains("65535"))
             std::fprintf(stderr,"Converter risk edge=%d state=%d effects=%s\n",int(graph.connectionExists(edge)),graph.connection_visual_state(edge),graph.connection_effects(edge).toUtf8().constData());
@@ -870,9 +883,9 @@ void delivery_diagnostics(NumericEditorGraphModel& graph,QUndoStack& undo){
 
         undo.undo();check(graph.connection_policy(edge)==0,"connection policy undo restores exact rejection");
 
-        auto context=std::make_shared<pipeline::NumericDeliveryContext>();context->endpoint={"main",domain::NodeId(source),domain::PortDirection::Output,0};context->contract=graph.delegateModel<AudioNodeModel>(source)->numeric_node()->outputs[0].contract;
+        auto context=std::make_shared<pipeline::NumericDeliveryContext>();context->endpoint={"main",application::editor_graph::NodeId(source),pipeline::PortDirection::Output,0};context->contract=graph.delegateModel<AudioNodeModel>(source)->numeric_node()->outputs[0].contract.session_contract();
 
-        check(graph.delegateModel<AudioNodeModel>(source)->preview(pipeline::DeliveredNumericFrame{context,{1,1},{},signal_contracts::Status::overflow}) && graph.connection_visual_state(edge)==3 && !graph.connection_failure(edge).isEmpty(),"reported kernel overflow changes connection to observed failure");
+        check(graph.delegateModel<AudioNodeModel>(source)->preview(pipeline::DeliveredNumericFrame{context,{1,1},{},pipeline::SessionStatus::overflow}) && graph.connection_visual_state(edge)==3 && !graph.connection_failure(edge).isEmpty(),"reported kernel overflow changes connection to observed failure");
 
         graph.delegateModel<AudioNodeModel>(source)->clear_preview();check(graph.connection_visual_state(edge)==2,"clearing failed delivery restores potential risk state");
 
@@ -887,16 +900,16 @@ void grouped_selector_envelope(const std::shared_ptr<QtNodes::NodeDelegateModelR
             auto node=*grouped.delegateModel<AudioNodeModel>(destination)->numeric_node();
             check(numeric_editor::set_selector_channels(node,2),"Create grouped selector for chunk-size adaptation");
             auto envelope=node.outputs.front().contract.view();
-            std::get<signal_contracts::NumericContract>(envelope).shape.extents[0]={1,8192};
-            domain::OwnedProcessingContract owned;
-            check(domain::own_processing_contract(envelope,numeric_editor::limits().frame,numeric_editor::limits().max_owned_metadata_bytes,owned)==signal_contracts::Status::ok,"Own selector output envelope");
+            std::get<application::editor_numeric::NumericContract>(envelope).shape.extents[0]={1,8192};
+            application::editor_graph::OwnedProcessingContract owned;
+            check(application::editor_graph::own_processing_contract(envelope,numeric_editor::limits().frame,numeric_editor::limits().max_owned_metadata_bytes,owned)==application::editor_numeric::Status::ok,"Own selector output envelope");
             for(auto& port:node.outputs)port.contract=owned;
             check(numeric_editor::set_input_count(node,3) && grouped.edit_node(destination,node),"Add grouped source stream with bounded input envelope");
             grouped.addConnection({source,0,destination,4});grouped.addConnection({source,0,destination,5});
             const auto* actual=grouped.delegateModel<AudioNodeModel>(destination)->numeric_node();
             check(grouped.connectionExists({source,0,destination,4}) && grouped.connectionExists({source,0,destination,5}),"New selector group accepts both fixed-size source lanes");
-            check(signal_contracts::same_contract(actual->outputs[0].contract.view(),owned.view()) && signal_contracts::same_contract(actual->outputs[1].contract.view(),owned.view()) &&
-                  signal_contracts::same_contract(actual->inputs[0].contract.view(),node.inputs[0].contract.view()),"Connecting a new group preserves output envelope and earlier group contracts");
+            check(application::editor_numeric::same_contract(actual->outputs[0].contract.view(),owned.view()) && application::editor_numeric::same_contract(actual->outputs[1].contract.view(),owned.view()) &&
+                  application::editor_numeric::same_contract(actual->inputs[0].contract.view(),node.inputs[0].contract.view()),"Connecting a new group preserves output envelope and earlier group contracts");
         }
 
 }
@@ -934,7 +947,7 @@ void selector_growth_undo(NumericEditorGraphModel& graph,QUndoStack& undo,AudioN
 void selector_hit_geometry(QtNodes::DataFlowGraphicsScene& scene,QtNodes::NodeId selector,AudioNodeModel* model,QWidget* body,NumericEditorGraphModel& graph){
         for(const auto& language:{QString("ru"),QString("en")}) {
             ui::Language::instance().set(language);QApplication::processEvents();
-            using namespace signal_contracts;
+            using namespace application::editor_numeric;
             const auto& node=*model->numeric_node();
             const auto input=node.inputs[2].contract.view(),output=node.outputs[0].contract.view();
             const auto* lane=std::get_if<NumericContract>(&input);
@@ -959,7 +972,7 @@ void selector_hit_geometry(QtNodes::DataFlowGraphicsScene& scene,QtNodes::NodeId
         }
 
 }
-void selector_sparse_roundtrip(NumericEditorGraphModel& graph,QUndoStack& undo,AudioNodeModel* model,QtNodes::NodeId generator,QtNodes::NodeId audio,QtNodes::NodeId selector,QByteArray& bytes,domain::NumericProcessingGraph& restored,NumericEditorGraphModel& loaded,const std::shared_ptr<QtNodes::NodeDelegateModelRegistry>& registry){
+void selector_sparse_roundtrip(NumericEditorGraphModel& graph,QUndoStack& undo,AudioNodeModel* model,QtNodes::NodeId generator,QtNodes::NodeId audio,QtNodes::NodeId selector,QByteArray& bytes,application::editor_graph::NumericProcessingGraph& restored,NumericEditorGraphModel& loaded,const std::shared_ptr<QtNodes::NodeDelegateModelRegistry>& registry){
         auto n=*model->numeric_node();numeric_editor::set_input_count(n,3);graph.edit_node(selector,n);
         graph.addConnection({audio,0,selector,1});graph.addConnection({generator,0,selector,2});model->select_input(2);
         n=*model->numeric_node();check(numeric_editor::remove_input(n,1) && graph.edit_node(selector,n),"remove arbitrary connected input");
@@ -970,8 +983,8 @@ void selector_sparse_roundtrip(NumericEditorGraphModel& graph,QUndoStack& undo,A
         undo.redo();n=*model->numeric_node();check(numeric_editor::remove_input(n,0) && graph.edit_node(selector,n) && model->port_id(QtNodes::PortType::In,0)==2,"selector permits removal of original anchor zero");
         const auto sparseVisual=graph.save();NumericEditorGraphModel visualLoaded(registry);visualLoaded.load(sparseVisual);
         check(visualLoaded.delegateModel<AudioNodeModel>(selector)->port_id(QtNodes::PortType::In,0)==2 && visualLoaded.connectionExists({generator,0,selector,0}),"sparse visual document round trip");
-        domain::NumericProcessingGraph decodedVisual;const auto visualBytes=QJsonDocument(sparseVisual).toJson(QJsonDocument::Compact);
-        check(desktop::decode_numeric_editor_graph(visualBytes,decodedVisual) && std::any_of(decodedVisual.edges.begin(),decodedVisual.edges.end(),[&](const auto& e){return e.to==domain::NodeId(selector) && e.input_port==2;}),"visual indices decode to stable domain IDs");
+        application::editor_graph::NumericProcessingGraph decodedVisual;const auto visualBytes=QJsonDocument(sparseVisual).toJson(QJsonDocument::Compact);
+        check(desktop::decode_numeric_editor_graph(visualBytes,decodedVisual) && std::any_of(decodedVisual.edges.begin(),decodedVisual.edges.end(),[&](const auto& e){return e.to==application::editor_graph::NodeId(selector) && e.input_port==2;}),"visual indices decode to stable domain IDs");
         std::unique_ptr<QWidget> selectorForm(model->parameter_widget());auto* reset=selectorForm->findChild<QPushButton*>("numericResetSettings");check(reset,"selector reset inspector");reset->click();
         check(model->numeric_node()->inputs.size()==1 && model->port_id(QtNodes::PortType::In,0)==2 && graph.connectionExists({generator,0,selector,0}),"settings reset preserves selector topology and stable IDs");
 
@@ -988,7 +1001,7 @@ int selector_topology(const std::shared_ptr<QtNodes::NodeDelegateModelRegistry>&
         check(!body->findChild<QComboBox*>("numericSelected") && !body->findChild<QPushButton*>("addSelectorInput"),"selector has no central strip");
         check(!body->findChild<QWidget*>("pipelineDataStatus"),"no default diagnostic card in node body");
         selector_growth_undo(graph,undo,model,generator,audio,selector);
-        QByteArray bytes;domain::NumericProcessingGraph restored;
+        QByteArray bytes;application::editor_graph::NumericProcessingGraph restored;
         check(desktop::encode_numeric_graph(graph.numeric_graph(),bytes) && desktop::decode_numeric_graph(bytes,restored),"N selector typed save/load");
         NumericEditorGraphModel loaded(registry);
         QString selectorLoadError;const bool loadedSelector=loaded.set_numeric_graph(restored,&selectorLoadError);
@@ -1008,21 +1021,21 @@ int selector_topology(const std::shared_ptr<QtNodes::NodeDelegateModelRegistry>&
     return 0;
 }
 
-auto window_editor_key(domain::ParameterValueKind kind) {
-    for(const auto& field:domain::parameter_descriptors(domain::NodeKind::WindowFunction))
+auto window_editor_key(application::editor_graph::ParameterValueKind kind) {
+    for(const auto& field:application::editor_graph::parameter_descriptors(application::editor_graph::NodeKind::WindowFunction))
         if(field.value_kind==kind)return QString::fromUtf8(field.key.data(),qsizetype(field.key.size()));
     return QString{};
 }
 
-bool window_contract_matches(const domain::ConfiguredProcessingNode& node,bool periodic) {
-    using namespace signal_contracts;
+bool window_contract_matches(const application::editor_graph::ConfiguredProcessingNode& node,bool periodic) {
+    using namespace application::editor_numeric;
     const auto input=node.inputs[0].contract.view(),output=node.outputs[0].contract.view();
     const auto* count=std::get_if<NumericContract>(&input);
     const auto* coefficients=std::get_if<NumericContract>(&output);
     if(!count || !coefficients || count->dtype!=DType::UInt32 || count->shape.rank!=Rank::Scalar ||
        coefficients->dtype!=DType::Float32 || coefficients->shape.rank!=Rank::Vector)return false;
     std::vector<float> values(coefficients->shape.extents[0].maximum);
-    if(values.empty() || domain::window_function_coefficients(node,values)!=Status::ok)return false;
+    if(values.empty() || domain::window_function_coefficients(pipeline::core_editor_node(node),values)!=signal_contracts::Status::ok)return false;
     return values.front()==0.f && (periodic?values.back()>0.f:values.back()==0.f);
 }
 
@@ -1030,18 +1043,18 @@ int window_choice(QComboBox& control,signal_contracts::WindowFunction function) 
     return control.findData(int(function));
 }
 
-bool selected_window_is(const domain::ConfiguredProcessingNode& node,const QString& key,signal_contracts::WindowFunction expected) {
-    domain::ResolvedProcessingNode resolved;
-    domain::ProcessingParameterView value;
-    if(!domain::resolve_processing_node(node,numeric_editor::limits(),resolved) ||
-       domain::resolve_processing_parameter(resolved,key.toStdString(),value)!=signal_contracts::Status::ok)return false;
+bool selected_window_is(const application::editor_graph::ConfiguredProcessingNode& node,const QString& key,signal_contracts::WindowFunction expected) {
+    application::editor_graph::ResolvedProcessingNode resolved;
+    application::editor_graph::ProcessingParameterView value;
+    if(!application::editor_graph::resolve_processing_node(node,numeric_editor::limits(),resolved) ||
+       application::editor_graph::resolve_processing_parameter(resolved,key.toStdString(),value)!=application::editor_numeric::Status::ok)return false;
     const auto* id=std::get_if<std::string_view>(&value);
     signal_contracts::WindowFunction selected;
     return id && signal_contracts::parse_window_function(*id,selected) && selected==expected;
 }
 
 void window_function_edit(NumericEditorGraphModel& graph,QUndoStack& undo){
-    using domain::ParameterValueKind;
+    using application::editor_graph::ParameterValueKind;
     using signal_contracts::WindowFunction;
     const auto id=graph.addNode("WindowFunction");
     auto* window=graph.delegateModel<AudioNodeModel>(id);
@@ -1114,7 +1127,7 @@ void converter_clipboard(NumericEditorGraphModel& graph,QtNodes::NodeId converte
 
         auto* pastedNode=graph.delegateModel<AudioNodeModel>(pasted);
 
-        check(pastedNode && pastedNode->numeric_node()->id==domain::NodeId(pasted) && domain::same_processing_parameters(model->numeric_node()->parameters,pastedNode->numeric_node()->parameters),"actual QtNodes clipboard exact typed snapshot");
+        check(pastedNode && pastedNode->numeric_node()->id==application::editor_graph::NodeId(pasted) && application::editor_graph::same_processing_parameters(model->numeric_node()->parameters,pastedNode->numeric_node()->parameters),"actual QtNodes clipboard exact typed snapshot");
 
         check(pastedNode && pastedNode->presentation()==model->presentation() && pastedNode->caption()==model->caption() && pasted!=converter,"actual clipboard retains user caption and visibility with a distinct stable ID");
 
@@ -1122,7 +1135,7 @@ void converter_clipboard(NumericEditorGraphModel& graph,QtNodes::NodeId converte
 
     }
 
-void restored_graph_validation(const std::shared_ptr<QtNodes::NodeDelegateModelRegistry>& registry,NumericEditorGraphModel& restoredGraph,const domain::NumericProcessingGraph& restored,QtNodes::NodeId sink){
+void restored_graph_validation(const std::shared_ptr<QtNodes::NodeDelegateModelRegistry>& registry,NumericEditorGraphModel& restoredGraph,const application::editor_graph::NumericProcessingGraph& restored,QtNodes::NodeId sink){
 
         auto timed=restored;timed.execution_interval={1,40};
         check(restoredGraph.set_numeric_graph(timed),"custom analysis interval imports");
@@ -1137,7 +1150,7 @@ void restored_graph_validation(const std::shared_ptr<QtNodes::NodeDelegateModelR
 
         check(!restoredGraph.set_numeric_graph(invalid,&error) && !error.isEmpty() && restoredGraph.save()==before,"unknown node import refuses atomically");
 
-        invalid=restored;invalid.edges.push_back({-1,domain::NodeId(sink),0,0});
+        invalid=restored;invalid.edges.push_back({-1,application::editor_graph::NodeId(sink),0,0});
 
         check(!restoredGraph.set_numeric_graph(invalid,&error) && restoredGraph.save()==before,"invalid edge import refuses without losing draft");
 
@@ -1149,7 +1162,7 @@ void restored_graph_validation(const std::shared_ptr<QtNodes::NodeDelegateModelR
         NumericEditorGraphModel versionReload(registry);versionReload.load(restoredGraph.save());
         check(versionReload.numeric_graph().versions.graph==restored.versions.graph && versionReload.numeric_graph().versions.processing==restored.versions.processing,"graph and processing editions survive draft save/load");
 
-        NumericEditorGraphModel empty(registry);check(empty.set_numeric_graph(domain::NumericProcessingGraph{}),"empty typed draft loads");
+        NumericEditorGraphModel empty(registry);check(empty.set_numeric_graph(application::editor_graph::NumericProcessingGraph{}),"empty typed draft loads");
 
         check(empty.has_numeric_nodes() && empty.save().value("version").toInt()==5,"empty typed draft retains source-backed save mode");
 
@@ -1163,13 +1176,13 @@ int source_backed_project(NumericEditorGraphModel& restoredGraph,const QByteArra
 
         QByteArray sourceBytes="{\"schema_version\":4,\"scene_graph\":"+bytes+",\"ui\":{\"unknown\":9007199254740993},\"app\":-0}";
 
-        desktop::NumericProjectDocument sourceDocument,staged,reloaded;domain::NumericProcessingGraph snapshot,readback;
+        desktop::NumericProjectDocument sourceDocument,staged,reloaded;application::editor_graph::NumericProcessingGraph snapshot,readback;
 
         check(bool(desktop::read_numeric_project(sourceBytes,sourceDocument)),"lossless project baseline");
 
         check(restoredGraph.export_numeric_graph(snapshot),"owned draft export");
 
-        for(auto& node:snapshot.nodes)if(node.id==domain::NodeId(converter))std::get<domain::ConverterProcessingParameters>(node.parameters).policy.positive_inf_replacement=std::uint64_t{9007199254740993ULL};
+        for(auto& node:snapshot.nodes)if(node.id==application::editor_graph::NodeId(converter))std::get<application::editor_graph::ConverterProcessingParameters>(node.parameters).policy.positive_inf_replacement=std::uint64_t{9007199254740993ULL};
 
         check(bool(desktop::stage_numeric_draft(sourceDocument,snapshot,staged)),"typed GUI snapshot stages source-backed draft");
 
@@ -1194,7 +1207,7 @@ int source_backed_project(NumericEditorGraphModel& restoredGraph,const QByteArra
 
         check(restoredGraph.delegateModel<AudioNodeModel>(converter)->parameter_on_block("numericNan"),"visibility survives one-file project reload");
 
-        const auto& p=std::get<domain::ConverterProcessingParameters>(restoredGraph.delegateModel<AudioNodeModel>(converter)->numeric_node()->parameters).policy;
+        const auto& p=std::get<application::editor_graph::ConverterProcessingParameters>(restoredGraph.delegateModel<AudioNodeModel>(converter)->numeric_node()->parameters).policy;
 
         check(std::get<std::uint64_t>(p.nan_replacement)==std::numeric_limits<std::uint64_t>::max() && std::get<std::int64_t>(p.negative_inf_replacement)==std::numeric_limits<std::int64_t>::min() && std::get<std::uint64_t>(p.positive_inf_replacement)==9007199254740993ULL,"exact UI literals survive source-backed save/reload");
 
@@ -1236,7 +1249,7 @@ int physical_endpoint_controls(NumericEditorGraphModel& graph,QUndoStack& undo){
 
         if(devices)devices->setCurrentIndex(devices->findData("render-B"));
 
-        check(node->adapter().value("device_identity")=="render-B" && undo.index()==beforeDevice+1 && graph.allConnectionIds(physical)==edges && signal_contracts::same_contract(configured.outputs[0].contract.view(),node->numeric_node()->outputs[0].contract.view()),"Physical endpoint choice atomically preserves declared PCM and links");
+        check(node->adapter().value("device_identity")=="render-B" && undo.index()==beforeDevice+1 && graph.allConnectionIds(physical)==edges && application::editor_numeric::same_contract(configured.outputs[0].contract.view(),node->numeric_node()->outputs[0].contract.view()),"Physical endpoint choice atomically preserves declared PCM and links");
 
         auto* sourceKind=controls->findChild<QComboBox*>("source");const auto beforeKind=node->save();const int beforeKindUndo=undo.index();
         const auto microphone=sourceKind?sourceKind->findData(int(domain::AudioSource::Microphone)):-1;
@@ -1264,22 +1277,63 @@ int physical_endpoint_controls(NumericEditorGraphModel& graph,QUndoStack& undo){
 void frequency_step_wires(const std::shared_ptr<QtNodes::NodeDelegateModelRegistry>& registry){
         NumericEditorGraphModel steps(registry);QtNodes::DataFlowGraphicsScene scene(steps);steps.set_undo_stack(&scene.undoStack());
         const auto source=steps.addNode("AudioSource"),window=steps.addNode("Window"),length=steps.addNode("ArrayLength"),delta=steps.addNode("FrequencyStep"),spectrum=steps.addNode("AmplitudePhase"),plot=steps.addNode("FFTView");
-        auto connect=[&](QtNodes::NodeId from,domain::PortId out,QtNodes::NodeId to,domain::PortId in){
+        auto connect=[&](QtNodes::NodeId from,application::editor_graph::PortId out,QtNodes::NodeId to,application::editor_graph::PortId in){
             const QtNodes::ConnectionId edge{from,steps.delegateModel<AudioNodeModel>(from)->port_index(QtNodes::PortType::Out,out),to,steps.delegateModel<AudioNodeModel>(to)->port_index(QtNodes::PortType::In,in)};
             check(steps.connectionPossible(edge),"Frequency step has visible connectable ordinary numeric ports");scene.undoStack().push(new QtNodes::ConnectCommand(&scene,edge));check(steps.connectionExists(edge),"Frequency step numeric wire is actually created");
         };
         connect(source,0,window,0);
-        connect(window,0,length,0);connect(length,0,delta,domain::window_size_input);connect(source,domain::sample_rate_output,delta,0);connect(spectrum,0,plot,0);connect(delta,0,plot,domain::frequency_step_input);
-        check(!domain::node_kind("SpectrumAxis") && !numeric_editor::catalog().contains("SpectrumAxis"),"Removed frequency-axis block is unavailable");
+        connect(window,0,length,0);connect(length,0,delta,application::editor_graph::window_size_input);connect(source,application::editor_graph::sample_rate_output,delta,0);connect(spectrum,0,plot,0);connect(delta,0,plot,application::editor_graph::frequency_step_input);
+        check(!application::editor_graph::node_kind("SpectrumAxis") && !numeric_editor::catalog().contains("SpectrumAxis"),"Removed frequency-axis block is unavailable");
         check(steps.delegateModel<AudioNodeModel>(plot)->numeric_node()->inputs.size()==2,"FFT graph exposes data and explicit frequency-step inputs");
-        auto plotStep=[&]{const auto* fields=std::get_if<domain::EndpointProcessingParameters>(&steps.delegateModel<AudioNodeModel>(plot)->numeric_node()->parameters);for(const auto& value:fields->values)if(value.key=="bin_hz")return std::visit([](auto n){return double(n);},std::get<signal_contracts::NumericLiteral>(value.value));return 0.;};
-        check(plotStep()==48000./4096,"Graph obtains Fs/N through its scalar step wire");
-        auto configured=*steps.delegateModel<AudioNodeModel>(source)->numeric_node();check(numeric_editor::set_sample_rate(configured,36000) && steps.edit_node(source,configured),"Changing source Fs updates explicit step dependency");
-        check(plotStep()==36000./4096,"Source Fs edit updates wired frequency step and graph");
-        scene.undoStack().undo();check(plotStep()==48000./4096,"Step propagation Undo restores physical graph axis");
+        auto* view=steps.delegateModel<AudioNodeModel>(plot);
+        check(application::editor_graph::numeric_parameter_key("FFTView",application::editor_graph::frequency_step_input).empty(),
+              "The visible frequency input does not mutate processing parameters");
+        const auto before=view->save().value("numeric_processing");
+        std::unique_ptr<QWidget> inspector(view->parameter_widget(nullptr));
+        auto* axis=inspector->findChild<QDoubleSpinBox*>("bin_hz");
+        check(axis!=nullptr,"The view inspector displays its explicit frequency setting");
+        if(axis)axis->setValue(2.5);
+        check(view->presentation().value("bin_hz").toDouble()==2.5 &&
+            view->save().value("numeric_processing")==before,"Editing the view axis preserves processing bytes");
         NumericEditorGraphModel restored(registry);restored.load(steps.save());check(restored.save()==steps.save(),"Graph step connection and parameters reload");
-        check(restored.delegateModel<AudioNodeModel>(plot)->port_index(QtNodes::PortType::In,domain::frequency_step_input)!=QtNodes::InvalidPortIndex,"Reload preserves visible graph step input");
+        check(restored.delegateModel<AudioNodeModel>(plot)->port_index(QtNodes::PortType::In,application::editor_graph::frequency_step_input)!=QtNodes::InvalidPortIndex,"Reload preserves visible graph step input");
+        check(restored.delegateModel<AudioNodeModel>(plot)->presentation().value("bin_hz").toDouble()==2.5,
+            "Reload restores the explicit view option outside processing");
     }
+
+void view_configuration_roundtrip(const std::shared_ptr<QtNodes::NodeDelegateModelRegistry>& registry) {
+    namespace graph=application::editor_graph;
+    NumericEditorGraphModel model(registry);
+    const auto view=model.addNode("FFTView");
+    const auto clean=model.numeric_graph();
+    auto legacy=clean;
+    legacy.configuration_bindings={{999,graph::NodeId(view)},
+        {graph::NodeId(view),graph::NodeId(view),graph::ConfigurationRole::FrequencyGrid,graph::ConfigurationRole::FrequencyGrid}};
+    QByteArray canonical;
+    check(bool(desktop::encode_numeric_graph(legacy,canonical)),"Canonical view links encode");
+    graph::NumericProcessingGraph decoded;
+    check(bool(desktop::decode_numeric_graph(canonical,decoded)) && decoded.configuration_bindings==legacy.configuration_bindings,
+        "Canonical roles and endpoint IDs survive decoding");
+    check(model.set_numeric_graph(decoded),"Invalid legacy view links do not reject an editable draft");
+    auto* node=model.delegateModel<AudioNodeModel>(view);
+    check(node && model.edit_presentation(view,QJsonObject{{"bin_hz",125.0}}),"Explicit Qt axis option changes independently");
+    const auto visual=model.save();
+    const auto canonical_links=QJsonDocument::fromJson(canonical).object().value("configuration_bindings");
+    check(visual.value("configuration_bindings")==canonical_links,"Visual references use the canonical role names and stable IDs");
+    check(bool(desktop::decode_numeric_editor_graph(QJsonDocument(visual).toJson(QJsonDocument::Compact),decoded)) &&
+        decoded.configuration_bindings==legacy.configuration_bindings,"Visual document decoder accepts both saved view roles");
+    NumericEditorGraphModel restored(registry);
+    restored.load(visual);
+    const auto retained=restored.numeric_graph();
+    check(retained.configuration_bindings==legacy.configuration_bindings,
+        "Saved presentation references retain their node and role IDs");
+    check(graph::same_numeric_processing_graph(clean,retained),"Legacy references and Qt options preserve executable identity");
+    const auto* loaded=restored.delegateModel<AudioNodeModel>(view);
+    check(loaded && loaded->presentation().value("bin_hz").toDouble()==125.0,"View setting survives the visual document round trip");
+    restored.deleteNode(view);
+    check(restored.numeric_graph().configuration_bindings.empty() && !restored.save().contains("configuration_bindings"),
+        "Deleting a view removes both of its retained references from the saved graph");
+}
 
 void port_labels(const std::shared_ptr<QtNodes::NodeDelegateModelRegistry>& registry){
         NumericEditorGraphModel labels(registry);QtNodes::DataFlowGraphicsScene scene(labels);labels.set_undo_stack(&scene.undoStack());
@@ -1290,9 +1344,9 @@ void port_labels(const std::shared_ptr<QtNodes::NodeDelegateModelRegistry>& regi
         bool opened=false;
         QObject dialogCallbacks;
         QTimer::singleShot(0,&dialogCallbacks,[&]{auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());opened=dialog&&dialog->objectName()=="portContractsDialog";check(opened&&dialog->findChild<QComboBox*>("input0Dtype"),"Actual modal contains the contract editor");if(dialog)dialog->accept();});if(contracts)contracts->click();check(opened,"Contract dialog opens modally");
-        QTimer::singleShot(0,&dialogCallbacks,[&]{auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());auto* edit=dialog?dialog->findChild<QLineEdit*>(QString("portLabel_input%1").arg(domain::window_size_input)):nullptr;check(edit,"Size label editor uses stable port ID");if(edit)edit->setText("Мой размер");if(dialog)dialog->accept();});if(names)names->click();
-        const auto port=node->port_index(QtNodes::PortType::In,domain::window_size_input);
-        check(node->portCaption(QtNodes::PortType::In,port).startsWith("Мой размер\n"),"Custom text is rendered on the port");
+        QTimer::singleShot(0,&dialogCallbacks,[&]{auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());auto* edit=dialog?dialog->findChild<QLineEdit*>(QString("portLabel_input%1").arg(application::editor_graph::window_size_input)):nullptr;check(edit,"Size label editor uses stable port ID");if(edit)edit->setText("РњРѕР№ СЂР°Р·РјРµСЂ");if(dialog)dialog->accept();});if(names)names->click();
+        const auto port=node->port_index(QtNodes::PortType::In,application::editor_graph::window_size_input);
+        check(node->portCaption(QtNodes::PortType::In,port).startsWith("РњРѕР№ СЂР°Р·РјРµСЂ\n"),"Custom text is rendered on the port");
         QByteArray a,b;check(desktop::encode_numeric_graph(before,a)&&desktop::encode_numeric_graph(labels.numeric_graph(),b)&&a==b,"Label edit does not change processing graph or contracts");
         scene.undoStack().undo();check(!node->presentation().contains("port_labels"),"Label changes support Undo");scene.undoStack().redo();
         NumericEditorGraphModel restored(registry);restored.load(labels.save());check(restored.delegateModel<AudioNodeModel>(id)->portCaption(QtNodes::PortType::In,port)==node->portCaption(QtNodes::PortType::In,port),"Labels survive project reload");
@@ -1309,38 +1363,42 @@ void compact_graph_card(const std::shared_ptr<QtNodes::NodeDelegateModelRegistry
         check(title.bottom()<geometry.portTextPosition(plot,QtNodes::PortType::In,0).y(),"Compact graph title is above input labels");
         auto* item=scene.nodeGraphicsObject(plot);item->updateQWidgetEmbedPos();const auto bounds=item->sceneBoundingRect();
         QImage image(bounds.size().toSize()+QSize(24,24),QImage::Format_ARGB32_Premultiplied);image.fill(QApplication::palette().color(QPalette::Window));QPainter painter(&image);scene.render(&painter,QRectF(12,12,bounds.width(),bounds.height()),bounds);painter.end();
-        check(image.save(QDir(QString::fromUtf8(QT_TESTCASE_SOURCEDIR)).absoluteFilePath("../.agent-workspace/graph-step-card.png")),"Own graph card renderer shows the explicit step port");
+        check(image.save(test_fixture::evidence_directory("editor-model").filePath("graph-step-card.png")),"Own graph card renderer shows the explicit step port");
     }
 
 void musical_row_edits(NumericEditorGraphModel& rows,QtNodes::DataFlowGraphicsScene& scene,QtNodes::NodeId notes,QtNodes::NodeId broad,QtNodes::NodeId broadHistory,QtNodes::NodeId noteHistory,QtNodes::NodeId combinedHistory,QtNodes::NodeId piano,QtNodes::NodeId join,QtNodes::NodeId metrics,const std::shared_ptr<QtNodes::NodeDelegateModelRegistry>& registry){
         auto* note=rows.delegateModel<AudioNodeModel>(notes);auto* bands=rows.delegateModel<AudioNodeModel>(broad);
-        auto failureContext=std::make_shared<pipeline::NumericDeliveryContext>();failureContext->endpoint={"main",domain::NodeId(notes),domain::PortDirection::Output,0};failureContext->contract=note->numeric_node()->outputs[0].contract;
-        check(note->preview(pipeline::DeliveredNumericFrame{failureContext,{1,1},{},signal_contracts::Status::invalid_argument}) && note->diagnostic_failure(domain::PortDirection::Output,0)==ui::text("Input spectrum must contain finite nonnegative values. Check correction coefficients and array operation."),"Rejected musical spectrum explains input domain and correction at its origin");
+        auto failureContext=std::make_shared<pipeline::NumericDeliveryContext>();failureContext->endpoint={"main",application::editor_graph::NodeId(notes),pipeline::PortDirection::Output,0};failureContext->contract=note->numeric_node()->outputs[0].contract.session_contract();
+        check(note->preview(pipeline::DeliveredNumericFrame{failureContext,{1,1},{},pipeline::SessionStatus::invalid_argument}) && note->diagnostic_failure(application::editor_graph::PortDirection::Output,0)==ui::text("Input spectrum must contain finite nonnegative values. Check correction coefficients and array operation."),"Rejected musical spectrum explains input domain and correction at its origin");
         note->clear_preview();
         check(!note->parameter_model()->field("high_count") && !bands->parameter_model()->field("first_midi"),"Broadband and note settings are independent cards");
-        const auto width=[&](auto id){return std::get<signal_contracts::NumericContract>(rows.delegateModel<AudioNodeModel>(id)->numeric_node()->inputs[0].contract.view()).shape.extents[0].maximum;};
+        const auto width=[&](auto id){return std::get<application::editor_numeric::NumericContract>(rows.delegateModel<AudioNodeModel>(id)->numeric_node()->inputs[0].contract.view()).shape.extents[0].maximum;};
         const auto bandCount=width(broadHistory);const auto before=rows.save();check(note->parameter_model()->editLiteral("first_midi","60",0),"Actual note control edits an independent row");
         check(width(broadHistory)==bandCount && width(noteHistory)==49 && width(combinedHistory)==bandCount+49,"Note range edits propagate only note geometry and explicit join");
-        domain::ResolvedProcessingNode pianoNode;domain::ProcessingParameterView first;
-        check(bool(domain::resolve_processing_node(*rows.delegateModel<AudioNodeModel>(piano)->numeric_node(),numeric_editor::limits(),pianoNode)) && domain::resolve_processing_parameter(pianoNode,"first_midi",first)==signal_contracts::Status::ok && std::visit([](auto v){return unsigned(v);},std::get<signal_contracts::NumericLiteral>(first))==60,"Piano key origin follows an explicit ordinary numeric wire");
+        auto* pianoModel=rows.delegateModel<AudioNodeModel>(piano);
+        const auto output=note->port_index(QtNodes::PortType::Out,application::editor_graph::note_first_output);
+        const auto input=pianoModel->port_index(QtNodes::PortType::In,application::editor_graph::note_first_input);
+        check(rows.connectionExists({notes,output,piano,input}) &&
+            application::editor_graph::numeric_parameter_key("PianoView",application::editor_graph::note_first_input).empty(),
+            "The ordinary numeric wire stays connected while its origin is observed by the renderer");
         scene.undoStack().undo();check(rows.save()==before,"Independent note edit Undo restores the entire wired document");
         NumericEditorGraphModel restored(registry);restored.load(rows.save());
         check(restored.connectionExists({notes,rows.delegateModel<AudioNodeModel>(notes)->port_index(QtNodes::PortType::Out,1),metrics,0}) && restored.connectionExists({notes,rows.delegateModel<AudioNodeModel>(notes)->port_index(QtNodes::PortType::Out,2),metrics,1}),"Both note agreement connections survive document reload");
-        check(restored.delegateModel<AudioNodeModel>(join)->numeric_node()->inputs.size()==2 && restored.delegateModel<AudioNodeModel>(broad)->numeric_node()->inputs.back().id==domain::frequency_step_input && restored.delegateModel<AudioNodeModel>(notes)->numeric_node()->inputs.back().id==domain::frequency_step_input,"Independent rows, stable step ports and generic join survive reload");
+        check(restored.delegateModel<AudioNodeModel>(join)->numeric_node()->inputs.size()==2 && restored.delegateModel<AudioNodeModel>(broad)->numeric_node()->inputs.back().id==application::editor_graph::frequency_step_input && restored.delegateModel<AudioNodeModel>(notes)->numeric_node()->inputs.back().id==application::editor_graph::frequency_step_input,"Independent rows, stable step ports and generic join survive reload");
 }
 void independent_musical_rows(const std::shared_ptr<QtNodes::NodeDelegateModelRegistry>& registry){
         NumericEditorGraphModel rows(registry);rows.set_admission_limits(numeric_editor::limits());QtNodes::DataFlowGraphicsScene scene(rows);rows.set_undo_stack(&scene.undoStack());
         const auto spectrum=rows.addNode("AmplitudePhase"),broad=rows.addNode("BroadbandRow"),notes=rows.addNode("NoteSpectrum"),join=rows.addNode("ArrayConcat"),broadHistory=rows.addNode("Spectrogram"),noteHistory=rows.addNode("Spectrogram"),combinedHistory=rows.addNode("Spectrogram"),piano=rows.addNode("PianoView");
         const auto source=rows.addNode("AudioSource"),window=rows.addNode("Window"),length=rows.addNode("ArrayLength"),step=rows.addNode("FrequencyStep");
-        auto connect=[&](QtNodes::NodeId from,domain::PortId out,QtNodes::NodeId to,domain::PortId in){const QtNodes::ConnectionId edge{from,rows.delegateModel<AudioNodeModel>(from)->port_index(QtNodes::PortType::Out,out),to,rows.delegateModel<AudioNodeModel>(to)->port_index(QtNodes::PortType::In,in)};check(rows.connectionPossible(edge),"Independent row and join ordinary wire is admissible");scene.undoStack().push(new QtNodes::ConnectCommand(&scene,edge));check(rows.connectionExists(edge),"Independent row and join wire is created");};
+        auto connect=[&](QtNodes::NodeId from,application::editor_graph::PortId out,QtNodes::NodeId to,application::editor_graph::PortId in){const QtNodes::ConnectionId edge{from,rows.delegateModel<AudioNodeModel>(from)->port_index(QtNodes::PortType::Out,out),to,rows.delegateModel<AudioNodeModel>(to)->port_index(QtNodes::PortType::In,in)};check(rows.connectionPossible(edge),"Independent row and join ordinary wire is admissible");scene.undoStack().push(new QtNodes::ConnectCommand(&scene,edge));check(rows.connectionExists(edge),"Independent row and join wire is created");};
         connect(spectrum,0,broad,0);connect(spectrum,0,notes,0);connect(broad,0,join,0);connect(notes,0,join,1);connect(broad,0,broadHistory,0);connect(notes,0,noteHistory,0);connect(join,0,combinedHistory,0);
-        connect(source,0,window,0);connect(window,0,length,0);connect(length,0,step,domain::window_size_input);connect(source,domain::sample_rate_output,step,0);connect(step,0,broad,domain::frequency_step_input);connect(step,0,notes,domain::frequency_step_input);connect(notes,0,piano,0);connect(notes,domain::note_first_output,piano,domain::note_first_input);
+        connect(source,0,window,0);connect(window,0,length,0);connect(length,0,step,application::editor_graph::window_size_input);connect(source,application::editor_graph::sample_rate_output,step,0);connect(step,0,broad,application::editor_graph::frequency_step_input);connect(step,0,notes,application::editor_graph::frequency_step_input);connect(notes,0,piano,0);connect(notes,application::editor_graph::note_first_output,piano,application::editor_graph::note_first_input);
         const auto metrics=rows.addNode("ScalarView");
         check(rows.delegateModel<AudioNodeModel>(metrics)->add_scalar_input(),"Note agreement has two independent metric inputs");
         connect(notes,1,metrics,0);connect(notes,2,metrics,1);
         for(const auto& port:rows.delegateModel<AudioNodeModel>(metrics)->numeric_node()->inputs){
-            const auto value=std::get<signal_contracts::NumericContract>(port.contract.view());
-            check(value.dtype==signal_contracts::DType::Float32 && value.shape.rank==signal_contracts::Rank::Scalar,"Note agreement keeps its scalar Float32 contract in the metrics view");
+            const auto value=std::get<application::editor_numeric::NumericContract>(port.contract.view());
+            check(value.dtype==application::editor_numeric::DType::Float32 && value.shape.rank==application::editor_numeric::Rank::Scalar,"Note agreement keeps its scalar Float32 contract in the metrics view");
         }
         musical_row_edits(rows,scene,notes,broad,broadHistory,noteHistory,combinedHistory,piano,join,metrics,registry);
 
@@ -1360,9 +1418,9 @@ void incompatible_draft(const std::shared_ptr<QtNodes::NodeDelegateModelRegistry
         check(draft.connectionPossible(edge),"Structural draft accepts incompatible numeric-to-packet edge");
         history.push(new QtNodes::ConnectCommand(&scene,edge));
         check(draft.connectionExists(edge) && draft.connection_visual_state(edge)==3 && !draft.connection_failure(edge).isEmpty(),"Invalid draft edge has a visible reason");
-        domain::NumericProcessingGraph raw;check(draft.export_numeric_graph(raw,nullptr,false),"Saving an incompatible draft does not prepare it");
+        application::editor_graph::NumericProcessingGraph raw;check(draft.export_numeric_graph(raw,nullptr,false),"Saving an incompatible draft does not prepare it");
         NumericEditorGraphModel restored(registry);check(restored.set_numeric_graph(raw) && restored.connectionExists(edge),"Typed draft load retains an incompatible edge");
-        domain::NumericProcessingGraph executable;check(!draft.export_numeric_graph(executable),"Execution export remains strict");
+        application::editor_graph::NumericProcessingGraph executable;check(!draft.export_numeric_graph(executable),"Execution export remains strict");
         history.undo();check(!draft.connectionExists(edge),"Undo removes the invalid draft connection");history.redo();check(draft.connectionExists(edge),"Redo restores the invalid draft connection");
     }
 
@@ -1426,17 +1484,17 @@ void product_connection_order(const std::shared_ptr<QtNodes::NodeDelegateModelRe
         auto* model=factors.delegateModel<AudioNodeModel>(product);auto node=*model->numeric_node();
         const auto productContract=node.outputs[0].contract.view();
         const auto sourceContract=factors.delegateModel<AudioNodeModel>(amplitude)->numeric_node()->outputs[0].contract.view();
-        check(std::get<signal_contracts::NumericContract>(productContract).quantity==std::get<signal_contracts::NumericContract>(sourceContract).quantity &&
-              std::get<signal_contracts::NumericContract>(productContract).unit==std::get<signal_contracts::NumericContract>(sourceContract).unit,
+        check(std::get<application::editor_numeric::NumericContract>(productContract).quantity==std::get<application::editor_numeric::NumericContract>(sourceContract).quantity &&
+              std::get<application::editor_numeric::NumericContract>(productContract).unit==std::get<application::editor_numeric::NumericContract>(sourceContract).unit,
               "Coefficient-first multiplication preserves the signal quantity independently of frame input");
-        std::get<domain::TransformProcessingParameters>(node.parameters).values.push_back({"frame_input",signal_contracts::NumericLiteral{std::uint64_t{1}}});
+        std::get<application::editor_graph::TransformProcessingParameters>(node.parameters).values.push_back({"frame_input",application::editor_numeric::NumericLiteral{std::uint64_t{1}}});
         check(factors.edit_node(product,node),"Product explicitly selects amplitude input as frame context");
         node=*model->numeric_node();
         auto compatible=node;
         const auto fixedFactor=numeric_editor::default_node("ArrayFill").outputs[0].contract;
         compatible.inputs[0].contract=fixedFactor;compatible.inputs[1].contract=fixedFactor;
         domain::OwnedProcessingContract output;std::size_t driver=0;
-        check(domain::array_product_output_contract(compatible,output,&driver)==signal_contracts::Status::ok && driver==1,
+        check(domain::array_product_output_contract(pipeline::core_editor_node(compatible),output,&driver)==signal_contracts::Status::ok && driver==1,
               "Explicit frame input selects the second equal-size factor in either connection order");
         const auto before=factors.save();
         std::unique_ptr<QWidget> factorForm(model->parameter_widget());
@@ -1452,16 +1510,16 @@ void product_connection_order(const std::shared_ptr<QtNodes::NodeDelegateModelRe
 void scalar_route_order(const std::shared_ptr<QtNodes::NodeDelegateModelRegistry>& registry,bool sourceFirst){
         NumericEditorGraphModel routes(registry);QtNodes::DataFlowGraphicsScene scene(routes);routes.set_undo_stack(&scene.undoStack());
         const auto fs=routes.addNode("Fs"),route=routes.addNode("Reroute"),tail=routes.addNode("Reroute"),delta=routes.addNode("FrequencyStep"),amplitude=routes.addNode("AmplitudePhase");
-        auto edge=[&](QtNodes::NodeId from,domain::PortId out,QtNodes::NodeId to,domain::PortId in){return QtNodes::ConnectionId{from,routes.delegateModel<AudioNodeModel>(from)->port_index(QtNodes::PortType::Out,out),to,routes.delegateModel<AudioNodeModel>(to)->port_index(QtNodes::PortType::In,in)};};
+        auto edge=[&](QtNodes::NodeId from,application::editor_graph::PortId out,QtNodes::NodeId to,application::editor_graph::PortId in){return QtNodes::ConnectionId{from,routes.delegateModel<AudioNodeModel>(from)->port_index(QtNodes::PortType::Out,out),to,routes.delegateModel<AudioNodeModel>(to)->port_index(QtNodes::PortType::In,in)};};
         auto connect=[&](QtNodes::ConnectionId wire){check(routes.connectionPossible(wire),"Typed scalar routing wire accepted independently of source order");scene.undoStack().push(new QtNodes::ConnectCommand(&scene,wire));check(routes.connectionExists(wire),"Scalar routing command retained its wire");};
         const auto input=edge(fs,0,route,0);connect(input);connect(edge(route,0,tail,0));
         if(!sourceFirst)check(routes.deleteConnection(input),"Detach scalar source while retaining typed routing points");
-        connect(edge(tail,0,delta,0));connect(edge(tail,0,amplitude,domain::target_sample_rate_input));
-        domain::NumericProcessingGraph exported;
+        connect(edge(tail,0,delta,0));connect(edge(tail,0,amplitude,application::editor_graph::target_sample_rate_input));
+        application::editor_graph::NumericProcessingGraph exported;
         if(!sourceFirst){check(!routes.export_numeric_graph(exported),"Unresolved scalar draft does not execute with a fabricated parameter");connect(input);}
         check(routes.export_numeric_graph(exported),"Completed scalar routing chain exports for execution");
         NumericEditorGraphModel restored(registry);check(restored.set_numeric_graph(exported),"Scalar parameter routing reloads");
-        check(restored.connectionExists(edge(tail,0,delta,0)) && restored.connectionExists(edge(tail,0,amplitude,domain::target_sample_rate_input)),"Both scalar fan-out wires survive reload");
+        check(restored.connectionExists(edge(tail,0,delta,0)) && restored.connectionExists(edge(tail,0,amplitude,application::editor_graph::target_sample_rate_input)),"Both scalar fan-out wires survive reload");
     }
 
 struct EditorDocumentScenario {
@@ -1469,18 +1527,18 @@ struct EditorDocumentScenario {
  NumericEditorGraphModel graph;QUndoStack undo;
  QtNodes::NodeId source{},route{},sink{},other{},tail{},converter{};AudioNodeModel* model=nullptr;
  std::unique_ptr<QWidget> form;QComboBox* type=nullptr;QLineEdit* text=nullptr;QWidget* body=nullptr;QLineEdit* inlineText=nullptr;QAction* show=nullptr;
- QByteArray processingBefore,bytes;domain::NumericProcessingGraph restored;
+ QByteArray processingBefore,bytes;application::editor_graph::NumericProcessingGraph restored;
  std::optional<NumericEditorGraphModel> restoredGraphStorage;std::unique_ptr<QWidget> historyForm;
  explicit EditorDocumentScenario(const std::shared_ptr<QtNodes::NodeDelegateModelRegistry>& value):registry(value),graph(value){}
- auto value()const{return std::get<domain::ConverterProcessingParameters>(model->numeric_node()->parameters).policy.nan_replacement;}
+ auto value()const{return std::get<application::editor_graph::ConverterProcessingParameters>(model->numeric_node()->parameters).policy.nan_replacement;}
 int initialize(){
     graph.set_admission_limits(numeric_editor::limits());graph.set_undo_stack(&undo);
 
     for(const auto kinds=numeric_editor::catalog();const auto& kind:kinds){
 
-        auto node=numeric_editor::default_node(kind);domain::ResolvedProcessingNode resolved;
+        auto node=numeric_editor::default_node(kind);application::editor_graph::ResolvedProcessingNode resolved;
 
-        check(bool(domain::resolve_processing_node(node,numeric_editor::limits(),resolved)),qPrintable(kind));
+        check(bool(application::editor_graph::resolve_processing_node(node,numeric_editor::limits(),resolved)),qPrintable(kind));
 
     }
 
@@ -1519,7 +1577,7 @@ void routing(){
 
     routing_inline_count(graph,undo,route);
 
-    auto mismatch=*graph.delegateModel<AudioNodeModel>(tail)->numeric_node();numeric_editor::set_dtype(mismatch,domain::PortDirection::Input,0,signal_contracts::DType::UInt64);graph.edit_node(tail,mismatch);
+    auto mismatch=*graph.delegateModel<AudioNodeModel>(tail)->numeric_node();numeric_editor::set_dtype(mismatch,application::editor_graph::PortDirection::Input,0,application::editor_numeric::DType::UInt64);graph.edit_node(tail,mismatch);
 
     check(graph.connectionPossible({source,0,tail,0}),"dtype-only link supports prepared conversion");graph.addConnection({source,0,tail,0});check(graph.connectionExists({source,0,tail,0}),"raw add admits dtype-only conversion");graph.deleteConnection({source,0,tail,0});
 
@@ -1537,7 +1595,7 @@ void exact_fields(){
     check(type && text,"exact typed field exists");
 
     std::fprintf(stderr,"editor converter before type\n");
-    if(type && text){type->setCurrentIndex(int(signal_contracts::NumericLiteral{std::uint64_t{0}}.index()));std::fprintf(stderr,"editor converter after type\n");text=form->findChild<QLineEdit*>("numericNan");text->setText("18446744073709551615");text->setModified(true);QMetaObject::invokeMethod(text,"editingFinished",Qt::DirectConnection);}
+    if(type && text){type->setCurrentIndex(int(application::editor_numeric::NumericLiteral{std::uint64_t{0}}.index()));std::fprintf(stderr,"editor converter after type\n");text=form->findChild<QLineEdit*>("numericNan");text->setText("18446744073709551615");text->setModified(true);QMetaObject::invokeMethod(text,"editingFinished",Qt::DirectConnection);}
 
     std::fprintf(stderr,"editor converter after edit\n");
 
@@ -1551,13 +1609,13 @@ void exact_fields(){
 
     if(signedText){signedText->setText("-9223372036854775808");signedText->setModified(true);QMetaObject::invokeMethod(signedText,"editingFinished",Qt::DirectConnection);}
 
-    check(std::get<std::int64_t>(std::get<domain::ConverterProcessingParameters>(model->numeric_node()->parameters).policy.negative_inf_replacement)==std::numeric_limits<std::int64_t>::min(),"UI Int64 minimum exact");
+    check(std::get<std::int64_t>(std::get<application::editor_graph::ConverterProcessingParameters>(model->numeric_node()->parameters).policy.negative_inf_replacement)==std::numeric_limits<std::int64_t>::min(),"UI Int64 minimum exact");
 
     auto* exponent=form->findChild<QSpinBox*>("numericGainExponent");check(exponent,"dyadic gain exponent is editable");
 
     if(exponent)exponent->setValue(-17);
 
-    check(std::get<domain::ConverterProcessingParameters>(model->numeric_node()->parameters).policy.scaling.gain.exponent2==-17,"dyadic exponent edit preserves signed value");
+    check(std::get<application::editor_graph::ConverterProcessingParameters>(model->numeric_node()->parameters).policy.scaling.gain.exponent2==-17,"dyadic exponent edit preserves signed value");
 
 }
 void refresh_form_fields(){
@@ -1609,7 +1667,7 @@ void presentation(){
     const auto beforeNameUndo=undo.count();
     std::fprintf(stderr,"editor converter before custom presentation node=%u exists=%d\n",unsigned(converter),int(graph.nodeExists(converter)));
     auto display=model->presentation();display["future_display_field"]="kept";model->set_presentation(display);
-    check(model->edit_display_name(QString::fromUtf8("РњРѕР№ РїСЂРµРѕР±СЂР°Р·РѕРІР°С‚РµР»СЊ")) && model->caption()==QString::fromUtf8("РњРѕР№ РїСЂРµРѕР±СЂР°Р·РѕРІР°С‚РµР»СЊ") && model->name()=="Converter","Custom caption preserves stable algorithm kind");
+    check(model->edit_display_name(QString::fromUtf8("Р СљР С•Р в„– Р С—РЎР‚Р ВµР С•Р В±РЎР‚Р В°Р В·Р С•Р Р†Р В°РЎвЂљР ВµР В»РЎРЉ")) && model->caption()==QString::fromUtf8("Р СљР С•Р в„– Р С—РЎР‚Р ВµР С•Р В±РЎР‚Р В°Р В·Р С•Р Р†Р В°РЎвЂљР ВµР В»РЎРЉ") && model->name()=="Converter","Custom caption preserves stable algorithm kind");
     QByteArray namedProcessing;desktop::encode_numeric_graph(graph.numeric_graph(),namedProcessing);
     check(namedProcessing==processingBefore && undo.count()==beforeNameUndo+1,"Node rename is one presentation-only undo command");
     const auto namedPresentation=model->presentation();
@@ -1617,14 +1675,14 @@ void presentation(){
     auto malformedName=model->save();auto invalidDisplay=namedPresentation;invalidDisplay["display_name"]=17;malformedName["presentation"]=invalidDisplay;
     AudioNodeModel malformedCaption("Converter");malformedCaption.load(malformedName);
     check(!malformedCaption.numeric_node(),"Malformed persisted display name must reject the node rather than silently discard metadata");
-    undo.undo();check(model->caption()!=QString::fromUtf8("РњРѕР№ РїСЂРµРѕР±СЂР°Р·РѕРІР°С‚РµР»СЊ") && model->presentation().value("future_display_field")=="kept","Rename undo preserves unknown presentation fields");
-    undo.redo();check(model->caption()==QString::fromUtf8("РњРѕР№ РїСЂРµРѕР±СЂР°Р·РѕРІР°С‚РµР»СЊ"),"Rename redo restores user caption");
+    undo.undo();check(model->caption()!=QString::fromUtf8("Р СљР С•Р в„– Р С—РЎР‚Р ВµР С•Р В±РЎР‚Р В°Р В·Р С•Р Р†Р В°РЎвЂљР ВµР В»РЎРЉ") && model->presentation().value("future_display_field")=="kept","Rename undo preserves unknown presentation fields");
+    undo.redo();check(model->caption()==QString::fromUtf8("Р СљР С•Р в„– Р С—РЎР‚Р ВµР С•Р В±РЎР‚Р В°Р В·Р С•Р Р†Р В°РЎвЂљР ВµР В»РЎРЉ"),"Rename redo restores user caption");
 
     const auto saved=graph.saveNode(converter);auto copied=saved;copied["id"]=100;graph.loadNode(copied);
 
     auto* copy=graph.delegateModel<AudioNodeModel>(100);
 
-    check(copy && copy->numeric_node() && copy->numeric_node()->id==100 && domain::same_processing_parameters(model->numeric_node()->parameters,copy->numeric_node()->parameters),"clipboard remaps id preserves exact literals");
+    check(copy && copy->numeric_node() && copy->numeric_node()->id==100 && application::editor_graph::same_processing_parameters(model->numeric_node()->parameters,copy->numeric_node()->parameters),"clipboard remaps id preserves exact literals");
 
     check(copy && copy->presentation()==model->presentation() && copy->parameter_on_block("numericNan"),"node snapshot preserves presentation flags");
 
@@ -1647,14 +1705,14 @@ return 0;
 }
 void history_capacity(){
     auto history=graph.addNode("Spectrogram");auto* accumulator=graph.delegateModel<AudioNodeModel>(history);historyForm.reset(accumulator->parameter_widget());auto* capacity=historyForm->findChild<QLineEdit*>("numericCapacity");
-    const auto historyContract=std::get<signal_contracts::NumericContract>(accumulator->numeric_node()->outputs[0].contract.view());
-    check(historyContract.coordinates[0].mode==signal_contracts::CoordinateMode::ExplicitFloat64LE && historyContract.coordinates[0].unit==signal_contracts::NumericUnit::Seconds,"new History preserves individual source-clock seconds");
+    const auto historyContract=std::get<application::editor_numeric::NumericContract>(accumulator->numeric_node()->outputs[0].contract.view());
+    check(historyContract.coordinates[0].mode==application::editor_numeric::CoordinateMode::ExplicitFloat64LE && historyContract.coordinates[0].unit==application::editor_numeric::NumericUnit::Seconds,"new History preserves individual source-clock seconds");
 
     if(capacity){capacity->setText("17");capacity->setModified(true);QMetaObject::invokeMethod(capacity,"editingFinished",Qt::DirectConnection);}
 
-    auto h=*accumulator->numeric_node();domain::ResolvedProcessingNode hr;
+    auto h=*accumulator->numeric_node();application::editor_graph::ResolvedProcessingNode hr;
 
-    check(bool(domain::resolve_processing_node(h,numeric_editor::limits(),hr)) && std::get<signal_contracts::NumericContract>(h.outputs[0].contract.view()).shape.extents[0].maximum==17,"history capacity edits both configured parameter and contract");
+    check(bool(application::editor_graph::resolve_processing_node(h,numeric_editor::limits(),hr)) && std::get<application::editor_numeric::NumericContract>(h.outputs[0].contract.view()).shape.extents[0].maximum==17,"history capacity edits both configured parameter and contract");
 
 }
 void incompatible_contracts(){
@@ -1670,9 +1728,9 @@ void incompatible_contracts(){
     check(graph.connectionPossible(incompatibleUnit),"Units mismatch keeps a structurally valid draft endpoint");
     graph.addConnection(incompatibleUnit);
     auto changed=*graph.delegateModel<AudioNodeModel>(tail)->numeric_node();
-    auto contract=changed.inputs[0].contract.view();std::get<signal_contracts::NumericContract>(contract).unit=signal_contracts::NumericUnit::RawAmplitude;
-    check(numeric_editor::set_contract(changed,domain::PortDirection::Input,0,contract) &&
-          numeric_editor::set_dtype(changed,domain::PortDirection::Input,0,signal_contracts::DType::Float32) && graph.edit_node(tail,changed),
+    auto contract=changed.inputs[0].contract.view();std::get<application::editor_numeric::NumericContract>(contract).unit=application::editor_numeric::NumericUnit::RawAmplitude;
+    check(numeric_editor::set_contract(changed,application::editor_graph::PortDirection::Input,0,contract) &&
+          numeric_editor::set_dtype(changed,application::editor_graph::PortDirection::Input,0,application::editor_numeric::DType::Float32) && graph.edit_node(tail,changed),
           "Connected draft accepts an explicit incompatible physical unit edit");
     check(graph.connectionExists(incompatibleUnit) && graph.connection_visual_state(incompatibleUnit)==3 && !graph.connection_failure(incompatibleUnit).isEmpty(),"Units mismatch is retained with a visible typed incompatibility");
     graph.deleteConnection(incompatibleUnit);
@@ -1697,27 +1755,27 @@ static int connection_diagnostics_only(const std::shared_ptr<QtNodes::NodeDelega
     delivery_diagnostics(graph,undo);
     std::printf("connection diagnostics failures=%d\n",failures);return failures?1:0;
 }
-static signal_contracts::NumericContract spectrogram_port(NumericEditorGraphModel& graph,int id,bool output,int index=0) {
+static application::editor_numeric::NumericContract spectrogram_port(NumericEditorGraphModel& graph,int id,bool output,int index=0) {
     const auto& node=*graph.delegateModel<AudioNodeModel>(id)->numeric_node();
-    return std::get<signal_contracts::NumericContract>((output?node.outputs:node.inputs).at(index).contract.view());
+    return std::get<application::editor_numeric::NumericContract>((output?node.outputs:node.inputs).at(index).contract.view());
 }
 static void spectrogram_size_edit(const std::shared_ptr<QtNodes::NodeDelegateModelRegistry>& registry) {
     NumericEditorGraphModel graph(registry);QUndoStack undo;graph.set_undo_stack(&undo);
-    check(graph.set_numeric_graph(numeric_compact_spectrogram_graph()),"Spectrogram preset loads into the real editor model");
+    check(graph.set_numeric_graph(pipeline::editor_graph(numeric_compact_spectrogram_graph())),"Spectrogram preset loads into the real editor model");
     const auto before=graph.save();auto window=*graph.delegateModel<AudioNodeModel>(2)->numeric_node();
-    for(auto& field:std::get<domain::TransformProcessingParameters>(window.parameters).values)
-        if(field.key=="size")field.value=signal_contracts::NumericLiteral{std::uint64_t{2048}};
+    for(auto& field:std::get<application::editor_graph::TransformProcessingParameters>(window.parameters).values)
+        if(field.key=="size")field.value=application::editor_numeric::NumericLiteral{std::uint64_t{2048}};
     check(graph.edit_node(2,window),"Window size edit remains editable with a fixed calibration table downstream");
     for(const auto id:{203,1000})check(spectrogram_port(graph,id,false).shape.extents[0].maximum==2048,"Converter and length meter adopt the current window size");
     check(spectrogram_port(graph,203,true).shape.extents[0].maximum==2048 && spectrogram_port(graph,3,true).shape.extents[0].maximum==2048,"Converted samples and window coefficients resize together");
     for(const auto id:{4,5})for(const auto port:{0,1})check(spectrogram_port(graph,id,true,port).shape.extents[0].maximum==(id==4?1025:1024),"Separate Fourier and amplitude/phase outputs resize through explicit size wiring");
-    domain::NumericProcessingGraph exported;QString error;
+    application::editor_graph::NumericProcessingGraph exported;QString error;
     check(!graph.export_numeric_graph(exported,&error),"Fixed calibration data with a different FFT grid cannot execute silently");
     undo.undo();check(graph.save()==before,"Undo restores every dependent contract in one edit");
     check(graph.export_numeric_graph(exported,&error),"Restored spectrogram preset is executable");
 }
 static void converter_controls() {
-    using M=NodeParameterModel;using namespace signal_contracts;
+    using M=NodeParameterModel;using namespace application::editor_numeric;
     AudioNodeModel converter("Converter");auto* parameters=converter.parameter_model();
     const auto* dtype=parameters->field("output0Dtype");const auto* scaling=parameters->field("numericScaling");
     check(dtype && dtype->primary && !dtype->hide_inline && dtype->section==M::Section::Processing,"Target dtype is a normal converter control");
@@ -1738,12 +1796,12 @@ static int accumulator_connections(const std::shared_ptr<QtNodes::NodeDelegateMo
         model.addConnection(edge);check(model.connectionExists(edge),"Accumulator data edge retained");
         auto* node=model.delegateModel<AudioNodeModel>(buffer);check(node,"Accumulator editor exists");if(!node)return 1;
         auto* parameters=node->parameter_model();check(!parameters->supportsBypass() && !parameters->setBypassed(true),"Accumulator cannot bypass");
-        check(node->port_index(QtNodes::PortType::In,domain::input_sample_rate_input)==QtNodes::InvalidPortIndex,"Accumulator has no Fs input");
+        check(node->port_index(QtNodes::PortType::In,application::editor_graph::input_sample_rate_input)==QtNodes::InvalidPortIndex,"Accumulator has no Fs input");
         for(const auto size:{1,10,200,500}){
             check(parameters->editLiteral("size",QString::number(size),0),"Arbitrary accumulator N accepted");
-            domain::NumericProcessingGraph graph;QString error;check(model.export_numeric_graph(graph,&error,false),qPrintable(error));
+            application::editor_graph::NumericProcessingGraph graph;QString error;check(model.export_numeric_graph(graph,&error,false),qPrintable(error));
             const auto output=node->numeric_node()->outputs.front().contract.view();
-            check(std::get<signal_contracts::NumericContract>(output).shape.extents[0].maximum==std::uint64_t(size),"Requested N retained exactly");
+            check(std::get<application::editor_numeric::NumericContract>(output).shape.extents[0].maximum==std::uint64_t(size),"Requested N retained exactly");
         }
     }
     return failures?1:0;
@@ -1759,7 +1817,7 @@ static void draft_construction_budget() {
     QObject::connect(&model,&NumericEditorGraphModel::atomic_edit_finished,&model,[&]{
         ++completed;check(!model.atomic_edit_in_progress(),"Import completion follows the entire transaction");
     });
-    domain::NumericProcessingGraph graph;graph.graph_id="constructor-budget";
+    application::editor_graph::NumericProcessingGraph graph;graph.graph_id="constructor-budget";
     auto number=numeric_editor::default_node("Number");number.id=1;graph.nodes.push_back(number);
     constructions=0;QString error;
     check(model.set_numeric_graph(graph,&error),"Counted draft imports successfully");
@@ -1832,6 +1890,7 @@ int main(int argc,char** argv){
     for(const bool coefficientsFirst:{false,true})product_connection_order(registry,coefficientsFirst);
 
     frequency_step_wires(registry);
+    view_configuration_roundtrip(registry);
 
     for(const bool sourceFirst:{false,true})scalar_route_order(registry,sourceFirst);
     port_labels(registry);

@@ -18,6 +18,7 @@ struct OperationRegistration {
     bool musical_analysis = false;
     std::span<const domain::ParameterDescriptor> editable_parameters{};
 };
+std::string_view registration_source_slug(const OperationRegistration&) noexcept;
 struct MirOperationFactoryOptions {
     std::shared_ptr<const dataflow_runtime::NumericOperationFactory> fallback;
     std::vector<OperationRegistration> registrations;

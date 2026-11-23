@@ -41,19 +41,29 @@ Status NumericPreparation::prepare_execution(){
     bind_mixer_destinations();
     {const auto status=check_clock_cycles();if(status!=Status::ok)return status;}
     bind_destinations();
-    return Status::ok;
+    return prepare_ready_tasks();
 }
 Status NumericPreparation::bind_definition(){
     if(!valid_execution_interval(original.execution_interval))return Status::invalid_argument;
     std::size_t preflight=0;const auto footprint=processing_graph_owned_bytes(original,profile.admission,preflight);
     if(footprint!=Status::ok)return footprint;
-    const auto values=resolve_numeric_parameter_bindings(original,profile.admission,evaluated,values_lowered,-1,&profile.preparation_values);
-    if(!values)return values.error==ProcessingError::Limit?Status::exhausted:Status::invalid_argument;
+    graph_core::ProcessingPreparationDefinition definition;
+    const auto resolved=resolve_definition(definition);
+    if(resolved!=Status::ok)return resolved;
+    const auto& ready=resolved_definition?*resolved_definition:definition;
+    evaluated=ready.configured();
+    metadata_lowered=ready.lowered();
+    metadata_aliases=ready.aliases();
+    return Status::ok;
+}
+Status NumericPreparation::resolve_definition(graph_core::ProcessingPreparationDefinition& definition){
+    if(resolved_definition)return Status::ok;
+    const graph_core::NumericRuntimeLimits limits{profile.admission,profile.resources,profile.preparation_values};
+    const auto result=graph_core::resolve_processing_graph(original,limits,definition);
+    if(!result)return result.numeric_validation.error==ProcessingError::Limit?Status::exhausted:result.status;
     return Status::ok;
 }
 Status NumericPreparation::lower_definition(){
-    const auto metadata=lower_numeric_metadata_outputs(values_lowered,profile.admission,metadata_lowered,metadata_aliases,&profile.preparation_values);
-    if(!metadata)return metadata.error==ProcessingError::Limit?Status::exhausted:Status::invalid_argument;
     const auto lowering=lower_dtype_edges(metadata_lowered,profile.admission,converted);
     if(!lowering)return lowering.error==ProcessingError::Limit?Status::exhausted:Status::invalid_argument;
     const auto routing=lower_routing_points(converted,profile.admission,lowered,aliases);
@@ -149,6 +159,10 @@ Status NumericPreparation::allocate_bundle(){
 Status PreparedGraph::prepare_numeric(const NumericProcessingGraph& original,const NumericRuntimeProfile& profile,
     std::shared_ptr<const PreparedGraph>& result,std::unique_ptr<RuntimeContext>& context,const PreparedGraph* previous,const RuntimeContext* old_context){
     return NumericPreparation(original,profile,previous,old_context).build(result,context);
+}
+Status PreparedGraph::prepare_resolved(const graph_core::ProcessingPreparationDefinition& definition,const NumericRuntimeProfile& profile,
+    std::shared_ptr<const PreparedGraph>& result,std::unique_ptr<RuntimeContext>& context,const PreparedGraph* previous,const RuntimeContext* old_context){
+    return NumericPreparation(definition.configured(),profile,previous,old_context,&definition).build(result,context);
 }
 
 } // namespace dataflow_runtime

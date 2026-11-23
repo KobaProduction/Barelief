@@ -1,4 +1,4 @@
-#include <application/graph_lifecycle.h>
+#include <graph_core/graph_lifecycle.h>
 #include <core_app/numeric_default_graph.h>
 #include <dataflow_runtime/runtime.h>
 #include <dsp_kernels/dsp.h>
@@ -6,7 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
-using namespace application;
+using namespace graph_core;
 static constexpr auto fixture_fft_size=std::min<std::uint32_t>(4096,dsp_kernels::max_fft_samples);
 static void check(bool ok,const char* why){if(!ok){std::fprintf(stderr,"FAIL %s\n",why);std::exit(1);}}
 struct Plan final:PreparedPlan {

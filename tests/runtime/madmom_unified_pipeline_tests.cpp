@@ -1,3 +1,4 @@
+#include "../support/rhythm_snapshot_fixture.h"
 #include <core_app/numeric_madmom_unified_graph.h>
 #include <core_app/numeric_snapshot_extent.h>
 #include <dataflow_runtime/runtime.h>
@@ -62,7 +63,7 @@ struct Seen {
 
     void snapshot(const NumericView& view,const FrameStamp& stamp) {
         check(snapshots<origins.size(),"bounded snapshot trace");check(view.actual[0]>0,"nonempty history");
-        rhythm_frontend::SnapshotExtent extent;check(rhythm_frontend::snapshot_extent(view,geometry,extent),"shared snapshot mapper validates actual time axis");
+        rhythm_frontend::SnapshotExtent extent;check(rhythm_snapshot_fixture::extent(view,geometry,extent),"shared snapshot mapper validates actual time axis");
         check(extent.processed_until_seconds<=available+1e-9,"processed extent precedes actual delivery boundary");
         check(odf_count>=extent.frames,"history rows correspond to actual observed activations");
         for(std::size_t row=0;row<extent.frames;++row)check(value(view,row)==odf[odf_count-extent.frames+row],"shared history contains the exact latest60Hz activation rows");
@@ -77,7 +78,7 @@ struct Seen {
     void scalar_snapshot(const NumericView& view,const FrameStamp& stamp) {
         check(signature(view)==activation_signature && activation_provenance==std::array<std::uint64_t,4>{stamp.epoch,stamp.producer_epoch,stamp.generation,stamp.graph_revision},
             "derived scalar view retains exact activation values and epoch provenance");
-        rhythm_frontend::SnapshotExtent extent;check(rhythm_frontend::snapshot_extent(view,geometry,extent),"derived vector retains actual snapshot coordinates");
+        rhythm_frontend::SnapshotExtent extent;check(rhythm_snapshot_fixture::extent(view,geometry,extent),"derived vector retains actual snapshot coordinates");
         check(snapshots && extent.frames==extents[snapshots-1] && extent.origin_seconds==origin &&
             std::abs(extent.frame_grid_end_seconds-ends[snapshots-1]-double(geometry.hop_samples)/geometry.sample_rate)<1e-9,
             "matrix and scalar consumers share identical actual temporal extent");
@@ -303,7 +304,7 @@ void rejected_admission(const rhythm_frontend::Profile& requested,rhythm_fronten
     auto b=rhythm_frontend::make();const auto before=b.graph;bool rejected=false;
     try {madmom_unified::append(b,selected,requested);}catch(const std::invalid_argument&){rejected=true;}
     check(rejected,"family rejects mismatched shared physical profile/ports");
-    check(application::same_numeric_processing_graph(before,b.graph),"profile mismatch rejected before graph mutation");
+    check(graph_core::same_numeric_processing_graph(before,b.graph),"profile mismatch rejected before graph mutation");
 }
 void profile_admission() {
     const auto ports=rhythm_frontend::endpoints();std::array<rhythm_frontend::Profile,5> bad;
@@ -528,7 +529,7 @@ struct ZeroContextRun {
         check(std::count_if(graph.nodes.begin(),graph.nodes.end(),[](const auto& node){return node.kind=="RealFourier";})==1,"zero context preserves one shared PCM FFT");
     }
     void apply() {
-        const auto p=profile();application::PreparedExecution prepared;
+        const auto p=profile();graph_core::PreparedExecution prepared;
         check(executor.prepare_numeric(graph,{p.admission,p.resources},prepared)==Status::ok && executor.apply(std::move(prepared))==Status::ok,"actual compatible Apply accepts valid zero minimum");
     }
     void observe(const NumericPortFrameView& event) {

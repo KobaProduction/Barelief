@@ -1,4 +1,6 @@
 #pragma once
+#include "../support/desktop_frame_fixture.h"
+#include "../support/frame_access.h"
 #include "../support/numeric_transport_fixture.h"
 #include <control/numeric_desktop_host.h>
 #include <algorithm>
@@ -25,14 +27,14 @@ struct CadenceScenario {
   require(host.subscribe_numeric_frames({sink(graph)}),"cadence subscription");settle();
   tap=host.local_engine()->subscribe_numeric_tap({sink(graph)},[&](const auto&){++taps;},{});
   require(tap!=0,"cadence independent tap subscription");
-  host.local_engine()->set_numeric_frame_handler([&](const auto& f){if(f.frame&&f.frame.view().stamp.available){++calls;if(recording)engine_clock.tick();}});
+  host.local_engine()->set_numeric_frame_handler([&](const auto& f){if(f.frame&&pipeline::frame_view(f.frame).stamp.available){++calls;if(recording)engine_clock.tick();}});
   host.set_numeric_preview_cadence_hz(20);
   QMetaObject::invokeMethod(host.local_engine(),[&]{slow_interval=host.local_engine()->numeric_preview_interval_ms();},Qt::BlockingQueuedConnection);
   epoch=host.snapshot().epoch;
  }
  void supply(const NumericContract& c,const PlaneLayout& plane,FrameStamp& stamp,std::uint64_t sequence){
   stamp.sequence=stamp.source_sequence=sequence;
-  const auto status=host.local_engine()->feed_numeric(0,{stamp,NumericView{&c,std::as_bytes(std::span(&sequence,1)),std::span(&plane,1),{1,1}}});
+  const auto status=desktop_frame_fixture::feed(*host.local_engine(),0,{stamp,NumericView{&c,std::as_bytes(std::span(&sequence,1)),std::span(&plane,1),{1,1}}});
   if(status!=Status::ok)bad_feed=true;
   ++supplies;
  }

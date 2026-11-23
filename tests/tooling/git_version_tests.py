@@ -86,6 +86,37 @@ class GitVersionTests(unittest.TestCase):
         (self.source / "new.cpp").write_text("changed", encoding="utf-8")
         self.assertNotEqual(renamed["build"], self.identity()["build"])
 
+    def test_preserved_normalization_captures_do_not_change_source_identity(self):
+        before = self.identity()
+        capture = self.source / "tests/.agent-workspace/normalization-ui/analysis-en-dark.png"
+        capture.parent.mkdir(parents=True)
+        capture.write_bytes(b"first capture")
+        self.assertEqual(before, self.identity())
+        capture.write_bytes(b"replacement capture")
+        self.assertEqual(before, self.identity())
+        resolved = git_version.resolve(self.source)
+        self.assertNotIn(capture.as_posix(), resolved["inputs"])
+
+    def test_capture_directory_keeps_real_source_and_unknown_png_inputs(self):
+        directory = self.source / "tests/.agent-workspace/normalization-ui"
+        directory.mkdir(parents=True)
+        before = self.identity()
+        source = directory / "scenario.cpp"
+        source.write_text("int evidence = 1;\n", encoding="utf-8")
+        with_source = self.identity()
+        self.assertNotEqual(before["build"], with_source["build"])
+        source.write_text("int evidence = 2;\n", encoding="utf-8")
+        self.assertNotEqual(with_source["build"], self.identity()["build"])
+        before_png = self.identity()
+        (directory / "source-fixture.png").write_bytes(b"genuine new fixture")
+        self.assertNotEqual(before_png["build"], self.identity()["build"])
+        self.assertIn(source.as_posix(), git_version.resolve(self.source)["inputs"])
+
+    def test_capture_basename_outside_evidence_directory_remains_source(self):
+        before = self.identity()
+        (self.source / "analysis-en-dark.png").write_bytes(b"genuine fixture")
+        self.assertNotEqual(before["build"], self.identity()["build"])
+
     def test_first_parent_ignores_feature_tags_and_counts_merge_once(self):
         self.git("checkout", "-qb", "feature")
         (self.source / "feature.txt").write_text("feature", encoding="utf-8")

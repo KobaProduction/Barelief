@@ -28,7 +28,8 @@ NumericOperationNode numeric_operation_node(const domain::ConfiguredProcessingNo
     return result;
 }
 NumericOperationProfile numeric_operation_profile(const NumericRuntimeProfile& profile) noexcept {
-    return {profile.admission,profile.resources,profile.kernels,profile.capabilities};
+    return {profile.admission,profile.resources,profile.kernels,profile.capabilities,
+        profile.fourier_backend.get(),profile.additional_fourier_backends};
 }
 signal_contracts::Status resolve_numeric_operation_parameter(const NumericOperationNodeView& node,
     std::string_view key,domain::ProcessingParameterView& output) noexcept {

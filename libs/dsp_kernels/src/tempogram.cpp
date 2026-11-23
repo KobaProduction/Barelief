@@ -7,6 +7,7 @@
 #include <dsp_kernels/prepared_storage.h>
 #include <dsp_kernels/sequence_statistics.h>
 #include <dsp_kernels/detail/float_publication.h>
+#include <dsp_kernels/detail/prepared_reference_fourier.h>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -21,7 +22,12 @@ bool finite(std::span<const float> values) noexcept {
     return std::all_of(values.begin(),values.end(),[](float value){return std::isfinite(value);});
 }
 bool transform_storage(NumericalPrecision precision,std::size_t size,const FourierBackendFactory* factory,std::size_t& bytes) noexcept {
-    if(precision==NumericalPrecision::DesktopReference)return !factory && detail::PreparedReferenceFourier::storage_bytes(size,bytes);
+    if(precision==NumericalPrecision::DesktopReference){
+        const auto request=detail::reference_real_request(size,FourierBackendTransform::RealForward);
+        FourierBackendResources resources;
+        if(!PreparedFourierBackend::query64(request,factory?*factory:pocketfft_reference_backend(),resources))return false;
+        bytes=resources.cold_peak_bytes;return true;
+    }
     if(factory){
         FourierBackendResources resources;
         if(!PreparedFourierBackend::query({size,FourierBackendTransform::RealForward},*factory,resources))return false;
@@ -82,7 +88,8 @@ bool normalize_vector(std::span<float> values,VectorNormalization mode,float exp
     return normalize_values<float>(values,mode,exponent,minimum_scale);
 }
 bool PreparedFourierTempogram::prepare_transform(std::size_t size,const FourierBackendFactory* factory) {
-    if(window_.config().precision==NumericalPrecision::DesktopReference)return !factory && prepare_reference(size);
+    if(window_.config().precision==NumericalPrecision::DesktopReference)
+        return prepare_reference(size,factory?*factory:pocketfft_reference_backend());
     if(factory){
         if(!backend_.prepare({size,FourierBackendTransform::RealForward},*factory))return false;
         input_.resize(size);output_.resize(2*size);return true;
@@ -153,7 +160,7 @@ FourierTempogramView PreparedFourierTempogram::view() const noexcept {
 std::size_t PreparedFourierTempogram::workspace_bytes() const noexcept {
     return (input_.capacity()+output_.capacity()+windowed_.capacity())*sizeof(float)+
         (reference_input_.capacity()+reference_output_.capacity()+reference_windowed_.capacity())*sizeof(double)+
-        window_.workspace_bytes()+real_.workspace_bytes()+complex_.workspace_bytes()+reference_fft_.workspace_bytes()+backend_.workspace_bytes();
+        window_.workspace_bytes()+real_.workspace_bytes()+complex_.workspace_bytes()+backend_.workspace_bytes();
 }
 SpectralAutocorrelationConfig real_linear_autocorrelation_config() noexcept {
     SpectralAutocorrelationConfig config;
@@ -161,27 +168,27 @@ SpectralAutocorrelationConfig real_linear_autocorrelation_config() noexcept {
     config.length=AutocorrelationFftLength::Smooth235;
     return config;
 }
-bool PreparedAutocorrelationTempogram::prepare(AutocorrelationTempogramConfig config,std::span<const float> coefficients) {
+bool PreparedAutocorrelationTempogram::prepare(AutocorrelationTempogramConfig config,std::span<const float> coefficients,const FourierBackendFactory* factory) {
     ready_=false;
-    std::size_t bound=0;if(!storage_bytes(config,coefficients,bound))return false;
-    PreparedAutocorrelationTempogram next;if(!next.configure(config,coefficients) || next.workspace_bytes()>bound)return false;
+    std::size_t bound=0;if(!storage_bytes(config,coefficients,bound,factory))return false;
+    PreparedAutocorrelationTempogram next;if(!next.configure(config,coefficients,factory) || next.workspace_bytes()>bound)return false;
     *this=std::move(next);return true;
 }
-bool PreparedAutocorrelationTempogram::configure(AutocorrelationTempogramConfig config,std::span<const float> coefficients) {
+bool PreparedAutocorrelationTempogram::configure(AutocorrelationTempogramConfig config,std::span<const float> coefficients,const FourierBackendFactory* factory) {
     if(!window_.prepare(config.window,coefficients))return false;
     config.correlation.precision=config.window.precision;
-    if(!correlation_.prepare(config.window.length,config.correlation))return false;
+    if(!correlation_.prepare(config.window.length,config.correlation,factory))return false;
     config.correlation=correlation_.config();config_=config;input_.resize(config.window.length);output_.resize(config.window.length);
     if(config.window.precision==NumericalPrecision::DesktopReference){reference_input_.resize(config.window.length);reference_output_.resize(config.window.length);}
     return true;
 }
-bool PreparedAutocorrelationTempogram::storage_bytes(AutocorrelationTempogramConfig config,std::span<const float> coefficients,std::size_t& bytes) noexcept {
+bool PreparedAutocorrelationTempogram::storage_bytes(AutocorrelationTempogramConfig config,std::span<const float> coefficients,std::size_t& bytes,const FourierBackendFactory* factory) noexcept {
     if(config.normalization<VectorNormalization::None || config.normalization>VectorNormalization::Lp || unsigned(config.padding)>unsigned(TemporalPadding::Symmetric))return false;
     if(config.normalization==VectorNormalization::Lp && (!std::isfinite(config.norm_exponent) || config.norm_exponent<=0))return false;
     std::size_t required=0,nested=0;
     config.correlation.precision=config.window.precision;
     if(!PreparedTemporalWindow::storage_bytes(config.window,coefficients,required) ||
-       !PreparedSpectralAutocorrelation::storage_bytes(config.window.length,config.correlation,nested) ||
+       !PreparedSpectralAutocorrelation::storage_bytes(config.window.length,config.correlation,nested,factory) ||
        !prepared_storage::add_bytes(required,nested) || !prepared_storage::add_array(required,config.window.length,2*sizeof(float)))return false;
     if(config.window.precision==NumericalPrecision::DesktopReference && !prepared_storage::add_array(required,config.window.length,2*sizeof(double)))return false;
     bytes=required;return true;
@@ -211,8 +218,8 @@ std::size_t PreparedAutocorrelationTempogram::workspace_bytes() const noexcept {
     return (input_.capacity()+output_.capacity())*sizeof(float)+(reference_input_.capacity()+reference_output_.capacity())*sizeof(double)+
         window_.workspace_bytes()+correlation_.workspace_bytes();
 }
-bool PreparedFourierTempogram::prepare_reference(std::size_t size) {
-    if(!reference_fft_.prepare(size))return false;
+bool PreparedFourierTempogram::prepare_reference(std::size_t size,const FourierBackendFactory& factory) {
+    if(!backend_.prepare64(detail::reference_real_request(size,FourierBackendTransform::RealForward),factory))return false;
     input_.resize(size);output_.resize(2*size);reference_input_.resize(size);
     reference_output_.resize(2*(size/2+1));reference_windowed_.resize(window_.config().length);return true;
 }
@@ -224,7 +231,7 @@ bool PreparedFourierTempogram::embed_reference(std::ptrdiff_t rotation) noexcept
     std::transform(reference_input_.begin(),reference_input_.end(),input_.begin(),[](double x){return float(x);});return true;
 }
 bool PreparedFourierTempogram::execute_reference(std::span<float> output) noexcept {
-    if(!reference_fft_.forward(reference_input_,reference_output_))return false;
+    if(!backend_.process(reference_input_,reference_output_))return false;
     if(!detail::finite_float_range(reference_output_))return false;
     std::transform(reference_output_.begin(),reference_output_.end(),output_.begin(),[](double x){return float(x);});
     std::copy_n(output_.begin(),output.size(),output.begin());ready_=true;return true;

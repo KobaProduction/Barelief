@@ -2,14 +2,18 @@
 #define CORE_APP_CONFIG_MANAGER_H
 
 #include "core_app/types.h"
-#include <desktop/numeric_project_document.h>
+#include <desktop/editor_project_access.h>
 #include <QByteArray>
+
+namespace domain { struct NumericProcessingGraph; }
 
 class ConfigManager {
   public:
     explicit ConfigManager(QString config_path = {});
 
     bool loadNumeric(desktop::NumericProjectDocument&, domain::NumericProcessingGraph&,
+                     QString *error = nullptr) const;
+    bool loadNumeric(desktop::NumericProjectDocument&, application::editor_graph::NumericProcessingGraph&,
                      QString *error = nullptr) const;
     bool readNumericSettings(const desktop::NumericProjectDocument&, FileSaveApplicationConfig&, QString *error = nullptr) const;
     bool numericSettingsDelta(const desktop::NumericProjectDocument&, const FileSaveApplicationConfig&, QJsonObject&, QString *error = nullptr) const;

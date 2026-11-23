@@ -1,6 +1,5 @@
 #pragma once
-#include <domain/graph/node_factory.h>
-#include <domain/processing_contracts.h>
+#include <graph_core/preset_graph.h>
 #include <optional>
 #include <initializer_list>
 #include <vector>
@@ -20,7 +19,7 @@ public:
     void chain(NodeId,std::string_view,NodeId,std::optional<domain::ProcessingParameters> = {},PortId=0);
     void connect(NodeId,NodeId,PortId=0,PortId=0);
     void derive(NodeId);
-    void number(NodeId,double,signal_contracts::NumericUnit=signal_contracts::NumericUnit::Values);
+    void number(NodeId,double,graph_core::frames::NumericUnit=graph_core::frames::NumericUnit::Values);
     void configuration(NodeId,NodeId);
     domain::NumericProcessingGraph finish();
     domain::NumericProcessingGraph graph;

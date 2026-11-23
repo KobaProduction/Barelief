@@ -5,6 +5,7 @@
 #include <dsp_kernels/mel_filter_bank.h>
 #include <string_view>
 #include <dsp_kernels/spectral_frame_recipe.h>
+#include <dsp_kernels/tempogram_sequence.h>
 #include <dsp_kernels/sample_rotation.h>
 #include <array>
 #include <cmath>
@@ -34,6 +35,74 @@ void odd_transform_and_clone() {
     check(allocations==before,"processing recreated a plan or C++ workspace");
     for(std::size_t i=0;i<input.size();++i)check(std::abs(result[i]-input[i])<1e-11,"Double Fourier packing/normalization");
     check(!decltype(plan)::storage_bytes(65537,bound) && !decltype(plan)::storage_bytes(SIZE_MAX,bound),"bounded reference transform geometry");
+}
+namespace dsp=dsp_kernels;
+class CountingReferenceProvider final:public dsp::FourierBackendFactory {
+public:
+    explicit CountingReferenceProvider(bool inverse=true):inverse_(inverse){}
+    const char* id() const noexcept override {return "test-pocketfft-reference";}
+    bool query(dsp::FourierBackendRequest,dsp::FourierBackendResources&) const noexcept override {return false;}
+    std::unique_ptr<dsp::FourierBackend> prepare(dsp::FourierBackendRequest) const override {return {};}
+    bool query64(dsp::FourierBackendRequest request,dsp::FourierBackendResources& resources) const noexcept override {
+        return (inverse_ || request.transform!=dsp::FourierBackendTransform::RealInverse) &&
+            dsp::pocketfft_reference_backend().query64(request,resources);
+    }
+    std::unique_ptr<dsp::FourierBackend> prepare64(dsp::FourierBackendRequest request) const override {
+        dsp::FourierBackendResources resources;
+        if(!query64(request,resources))return {};
+        if(request.transform==dsp::FourierBackendTransform::RealForward)++forwards;
+        else ++inverses;
+        return dsp::pocketfft_reference_backend().prepare64(request);
+    }
+    mutable unsigned forwards=0,inverses=0;
+private:
+    bool inverse_;
+};
+void pocketfft_odd_provider() {
+    using enum dsp::FourierBackendTransform;
+    const dsp::FourierBackendRequest request{257,RealInverse,dsp::FourierRealPacking::FlexibleHalfSpectrum};
+    const auto& factory=dsp::pocketfft_reference_backend();
+    dsp::PreparedFourierBackend forward,inverse;
+    check(!forward.prepare64({257,RealForward},factory),"odd real geometry requires explicit packing");
+    check(forward.prepare64({257,RealForward,request.real_packing},factory) && inverse.prepare64(request,factory),
+          "prepare selected odd Float64 provider plans");
+    auto clone=inverse;
+    const auto source=signal<257>();std::array<double,258> spectrum{};std::array<double,257> result{};
+    const auto before=allocations;
+    check(forward.process(source,spectrum) && std::abs(spectrum.back())>1e-9 && clone.process(spectrum,result),
+          "odd last bin retains its imaginary component");
+    for(std::size_t i=0;i<source.size();++i)check(std::abs(source[i]-result[i])<1e-11,"pinned provider odd normalization");
+    spectrum[1]=1;result.fill(9);
+    check(!inverse.process(spectrum,result) && std::all_of(result.begin(),result.end(),[](double x){return x==9;}),
+        "invalid DC rejected before publication");
+    check(allocations==before,"prepared Float64 provider uses owned scratch");
+}
+dsp::TempogramSequenceConfig odd_hybrid_config() {
+    dsp::TempogramSequenceConfig result;
+    result.method=dsp::TempogramMethod::Hybrid;
+    auto& window=result.autocorrelation.window;
+    window.length=5;window.center=false;window.precision=dsp::NumericalPrecision::DesktopReference;
+    result.autocorrelation.correlation.fft_size=9;
+    return result;
+}
+void selected_reference_tempogram() {
+    const auto config=odd_hybrid_config();
+    CountingReferenceProvider provider;
+    dsp::PreparedTempogramSequence native,selected;
+    std::size_t bound=0;
+    check(decltype(selected)::storage_bytes(config,{},bound,&provider) && selected.prepare(config,{},&provider) &&
+        selected.workspace_bytes()<=bound,"assess and prepare explicit Float64 provider");
+    check(provider.forwards==2 && provider.inverses==1,"hybrid uses provider for Fourier and ACF");
+    check(native.prepare(config),"implicit reference profile uses pinned provider");
+    const std::array input{1.f,2.f,4.f,8.f,16.f};
+    std::array<float,3> expected{},actual{};
+    const auto before=allocations;
+    check(native.process_frame(input,0,expected) && selected.process_frame(input,0,actual) && actual==expected,
+        "injected PocketFFT preserves default hybrid numerics");
+    check(allocations==before,"hybrid processing does not allocate");
+    CountingReferenceProvider incomplete(false);
+    check(!decltype(selected)::storage_bytes(config,{},bound,&incomplete) && !selected.prepare(config,{},&incomplete) &&
+        selected.view().values.empty(),"unsupported Float64 inverse refuses preparation without fallback");
 }
 void reference_recipe_lifecycle() {
     dsp_kernels::SpectralFrameRecipeConfig c;c.precision=dsp_kernels::NumericalPrecision::DesktopReference;
@@ -1600,7 +1669,7 @@ void operator delete[](void* value,std::size_t) noexcept {std::free(value);}
 int main(int argc,char** argv) {
     if(argc==2 && std::string_view(argv[1])=="--reference-filter-only"){reference_filter_projection_controls();return 0;}
     if(argc==2 && std::string_view(argv[1])=="--reference-convolution-only"){reference_convolution_controls();return 0;}
-    odd_transform_and_clone();reference_recipe_lifecycle();
+    odd_transform_and_clone();pocketfft_odd_provider();selected_reference_tempogram();reference_recipe_lifecycle();
     acf_publication_range();window_publication_range();fourier_publication_range();
     source_magnitude_projection();source_magnitude_recipe();
     scalar_embedding_layout();reference_embedding_geometry();reference_convolution_controls();reference_filter_projection_controls();

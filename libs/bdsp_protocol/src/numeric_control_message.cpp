@@ -1,11 +1,13 @@
 #include "text_validation.h"
 #include <bdsp_protocol/version_admission.h>
 #include <bdsp_protocol/numeric_control_codec.h>
+#include <algorithm>
 #include <bit>
 #include <cstring>
 #include <limits>
 #include <iterator>
 #include <new>
+#include <numeric>
 #include <cmath>
 namespace bdsp_protocol::numeric_control {
 std::optional<CodecId> negotiate(std::uint32_t a, std::uint32_t b, std::uint32_t x, std::uint32_t y) noexcept {
@@ -18,6 +20,20 @@ std::optional<CodecId> negotiate(std::uint32_t a, std::uint32_t b, std::uint32_t
     return {};
 }
 namespace detail {
+namespace {
+constexpr std::uint32_t min_sample_clock_rate=8000,max_sample_clock_rate=192000;
+constexpr std::uint32_t min_mixer_fifo_ms=1,max_mixer_fifo_ms=1000;
+bool valid_wire_interval(signal_contracts::Ratio interval) noexcept {
+    if(interval.numerator<=0 || !interval.denominator)return false;
+    const auto n=std::uint64_t(interval.numerator),d=interval.denominator;
+    return std::gcd(n,d)==1 && n>=d/1000+(d%1000!=0) &&
+        (n/d<60 || (n/d==60 && n%d==0));
+}
+constexpr bool mixer_requires_nonnegative_weights(MixerMode mode) noexcept {
+    return mode==MixerMode::WeightedMean || mode==MixerMode::WeightedRMS;
+}
+}
+
 bool Context::fail(Status s) noexcept {
     if (error == Status::Ok)
         error = s;
@@ -345,21 +361,21 @@ bool oscillator(Archive& a,void* p) noexcept {
         ((v.id && v.frequency_hz>0 && v.attack_seconds>=0 && v.release_seconds>=0) || a.state.fail());
 }
 bool mixer_weight(Archive& a,void* p) noexcept {
-    auto& v=*static_cast<domain::MixerInputWeight*>(p);
+    auto& v=*static_cast<MixerInputWeight*>(p);
     return u(a,1,v.port)&&binary64(a,2,v.weight);
 }
 std::uint64_t primary_parameter_kind(const Parameters& value) noexcept {
     if(std::holds_alternative<EndpointParameters>(value))return 1;
     if(std::holds_alternative<TransformParameters>(value))return 2;
-    if(std::holds_alternative<domain::ConverterProcessingParameters>(value))return 3;
-    if(std::holds_alternative<domain::RouteProcessingParameters>(value))return 4;
+    if(std::holds_alternative<ConverterParameters>(value))return 3;
+    if(std::holds_alternative<RouteParameters>(value))return 4;
     if(std::holds_alternative<ReductionParameters>(value))return 5;
     return 0;
 }
 
 std::uint64_t parameter_kind(const Parameters& value) noexcept {
     if(const auto primary=primary_parameter_kind(value))return primary;
-    if(std::holds_alternative<domain::HistoryProcessingParameters>(value))return 6;
+    if(std::holds_alternative<HistoryParameters>(value))return 6;
     if(std::holds_alternative<GeneratorParameters>(value))return 7;
     if(std::holds_alternative<ClockParameters>(value))return 8;
     if(std::holds_alternative<MixerParameters>(value))return 9;
@@ -382,15 +398,15 @@ bool endpoint_parameters(Archive &a, Parameters &v, std::uint64_t kind) noexcept
     return true;
 }
 bool converter_parameters(Archive &a, Parameters &v) noexcept {
-    domain::ConverterProcessingParameters c;
-    if (!a.state.reading) c = std::get<domain::ConverterProcessingParameters>(v);
+    ConverterParameters c;
+    if (!a.state.reading) c = std::get<ConverterParameters>(v);
     if (!a.object(3, Schema::Policy, &c.policy, policy)) return false;
     v = c;
     return true;
 }
 bool route_parameters(Archive &a, Parameters &v) noexcept {
-    domain::RouteProcessingParameters r;
-    if (!a.state.reading) r = std::get<domain::RouteProcessingParameters>(v);
+    RouteParameters r;
+    if (!a.state.reading) r = std::get<RouteParameters>(v);
     if (!u(a, 4, r.outputs) || !u(a, 5, r.selected) || !a.bool_field(6, r.open) || !u(a,21,r.channels_per_stream)) return false;
     v = r;
     return true;
@@ -398,9 +414,9 @@ bool route_parameters(Archive &a, Parameters &v) noexcept {
 bool reduction_parameters(Archive &a, Parameters &v) noexcept {
     ReductionParameters r;
     if (!a.state.reading) r = std::get<ReductionParameters>(v);
-    constexpr domain::NumericReduction ops[]{domain::NumericReduction::MaxAbs, domain::NumericReduction::SignedMean, domain::NumericReduction::RMS};
-    constexpr domain::ReductionChannels ch[]{domain::ReductionChannels::AllChannels, domain::ReductionChannels::BothChannels, domain::ReductionChannels::SelectedChannels};
-    constexpr domain::ReductionRows rows[]{domain::ReductionRows::WholeValue, domain::ReductionRows::LatestHistoryRow};
+    constexpr NumericReduction ops[]{NumericReduction::MaxAbs, NumericReduction::SignedMean, NumericReduction::RMS};
+    constexpr ReductionChannels ch[]{ReductionChannels::AllChannels, ReductionChannels::BothChannels, ReductionChannels::SelectedChannels};
+    constexpr ReductionRows rows[]{ReductionRows::WholeValue, ReductionRows::LatestHistoryRow};
     constexpr PrecisionLoss prec[]{PrecisionLoss::RejectInexact, PrecisionLoss::AllowDeclared};
     constexpr Rounding rounds[]{Rounding::TowardZero, Rounding::NearestTiesEven};
     if (!choice(a, 7, r.operation, ops) || !choice(a, 8, r.channels, ch) || !choice(a, 9, r.rows, rows) ||
@@ -410,8 +426,8 @@ bool reduction_parameters(Archive &a, Parameters &v) noexcept {
     return true;
 }
 bool history_parameters(Archive &a, Parameters &v) noexcept {
-    domain::HistoryProcessingParameters h;
-    if (!a.state.reading) h = std::get<domain::HistoryProcessingParameters>(v);
+    HistoryParameters h;
+    if (!a.state.reading) h = std::get<HistoryParameters>(v);
     if (!a.uint_field(13, h.capacity)) return false;
     v = h;
     return true;
@@ -436,13 +452,13 @@ bool clock_parameters(Archive &a, Parameters &v) noexcept {
     ClockParameters c;
     if (!a.state.reading) c = std::get<ClockParameters>(v);
     if (!u(a, 15, c.sample_rate) || !a.text_field(16, c.domain) ||
-        c.sample_rate < domain::min_sample_clock_rate || c.sample_rate > domain::max_sample_clock_rate || c.domain.empty()) return a.state.fail();
+        c.sample_rate < min_sample_clock_rate || c.sample_rate > max_sample_clock_rate || c.domain.empty()) return a.state.fail();
     v = c;
     return true;
 }
 bool valid_mixer_weights(const MixerParameters &m) noexcept {
     for (std::size_t i = 0; i < m.weights.size(); ++i) {
-        if (domain::mixer_requires_nonnegative_weights(m.mode) && m.weights[i].weight < 0) return false;
+        if (mixer_requires_nonnegative_weights(m.mode) && m.weights[i].weight < 0) return false;
         for (std::size_t j = 0; j < i; ++j)
             if (m.weights[i].port == m.weights[j].port) return false;
     }
@@ -451,12 +467,12 @@ bool valid_mixer_weights(const MixerParameters &m) noexcept {
 bool mixer_parameters(Archive &a, Parameters &v) noexcept {
     MixerParameters m;
     if (!a.state.reading) m = std::get<MixerParameters>(v);
-    constexpr domain::MixerMode modes[]{domain::MixerMode::WeightedSum, domain::MixerMode::WeightedMean, domain::MixerMode::WeightedRMS, domain::MixerMode::MaxAbsolute};
-    constexpr domain::MixerConsumption consumption[]{domain::MixerConsumption::ClockedFifo, domain::MixerConsumption::SourceAligned};
+    constexpr MixerMode modes[]{MixerMode::WeightedSum, MixerMode::WeightedMean, MixerMode::WeightedRMS, MixerMode::MaxAbsolute};
+    constexpr MixerConsumption consumption[]{MixerConsumption::ClockedFifo, MixerConsumption::SourceAligned};
     if (!choice(a, 17, m.mode, modes) || !seq(a, 18, Schema::MixerWeight, m.weights, a.state.limits.ports, mixer_weight) ||
         !u(a, 19, m.fifo_milliseconds) || !choice(a, 20, m.consumption, consumption) ||
         ((!a.state.reading || a.state.materializing) && m.weights.empty()) ||
-        m.fifo_milliseconds < domain::min_mixer_fifo_ms || m.fifo_milliseconds > domain::max_mixer_fifo_ms) return a.state.fail();
+        m.fifo_milliseconds < min_mixer_fifo_ms || m.fifo_milliseconds > max_mixer_fifo_ms) return a.state.fail();
     if ((!a.state.reading || a.state.materializing) && !valid_mixer_weights(m)) return a.state.fail();
     v = m;
     return true;
@@ -480,12 +496,12 @@ bool parameters(Archive &a, void *p) noexcept {
 bool port(Archive &a, void *p) noexcept {
     auto &v = *static_cast<Port *>(p);
     auto d =
-        v.direction == domain::PortDirection::Input ? numeric_data::Direction::Input : numeric_data::Direction::Output;
-    if (v.direction != domain::PortDirection::Input && v.direction != domain::PortDirection::Output)
+        v.direction == PortDirection::Input ? numeric_data::Direction::Input : numeric_data::Direction::Output;
+    if (v.direction != PortDirection::Input && v.direction != PortDirection::Output)
         return a.state.fail();
     if (!u(a, 1, v.id) || !sym(a, 2, d) || !a.object(3, Schema::Contract, &v.contract, contract))
         return false;
-    v.direction = d == numeric_data::Direction::Input ? domain::PortDirection::Input : domain::PortDirection::Output;
+    v.direction = d == numeric_data::Direction::Input ? PortDirection::Input : PortDirection::Output;
     return true;
 }
 bool node(Archive &a, void *p) noexcept {
@@ -495,12 +511,12 @@ bool node(Archive &a, void *p) noexcept {
            seq(a, 5, Schema::Port, v.outputs, a.state.limits.ports, port) && a.bool_field(6, v.enabled);
 }
 bool edge(Archive &a, void *p) noexcept {
-    auto &v = *static_cast<domain::Edge *>(p);
+    auto &v = *static_cast<Edge *>(p);
     return si(a, 1, v.from) && si(a, 2, v.to) && u(a, 3, v.output_port) && u(a, 4, v.input_port) && u(a,5,v.conversion) && (v.conversion<=3 || a.state.fail());
 }
 bool binding(Archive& a,void* p) noexcept {
-    auto& v=*static_cast<domain::ConfigurationBinding*>(p);
-    constexpr domain::ConfigurationRole roles[]{domain::ConfigurationRole::SampleClock,domain::ConfigurationRole::FrequencyGrid};
+    auto& v=*static_cast<ConfigurationBinding*>(p);
+    constexpr ConfigurationRole roles[]{ConfigurationRole::SampleClock,ConfigurationRole::FrequencyGrid};
     std::uint8_t reserved=0;
     return si(a,1,v.from) && si(a,2,v.to) && choice(a,3,v.output,roles) && choice(a,4,v.input,roles) && u(a,5,reserved) && (reserved==0 || a.state.fail());
 }
@@ -518,7 +534,7 @@ bool graph(Archive &a, void *p) noexcept {
            seq(a, 4, Schema::Edge, v.edges, a.state.limits.edges, edge) &&
            a.object(5, Schema::Ratio, &v.execution_interval, ratio, &interval_present) &&
            seq(a,6,Schema::Edge,v.configuration_bindings,a.state.limits.edges,binding) &&
-           (domain::valid_execution_interval(v.execution_interval) || a.state.fail());
+           (valid_wire_interval(v.execution_interval) || a.state.fail());
 }
 constexpr CommandId commands[]{CommandId::Capabilities, CommandId::State,         CommandId::Prepare,
                                CommandId::Apply,        CommandId::SetParameters, CommandId::Start,
@@ -570,12 +586,12 @@ template <class T> bool optu(Archive &a, unsigned tag, std::optional<T> &v) noex
         v.reset();
     return true;
 }
-bool diagnostic_reason(Archive& archive,domain::ProcessingReason& value) noexcept {
+bool diagnostic_reason(Archive& archive,DiagnosticReason& value) noexcept {
     std::optional<std::uint8_t> reason;
-    if(value!=domain::ProcessingReason::None)reason=std::uint8_t(value);
+    if(value!=DiagnosticReason::None)reason=std::uint8_t(value);
     if(!optu(archive,5,reason))return false;
-    if(reason && *reason>std::uint8_t(domain::ProcessingReason::ProfileEncoding))return archive.state.fail();
-    value=reason?domain::ProcessingReason(*reason):domain::ProcessingReason::None;
+    if(reason && *reason>std::uint8_t(DiagnosticReason::ProfileEncoding))return archive.state.fail();
+    value=reason?DiagnosticReason(*reason):DiagnosticReason::None;
     return true;
 }
 

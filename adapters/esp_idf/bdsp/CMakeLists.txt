@@ -8,6 +8,8 @@ endif()
 if(NOT BDSP_SOURCE_DIR OR NOT EXISTS "${BDSP_SOURCE_DIR}/include/BDSP/types.h")
     message(FATAL_ERROR "BDSP_SOURCE_DIR must point to BDSP commit 2c68056dfaeffba2f34fc64eee9bc9e331e83c7c")
 endif()
+include("${CMAKE_CURRENT_LIST_DIR}/../cxx_allocation_profile.cmake")
+barelief_esp_idf_allocation_profile()
 set(bdsp_sources
     mixins.cpp receiver.cpp transmitter.cpp memory_manager.cpp checksums/crc8.cpp
     streams/mixins.cpp streams/reader.cpp streams/writer.cpp

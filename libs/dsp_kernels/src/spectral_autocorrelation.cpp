@@ -1,6 +1,7 @@
 #include <dsp_kernels/spectral_autocorrelation.h>
 #include <dsp_kernels/prepared_storage.h>
 #include <dsp_kernels/detail/source_spectral_math.h>
+#include <dsp_kernels/detail/prepared_reference_fourier.h>
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -60,12 +61,19 @@ bool backend_storage(std::size_t size,const FourierBackendFactory& factory,std::
     return prepared_storage::add_bytes(bytes,forward.cold_peak_bytes) && prepared_storage::add_bytes(bytes,inverse.cold_peak_bytes) &&
         prepared_storage::add_array(bytes,2*size+2,sizeof(float));
 }
+bool reference_transform_storage(std::size_t size,const FourierBackendFactory& factory,std::size_t& bytes) noexcept {
+    const auto forward_request=detail::reference_real_request(size,FourierBackendTransform::RealForward);
+    const auto inverse_request=detail::reference_real_request(size,FourierBackendTransform::RealInverse);
+    FourierBackendResources forward,inverse;
+    return PreparedFourierBackend::query64(forward_request,factory,forward) &&
+        PreparedFourierBackend::query64(inverse_request,factory,inverse) &&
+        prepared_storage::add_bytes(bytes,forward.cold_peak_bytes) && prepared_storage::add_bytes(bytes,inverse.cold_peak_bytes);
+}
 bool primary_transform_storage(const SpectralAutocorrelationConfig& config,const FourierBackendFactory* factory,std::size_t& bytes) noexcept {
-    const bool reference=config.precision==NumericalPrecision::DesktopReference;
-    if(reference && factory)return false;
+    if(config.precision==NumericalPrecision::DesktopReference)
+        return reference_transform_storage(config.fft_size,factory?*factory:pocketfft_reference_backend(),bytes);
     if(factory && config.transform!=AutocorrelationTransform::Complex)return backend_storage(config.fft_size,*factory,bytes);
-    return reference?detail::PreparedReferenceFourier::storage_bytes(config.fft_size,bytes):
-        PreparedFourierTransform::storage_bytes(config.fft_size,bytes,factory);
+    return PreparedFourierTransform::storage_bytes(config.fft_size,bytes,factory);
 }
 bool auxiliary_transform_storage(std::size_t samples,const SpectralAutocorrelationConfig& config,const FourierBackendFactory* factory,std::size_t& bytes) noexcept {
     const bool reference=config.precision==NumericalPrecision::DesktopReference;
@@ -99,7 +107,6 @@ bool autocorrelation_fft_size(std::size_t samples,const SpectralAutocorrelationC
 }
 bool PreparedSpectralAutocorrelation::prepare_transforms(const SpectralAutocorrelationConfig& config,const FourierBackendFactory* factory) {
     const bool reference=config.precision==NumericalPrecision::DesktopReference;
-    if(reference && factory)return false;
     const bool external_real=factory && config.transform!=AutocorrelationTransform::Complex;
     if(!reference && !external_real && !complex_fft_.prepare(config.fft_size,factory))return false;
     use_real_=!reference && !factory && native_real(config);
@@ -111,8 +118,9 @@ bool PreparedSpectralAutocorrelation::configure(std::size_t samples,SpectralAuto
     if(!autocorrelation_fft_size(samples,config,config.fft_size) || !prepare_transforms(config,factory))return false;
     config_=config;samples_=samples;input_.resize(config.fft_size);
     transformed_.resize(2*config.fft_size);spectrum_.resize(config.fft_size);result_.resize(2*config.fft_size);values_.resize(samples);
-    if(factory && config.transform!=AutocorrelationTransform::Complex && !configure_backend(*factory))return false;
-    return config.precision!=NumericalPrecision::DesktopReference || configure_reference();
+    if(config.precision==NumericalPrecision::DesktopReference)
+        return configure_reference(factory?*factory:pocketfft_reference_backend());
+    return !factory || config.transform==AutocorrelationTransform::Complex || configure_backend(*factory);
 }
 bool PreparedSpectralAutocorrelation::configure_backend(const FourierBackendFactory& factory) {
     if(!backend_forward_.prepare({config_.fft_size,FourierBackendTransform::RealForward},factory) ||
@@ -208,7 +216,7 @@ SpectralAutocorrelationView PreparedSpectralAutocorrelation::view() const noexce
 std::size_t PreparedSpectralAutocorrelation::workspace_bytes() const noexcept {
     return (input_.capacity()+transformed_.capacity()+spectrum_.capacity()+result_.capacity()+values_.capacity())*sizeof(float)+
         (reference_input_.capacity()+reference_complex_.capacity()+reference_spectrum_.capacity()+reference_result_.capacity()+reference_values_.capacity())*sizeof(double)+
-        real_fft_.workspace_bytes()+complex_fft_.workspace_bytes()+reference_fft_.workspace_bytes()+
+        real_fft_.workspace_bytes()+complex_fft_.workspace_bytes()+
         backend_forward_.workspace_bytes()+backend_inverse_.workspace_bytes()+(backend_spectrum_.capacity()+backend_result_.capacity())*sizeof(float);
 }
 bool PreparedVariableAutocorrelation::prepare(std::size_t maximum,CorrelationNormalization normalization,const FourierBackendFactory* factory) {

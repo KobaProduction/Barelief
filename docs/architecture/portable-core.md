@@ -22,7 +22,7 @@ Qt, аудиоустройства, системные сокеты и ESP-IDF �
 | `domain_signal` | Fourier, спектральная калибровка, явные Fs/N и массив коэффициентов окна |
 | `domain_music` | Музыкальные и частотные признаки, нормализатор и проверка frontend |
 | `graph_domain` | Admission, подготовка значений, configuration bindings и общий node factory поверх предметных модулей |
-| `application` | Транзакционные Prepare/Apply через `GraphLifecycle`, управление ревизиями и запросами через `ProcessingControlService`, порт явного сохранения |
+| `graph_core` | Транзакционные Prepare/Apply через `GraphLifecycle`, управление ревизиями и запросами через `ProcessingControlService`, порт явного сохранения |
 | `dsp_kernels` | Подготовленные численные операции: окно, FFT, Bark/Mel, генератор, преобразование типов, редукции и PCM Resampler |
 | `dataflow_runtime` | Подготовленная схема `PreparedGraph`, состояние `RuntimeContext`, единственный исполнитель `GraphExecutor`, маршрутизация, Mixer, History и статистика узлов |
 | `bdsp_protocol` | Кодирование CONTROL/DATA и пакетный обмен через абстрактный byte transport |
@@ -33,8 +33,9 @@ Qt, аудиоустройства, системные сокеты и ESP-IDF �
 | Срез | Источник состава |
 | --- | --- |
 | Предметные библиотеки | [domain/CMakeLists.txt](../../domain/CMakeLists.txt) |
-| Application и переносимый CONTROL | [application](../../application/CMakeLists.txt), [adapters/control](../../adapters/control/CMakeLists.txt) |
-| Исполнитель на host и в firmware | [dataflow_runtime](../../libs/dataflow_runtime/CMakeLists.txt), [ESP-IDF source manifest](../../adapters/esp_idf/portable_sdk/sources.cmake) |
+| Core и переносимый CONTROL | [Core manifests](../../cmake/barelief_core.cmake), [adapters/control](../../adapters/control/CMakeLists.txt) |
+| Application | [application](../../application/CMakeLists.txt), [Qt Session](../../presentation/ports/CMakeLists.txt) |
+| Исполнитель на host и в firmware | [dataflow_runtime](../../libs/dataflow_runtime/CMakeLists.txt), [Core source package](../../adapters/esp_idf/install_core_sources.cmake) |
 | Qt runtime, offline adapters и захват | [desktop/platform](../../adapters/desktop/platform/CMakeLists.txt), [desktop/runtime](../../adapters/desktop/runtime/CMakeLists.txt) |
 | Композиция примеров | [apps/default_graphs](../../apps/default_graphs/CMakeLists.txt) |
 | Проверки и дополнительные стенды | [tests/CMakeLists.txt](../../tests/CMakeLists.txt), [portable foundation](../../tests/portable_foundation.cmake) |
@@ -46,13 +47,17 @@ Qt, аудиоустройства, системные сокеты и ESP-IDF �
 наличия отдельного legacy-исполнителя `AudioPipeline`. Старые `Analyzer` и
 compatibility GUI не образуют второй путь выполнения текущей схемы.
 
+Модель domain, исполнитель, lifecycle, привязки узлов и portable embedded support
+входят в пакет Barelief Core. SDK поставляет независимые библиотеки данных,
+математики и кодеков. Прикладной потребитель подключает `BareliefCore::Core`.
+Кадры, byte transport и обмен представлены собственными типами Core.
 Публичные контракты находятся в `include` соответствующих модулей. Реализации
 численных операций не знают о GUI, сети и формате JSON. Application зависит от
 портов подготовки и исполнения; `GraphExecutor` реализует эти порты. Конкретный
 процесс связывает их с источниками, хранилищем, измерительными часами и транспортом.
 
-Описания параметров разделены между numeric, signal, music, routing, adapter
-и view-модулями; общий registry служит индексом. Типизированные значения массивов
+Описания параметров разделены между предметными модулями; общий registry служит
+индексом. UI хранит собственные настройки представления. Типизированные значения массивов
 по умолчанию принадлежат предметному descriptor, а общий resolver их копирует
 без распознавания ключей музыкальных параметров. Допуск схемы отдельно проверяет
 объявления, связи, порядок выполнения, происхождение часов и ресурсы.
@@ -60,7 +65,7 @@ compatibility GUI не образуют второй путь выполнени
 На уровне статической линковки `domain_model` и `domain_numeric` образуют одну
 компоненту: registry модели вызывает numeric-каталоги, а numeric-контракты
 используют модель. Обе зависимости объявлены в `domain/CMakeLists.txt`; CMake
-повторяет эту группу архивов для всех потребителей и экспортируемого SDK.
+повторяет эту группу архивов для потребителей пакета Core.
 Потребительские и платформенные правила rescan для этой пары не нужны.
 
 ## Предметные границы и создание узлов
@@ -97,17 +102,19 @@ CLI без выбранного проекта используют `numeric_bas
 и выход за допустимый диапазон. Конкретная причина и исходное ребро сохраняются
 до представления диагностики; ошибка provider не сводится к общему `false`.
 
-Новые графические sink kinds фиксируют один способ отображения в самом stable ID:
+Сохранённые графические kinds фиксируют один способ отображения в stable ID:
 `ScalarMetricsView`/`ScalarSignedBarView`, `VectorLineView`/`VectorPointView`/
 `VectorBarView`/`VectorPieView`, `MatrixImageView`/`MatrixSurfaceView`.
-Они допускают соответственно числовые scalar, vector и matrix контракты,
-не распознавая FFT, Mel, Window или upstream topology. Scalar kinds допускают
+Их UI-проверки и renderer принимают соответственно числовые scalar, vector и matrix
+контракты. В Core они имеют пассивные порты наблюдения; основной вход и
+числовой вход оси получают данные независимо. Scalar kinds допускают
 до восьми отдельных входных значений. Звуковые `AudioLineView`/
 `AudioPointView`/`AudioBarView`/`AudioPieView` принимают vector, а
 `AudioImageView`/`AudioSurfaceView` — matrix; их оси и шкалы определяются
 только явными координатами/настройками представления. Для звукового vector
-`bin_hz` и `first_bin` являются опциональными явными параметрами; `bin_hz`
-может приходить через configuration port `frequency_step_input`. Нулевой шаг
+`bin_hz` и `first_bin`, а для Piano `first_midi` хранятся в документе
+как настройки UI. Потоковый шаг приходит через отдельный числовой вход
+`frequency_step_input`. Нулевой шаг
 не объявляет индекс Mel-полосы герцами. `PianoView` остаётся отдельным
 звуковым видом. Старые `AudioView`, `FFTView`, `MelView`, `WindowView`,
 `WindowedView`, `SpectrogramView` и `ScalarView` сохраняют свои IDs и прежнюю
@@ -192,8 +199,20 @@ Prepare строит расписание, проверяет фактическ
 Тип допуска соединения определяется dtype, формой и физическим контрактом.
 Подписи PCM, Spectrum и Mel описывают смысл, но сами не разрешают вычисление.
 Операция проверяет геометрию, представление памяти, clock, координаты и конечность.
-`SampleClock` и `FrequencyGrid` задаются отдельными configuration bindings, а не
-числовыми рёбрами. Их происхождение сохраняется в схеме.
+Исполняемый `SampleClock` задаётся отдельной конфигурационной связью.
+Ссылки `SampleClock` и `FrequencyGrid` на зарегистрированные представления
+сохраняются в документе. Core исключает их до копирования конфигурационных
+связей в исполняемую схему, при её сравнении и расчёте лимитов. Связь
+`FrequencyGrid` с вычислительным узлом или отсутствующим получателем отклоняется
+при подготовке. При согласовании native-формата редактор отбирает
+исполняемые связи до преобразования в модель Core и сохраняет исходные
+связи в документе. CLI применяет результат согласования, сохраняя исходную
+схему проекта. Кэш повтора CONTROL хранит исполняемые связи
+и использует тот же контракт сравнения при повторной отправке Prepare.
+Отдельные числовые порты осей передают скалярные кадры
+наблюдателю независимо от основного графика и его часов. Входы `ScalarView`,
+`ScalarMetricsView` и `ScalarSignedBarView` должны объявлять монофонический
+числовой скаляр даже при отсутствии соединения.
 
 Ниже — пример схемы с двумя выходами одного источника. Каждый выход несёт
 отдельный mono-поток с общей Fs и происхождением захвата. Это два порта одного
@@ -437,7 +456,9 @@ Native Float32 fast path предоставляется только как proo
 rank/extents, представление памяти, число плоскостей и фактическую геометрию.
 `NumericOperationNodeView` передаёт явные настройки и ограниченные порты;
 `NumericOperationProfile` содержит лимиты и capabilities без runtime callbacks,
-preparation providers или доступа к схеме. Полные контракты преобразуются только
+preparation-value providers или доступа к схеме. При допуске и подготовке фабрика
+может запросить явно выбранный backend Fourier через неизменяемый численный
+интерфейс. Полные контракты преобразуются только
 на composition boundary через `numeric_operation_binding.h`; обратного преобразования
 в интерфейсе расширения нет. Fs/N/hop, коэффициенты и управляющие величины задаются
 параметрами или отдельными входами и не извлекаются из чужого кадра.
@@ -467,7 +488,8 @@ Runtime атомарно проверяет все выходы, принадл�
 Re/Im и использует существующий normalized IDFT, без догадки по magnitude.
 Точный контракт описан в [API адаптеров](../../libs/dsp_graph_adapters/README.md).
 
-Production opt-in задаётся `dsp_graph_adapters::with_dsp_operations(profile,models)`
+Внутри Core production opt-in задаётся
+`dsp_graph_adapters::with_dsp_operations(profile,models)`
 либо explicit optional `rhythm_graph_adapters::with_reference_operations` с
 владеющими models/resampler providers. Эти helper устанавливают factory в
 существующий `NumericRuntimeProfile`, не создавая другой GraphExecutor и не
@@ -766,7 +788,7 @@ Fs/N/hop и частотный шаг передаются явными порт
 - [Runtime API](../reference/runtime-api.md), [формат проекта](../reference/project-format.md) и [протокол](../reference/protocol.md) — точные внешние контракты.
 
 Опорные исходники: [контракт схемы](../../domain/include/domain/processing_contracts.h),
-[lifecycle](../../application/include/application/graph_lifecycle.h),
+[lifecycle](../../core/include/graph_core/graph_lifecycle.h),
 [executor](../../libs/dataflow_runtime/include/dataflow_runtime/runtime.h),
 [DSP](../../libs/dsp_kernels/include/dsp_kernels/dsp.h).
 

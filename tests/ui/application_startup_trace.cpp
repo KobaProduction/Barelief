@@ -1,3 +1,5 @@
+#include <pipeline/graph_value_access.h>
+#include "../support/frame_access.h"
 #include "../support/performance_report.h"
 #include "renderer_probe_telemetry.h"
 #include "../support/synthetic_capture.h"
@@ -244,14 +246,14 @@ bool simpleDocument(const QJsonObject &original, int spectrum, int analysisHz, c
     ui["graph_views"] = QJsonObject{{key, QJsonObject{{"display_mode", style}, {"open", true}}}};
     desktop::NumericDraftPresentation presentation;
     presentation.application_settings = {{"ui", ui}};
-    presentation.applied_graph = graph;
+    presentation.applied_graph =pipeline::editor_graph(graph);
     desktop::NumericProjectDocument project;
     if (!desktop::create_numeric_project(graph, presentation, project))
         return false;
     // Serialize through the canonical document boundary, never by inventing a
     // processing JSON schema. Only this fresh fixture will be saved below.
-    result = QJsonDocument::fromJson(QByteArray(reinterpret_cast<const char *>(project.source.bytes().data()),
-                                                qsizetype(project.source.bytes().size())))
+    result = QJsonDocument::fromJson(QByteArray(reinterpret_cast<const char *>(project.source_bytes().data()),
+                                                qsizetype(project.source_bytes().size())))
                  .object();
     return !result.isEmpty();
 }
@@ -687,9 +689,9 @@ struct StartupObservation : StartupOptions {
             return;
         frames.receive();
         if (!simpleSpectrum || !frame.context || frame.context->endpoint.node != (simpleSpectrum == 2 ? 11 : 10) ||
-            frame.context->endpoint.direction != domain::PortDirection::Input || !frame.frame)
+            frame.context->endpoint.direction != pipeline::PortDirection::Input || !frame.frame)
             return;
-        const auto view = frame.frame.view();
+        const auto view = pipeline::frame_view(frame.frame);
         if (!view.stamp.available)
             return;
         const auto *numeric = std::get_if<signal_contracts::NumericView>(&view.payload);
@@ -776,10 +778,12 @@ struct StartupObservation : StartupOptions {
             for (const auto range9 = window->findChildren<GraphPanel *>(); auto *panel : range9)
                 if (panel->active_spectrogram())
                     panel->changePreference("time_axis_mode", "positions");
-        if (previewHz)
-            app.presenter().set_numeric_preview_cadence_hz(previewHz);
-        // Read the effective worker cadence after the public presenter setter,
-        // before opening the measurement gate. Core and GUI targets stay intact.
+        if (previewHz) {
+            auto& rendering=app.presenter().state().file_configs.ui.graph_rendering;
+            rendering["gui_fps_mode"]="fixed";rendering["gui_target_fps"]=previewHz;
+            window->refresh_display_cadence();
+        }
+        // The configured GUI refresh rate must not change worker publication.
         auto *previewEngine = &app.pipeline();
         QMetaObject::invokeMethod(
             previewEngine, [&] { appliedPreviewInterval = previewEngine->numeric_preview_interval_ms(); },
@@ -943,11 +947,11 @@ struct StartupObservation : StartupOptions {
                     });
                     workerTimer->start();
                     workerTapId = worker->subscribe_numeric_tap(
-                        {{"main", simpleSpectrum == 2 ? 11 : 10, domain::PortDirection::Input, 0}},
+                        {{"main", simpleSpectrum == 2 ? 11 : 10, pipeline::PortDirection::Input, 0}},
                         [&](const pipeline::DeliveredNumericFrame &frame) {
                             if (!workerMeasuring.load(std::memory_order_acquire) || !frame.frame)
                                 return;
-                            const auto stamp = frame.frame.view().stamp;
+                            const auto stamp = pipeline::frame_view(frame.frame).stamp;
                             if (!stamp.available || stamp.sequence <= workerSequence)
                                 return;
                             workerSequence = stamp.sequence;

@@ -1,6 +1,7 @@
 #include "../support/test_assertions.h"
 #include <dataflow_runtime/runtime.h>
-#include <application/processing_control.h>
+#include <graph_core/graph_lifecycle.h>
+#include <graph_core/processing_control.h>
 #include <dsp_kernels/numeric_convert.h>
 #include "../support/numeric_test_builders.h"
 #include "numeric_fourier_fixture.h"
@@ -15,8 +16,12 @@
 using namespace signal_contracts;
 using namespace domain;
 using namespace dataflow_runtime;
-namespace {std::size_t allocations=0;int failures=0;}
-void* operator new(std::size_t n){++allocations;auto* p=std::malloc(n?n:1);if(!p)std::abort();return p;}
+namespace {std::size_t allocations=0;std::size_t* largest_allocation=nullptr;int failures=0;}
+void* operator new(std::size_t n){
+ ++allocations;
+ if(largest_allocation)*largest_allocation=std::max(*largest_allocation,n);
+ auto* p=std::malloc(n?n:1);if(!p)std::abort();return p;
+}
 void* operator new[](std::size_t n){return ::operator new(n);}
 void operator delete(void* p) noexcept {std::free(p);}
 void operator delete[](void* p) noexcept {std::free(p);}
@@ -76,7 +81,7 @@ DataFrameView frame(const NumericContract& c,std::array<std::byte,32>& b,std::ui
 struct RoutingScenario {
  NumericRuntimeProfile p=profile();
  GraphExecutor executor{p};
- application::PreparedExecution pending;
+ graph_core::PreparedExecution pending;
  NumericProcessingGraph g=graph(),closed;
  NumericContract u,disconnected_contract;
  std::array<std::byte,32> b{};
@@ -85,7 +90,7 @@ struct RoutingScenario {
  DataFrameView f;
  std::size_t rows=0;
  bool prepare() {
-  CHECK(executor.prepare_numeric(g,application::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);
+  CHECK(executor.prepare_numeric(g,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);
   if(!pending)return false;
   CHECK(executor.apply(std::move(pending))==Status::ok);
   CHECK(executor.plan()->numeric_definition()!=nullptr);
@@ -99,37 +104,37 @@ struct RoutingScenario {
  auto duplicate=frame(u,b,5);rows=c.rows;CHECK(executor.process_numeric_ports(1,duplicate,{},cb)==Status::would_block);CHECK(c.rows==rows);
  }
  void gate_and_disconnect() {
- closed=graph(false);CHECK(executor.prepare_numeric(closed,application::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);CHECK(executor.apply(std::move(pending))==Status::ok);
+ closed=graph(false);CHECK(executor.prepare_numeric(closed,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);CHECK(executor.apply(std::move(pending))==Status::ok);
  f=frame(u,b,6);CHECK(executor.process_numeric_ports(1,f,{},cb)==Status::ok);CHECK(c.maximum==0);CHECK(c.raw==std::int64_t((std::uint64_t{1}<<54)+61));CHECK(c.count==3);CHECK(c.ordinal==6);
  // Disconnect a known clocked Gate input: typed silence, preserved compatible History.
- closed.edges.erase(closed.edges.begin()+2);CHECK(executor.prepare_numeric(closed,application::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);CHECK(executor.apply(std::move(pending))==Status::ok);
+ closed.edges.erase(closed.edges.begin()+2);CHECK(executor.prepare_numeric(closed,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);CHECK(executor.apply(std::move(pending))==Status::ok);
  f=frame(u,b,7);CHECK(executor.process_numeric_ports(1,f,{},cb)==Status::ok);CHECK(c.maximum==0&&c.count==3&&c.ordinal==7);
  }
  void teardown_and_rejected_preparation() {
  CHECK(executor.shutdown()==Status::ok);CHECK(executor.process_numeric_ports(1,f,{},cb)==Status::would_block);
  // Teardown removes remembered causal clocks. Re-admit the explicit source route.
- closed.edges.push_back({3,4,0,0});CHECK(executor.prepare_numeric(closed,application::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);CHECK(executor.apply(std::move(pending))==Status::ok);
+ closed.edges.push_back({3,4,0,0});CHECK(executor.prepare_numeric(closed,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);CHECK(executor.apply(std::move(pending))==Status::ok);
  f=frame(u,b,8);CHECK(executor.process_numeric_ports(1,f,{},cb)==Status::ok);CHECK(c.count==1&&c.ordinal==1);
  // A rejected preparation retains the working graph and last compatible history.
- auto bad=closed;bad.nodes[1].kind="Unknown";CHECK(executor.prepare_numeric(bad,application::NumericRuntimeLimits{p.admission,p.resources},pending)!=Status::ok);CHECK(!pending);
+ auto bad=closed;bad.nodes[1].kind="Unknown";CHECK(executor.prepare_numeric(bad,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)!=Status::ok);CHECK(!pending);
  f=frame(u,b,9);CHECK(executor.process_numeric_ports(1,f,{},cb)==Status::ok);CHECK(c.count==2);
- auto resource=p;resource.resources.max_peak_bytes=1;CHECK(executor.prepare_numeric(closed,application::NumericRuntimeLimits{resource.admission,resource.resources},pending)==Status::exhausted);CHECK(!pending);
- resource=p;resource.capabilities.converter=false;GraphExecutor no_converter(resource);CHECK(no_converter.prepare_numeric(closed,application::NumericRuntimeLimits{resource.admission,resource.resources},pending)!=Status::ok);CHECK(!pending);
+ auto resource=p;resource.resources.max_peak_bytes=1;CHECK(executor.prepare_numeric(closed,graph_core::NumericRuntimeLimits{resource.admission,resource.resources},pending)==Status::exhausted);CHECK(!pending);
+ resource=p;resource.capabilities.converter=false;GraphExecutor no_converter(resource);CHECK(no_converter.prepare_numeric(closed,graph_core::NumericRuntimeLimits{resource.admission,resource.resources},pending)!=Status::ok);CHECK(!pending);
  f=frame(u,b,10);CHECK(executor.process_numeric_ports(1,f,{},cb)==Status::ok);CHECK(c.count==3);
  }
  void unavailable_routes() {
  // No previous clock and no edge: the disconnected sink gets unavailable, never stale/transit data.
  disconnected_contract=vector(DType::Int64);closed.nodes.push_back(node(11,"NetworkOutput",&disconnected_contract,nullptr));
- CHECK(executor.prepare_numeric(closed,application::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);CHECK(executor.apply(std::move(pending))==Status::ok);
+ CHECK(executor.prepare_numeric(closed,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);CHECK(executor.apply(std::move(pending))==Status::ok);
  f=frame(u,b,11);CHECK(executor.process_numeric_ports(1,f,{},cb)==Status::ok);CHECK(c.unavailable==1&&c.ordinal==4);
  std::rotate(closed.nodes.begin(),closed.nodes.begin()+3,closed.nodes.end());
- CHECK(executor.prepare_numeric(closed,application::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);CHECK(executor.apply(std::move(pending))==Status::ok);
+ CHECK(executor.prepare_numeric(closed,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);CHECK(executor.apply(std::move(pending))==Status::ok);
  f=frame(u,b,12);CHECK(executor.process_numeric_ports(1,f,{},cb)==Status::ok);CHECK(c.count==3&&c.ordinal==5);
  }
  void invalid_runtime_values() {
  // Rejected runtime values do not append a row or deliver a previous value.
  auto reconnected=graph(false);reconnected.nodes.push_back(node(11,"NetworkOutput",&disconnected_contract,nullptr));
- CHECK(executor.prepare_numeric(reconnected,application::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);CHECK(executor.apply(std::move(pending))==Status::ok);
+ CHECK(executor.prepare_numeric(reconnected,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);CHECK(executor.apply(std::move(pending))==Status::ok);
  auto too_large=frame(u,b,13);auto view=std::get<NumericView>(too_large.payload);MutableNumericView m{view.contract,b,view.planes,view.actual,{},{}};
  CHECK(store_element(m,{0,1,0},UINT64_MAX)==Status::ok);rows=c.rows;
  CHECK(executor.process_numeric_ports(1,too_large,{},cb)!=Status::ok);CHECK(c.rows==rows); }
@@ -149,8 +154,8 @@ void bits_sink(void* p,const NumericPortFrameView& f){if(f.identity.node!=7)retu
  CHECK(f.status==Status::ok);const auto& v=std::get<NumericView>(f.frame.payload);std::uint64_t bits=0;
  CHECK(v.contract->dtype==c.type);CHECK(load_bits(v,{0,0,0},c.type,bits)==Status::ok);CHECK(bits==c.expected);c.seen=true;}
 void dtype_routes(){for(const auto& dt:dtype_descriptors()){
- auto g=graph(true,dt.type,dt.type);auto p=profile();GraphExecutor executor(p);application::PreparedExecution pending;
- CHECK(executor.prepare_numeric(g,application::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);if(!pending)continue;CHECK(executor.apply(std::move(pending))==Status::ok);
+ auto g=graph(true,dt.type,dt.type);auto p=profile();GraphExecutor executor(p);graph_core::PreparedExecution pending;
+ CHECK(executor.prepare_numeric(g,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);if(!pending)continue;CHECK(executor.apply(std::move(pending))==Status::ok);
  auto contract=vector(dt.type);std::array<std::byte,32> bytes{};constexpr std::array<PlaneLayout,2> pl{{{0,{8,0}},{16,{8,0}}}};
  MutableNumericView v{&contract,bytes,std::span(pl).first(1),{2,1},{},{}};std::uint64_t expected=0;
  for(std::size_t channel=0;channel<1;++channel)for(std::size_t element=0;element<2;++element){const auto value=1+channel*2+element;
@@ -159,7 +164,7 @@ void dtype_routes(){for(const auto& dt:dtype_descriptors()){
  CHECK(store_bits(v,{channel,element,0},dt.type,bits)==Status::ok);expected=bits;}
  BitsCapture capture{dt.type,expected};FrameStamp stamp;stamp.sequence=1;stamp.producer_epoch=1;
  auto before=allocations;CHECK(executor.process_numeric_ports(1,{stamp,v.view()},{},{nullptr,bits_sink,nullptr,&capture})==Status::ok);CHECK(allocations==before);CHECK(capture.seen);
- g.nodes[6].enabled=false;CHECK(executor.prepare_numeric(g,application::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);
+ g.nodes[6].enabled=false;CHECK(executor.prepare_numeric(g,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);
  CHECK(executor.apply(std::move(pending))==Status::ok);capture.expected=0;capture.seen=false;stamp.sequence=2;
  before=allocations;CHECK(executor.process_numeric_ports(1,{stamp,v.view()},{},{nullptr,bits_sink,nullptr,&capture})==Status::ok);CHECK(allocations==before);CHECK(capture.seen);
 }}
@@ -225,21 +230,21 @@ void deliver_float_dsp(GraphExecutor& executor,const NumericContract& contract,s
  CHECK(executor.process_numeric_ports(1,{stamp,view},{},{dsp_output,nullptr,dsp_history,&capture})==Status::ok);CHECK(allocations==before);}
 
 }
-void refuse_float64_dsp(NumericProcessingGraph& g,GraphExecutor& executor,const NumericRuntimeProfile& p,application::PreparedExecution& pending){
+void refuse_float64_dsp(NumericProcessingGraph& g,GraphExecutor& executor,const NumericRuntimeProfile& p,graph_core::PreparedExecution& pending){
  // Unsupported native DSP dtype is refused at Prepare, even though routing accepts it.
  for(auto& n:g.nodes)for(auto* ports:{&n.inputs,&n.outputs})for(auto& port:*ports){auto c=std::get<NumericContract>(port.contract.view());if(c.dtype==DType::Float32){c.dtype=DType::Float64;port.contract=own(c);}}
- CHECK(executor.prepare_numeric(g,application::NumericRuntimeLimits{p.admission,p.resources},pending)!=Status::ok);CHECK(!pending);
+ CHECK(executor.prepare_numeric(g,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)!=Status::ok);CHECK(!pending);
 }
 void float_dsp_scenario(bool retag=false){auto g=dsp_graph();
  retag_dsp_graph(g,retag);
- auto p=profile();p.admission.frame.max_elements=32768;GraphExecutor executor(p);application::PreparedExecution pending;
- CHECK(executor.prepare_numeric(g,application::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);if(!pending)return;CHECK(executor.apply(std::move(pending))==Status::ok);
+ auto p=profile();p.admission.frame.max_elements=32768;GraphExecutor executor(p);graph_core::PreparedExecution pending;
+ CHECK(executor.prepare_numeric(g,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);if(!pending)return;CHECK(executor.apply(std::move(pending))==Status::ok);
  const auto contract=std::get<NumericContract>(g.nodes[0].outputs[0].contract.view());std::array<float,8192> samples{};std::array<PlaneLayout,2> layout{{{0,{4,0}},{4096*sizeof(float),{4,0}}}};
 DspCapture capture;deliver_float_dsp(executor,contract,samples,layout,capture);
  // Window publishes once per input packet, independently of analysis rate.
  CHECK(capture.windows==2&&capture.rows==2&&capture.ordinal==2&&capture.count==2&&capture.timestamp==4096&&capture.changed);
  auto disconnected=g;disconnected.edges.erase(disconnected.edges.begin()+6);
- CHECK(executor.prepare_numeric(disconnected,application::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);CHECK(executor.apply(std::move(pending))==Status::ok);
+ CHECK(executor.prepare_numeric(disconnected,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);CHECK(executor.apply(std::move(pending))==Status::ok);
  FrameStamp silence_stamp;silence_stamp.sequence=3;silence_stamp.producer_epoch=5;silence_stamp.timestamp_ticks=8192;
  NumericView silence_view{&contract,std::as_bytes(std::span(samples)),std::span(layout).first(1),{4096,1},{},{},false};
  auto before=allocations;CHECK(executor.process_numeric_ports(1,{silence_stamp,silence_view},{},{dsp_output,nullptr,dsp_history,&capture})==Status::ok);CHECK(allocations==before);
@@ -247,21 +252,21 @@ DspCapture capture;deliver_float_dsp(executor,contract,samples,layout,capture);
  refuse_float64_dsp(g,executor,p,pending);
 
 }
-struct Clock final:application::ControlClock {std::uint64_t now=0;std::uint64_t now_ms() const noexcept override{return now;}};
-struct Persistence final:application::ProcessingPersistencePort {
+struct Clock final:graph_core::ControlClock {std::uint64_t now=0;std::uint64_t now_ms() const noexcept override{return now;}};
+struct Persistence final:graph_core::ProcessingPersistencePort {
  std::optional<NumericProcessingGraph> saved;std::uint64_t revision=0;
- Status persist_applied(const application::ProcessingDTO& dto,std::uint64_t rev) override {
+ Status persist_applied(const graph_core::ProcessingDTO& dto,std::uint64_t rev) override {
   CHECK(dto.numeric.has_value());saved=dto.numeric;revision=rev;return Status::ok;
  }
 };
-void control_resource_refusals(GraphExecutor& executor,const NumericRuntimeProfile& p,const application::ProcessingDTO& dto){using namespace application;
+void control_resource_refusals(GraphExecutor& executor,const NumericRuntimeProfile& p,const graph_core::ProcessingDTO& dto){using namespace graph_core;
  auto wider=NumericRuntimeLimits{p.admission,p.resources};++wider.admission.max_nodes;PreparedExecution refused;
  CHECK(executor.prepare_numeric(*dto.numeric,wider,refused)==Status::exhausted&&!refused);
  auto device=p;device.history_enabled=false;GraphExecutor restricted(device);
  CHECK(restricted.prepare_numeric(*dto.numeric,NumericRuntimeLimits{device.admission,device.resources},refused)!=Status::ok&&!refused);
 
 }
-void control_session_expiration(application::ProcessingControlService& service,const auto& a,const auto& b,const application::ProcessingDTO& dto,Clock& clock,application::GraphLifecycleControlPort& runtime,GraphExecutor& executor){using namespace application;
+void control_session_expiration(graph_core::ProcessingControlService& service,const auto& a,const auto& b,const graph_core::ProcessingDTO& dto,Clock& clock,graph_core::GraphLifecycleControlPort& runtime,GraphExecutor& executor){using namespace graph_core;
  auto ttl=service.submit(a.identity,{7,2},PrepareProcessing{&dto});CHECK(ttl.accepted&&ttl.prepared_token);
  CHECK(service.submit(b.identity,{4,2},ApplyProcessing{ttl.prepared_token,"numeric.vertical"}).error==ControlError::foreign_preparation);
  clock.now=ttl.expires_at_ms;
@@ -271,7 +276,7 @@ void control_session_expiration(application::ProcessingControlService& service,c
  CHECK(service.close_session(b.identity)==ControlError::none);CHECK(runtime.pending_memory_requirements().fits(0));
  auto state=service.submit(a.identity,{9,2},GetState{});CHECK(state.accepted&&state.state.revision==2&&state.state.graph_revision==2&&executor.running());
 }
-void control_scenario(){using namespace application;auto p=profile();GraphExecutor executor(p);
+void control_scenario(){using namespace graph_core;auto p=profile();GraphExecutor executor(p);
  GraphLifecycle lifecycle(executor,executor,PreparedGraph::numeric_capabilities(p),NumericRuntimeLimits{p.admission,p.resources});
  GraphLifecycleControlPort runtime(lifecycle);Clock clock;Persistence persistence;ProcessingCapabilities caps;
  caps.numeric=NumericProcessingCapabilities{PreparedGraph::numeric_capabilities(p),{p.admission,p.resources}};
@@ -309,7 +314,7 @@ void merge_scenario(){
  // Canonical DSP admits one stream per port; implicit two-plane merging is refused.
  auto p=profile();auto c=vector(DType::Float32);const std::array<std::uint32_t,2> lanes{7,42};c.channel_order=lanes;
  NumericProcessingGraph g;g.graph_id="legacy.multi-plane.refusal";g.nodes={node(1,"NetworkInput",nullptr,&c)};
- GraphExecutor executor(p);application::PreparedExecution pending;CHECK(executor.prepare_numeric(g,{p.admission,p.resources},pending)!=Status::ok);CHECK(!pending);
+ GraphExecutor executor(p);graph_core::PreparedExecution pending;CHECK(executor.prepare_numeric(g,{p.admission,p.resources},pending)!=Status::ok);CHECK(!pending);
 }
 void converted_history_rows(GraphExecutor& executor,const NumericContract& contract,std::array<std::byte,32>& bytes){
  for(std::uint64_t seq=1;seq<=6;++seq){auto f=frame(contract,bytes,seq);auto before=allocations;
@@ -327,17 +332,17 @@ void local_history_conversion(){auto p=profile();auto g=graph(true,DType::UInt64
  auto h=std::get<NumericContract>(g.nodes[4].outputs[0].contract.view());
  auto converter=node(11,"Converter",&h,&h);converter.parameters=ConverterProcessingParameters{};g.nodes.push_back(std::move(converter));
  g.edges.back()={5,11,0,0};g.edges.push_back({11,10,0,0});
- GraphExecutor executor(p);application::PreparedExecution pending;
- CHECK(executor.prepare_numeric(g,application::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);if(!pending)return;
+ GraphExecutor executor(p);graph_core::PreparedExecution pending;
+ CHECK(executor.prepare_numeric(g,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);if(!pending)return;
  CHECK(executor.apply(std::move(pending))==Status::ok);auto contract=vector(DType::UInt64);std::array<std::byte,32> bytes{};
  converted_history_rows(executor,contract,bytes);
- g.nodes.back().enabled=false;CHECK(executor.prepare_numeric(g,application::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);
+ g.nodes.back().enabled=false;CHECK(executor.prepare_numeric(g,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);
  CHECK(executor.apply(std::move(pending))==Status::ok);auto f=frame(contract,bytes,7);CHECK(executor.process_numeric_ports(1,f,{})==Status::ok);
  DataFrameView snapshot;CHECK(executor.plan()->history(11,0,*executor.context(),snapshot)==Status::ok);const auto& view=std::get<NumericView>(snapshot.payload);
  std::uint64_t value=1;CHECK(load_element(view,{0,2,1},value)==Status::ok&&value==(std::uint64_t{1}<<54)+71);
  CHECK(load_element(view,{0,1,1},value)==Status::ok&&value==(std::uint64_t{1}<<54)+61);
  // The converter's retained ordinal must rebase when its upstream history is reset.
- g.nodes.back().enabled=true;CHECK(executor.prepare_numeric(g,application::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);CHECK(executor.apply(std::move(pending))==Status::ok);
+ g.nodes.back().enabled=true;CHECK(executor.prepare_numeric(g,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);CHECK(executor.apply(std::move(pending))==Status::ok);
  executor.plan()->reset_history(5,*executor.context());f=frame(contract,bytes,8);CHECK(executor.process_numeric_ports(1,f,{})==Status::ok);
  CHECK(executor.plan()->history(11,0,*executor.context(),snapshot)==Status::ok);const auto& rebased=std::get<NumericView>(snapshot.payload);
  CHECK(rebased.actual[0]==3&&load_element(rebased,{0,2,1},value)==Status::ok&&value==(std::uint64_t{1}<<54)+81);
@@ -349,7 +354,7 @@ struct IngressArena {
  BufferPool payload_pool{payload,payload_slots,256},metadata_pool{metadata,metadata_slots,8192};
 };
 struct ExternalHistoryFixture {
- NumericRuntimeProfile p=profile();NumericContract row,h,converted;NumericProcessingGraph g;GraphExecutor executor{p};application::PreparedExecution pending;
+ NumericRuntimeProfile p=profile();NumericContract row,h,converted;NumericProcessingGraph g;GraphExecutor executor{p};graph_core::PreparedExecution pending;
  std::shared_ptr<IngressArena> arena;std::weak_ptr<IngressArena> weak;
  std::array<std::byte,128> bytes{};std::array<PlaneLayout,2> planes{{{0,{16,8}},{64,{16,8}}}};
  std::array<double,4> times{1,2,3,4};std::array<double,2> bands{10,20};
@@ -362,7 +367,7 @@ struct ExternalHistoryFixture {
  g.graph_id="external.history";g.nodes.push_back(node(1,"NetworkInput",nullptr,&h));
  auto converter=node(2,"Converter",&h,&converted);converter.parameters=ConverterProcessingParameters{};g.nodes.push_back(std::move(converter));
  g.nodes.push_back(node(3,"SpectrogramView",&converted,nullptr));g.edges={{1,2,0,0},{2,3,0,0}};
- CHECK(executor.prepare_numeric(g,application::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);if(!pending)return false;
+ CHECK(executor.prepare_numeric(g,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);if(!pending)return false;
  CHECK(executor.apply(std::move(pending))==Status::ok);arena=std::make_shared<IngressArena>();weak=arena;
 
 return true;
@@ -395,7 +400,7 @@ void full_ring_retention(){ arena=weak.lock();src.actual={4,2};src.coordinates.a
 }
 void muted_rows(){ // A disabled source mutes every newly accepted row of a history snapshot,
  // including a full-ring batch; masking just the newest row exposes stale data.
- g.nodes.front().enabled=false;CHECK(executor.prepare_numeric(g,application::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);
+ g.nodes.front().enabled=false;CHECK(executor.prepare_numeric(g,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);
  CHECK(executor.apply(std::move(pending))==Status::ok);arena=std::make_shared<IngressArena>();stamp.sequence=3;input={stamp,src.view()};
  CHECK(retain_frame(input,limits,arena->payload_pool,arena->metadata_pool,owned)==Status::ok);
  before=allocations;CHECK(executor.process_numeric_owned_ports(1,owned,{}, {},107,arena)==Status::ok);CHECK(allocations==before);
@@ -411,7 +416,7 @@ void muted_rows(){ // A disabled source mutes every newly accepted row of a hist
  for(std::size_t plane=0;plane<1;++plane)for(std::size_t row=0;row<3;++row)for(std::size_t col=0;col<2;++col)CHECK(load_element(batch,{plane,row,col},value)==Status::ok&&value==0);
 }
 void restart_and_markers(){ // Producer restart may reduce the upstream ordinal without freezing conversion.
- g.nodes.front().enabled=true;CHECK(executor.prepare_numeric(g,application::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);
+ g.nodes.front().enabled=true;CHECK(executor.prepare_numeric(g,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);
  CHECK(executor.apply(std::move(pending))==Status::ok);owned={};src.actual={2,2};src.ring.oldest=0;src.coordinates.axes[0]=time_bytes.first(16);stamp.sequence=1;stamp.producer_epoch=90;stamp.discontinuity=true;
  input={stamp,src.view()};CHECK(retain_frame(input,limits,arena->payload_pool,arena->metadata_pool,owned)==Status::ok);
  CHECK(executor.process_numeric_owned_ports(1,owned,{}, {},2,arena)==Status::ok);
@@ -462,8 +467,8 @@ void local_history_coordinates(){auto p=profile();auto g=graph();
  const AxisCoordinates feature{CoordinateMode::ExplicitFloat64LE,NumericUnit::Values,{},{}};
  const AxisCoordinates time{CoordinateMode::ExplicitFloat64LE,NumericUnit::Seconds,{},{}};
  coordinate_history_contracts(g,time,feature);
- GraphExecutor executor(p);application::PreparedExecution pending;
- CHECK(executor.prepare_numeric(g,application::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);if(!pending)return;
+ GraphExecutor executor(p);graph_core::PreparedExecution pending;
+ CHECK(executor.prepare_numeric(g,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);if(!pending)return;
  CHECK(executor.apply(std::move(pending))==Status::ok);const auto contract=std::get<NumericContract>(g.nodes[0].outputs[0].contract.view());
  std::array<std::byte,32> bytes{};std::array<double,2> features{10,20};
  for(std::uint64_t seq=1;seq<=4;++seq){auto f=frame(contract,bytes,seq);f.stamp.timestamp_ticks=std::int64_t(seq)-100;
@@ -476,8 +481,8 @@ void local_history_coordinates(){auto p=profile();auto g=graph();
  const auto expected_features=std::as_bytes(std::span(features));CHECK(std::equal(view.coordinates.axes[1].begin(),view.coordinates.axes[1].end(),expected_features.begin()));
  // History has no bypass. Typed silence is routed through the upstream Gate.
  auto disabled_history=g;disabled_history.nodes[4].enabled=false;
- CHECK(executor.prepare_numeric(disabled_history,application::NumericRuntimeLimits{p.admission,p.resources},pending)!=Status::ok && !pending);
- g.nodes[3].enabled=false;CHECK(executor.prepare_numeric(g,application::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);CHECK(executor.apply(std::move(pending))==Status::ok);
+ CHECK(executor.prepare_numeric(disabled_history,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)!=Status::ok && !pending);
+ g.nodes[3].enabled=false;CHECK(executor.prepare_numeric(g,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);CHECK(executor.apply(std::move(pending))==Status::ok);
  auto f=frame(contract,bytes,5);f.stamp.timestamp_ticks=-95;std::get<NumericView>(f.payload).coordinates.axes[0]=expected_features;
  CHECK(executor.process_numeric_ports(1,f,{})==Status::ok);CHECK(executor.plan()->history(5,0,*executor.context(),snapshot)==Status::ok);
  CHECK(validate_view(snapshot,limits)==Status::ok);view=std::get<NumericView>(snapshot.payload);std::int64_t value=1;
@@ -507,7 +512,7 @@ NumericProcessingGraph fixed_pcm_graph(NumericContract& pcm,NumericContract& his
  g.nodes.push_back(node(10,"SpectrogramView",&history,nullptr));g.edges={{1,5,0,0},{5,10,0,0}};
 return g;}
 void fixed_pcm_history_resize(){auto p=profile();NumericContract pcm,history;auto g=fixed_pcm_graph(pcm,history);
- GraphExecutor executor(p);application::PreparedExecution prepared;
+ GraphExecutor executor(p);graph_core::PreparedExecution prepared;
  auto apply=[&](){CHECK(executor.prepare_numeric(g,{p.admission,p.resources},prepared)==Status::ok);CHECK(executor.apply(std::move(prepared))==Status::ok);};apply();
  auto empty=[&](std::size_t capacity){empty_pcm_history(executor,capacity);};empty(4);
  std::array<std::byte,4> bytes{};const std::array<PlaneLayout,2> planes{{{0,{1,0}},{2,{1,0}}}};
@@ -528,12 +533,12 @@ void fixed_pcm_history_resize(){auto p=profile();NumericContract pcm,history;aut
 }
 void resource_dimensions(){auto p=profile();auto g=graph();std::array<std::size_t,64> workspace{};ProcessingGraphAdmission admitted;
  CHECK(admit_processing_graph(g,p.admission,PreparedGraph::numeric_capabilities(p),workspace,admitted));
- p.resources.maximum.plan_bytes=admitted.resources.plan_bytes;GraphExecutor executor(p);application::PreparedExecution pending;
- CHECK(executor.prepare_numeric(g,application::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);
+ p.resources.maximum.plan_bytes=admitted.resources.plan_bytes;GraphExecutor executor(p);graph_core::PreparedExecution pending;
+ CHECK(executor.prepare_numeric(g,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);
  CHECK(pending&&pending.plan->memory_requirements().state_bytes>p.resources.maximum.plan_bytes);
  if(pending)CHECK(pending.plan->numeric_admission()->resources.plan_bytes==admitted.resources.plan_bytes);
  --p.resources.maximum.plan_bytes;GraphExecutor insufficient(p);pending={};
- CHECK(insufficient.prepare_numeric(g,application::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::exhausted&&!pending);
+ CHECK(insufficient.prepare_numeric(g,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::exhausted&&!pending);
 }
 }
  struct FanoutObservation {std::array<unsigned,8> deliveries{};std::uint32_t active=255;std::uint64_t sequence=0,expected=0;const std::byte* payload=nullptr;static void receive(void* user,const NumericPortFrameView& f){auto& out=*static_cast<FanoutObservation*>(user);CHECK(f.status==Status::ok&&f.frame.stamp.available);
@@ -553,7 +558,7 @@ NumericProcessingGraph fanout_graph(const NumericContract& contract){NumericProc
  g.nodes.push_back(std::move(route));g.edges.push_back({1,2,0,0});
 return g;}
 void route_fanout_identity(){auto p=profile();const auto contract=vector(DType::UInt64);auto g=fanout_graph(contract);
- GraphExecutor executor(p);application::PreparedExecution pending;
+ GraphExecutor executor(p);graph_core::PreparedExecution pending;
 FanoutObservation observed;auto collect=&FanoutObservation::receive;
 
  auto apply=[&]{CHECK(executor.prepare_numeric(g,{p.admission,p.resources},pending)==Status::ok);CHECK(bool(pending));
@@ -575,7 +580,7 @@ FanoutObservation observed;auto collect=&FanoutObservation::receive;
  }
 };
 void edge_policy_case(NumericProcessingGraph& g,const NumericRuntimeProfile& p,const NumericContract& input,EdgePolicySeen& seen,const auto& collect,std::uint8_t mode,std::array<double,4> values,bool available,std::array<std::int16_t,4> expected){
-  g.edges[0].conversion=mode;GraphExecutor executor(p);application::PreparedExecution prepared;
+  g.edges[0].conversion=mode;GraphExecutor executor(p);graph_core::PreparedExecution prepared;
   CHECK(executor.prepare_numeric(g,{p.admission,p.resources},prepared)==Status::ok);if(!prepared)return;
   CHECK(executor.apply(std::move(prepared))==Status::ok);CHECK(executor.plan()->numeric_definition()->nodes.size()==2);CHECK(executor.plan()->numeric_definition()->edges[0].conversion==mode);
   std::array<std::byte,32> payload{};std::array<PlaneLayout,2> planes{{{0,{8,0}},{16,{8,0}}}};
@@ -596,7 +601,7 @@ EdgePolicySeen seen;auto collect=&EdgePolicySeen::receive;
  run(2,{1.5,2.5,-1.5,-2.5},true,{1,2,-1,-2});
  run(1,{40000,0,0,0},false,{});
  run(3,{40000,-40000,1.5,-1.5},true,{32767,-32768,2,-2});
- auto bad=output;bad.semantic=Semantic::Numeric;bad.quantity=Quantity::Unspecified;bad.shape.axes[0]=Axis::Declared;g.nodes[1].inputs[0].contract=own(bad);application::PreparedExecution prepared;GraphExecutor executor(p);CHECK(executor.prepare_numeric(g,{p.admission,p.resources},prepared)!=Status::ok);
+ auto bad=output;bad.semantic=Semantic::Numeric;bad.quantity=Quantity::Unspecified;bad.shape.axes[0]=Axis::Declared;g.nodes[1].inputs[0].contract=own(bad);graph_core::PreparedExecution prepared;GraphExecutor executor(p);CHECK(executor.prepare_numeric(g,{p.admission,p.resources},prepared)!=Status::ok);
  std::printf("DTYPE EDGES exact/nearest/toward-zero/saturation, visible policy snapshot, unavailable on rejection, semantic refusal, no hot-path allocations\n");
 }
 
@@ -605,7 +610,7 @@ void edge_geometry_case(const NumericRuntimeProfile& p,Rank rank){
   auto input=vector(DType::Float64);input.semantic=Semantic::Numeric;input.quantity=Quantity::Unspecified;input.shape.axes={Axis::Declared,Axis::Declared};input.shape.rank=rank;input.shape.extents={ExtentBounds{2,2},ExtentBounds{2,2}};
   if(rank==Rank::Scalar){input.shape={};input.semantic=Semantic::Scalar;input.channel_order=std::span(channels).first(1);}
   auto output=input;output.dtype=DType::Int16;NumericProcessingGraph g;g.graph_id="edge.geometry";g.nodes={node(1,"NetworkInput",nullptr,&input),node(2,"NetworkOutput",&output,nullptr)};g.edges={{1,2,0,0}};
-  GraphExecutor executor(p);application::PreparedExecution prepared;CHECK(executor.prepare_numeric(g,{p.admission,p.resources},prepared)==Status::ok);if(!prepared)return;CHECK(executor.apply(std::move(prepared))==Status::ok);
+  GraphExecutor executor(p);graph_core::PreparedExecution prepared;CHECK(executor.prepare_numeric(g,{p.admission,p.resources},prepared)==Status::ok);if(!prepared)return;CHECK(executor.apply(std::move(prepared))==Status::ok);
   std::array<std::byte,64> payload{};std::array<PlaneLayout,2> planes{{{0,{16,8}},{32,{16,8}}}};
   const std::array<std::size_t,2> actual=rank==Rank::Scalar?std::array<std::size_t,2>{1,1}:std::array<std::size_t,2>{2,2};
   MutableNumericView value{&input,payload,std::span(planes).first(input.channel_order.size()),actual,{},{}};
@@ -617,7 +622,7 @@ void dtype_edge_geometries(){
  auto p=profile();
  for(auto rank:{Rank::Scalar,Rank::Matrix})edge_geometry_case(p,rank);
  auto g=graph(true,DType::UInt64,DType::UInt64);auto history=std::get<NumericContract>(g.nodes[4].outputs[0].contract.view());history.dtype=DType::Int64;g.nodes[9].inputs[0].contract=own(history);
- GraphExecutor executor(p);application::PreparedExecution prepared;CHECK(executor.prepare_numeric(g,{p.admission,p.resources},prepared)==Status::ok);if(!prepared)return;CHECK(executor.apply(std::move(prepared))==Status::ok);
+ GraphExecutor executor(p);graph_core::PreparedExecution prepared;CHECK(executor.prepare_numeric(g,{p.admission,p.resources},prepared)==Status::ok);if(!prepared)return;CHECK(executor.apply(std::move(prepared))==Status::ok);
  struct Seen{unsigned outputs=0,rows=0;std::uint64_t sequence=0;} seen;
  auto outputs=[](void* user,const NumericPortFrameView& f){++static_cast<Seen*>(user)->outputs;CHECK(f.identity.node<=10);};
  auto sink=[](void* user,const NumericPortFrameView& f){if(f.identity.node!=10)return;auto& seen=*static_cast<Seen*>(user);++seen.rows;CHECK(f.status==Status::ok);const auto& view=std::get<NumericView>(f.frame.payload);CHECK(view.actual[0]==3);std::int64_t value=0;CHECK(load_element(view,{0,view.actual[0]-1,1},value)==Status::ok);CHECK(value==std::int64_t((std::uint64_t{1}<<54)+seen.sequence*10+1));};
@@ -666,7 +671,7 @@ void pcm_resampler_full_chain(){
  parameters.values.push_back({"input_rate",NumericLiteral{std::uint64_t{input.clock.sample_rate}}});
  parameters.values.push_back({"output_rate",NumericLiteral{std::uint64_t{16000}}});convert.parameters=parameters;g.nodes.push_back(convert);
  g.edges[0]={1,12,0,0};g.edges.push_back({12,2,0,0});
- auto p=profile();GraphExecutor executor(p);application::PreparedExecution prepared;
+ auto p=profile();GraphExecutor executor(p);graph_core::PreparedExecution prepared;
  CHECK(executor.prepare_numeric(g,{p.admission,p.resources},prepared)==Status::ok);if(!prepared)return;
  CHECK(executor.apply(std::move(prepared))==Status::ok);
  std::array<float,8192> samples{};constexpr std::array<PlaneLayout,2> planes{{{0,{4,0}},{4096*4,{4,0}}}};
@@ -719,12 +724,12 @@ void resampler_clock_recovery(ResamplerObservation& seen,FrameStamp& stamp,const
 }
 void resampler_apply_and_bypass(GraphExecutor& executor,NumericProcessingGraph& g,const NumericRuntimeProfile& p,ResamplerObservation& seen,std::array<float,32>& values,const auto& send){
  // An unchanged Apply must retain fractional phase and FIR state, without allocations on the next ingress.
- application::PreparedExecution retained;CHECK(executor.prepare_numeric(g,{p.admission,p.resources},retained)==Status::ok);
+ graph_core::PreparedExecution retained;CHECK(executor.prepare_numeric(g,{p.admission,p.resources},retained)==Status::ok);
  CHECK(executor.apply(std::move(retained))==Status::ok);const auto frames=seen.frames;send(1);CHECK(seen.frames==frames);
  const auto markers=seen.markers;values[0]=std::numeric_limits<float>::quiet_NaN();send(1,true,Status::overflow);
  CHECK(seen.markers==markers+1);values[0]=.25f;send(1);CHECK(seen.discontinuity);
  // Bypass changes the prepared downstream grid to the native input contract.
- g.nodes[1].enabled=false;application::PreparedExecution bypass;
+ g.nodes[1].enabled=false;graph_core::PreparedExecution bypass;
  NumericProcessingGraph evaluated,executable;CHECK(bool(resolve_numeric_parameter_bindings(g,p.admission,evaluated,executable,2)));g=std::move(evaluated);
  CHECK(executor.prepare_numeric(g,{p.admission,p.resources},bypass)==Status::ok);CHECK(executor.apply(std::move(bypass))==Status::ok);
  seen.sequence=0;seen.rate=48000;send(16);CHECK(seen.frames>frames);
@@ -743,7 +748,7 @@ void pcm_resampler_scenario(){
  parameters.values.push_back({"input_rate",NumericLiteral{std::uint64_t{in.clock.sample_rate}}});
  parameters.values.push_back({"output_rate",NumericLiteral{std::uint64_t{16000}}});resampler.parameters=parameters;g.nodes.push_back(resampler);
  g.nodes.push_back(node(3,"NetworkOutput",&out,nullptr));g.edges={{1,2,0,0},{2,3,0,0}};
- auto p=profile();GraphExecutor executor(p);application::PreparedExecution prepared;
+ auto p=profile();GraphExecutor executor(p);graph_core::PreparedExecution prepared;
  CHECK(executor.prepare_numeric(g,{p.admission,p.resources},prepared)==Status::ok);if(!prepared)return;
  CHECK(executor.apply(std::move(prepared))==Status::ok);
  ResamplerObservation seen;auto observe=&ResamplerObservation::receive;
@@ -785,7 +790,7 @@ NumericProcessingGraph primitive_view_graph(NumericContract& c,Rank rank,const a
   }
 return g;}
 void primitive_view_case(Rank rank,const auto& dtype){NumericContract c;auto g=primitive_view_graph(c,rank,dtype);
-  auto p=profile();GraphExecutor executor(p);application::PreparedExecution prepared;
+  auto p=profile();GraphExecutor executor(p);graph_core::PreparedExecution prepared;
   CHECK(executor.prepare_numeric(g,{p.admission,p.resources},prepared)==Status::ok);if(!prepared)return;
   CHECK(executor.apply(std::move(prepared))==Status::ok);
   std::size_t width=0;CHECK(storage_width(c,width)==Status::ok);
@@ -849,7 +854,7 @@ void index_extractor_case(Rank rank,const auto& type){
   auto firstExtract=node(3,"IndexExtract",&input,&first);firstExtract.parameters=TransformProcessingParameters{};
   auto view=node(4,"ScalarView",nullptr,nullptr);view.inputs={port(3,PortDirection::Input,scalar),port(7,PortDirection::Input,first),port(9,PortDirection::Input,scalar),port(11,PortDirection::Input,unknown)};
   NumericProcessingGraph graph;graph.graph_id="exact.extract";graph.nodes={node(1,"NetworkInput",nullptr,&input),extract,firstExtract,view};graph.edges={{1,2,0,0},{1,3,0,0},{2,4,0,3},{3,4,0,7}};
-  auto p=profile();GraphExecutor executor(p);application::PreparedExecution prepared;CHECK(executor.prepare_numeric(graph,{p.admission,p.resources},prepared)==Status::ok);if(!prepared)return;CHECK(executor.apply(std::move(prepared))==Status::ok);
+  auto p=profile();GraphExecutor executor(p);graph_core::PreparedExecution prepared;CHECK(executor.prepare_numeric(graph,{p.admission,p.resources},prepared)==Status::ok);if(!prepared)return;CHECK(executor.apply(std::move(prepared))==Status::ok);
   std::size_t width=0;CHECK(storage_width(input,width)==Status::ok);const std::size_t columns=rank==Rank::Matrix?3:1;
   std::array<PlaneLayout,2> planes{{{0,{columns*width,rank==Rank::Matrix?width:0}},{2*columns*width,{columns*width,rank==Rank::Matrix?width:0}}}};
   alignas(16) std::array<std::byte,96> bytes{};MutableNumericView data{&input,std::span(bytes).first(4*columns*width),std::span(planes).first(1),{2,columns},{},{}};
@@ -865,6 +870,48 @@ void index_extractor_case(Rank rank,const auto& type){
 void index_extractors() {
  for(const auto rank:{Rank::Vector,Rank::Matrix})for(const auto& type:dtype_descriptors())index_extractor_case(rank,type);
 }
+void reject_non_scalar_view_contract(const char* kind,const OwnedProcessingContract& contract,bool connected) {
+ auto ingress=node(1,"NetworkInput",nullptr,nullptr);
+ ingress.outputs={{0,PortDirection::Output,contract}};
+ auto observer=node(2,kind,nullptr,nullptr);
+ observer.inputs={{7,PortDirection::Input,contract}};
+ auto candidate=numeric_test_builders::graph("non-scalar-observer",{1,120},{ingress,observer},{});
+ if(connected)candidate.edges.push_back({1,2,0,7});
+ const auto p=profile();
+ graph_core::ProcessingPreparationDefinition prepared;
+ const auto result=graph_core::resolve_processing_graph(candidate,{p.admission,p.resources},prepared);
+ CHECK(!result && result.numeric_validation.error==ProcessingError::IncompatiblePorts &&
+       result.numeric_validation.node==2 && result.numeric_validation.port==7);
+}
+void scalar_observer_contracts() {
+ const auto numeric=own(vector(DType::Float64));
+ OwnedProcessingContract structured;
+ CHECK(own_processing_contract(StructuredContract{"test.scalar-rejection",1,"bytes",{4,4}},limits,65536,structured)==Status::ok);
+ for(const auto kind:{"ScalarView","ScalarMetricsView","ScalarSignedBarView"})for(bool connected:{false,true}) {
+     reject_non_scalar_view_contract(kind,numeric,connected);
+     reject_non_scalar_view_contract(kind,structured,connected);
+ }
+}
+void presentation_metadata_is_not_copied_for_execution() {
+ const auto input=vector(DType::Float32);
+ auto durable=numeric_test_builders::graph("presentation-copy-bound",{1,120},
+     {node(1,"NetworkInput",nullptr,&input),node(2,"FFTView",&input,nullptr)},{{1,2,0,0}});
+ const ConfigurationBinding legacy{1,2,ConfigurationRole::FrequencyGrid,ConfigurationRole::FrequencyGrid};
+ constexpr std::size_t legacy_count=32768;
+ durable.configuration_bindings.assign(legacy_count,legacy);
+ auto p=profile();
+ p.admission.max_edges=durable.edges.size();
+ graph_core::ProcessingPreparationDefinition prepared;
+ std::size_t maximum=0;
+ largest_allocation=&maximum;
+ const auto result=graph_core::resolve_processing_graph(durable,{p.admission,p.resources},prepared);
+ largest_allocation=nullptr;
+ CHECK(result && maximum<legacy_count*sizeof(ConfigurationBinding));
+ CHECK(prepared.configured().configuration_bindings.empty() && prepared.lowered().configuration_bindings.empty());
+ CHECK(durable.configuration_bindings.size()==legacy_count &&
+       std::all_of(durable.configuration_bindings.begin(),durable.configuration_bindings.end(),
+           [&](const auto& binding){return binding==legacy;}));
+}
 #include "../support/numeric_dsp_stage_oracle.h"
 void pcm_resampler_identity_bypass(){
  auto input=vector(DType::Float32);input.semantic=Semantic::PCM;input.quantity=Quantity::Amplitude;input.unit=NumericUnit::Values;input.shape.axes={Axis::Sample,Axis::None};input.shape.extents={ExtentBounds{1,16},ExtentBounds{1,1}};input.clock={"native",{1,48000},48000};
@@ -876,5 +923,5 @@ void pcm_resampler_identity_bypass(){
  const PlaneLayout plane{0,{4,0}};NumericView values{&input,std::as_bytes(std::span(seen.expected)),std::span(&plane,1),{16,1},{},{}};FrameStamp stamp;stamp.available=true;stamp.sequence=stamp.source_sequence=1;stamp.producer_epoch=1;stamp.timestamp_ticks=64;stamp.has_sample_interval=true;stamp.sample_begin=64;stamp.sample_count=16;
  const auto before=allocations;CHECK(prepared->process_numeric_ports(1,{stamp,values},*state,{},NumericRuntimeCallbacks{Seen::output,nullptr,nullptr,&seen})==Status::ok);CHECK(seen.frames==1 && allocations==before);
 }
-int main(){pcm_resampler_identity_bypass();index_extractors();primitive_views();fixed_pcm_history_resize();pcm_resampler_scenario();pcm_resampler_full_chain();dtype_edge_policy_scenario();dtype_edge_geometries();scenario();dtype_routes();float_dsp_scenario();float_dsp_scenario(true);numeric_full_chain_oracle();numeric_full_chain_oracle(true);control_scenario();merge_scenario();local_history_conversion();external_history_ownership();whole_history_kernel();local_history_coordinates();resource_dimensions();route_fanout_identity();std::printf("failures=%d\n",failures);return failures?1:0;}
+int main(){pcm_resampler_identity_bypass();index_extractors();scalar_observer_contracts();presentation_metadata_is_not_copied_for_execution();primitive_views();fixed_pcm_history_resize();pcm_resampler_scenario();pcm_resampler_full_chain();dtype_edge_policy_scenario();dtype_edge_geometries();scenario();dtype_routes();float_dsp_scenario();float_dsp_scenario(true);numeric_full_chain_oracle();numeric_full_chain_oracle(true);control_scenario();merge_scenario();local_history_conversion();external_history_ownership();whole_history_kernel();local_history_coordinates();resource_dimensions();route_fanout_identity();std::printf("failures=%d\n",failures);return failures?1:0;}
 

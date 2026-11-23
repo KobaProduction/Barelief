@@ -1,3 +1,4 @@
+#include <application/editor_contracts.h>
 #include <core/telemetry.h>
 #include "barelief/ui_text.h"
 #include "core/performance.h"
@@ -34,7 +35,7 @@
 #include <QScopedValueRollback>
 #include "core_app/scheme_editor/editor_connection_painter.h"
 #include <QToolTip>
-#include <desktop/numeric_project_document.h>
+#include <desktop/editor_project_access.h>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QPushButton>
@@ -219,7 +220,7 @@ static bool validate_clipboard_graph(const QJsonObject& document,QJsonArray& con
     const auto nodes=document.value("nodes").toArray();
     NumericEditorGraphModel candidate(registry);
     for(const auto value:nodes)if(!add_clipboard_node(value,candidate))return false;
-    domain::NumericProcessingGraph checked;if(!candidate.export_numeric_graph(checked,nullptr,false))return false;
+    application::editor_graph::NumericProcessingGraph checked;if(!candidate.export_numeric_graph(checked,nullptr,false))return false;
     if(!valid_clipboard_groups(document.value("groups"),nodes,candidate))return false;
     const auto document_connections=document.value("connections").toArray();
     if(!copy_clipboard_connections(document_connections,candidate,connections))return false;
@@ -662,9 +663,9 @@ class ProfiledGraphicsView final : public GraphicsView {
         const auto port=geometry.selectorButtonHit(_pressed_node,point);
         if(port==QtNodes::InvalidPortIndex)return false;
         auto* model=geometry.model(_pressed_node);
-        const auto channels=domain::data_outputs(*model->numeric_node()).size();
+        const auto channels=application::editor_graph::data_outputs(*model->numeric_node()).size();
         const auto input=model->port_id(QtNodes::PortType::In,port);
-        model->select_input(channels>1 ? domain::PortId(input/channels) : input);
+        model->select_input(channels>1 ? application::editor_graph::PortId(input/channels) : input);
         event->accept();return true;
     }
     bool handle_reorder_press(QMouseEvent* event) {
@@ -962,11 +963,11 @@ static void setStyle__() {
 
 static bool graph_available(const AudioNodeModel* model) {
     if(!model || !model->numeric_node())return false;
-    domain::ResolvedProcessingNode resolved;
-    if(!domain::resolve_processing_node(*model->numeric_node(),numeric_editor::limits(),resolved))return false;
+    application::editor_graph::ResolvedProcessingNode resolved;
+    if(!application::editor_graph::resolve_processing_node(*model->numeric_node(),numeric_editor::limits(),resolved))return false;
     return numeric_editor::is_graph_view(model->name()) && !resolved.inputs.empty();
 }
-static bool owned_processing_document(const QJsonObject& document,domain::NumericProcessingGraph& out,QString* error=nullptr) {
+static bool owned_processing_document(const QJsonObject& document,application::editor_graph::NumericProcessingGraph& out,QString* error=nullptr) {
     // Snapshot decoding is separate from the canonical-only project writer.
     const auto bytes=QJsonDocument(document).toJson(QJsonDocument::Compact);
     const auto result=desktop::decode_numeric_editor_graph(bytes,out);
@@ -974,8 +975,9 @@ static bool owned_processing_document(const QJsonObject& document,domain::Numeri
     return bool(result);
 }
 static QJsonObject processing_document(const QJsonObject& document) {
-    domain::NumericProcessingGraph graph;
+    application::editor_graph::NumericProcessingGraph graph;
     if(!owned_processing_document(document,graph))return {{"invalid",true}};
+    application::editor_graph::remove_presentation_configuration(graph);
     std::sort(graph.nodes.begin(),graph.nodes.end(),[](const auto& a,const auto& b){return a.id<b.id;});
     std::sort(graph.edges.begin(),graph.edges.end(),[](const auto& a,const auto& b){return std::tie(a.from,a.output_port,a.to,a.input_port)<std::tie(b.from,b.output_port,b.to,b.input_port);});
     // Qt enumerates connections without ordering. Configuration wires belong to
@@ -1239,21 +1241,25 @@ void SchemeEditorWidget::setup_splitter(QVBoxLayout* layout) {
     splitter->toggle_right=[this] { set_inspector_expanded(_splitter->sizes().value(2)==0); };
     layout->addWidget(splitter, 1);
 }
-void SchemeEditorWidget::setup_node_library(QSplitter* splitter) {
-    auto *library = new QTreeWidget(splitter); library->setObjectName("pipelineNodeLibrary");
+static QTreeWidget* create_node_library(QSplitter* splitter) {
+    auto* library=new QTreeWidget(splitter);library->setObjectName("pipelineNodeLibrary");
     library->setBackgroundRole(QPalette::Window);
     library->viewport()->setBackgroundRole(QPalette::Window);
     library->viewport()->setAutoFillBackground(true);
-    library->setHeaderHidden(true); library->setMinimumWidth(140);
+    library->setHeaderHidden(true);library->setMinimumWidth(140);
+    return library;
+}
+void SchemeEditorWidget::setup_node_library(QSplitter* splitter) {
+    auto* library=create_node_library(splitter);
     const auto refresh=[this,library]{refresh_library_language(library);};
     refresh();
     connect(&ui::Language::instance(),&ui::Language::changed,this,refresh);
     if(auto* graph=dynamic_cast<NumericEditorGraphModel*>(_application.state().data_flow_graph.get()))
         connect(graph,&NumericEditorGraphModel::research_catalogue_changed,this,refresh);
     library->setEnabled(!_unsupported_document);
-    connect(library,&QTreeWidget::itemDoubleClicked,this,[this](QTreeWidgetItem *item) {
+    connect(library,&QTreeWidget::itemDoubleClicked,this,[this](QTreeWidgetItem* item) {
         const auto kind=item->data(0,Qt::UserRole).toString();
-        if (!kind.isEmpty()) _scene->undoStack().push(new QtNodes::CreateCommand(_scene,kind,
+        if(!kind.isEmpty())_scene->undoStack().push(new QtNodes::CreateCommand(_scene,kind,
             _view->mapToScene(_view->viewport()->rect().center())));
     });
 }
@@ -1486,8 +1492,8 @@ void SchemeEditorWidget::initialize_preview_tracking() {
         _preview_revision=snapshot.graph_revision;_preview_epoch=snapshot.epoch;
         clear_previews();sync_preview_subscription();
     });
-    _active_processing_document=processing_document(_application.client().snapshot().graph);
-    record_active_source_adapters(_application.client().snapshot().graph);
+    _active_processing_document=processing_document(_application.active_graph_document());
+    record_active_source_adapters(_application.active_graph_document());
     connect(&_application,&GuiPresenter::active_graph_changed,this,&SchemeEditorWidget::observe_active_graph);
 }
 bool SchemeEditorWidget::active_adapters_match(const QJsonObject& graph) const {
@@ -1500,7 +1506,7 @@ bool SchemeEditorWidget::active_adapters_match(const QJsonObject& graph) const {
     return true;
 }
 void SchemeEditorWidget::reconcile_pending_apply(const QJsonObject& graph,const QJsonObject& processing) {
-    if(!_live_apply_pending)return;
+    if(!_live_apply_pending || _apply_request)return;
     if(processing_document(document())==processing && active_adapters_match(graph)) {
         _live_apply_pending=false;_immediate_apply_pending=false;_apply_timer.stop();
     } else schedule_apply(); // Include edits that arrived while Apply was pending.
@@ -1526,7 +1532,7 @@ void SchemeEditorWidget::bind_preview_delivery() {
 }
 void SchemeEditorWidget::on_numeric_preview(const pipeline::DeliveredNumericFrame& frame) {
     core::perf::Scope profile(core::perf::Stage::NodePreview);
-    if(!accept_preview(frame,frame.status==signal_contracts::Status::ok))return;
+    if(!accept_preview(frame,frame.status==pipeline::SessionStatus::ok))return;
     if(auto* model=_application.state().data_flow_graph->delegateModel<AudioNodeModel>(frame.context->endpoint.node))
         model->preview(frame);
 }
@@ -1534,10 +1540,8 @@ void SchemeEditorWidget::on_history_preview(const pipeline::DeliveredNumericHist
     core::perf::Scope profile(core::perf::Stage::NodePreview);
     if(!accept_preview(row.compact,row.event==pipeline::NumericHistoryEvent::Row))return;
     if(row.compact.context && row.compact.context->contract) {
-        const auto contract=row.compact.context->contract.view();
-        const auto* numeric=std::get_if<signal_contracts::NumericContract>(&contract);
-        if(numeric && numeric->semantic==signal_contracts::Semantic::History &&
-           numeric->shape.rank==signal_contracts::Rank::Vector)
+        const auto numeric=row.compact.context->contract.numeric();
+        if(numeric && numeric->history && numeric->shape==pipeline::SessionFrameShape::Vector)
             if(auto* model=_application.state().data_flow_graph->delegateModel<AudioNodeModel>(
                    row.compact.context->endpoint.node))model->preview(row);
     }
@@ -1550,19 +1554,25 @@ void SchemeEditorWidget::on_snapshot_preview(const pipeline::DeliveredNumericFra
     if(auto* model=_application.state().data_flow_graph->delegateModel<AudioNodeModel>(frame.context->endpoint.node))
         model->preview_history_snapshot(frame,ordinal,filled_count);
 }
+void SchemeEditorWidget::on_apply_status_changed(const QString& status) {
+    if(status==ui::text("Applying"))
+        if(auto* graph=dynamic_cast<NumericEditorGraphModel*>(_application.state().data_flow_graph.get()))
+            graph->set_session_connection_error({});
+    if(status.startsWith("Error: "))set_status(ui::text("Not applied: ")+status.sliced(7));
+    else if(status.startsWith(ui::text("Not applied: ")))set_status(status);
+}
+void SchemeEditorWidget::on_selected_device_changed(const QJsonObject& draft,const QJsonObject& view) {
+    if(auto* graph=dynamic_cast<NumericEditorGraphModel*>(_application.state().data_flow_graph.get()))
+        graph->set_session_connection_error({});
+    _capture_state=int(pipeline::State::Stopped);_capture_error.clear();refresh_capture_status();
+    load_document(draft,view,false,true);
+}
 void SchemeEditorWidget::bind_application_feedback() {
-    connect(&_application,&GuiPresenter::apply_status_changed,this,[this](const QString &status) {
-        if(status.startsWith("Error: ")) set_status(ui::text("Not applied: ")+status.sliced(7));
-        else if(status.startsWith(ui::text("Not applied: "))) set_status(status);
-    });
-    connect(&_application,&GuiPresenter::selected_device_changed,this,[this](const QJsonObject &draft,const QJsonObject &view) {
-        _capture_state=int(pipeline::State::Stopped);_capture_error.clear();refresh_capture_status();
-        load_document(draft,view,false,true);
-    });
+    connect(&_application,&GuiPresenter::apply_status_changed,this,&SchemeEditorWidget::on_apply_status_changed);
+    connect(&_application,&GuiPresenter::selected_device_changed,this,&SchemeEditorWidget::on_selected_device_changed);
     connect(&_application,&GuiPresenter::views_cleared,this,&SchemeEditorWidget::clear_node_previews);
     connect(&_application,&GuiPresenter::graph_apply_finished,this,&SchemeEditorWidget::on_graph_apply_finished);
-    connect(&_application, &GuiPresenter::saved_graph_warning_changed, this,
-            [this](const QString &warning) { set_status(warning); });
+    connect(&_application,&GuiPresenter::saved_graph_warning_changed,this,[this](const QString& warning){set_status(warning);});
 }
 void SchemeEditorWidget::clear_node_previews() {
     const auto nodes=_application.state().data_flow_graph->allNodeIds();
@@ -1570,21 +1580,28 @@ void SchemeEditorWidget::clear_node_previews() {
         if(auto* model=_application.state().data_flow_graph->delegateModel<AudioNodeModel>(id))model->clear_preview();
     _preview_times.clear();
 }
+void SchemeEditorWidget::update_session_connection_error() {
+    if(auto* graph=dynamic_cast<NumericEditorGraphModel*>(_application.state().data_flow_graph.get())) {
+        const auto& connection=_application.rejected_connection();
+        if(connection)graph->set_session_connection_error(std::pair{connection->edge,connection->error});
+        else graph->set_session_connection_error({});
+    }
+}
 void SchemeEditorWidget::on_graph_apply_finished(quint64 request,bool accepted,const QString& error) {
+    update_session_connection_error();
     if(accepted)refresh_capture_status();
     if(request!=_apply_request) {
         if(_immediate_apply_pending && _live_apply_pending)schedule_apply();
         return;
     }
     _apply_request=0;
-    if(accepted && processing_document(document())!=processing_document(_application.client().snapshot().graph))
-        schedule_apply();
-    if(!accepted){_live_apply_pending=false;_immediate_apply_pending=false;_apply_timer.stop();}
+    // Only a matching reply acknowledges this draft, including prepared shape changes.
+    _live_apply_pending=false;_immediate_apply_pending=false;_apply_timer.stop();
     set_status(accepted ? QString{} : ui::text("Not applied: ")+error);
 }
 void SchemeEditorWidget::restore_initial_camera() {
     QString error;
-    domain::NumericProcessingGraph draft;
+    application::editor_graph::NumericProcessingGraph draft;
     set_status(numeric_draft(draft,&error)?QString{}:ui::text("Draft not active: ")+error);
     const auto generation = _document_generation;
     QTimer::singleShot(0,this,[this,generation] {restore_saved_camera(generation);});
@@ -1616,6 +1633,11 @@ void SchemeEditorWidget::set_status(const QString &text) {
     const auto protection=_application.file_protection_warning();
     if(!protection.isEmpty() && !diagnostic.contains(protection))
         diagnostic=diagnostic.isEmpty()?protection:diagnostic+QStringLiteral("\n")+protection;
+    if(diagnostic.isEmpty()&&_application.is_remote()){
+        const auto capabilities=_application.client().snapshot().capabilities;
+        if(!capabilities || !capabilities->full_profile_available)
+            diagnostic=ui::text("The connected device checks graph compatibility when you apply it.");
+    }
     _status->setToolTip(diagnostic);
     _status->setAccessibleName(diagnostic);
     _status->setAccessibleDescription(diagnostic);
@@ -1801,9 +1823,9 @@ void SchemeEditorWidget::sync_preview_subscription() {
     const auto& active=_application.applied_numeric_graph();
     if(isVisible() && _preview_processing_matches && active)
         for(const auto& node:active->nodes)if(_preview_nodes.contains(QtNodes::NodeId(node.id)) && preview_source_active(QtNodes::NodeId(node.id))) {
-            domain::ResolvedProcessingNode resolved;if(!domain::resolve_processing_node(node,numeric_editor::limits(),resolved))continue;
-            const auto& ports=resolved.role==domain::NodeRole::Sink?node.inputs:node.outputs;
-            for(const auto& port:ports)endpoints.push_back({active->graph_id,node.id,port.direction,port.id});
+            application::editor_graph::ResolvedProcessingNode resolved;if(!application::editor_graph::resolve_processing_node(node,numeric_editor::limits(),resolved))continue;
+            const auto& ports=resolved.role==application::editor_graph::NodeRole::Sink?node.inputs:node.outputs;
+            for(const auto& port:ports)endpoints.push_back({active->graph_id,node.id,pipeline::PortDirection(port.direction),port.id});
         }
     _application.set_editor_numeric_endpoints(std::move(endpoints));
 }
@@ -1858,7 +1880,7 @@ bool SchemeEditorWidget::preview_port_available(const pipeline::DeliveredNumeric
     auto* model=_application.state().data_flow_graph->delegateModel<AudioNodeModel>(frame.context->endpoint.node);
     if(!model || !model->numeric_node() || !preview_source_active(QtNodes::NodeId(frame.context->endpoint.node)))return false;
     const auto& node=*model->numeric_node();const auto& endpoint=frame.context->endpoint;
-    const auto& ports=endpoint.direction==domain::PortDirection::Output?node.outputs:node.inputs;
+    const auto& ports=endpoint.direction==pipeline::PortDirection::Output?node.outputs:node.inputs;
     return std::any_of(ports.begin(),ports.end(),[&](const auto& port){return port.id==endpoint.port;});
 }
 bool SchemeEditorWidget::accept_preview(const pipeline::DeliveredNumericFrame& frame,bool throttle) {
@@ -1868,7 +1890,7 @@ bool SchemeEditorWidget::accept_preview(const pipeline::DeliveredNumericFrame& f
     if(throttle && found!=_preview_times.end() && now-found->second<100)return false;
     _preview_times[endpoint]=now;return true;
 }
-bool SchemeEditorWidget::numeric_draft(domain::NumericProcessingGraph& out,QString* error,bool resolve_native) const {
+bool SchemeEditorWidget::numeric_draft(application::editor_graph::NumericProcessingGraph& out,QString* error,bool resolve_native) const {
     auto* numeric=dynamic_cast<NumericEditorGraphModel*>(_application.state().data_flow_graph.get());
     if(!numeric){if(error)*error=ui::text("Numeric editor unavailable");return false;}
     if(_unsupported_document){if(error)*error=ui::text("Draft contains unsupported nodes");return false;}
@@ -1926,24 +1948,24 @@ bool SchemeEditorWidget::restore_graph_adapters(const QJsonObject& node_adapters
     _last_processing_document=processing_document(graph.save());
     _last_adapter_metadata=graph_adapter_metadata();sync_preview_subscription();return true;
 }
-bool SchemeEditorWidget::load_numeric_draft(const domain::NumericProcessingGraph& graph,QString* error,const QJsonObject& node_adapters) {
+bool SchemeEditorWidget::load_numeric_draft(const application::editor_graph::NumericProcessingGraph& graph,QString* error,const QJsonObject& node_adapters) {
     auto* numeric=dynamic_cast<NumericEditorGraphModel*>(_application.state().data_flow_graph.get());if(!numeric){if(error)*error=ui::text("Numeric editor unavailable");return false;}
-    domain::NumericProcessingGraph prepared;
+    application::editor_graph::NumericProcessingGraph prepared;
     if(!prepare_draft_import(numeric,graph,node_adapters,prepared,error))return false;
     if(!commit_draft_import(numeric,prepared,node_adapters,error))return false;
     finish_draft_import(numeric);
     return true;
 }
 bool SchemeEditorWidget::prepare_draft_import(NumericEditorGraphModel* numeric,
-                                               const domain::NumericProcessingGraph& graph,
+                                               const application::editor_graph::NumericProcessingGraph& graph,
                                                const QJsonObject& node_adapters,
-                                               domain::NumericProcessingGraph& prepared,QString* error) {
+                                               application::editor_graph::NumericProcessingGraph& prepared,QString* error) {
     // set_numeric_graph validates its complete candidate before replacing the
     // active model; do not construct a second GUI graph just for preflight.
     return numeric->prepare_numeric_import(graph,node_adapters,prepared,error);
 }
 bool SchemeEditorWidget::commit_draft_import(NumericEditorGraphModel* numeric,
-                                              const domain::NumericProcessingGraph& prepared,
+                                              const application::editor_graph::NumericProcessingGraph& prepared,
                                               const QJsonObject& node_adapters,QString* error) {
     // Complete the model transaction before altering inspector, pending work or
     // Undo. A native discovery failure must leave the entire editor untouched.
@@ -2105,7 +2127,7 @@ class ConnectionInspector final:public QWidget {
         const auto& output=outputs[edge.outPortIndex];const auto& input=inputs[edge.inPortIndex];
         contracts->setText(endpoints(from,to)+"\n\n"+numeric_editor::contract_details(output)+
                            "\n↓\n"+numeric_editor::contract_details(input));
-        policy->setEnabled(!domain::processing_ports_compatible(output,input));
+        policy->setEnabled(!application::editor_graph::processing_ports_compatible(output,input));
         return true;
     }
     bool refresh_contracts(){
@@ -2212,7 +2234,7 @@ class EditorDocumentImport {
 public:
     explicit EditorDocumentImport(const QJsonObject& source) : _source(source), _nodes(source.value("nodes").toArray()) {}
     bool prepare(NumericEditorGraphModel& model, const QJsonObject& current, QJsonObject& visual, QString* error) {
-        domain::NumericProcessingGraph incoming, prepared;
+        application::editor_graph::NumericProcessingGraph incoming, prepared;
         if (!owned_processing_document(_source, incoming, error) || !read_adapters(error)) return false;
         if (!model.prepare_numeric_import(incoming, _adapters, prepared, error)) return false;
         NumericEditorGraphModel candidate(model.dataModelRegistry());
@@ -2223,6 +2245,12 @@ public:
     }
 private:
     bool is_typed() const { return !_nodes.isEmpty() && _nodes.first().toObject().contains("kind"); }
+    static QJsonObject view_presentation(const QByteArray& original, const QJsonObject& explicit_options) {
+        auto options=desktop::read_legacy_view_axes(original);
+        for(auto field=explicit_options.constBegin();field!=explicit_options.constEnd();++field)
+            options[field.key()]=field.value();
+        return options;
+    }
     bool read_adapters(QString* error) {
         for (const auto value : std::as_const(_nodes)) {
             const auto node = value.toObject();
@@ -2243,6 +2271,8 @@ private:
         for (const auto value : std::as_const(_nodes)) {
             auto node = value.toObject();
             auto data = node.value("internal-data").toObject();
+            const auto options=view_presentation(data.value("numeric_processing").toString().toUtf8(),data.value("presentation").toObject());
+            if(!options.isEmpty())data["presentation"]=options;
             const auto typed = candidate.saveNode(QtNodes::NodeId(node.value("id").toInteger())).value("internal-data").toObject();
             data["numeric_processing"] = typed.value("numeric_processing");
             node["internal-data"] = data;
@@ -2264,7 +2294,7 @@ private:
         for (const auto value : std::as_const(_nodes)) {
             const auto node = value.toObject();
             const auto id = node.value("id").toInt();
-            presentations[id] = node.value("presentation").toObject();
+            presentations[id] = view_presentation(QJsonDocument(node).toJson(QJsonDocument::Compact),node.value("presentation").toObject());
             adapters[id] = node.value("adapter").toObject();
             if (node.value("position").isObject()) positions[id] = node.value("position").toObject();
         }
@@ -2295,7 +2325,7 @@ private:
 
     QJsonObject typed_visual_base(const QJsonObject& prepared) const {
         auto visual = _source;
-        visual.remove("configuration_bindings"); // Represented by visual configuration edges.
+        visual.remove("configuration_bindings"); // Executable links become edges; the model separately saves view links.
         visual.remove("layout_pending"); // Explicit positions take precedence over a source marker.
         for (auto it = prepared.begin(); it != prepared.end(); ++it) visual[it.key()] = it.value();
         return visual;
@@ -2438,7 +2468,7 @@ bool SchemeEditorWidget::load_selected_preset(const QJsonObject& preset) {
     emit preset_presentation_requested(checkedPresentation);
     return true;
 }
-static bool graph_uses_capture(const domain::NumericProcessingGraph& graph) {
+static bool graph_uses_capture(const application::editor_graph::NumericProcessingGraph& graph) {
     for(const auto& node:graph.nodes) {
         if(node.kind!="AudioSource")continue;
         if(std::any_of(graph.edges.begin(),graph.edges.end(),[&](const auto& edge){
@@ -2448,7 +2478,7 @@ static bool graph_uses_capture(const domain::NumericProcessingGraph& graph) {
     return false;
 }
 static const char* capture_status_label(pipeline::State state,
-    const std::optional<domain::NumericProcessingGraph>& active) {
+    const std::optional<application::editor_graph::NumericProcessingGraph>& active) {
     switch(state) {
     case pipeline::State::Starting:return "Capture starting";
     case pipeline::State::Running:return "Audio capture: receiving";
@@ -2477,8 +2507,8 @@ void SchemeEditorWidget::schedule_apply() {
 void SchemeEditorWidget::apply() {
     _apply_timer.stop();
     if(_application.graph_request_pending()){schedule_apply();return;}
-    domain::NumericProcessingGraph graph;QString error;
-    if(!numeric_draft(graph,&error)){set_status(ui::text("Not applied: ")+error);return;}
+    application::editor_graph::NumericProcessingGraph graph;QString error;
+    if(!numeric_draft(graph,&error,false)){set_status(ui::text("Not applied: ")+error);return;}
     _application.state().editor_draft_modified=true;
     emit numeric_draft_changed();
     set_status({});
@@ -2505,9 +2535,9 @@ void SchemeEditorWidget::load_active_pipeline() {
         set_status(ui::text("Wait for the pending graph command to finish before loading the active Data Flow."));
         return;
     }
-    const auto document = _application.client().snapshot().graph;
+    const auto document = _application.active_graph_document();
     QString error;
-    domain::NumericProcessingGraph graph;
+    application::editor_graph::NumericProcessingGraph graph;
     if (!owned_processing_document(document,graph,&error)) {
         set_status(ui::text("Active Data Flow unavailable: ") + error);
         return;
@@ -2559,12 +2589,12 @@ void SchemeEditorWidget::record_processing_edit(const QJsonObject& processing) {
     clear_node_previews();
     sync_preview_subscription();
     QString error;
-    domain::NumericProcessingGraph draft;
+    application::editor_graph::NumericProcessingGraph draft;
     const bool valid=numeric_draft(draft,&error);
     set_status(valid ? QString{} : ui::text("Not applied: ")+error);
     if(_unsupported_document)
         set_status(ui::text("Draft contains unsupported nodes. Original nodes and connections are preserved; automatic apply is disabled."));
-    else if(valid)schedule_apply();
+    else schedule_apply();
 }
 void SchemeEditorWidget::record_adapter_edit() {
     _apply_request=0;sync_preview_subscription();

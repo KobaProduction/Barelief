@@ -1,3 +1,5 @@
+#include "../support/desktop_frame_fixture.h"
+#include "../support/frame_access.h"
 #include <algorithm>
 #include "../support/numeric_transport_fixture.h"
 #include "numeric_preview_cadence_fixture.h"
@@ -7,19 +9,40 @@
 #include <bit>
 #include <set>
 #include <cstdio>
+#include <cstdlib>
 #include <condition_variable>
 #include <chrono>
 #include <atomic>
+#include <new>
 #include <string_view>
 #include <thread>
+#include <QTimer>
 using namespace transport_fixture;
+namespace {
+thread_local std::size_t* maximum_preflight_allocation=nullptr;
+struct PreflightAllocationProbe {
+ std::size_t maximum=0;
+ PreflightAllocationProbe(){maximum_preflight_allocation=&maximum;}
+ ~PreflightAllocationProbe(){maximum_preflight_allocation=nullptr;}
+};
+}
+void* operator new(std::size_t bytes) {
+ if(auto* maximum=maximum_preflight_allocation)*maximum=std::max(*maximum,bytes);
+ if(auto* pointer=std::malloc(bytes?bytes:1))return pointer;
+ throw std::bad_alloc();
+}
+void* operator new[](std::size_t bytes){return ::operator new(bytes);}
+void operator delete(void* pointer) noexcept {std::free(pointer);}
+void operator delete[](void* pointer) noexcept {std::free(pointer);}
+void operator delete(void* pointer,std::size_t) noexcept {std::free(pointer);}
+void operator delete[](void* pointer,std::size_t) noexcept {std::free(pointer);}
 static domain::NumericProcessingGraph matrix_query_graph();
 static void feed_query_matrix(NumericDesktopHost&,const domain::NumericProcessingGraph&);
 static void selective_snapshot_query() {
  NumericDesktopHost host;auto g=matrix_query_graph();auto other=g.nodes[1];other.id=2;
  g.nodes.push_back(std::move(other));g.edges.push_back({0,2,0,0});
  {Replies replies(host);replies.accepted(apply(g));}
- const auto first=sink(g);const EndpointIdentity second{g.graph_id,2,domain::PortDirection::Input,0};
+ const auto first=sink(g);const EndpointIdentity second{g.graph_id,2,pipeline::PortDirection::Input,0};
  require(host.subscribe_numeric_frames({first,second}),"selective snapshot subscription");
  std::array<unsigned,4> delivered{};
  host.set_numeric_frame_handler([&](auto frame){if(frame.context && frame.frame && frame.status==Status::ok)++delivered[frame.context->endpoint.node];});
@@ -31,11 +54,10 @@ static void selective_snapshot_query() {
  host.request_numeric_snapshots();
  require(wait([&]{return delivered[1]>1 && delivered[2]!=0;}),"full cold recovery lost selected endpoints");
 }
-// NumberAccumulator -> VectorLineView exposes a 1-D owning snapshot.
-static void number_accumulator_vector_history_snapshot() {
+static domain::NumericProcessingGraph number_accumulator_graph() {
  auto g=graph("number-accumulator-preview");
  const domain::ProcessingAdmissionLimits admission{32,64,16,16,256,65536,
-     bdsp_protocol::numeric_control::desktop_limits().frame};
+     sdk_frame_limits()};
  domain::NodeFactorySettings settings;settings.history_capacity=4;
  domain::ConfiguredProcessingNode history;
  require(bool(domain::make_processing_node("NumberAccumulator",2,admission,history,settings)),
@@ -46,14 +68,13 @@ static void number_accumulator_vector_history_snapshot() {
  g.nodes[1].inputs[0].contract=history.outputs[0].contract;
  g.nodes.push_back(std::move(history));
  g.edges={{0,2,0,0},{2,1,0,0}};
- NumericDesktopHost host;{Replies replies(host);replies.accepted(apply(g));}
- require(host.subscribe_numeric_frames({sink(g)}),"subscribe scalar History vector sink");
- for(std::uint64_t i=1;i<=6;++i)feed(*host.local_engine(),1,i,i);
- DeliveredNumericFrame snapshot;std::uint64_t ordinal=0,filled=0;
- require(host.query_numeric(sink(g),snapshot,&ordinal,&filled)==Status::ok,
-         "Scalar History must be registered for snapshot query");
+ auto second=g.nodes[1];second.id=3;g.nodes.push_back(std::move(second));g.edges.push_back({2,3,0,0});
+ return g;
+}
+static void verify_vector_history(const DeliveredNumericFrame& snapshot,std::uint64_t ordinal,std::uint64_t filled) {
  require(filled==4 && ordinal==6,"NumberAccumulator preserves capacity and exact ordinal");
- const auto& view=std::get<NumericView>(snapshot.frame.view().payload);
+ require(snapshot.frame&&snapshot.status==Status::ok,"NumberAccumulator snapshot unavailable");
+ const auto frame=pipeline::frame_view(snapshot.frame);const auto& view=std::get<NumericView>(frame.payload);
  require(view.contract->semantic==Semantic::History && view.contract->shape.rank==Rank::Vector &&
          view.actual[0]==4,"NumberAccumulator emits vector history");
  for(std::size_t index=0;index<4;++index){
@@ -61,15 +82,36 @@ static void number_accumulator_vector_history_snapshot() {
      require(load_element(view,{0,index,0},actual)==Status::ok && actual==index+3,
              "One incoming number shifts existing history values");
  }
- bool delivered=false;
- host.set_numeric_history_snapshot_handler([&](auto frame,std::uint64_t received_ordinal,
-                                                 std::uint64_t received_filled){
-     if(frame.context && frame.context->endpoint==sink(g) &&
-        received_ordinal==6 && received_filled==4 && frame.status==Status::ok)
-         delivered=true;
+}
+static void verify_selective_vector_history(NumericDesktopHost& observer,const EndpointIdentity& selected) {
+ struct Snapshot {DeliveredNumericFrame frame;std::uint64_t ordinal=0,filled=0;};
+ std::map<EndpointIdentity,Snapshot> received;
+ observer.set_numeric_history_snapshot_handler([&](auto frame,std::uint64_t ordinal,std::uint64_t filled){
+     if(frame.context){const auto endpoint=frame.context->endpoint;received[endpoint]={std::move(frame),ordinal,filled};}
  });
- host.request_numeric_snapshots();
- require(wait([&]{return delivered;}),"GUI must receive refreshed vector History snapshot");
+ observer.request_numeric_snapshot(selected);
+ require(wait([&]{return received.contains(selected);}),"selected vector History snapshot missing");
+ settle();observer.set_numeric_history_snapshot_handler({});
+ require(received.size()==1,"selective query restored an unrelated vector History port");
+ const auto& result=received.at(selected);
+ verify_vector_history(result.frame,result.ordinal,result.filled);
+}
+static void number_accumulator_vector_history_snapshot(bool remote) {
+ const auto g=number_accumulator_graph();const auto selected=sink(g);
+ const EndpointIdentity other{g.graph_id,3,pipeline::PortDirection::Input,0};
+ NumericDesktopHost producer;{Replies replies(producer);replies.accepted(apply(g));}
+ std::unique_ptr<NumericDesktopHost> receiver;
+ if(remote){
+     require(producer.listen(QHostAddress::LocalHost,0),"vector History server");
+     receiver=std::make_unique<NumericDesktopHost>(AudioSourceFactory{},"127.0.0.1",producer.server_port());
+     receiver->connect_remote();
+     require(wait([&]{return receiver->snapshot().graph_revision==producer.snapshot().graph_revision;}),"vector History handshake");
+ }
+ auto& observer=receiver?*receiver:producer;
+ require(observer.subscribe_numeric_frames({selected,other}),"vector History subscription");
+ if(remote){Replies ready(observer);ready.accepted(command(EngineCommand::Snapshot));}
+ for(std::uint64_t i=1;i<=6;++i)feed(*producer.local_engine(),1,i,i);
+ settle();verify_selective_vector_history(observer,selected);
 }
 static void event_preview_pending_and_reentrancy(){
  NumericEngine engine;auto g=graph("event.preview");{Replies replies(engine);replies.accepted(apply(g));}
@@ -112,13 +154,14 @@ static void matrix_lineage_transition(NumericDesktopHost& producer,NumericDeskto
  const PlaneLayout& plane,FrameStamp stamp,std::size_t& frames,std::size_t& history) {
   // The same physical Matrix endpoint may carry an explicit ring and later a
   // dense current value. Retirement must reflect the latest accepted lineage.
-  auto arena=std::make_shared<remote_numeric::Arena>(limits);OwnedDataFrame ring;
+  auto arena=std::make_shared<remote_numeric::Arena>(graph_core::frames::detail::own_limits(limits));graph_core::frames::OwnedFrame ring;
   stamp.sequence=stamp.source_sequence=2;
-  require(retain_frame({stamp,NumericView{&c,std::as_bytes(std::span(values)),std::span(&plane,1),{2,3},{2,0,{}}}},limits,arena->payload_pool,arena->metadata_pool,ring)==Status::ok,"Matrix ring transition retention");
-  require(producer.feed_numeric_owned(0,ring,2,arena,2)==Status::ok,"Matrix explicit ring transition");
+  const DataFrameView input{stamp,NumericView{&c,std::as_bytes(std::span(values)),std::span(&plane,1),{2,3},{2,0,{}}}};
+  require(arena->pool.retain(graph_core::frames::detail::own_view(input),ring)==graph_core::frames::Status::ok,"Matrix ring transition retention");
+  require(desktop_frame_fixture::feed_owned(producer,0,ring,2,arena,2)==Status::ok,"Matrix explicit ring transition");
   require(wait([&]{return history>0;}),"Matrix ring transition event missing");
   const auto beforeDense=frames;stamp.sequence=stamp.source_sequence=3;
-  require(producer.feed_numeric(0,{stamp,NumericView{&c,std::as_bytes(std::span(values)),std::span(&plane,1),{2,3}}})==Status::ok,"Matrix dense transition");
+  require(desktop_frame_fixture::feed(producer,0,{stamp,NumericView{&c,std::as_bytes(std::span(values)),std::span(&plane,1),{2,3}}})==Status::ok,"Matrix dense transition");
   require(wait([&]{return frames>beforeDense;}),"Matrix dense transition missing");settle();
   const auto beforeRetire=history;host.disconnect_remote();settle();
   require(history==beforeRetire,"remote retirement invented History after dense Matrix transition");
@@ -128,7 +171,7 @@ static domain::NumericProcessingGraph slow_history_graph() {
  h.shape={Rank::Matrix,{Axis::Time,Axis::Declared},{ExtentBounds{0,16},ExtentBounds{2,2}}};
  auto count=contract();count.quantity=Quantity::FilledFrameCount;count.unit=NumericUnit::Frames;
  const auto own=[](const NumericContract& c){domain::OwnedProcessingContract result;
-  require(domain::own_processing_contract(c,bdsp_protocol::numeric_control::desktop_limits().frame,16384,result)==Status::ok,"slow History contract");return result;};
+  require(domain::own_processing_contract(c,sdk_frame_limits(),16384,result)==Status::ok,"slow History contract");return result;};
  domain::ConfiguredProcessingNode history;history.id=2;history.kind="Spectrogram";history.parameters=domain::HistoryProcessingParameters{16};
  history.inputs=g.nodes[1].inputs;history.outputs={{0,domain::PortDirection::Output,own(h)},{1,domain::PortDirection::Output,own(count)}};
  g.nodes[1].inputs[0].contract=history.outputs[0].contract;g.nodes.push_back(std::move(history));g.edges={{0,2,0,0},{2,1,0,0}};
@@ -138,7 +181,7 @@ static void produce_history(NumericEngine& engine,std::uint64_t epoch,std::uint6
  std::stop_token stop,std::atomic_bool& bad_feed) {auto c=contract(2);PlaneLayout plane{0,{8,0}};FrameStamp stamp;stamp.producer_epoch=epoch;stamp.generation=1;
   auto deadline=std::chrono::steady_clock::now();
   while(!stop.stop_requested() && sequence<300){++sequence;std::array<std::uint64_t,2> values{sequence,sequence+1};stamp.sequence=stamp.source_sequence=sequence;
-   if(engine.feed_numeric(0,{stamp,NumericView{&c,std::as_bytes(std::span(values)),std::span(&plane,1),{2,1}}})!=Status::ok)bad_feed=true;
+   if(desktop_frame_fixture::feed(engine,0,{stamp,NumericView{&c,std::as_bytes(std::span(values)),std::span(&plane,1),{2,1}}})!=Status::ok)bad_feed=true;
    deadline+=std::chrono::milliseconds(2);std::this_thread::sleep_until(deadline);
   }
 }
@@ -151,7 +194,7 @@ auto defaults=numeric_default_graph();auto history=*std::find_if(defaults.nodes.
  return g;
 }
 static void current_provider_values(const DeliveredNumericFrame& full,std::span<const float> values) {
- const auto snapshot=std::get<NumericView>(full.frame.view().payload);
+ const auto snapshot=std::get<NumericView>(pipeline::frame_view(full.frame).payload);
  require(snapshot.actual[0]==64,"provider boundary changed History capacity");
  for(std::size_t row=0;row<64;++row)for(std::size_t band=0;band<50;++band){float actual=0;
   const auto padding=values.size()<64?64-values.size():0;
@@ -181,19 +224,27 @@ static void resume_provider_boundaries(NumericDesktopHost& host,DeliveredNumeric
   require(wait([&]{return full.frame&&fullOrdinal==expected_ordinal;}),"authoritative provider snapshot missing");
   require(fullFilled==std::min<std::size_t>(64,expected.size()),"provider boundary changed retained History occupancy");
   current_provider_values(full,expected);
-  const auto stamp=full.frame.view().stamp;require(stamp.producer_epoch==producerEpoch&&stamp.generation==generation,"cold boundary snapshot provenance changed");
+  const auto stamp=pipeline::frame_view(full.frame).stamp;require(stamp.producer_epoch==producerEpoch&&stamp.generation==generation,"cold boundary snapshot provenance changed");
  }
 }
 static void verify_ordinary_matrix_query(NumericDesktopHost& host,std::size_t& frames,const std::size_t& history,const EndpointIdentity& endpoint,const DeliveredNumericFrame& latest,const std::array<std::uint64_t,6>& values) {
  const auto before=frames;
  host.request_numeric_snapshots();require(wait([&]{return frames>before;}),"ordinary Matrix cold query response");
  require(history==0,"passive tag or Matrix rank triggered History path");
- const auto numeric=std::get<NumericView>(latest.frame.view().payload);require(!numeric.ring.capacity && numeric.actual[0]==2 && numeric.actual[1]==3,"ordinary Matrix geometry changed");
- for(size_t row=0;row<2;++row)for(size_t col=0;col<3;++col){std::uint64_t exact=0;require(load_element(numeric,{0,row,col},exact)==Status::ok && exact==values[row*3+col],"ordinary Matrix query lost exact bits");}
+ const auto description=latest.frame.description();
+ require(description && description->shape==SessionFrameShape::Matrix &&
+     description->extents==std::array<std::size_t,2>{2,3} && description->planes==1,"ordinary Matrix geometry changed");
+ const auto numeric=std::get<NumericView>(pipeline::frame_view(latest.frame).payload);
+ require(!numeric.ring.capacity && numeric.contract->dtype==DType::UInt64,"ordinary Matrix changed layout or storage width");
+ for(std::size_t row=0;row<2;++row)for(std::size_t column=0;column<3;++column){
+     const auto exact=latest.frame.number(0,row,column);
+     require(exact && std::holds_alternative<std::uint64_t>(*exact) &&
+         std::get<std::uint64_t>(*exact)==values[row*3+column],"ordinary Matrix query lost exact bits");
+ }
 
 }
-static void observe_ordinary_matrix(NumericDesktopHost& host,DeliveredNumericFrame& latest,std::size_t& frames,std::size_t& history,std::size_t& deliveries,Status& lastStatus) {
- host.set_numeric_frame_handler([&](const auto& value){++deliveries;lastStatus=value.status;if(value.frame && value.status==Status::ok){latest=value;++frames;}});
+static void observe_ordinary_matrix(NumericDesktopHost& host,DeliveredNumericFrame& latest,std::size_t& frames,std::size_t& history,std::size_t& deliveries,SessionStatus& lastStatus) {
+ host.set_numeric_frame_handler([&](const auto& value){++deliveries;lastStatus=value.status;if(value.frame && value.status==SessionStatus::ok){latest=value;++frames;}});
  host.set_numeric_history_handler([&](const auto&){++history;});
  host.set_numeric_history_snapshot_handler([&](const auto&,auto,auto){++history;});
 
@@ -202,13 +253,13 @@ static void ordinary_matrix_query(bool remote,Semantic tag){
  std::fprintf(stderr,"ordinary Matrix case remote=%d tag=%d\n",int(remote),int(tag));
  auto c=contract(6);c.semantic=tag;c.history_element=Semantic::Numeric;
  c.shape={Rank::Matrix,{Axis::Declared,Axis::Declared},{ExtentBounds{2,2},ExtentBounds{3,3}}};
- const auto limits=bdsp_protocol::numeric_control::desktop_limits().frame;
+ const auto limits=sdk_frame_limits();
  domain::OwnedProcessingContract owner;require(domain::own_processing_contract(c,limits,16384,owner)==Status::ok,"ordinary Matrix contract");
  auto g=graph("matrix.query");g.nodes[0].outputs[0].contract=owner;g.nodes[1].inputs[0].contract=owner;
  NumericDesktopHost producer;{Replies replies(producer);replies.accepted(apply(g));}
  std::unique_ptr<NumericDesktopHost> receiver;
  if(remote){require(producer.listen(QHostAddress::LocalHost,0),"Matrix query server");receiver=std::make_unique<NumericDesktopHost>(AudioSourceFactory{},"127.0.0.1",producer.server_port());receiver->connect_remote();require(wait([&]{return receiver->snapshot().graph_revision==producer.snapshot().graph_revision;}),"Matrix query connected");}
- auto& host=remote?*receiver:producer;const auto endpoint=sink(g);size_t frames=0,history=0,deliveries=0;Status lastStatus=Status::unavailable;DeliveredNumericFrame latest;
+ auto& host=remote?*receiver:producer;const auto endpoint=sink(g);size_t frames=0,history=0,deliveries=0;SessionStatus lastStatus=SessionStatus::unavailable;DeliveredNumericFrame latest;
  observe_ordinary_matrix(host,latest,frames,history,deliveries,lastStatus);
  require(host.subscribe_numeric_frames({endpoint}),"ordinary Matrix subscription");
  // A successful subscribe call only queues the remote binding. Await the real
@@ -217,9 +268,9 @@ static void ordinary_matrix_query(bool remote,Semantic tag){
  settle();
  std::array<std::uint64_t,6> values{9007199254740993ULL,2,3,4,5,UINT64_MAX};PlaneLayout plane{0,{24,8}};
  FrameStamp stamp;stamp.producer_epoch=731;stamp.generation=1;stamp.sequence=stamp.source_sequence=1;
- require(producer.feed_numeric(0,{stamp,NumericView{&c,std::as_bytes(std::span(values)),std::span(&plane,1),{2,3}}})==Status::ok,"ordinary Matrix feed");
+ require(desktop_frame_fixture::feed(producer,0,{stamp,NumericView{&c,std::as_bytes(std::span(values)),std::span(&plane,1),{2,3}}})==Status::ok,"ordinary Matrix feed");
  if(!wait([&]{return frames>0;})){
-  DeliveredNumericFrame cached;const auto queried=producer.query_numeric(endpoint,cached);const auto local=producer.snapshot(),visible=host.snapshot();
+  DeliveredNumericFrame cached;const auto queried=desktop_frame_fixture::query(producer,endpoint,cached);const auto local=producer.snapshot(),visible=host.snapshot();
   std::fprintf(stderr,"Matrix live failed remote=%d tag=%d callbacks=%zu history=%zu status=%d query=%d cached=%d producerState=%d visibleState=%d epoch=%llu/%llu revision=%llu/%llu warning=%s\n",int(remote),int(tag),deliveries,history,int(lastStatus),int(queried),int(bool(cached.frame)),int(local.statuses.value("analyzer").state),int(visible.statuses.value("analyzer").state),(unsigned long long)local.epoch,(unsigned long long)visible.epoch,(unsigned long long)local.graph_revision,(unsigned long long)visible.graph_revision,qPrintable(host.network_warning()));
   throw std::runtime_error("ordinary Matrix live delivery");
  }
@@ -231,19 +282,21 @@ static void ordinary_matrix_query(bool remote,Semantic tag){
 static void owning_history_ingress(){
  auto c=contract(2);c.semantic=Semantic::History;c.history_element=Semantic::Numeric;
  c.shape.rank=Rank::Matrix;c.shape.axes={Axis::Time,Axis::Declared};c.shape.extents={ExtentBounds{0,96},ExtentBounds{2,2}};
- const auto limits=bdsp_protocol::numeric_control::desktop_limits().frame;
+ const auto limits=sdk_frame_limits();
  domain::OwnedProcessingContract owner;require(domain::own_processing_contract(c,limits,16384,owner)==Status::ok,"host History ingress contract");
  auto g=graph("host.history");g.nodes[0].outputs[0].contract=owner;g.nodes[1].inputs[0].contract=owner;
  NumericDesktopHost host;{Replies replies(host);replies.accepted(apply(g));}
- auto arena=std::make_shared<remote_numeric::Arena>(limits);std::array<std::uint64_t,192> values{};
+ auto arena=std::make_shared<remote_numeric::Arena>(graph_core::frames::detail::own_limits(limits));std::array<std::uint64_t,192> values{};
  for(std::size_t row=32;row<96;++row){values[2*row]=9007199254740993ULL+row;values[2*row+1]=UINT64_MAX-row;}
  PlaneLayout plane{0,{16,8}};FrameStamp stamp;stamp.producer_epoch=731;stamp.generation=2;stamp.sequence=stamp.source_sequence=1;
- OwnedDataFrame owned;require(retain_frame({stamp,NumericView{&c,std::as_bytes(std::span(values)),std::span(&plane,1),{96,2},{96,0,{}}}},limits,arena->payload_pool,arena->metadata_pool,owned)==Status::ok,"host owning History retention");
- require(host.feed_numeric_owned(0,owned,81,arena,64)==Status::ok,"host full capacity partial occupancy ingress");
+ graph_core::frames::OwnedFrame owned;
+ const DataFrameView input{stamp,NumericView{&c,std::as_bytes(std::span(values)),std::span(&plane,1),{96,2},{96,0,{}}}};
+ require(arena->pool.retain(graph_core::frames::detail::own_view(input),owned)==graph_core::frames::Status::ok,"host owning History retention");
+ require(desktop_frame_fixture::feed_owned(host,0,owned,81,arena,64)==Status::ok,"host full capacity partial occupancy ingress");
  // The engine must retain ownership after the caller's original payload changes.
  owned={};values.fill(0);DeliveredNumericFrame full;std::uint64_t ordinal=0,filled=0;
- require(host.query_numeric(sink(g),full,&ordinal,&filled)==Status::ok && ordinal==81 && filled==64,"host lost explicit occupancy or ordinal");
- const auto view=std::get<NumericView>(full.frame.view().payload);require(view.actual[0]==96 && view.actual[1]==2,"host padded History geometry");
+ require(desktop_frame_fixture::query(host,sink(g),full,&ordinal,&filled)==Status::ok && ordinal==81 && filled==64,"host lost explicit occupancy or ordinal");
+ const auto view=std::get<NumericView>(pipeline::frame_view(full.frame).payload);require(view.actual[0]==96 && view.actual[1]==2,"host padded History geometry");
  for(std::size_t row=0;row<96;++row){std::uint64_t a=0,b=0;
   require(load_element(view,{0,row,0},a)==Status::ok && load_element(view,{0,row,1},b)==Status::ok &&
           a==(row<32?0:9007199254740993ULL+row) && b==(row<32?0:UINT64_MAX-row),"host owning History lost exact padded suffix");
@@ -257,9 +310,28 @@ static void capacity(){NumericDesktopHost host;std::set<quint64> submitted,compl
  const auto id=host.submit(command(EngineCommand::Snapshot));require(id&&submitted.insert(id).second,"admission did not recover after drain");require(wait([&]{return completed.size()==129;}),"recovered completion");
 }
 static void live_replies(){NumericDesktopHost host;auto first=graph("first"),last=graph("last");std::size_t count=0;bool bad=false;
- host.set_reply_handler([&](const EngineReply& r){++count;bad|=!r.accepted||r.snapshot.graph["graph_id"]!="last"||r.snapshot.statuses.value("analyzer").state!=State::Running;});
+ host.set_reply_handler([&](const EngineReply& r){++count;bad|=!r.accepted||!r.snapshot.processing||r.snapshot.processing.id()!="last"||r.snapshot.statuses.value("analyzer").state!=State::Running;});
  require(host.submit(apply(first))&&host.submit(apply(last))&&host.submit(command(EngineCommand::Snapshot)),"live completion submissions");
  QThread::msleep(30);require(wait([&]{return count==3;})&&!bad,"old completion rolled back newer graph or Stop");
+}
+static void apply_does_not_block_owner() {
+ NumericDesktopHost host;const auto graph=transport_fixture::graph("asynchronous-apply");
+ std::atomic_bool preparing=false,release=false,timed_out=false;
+ QMetaObject::invokeMethod(host.local_engine(),[&]{
+   preparing.store(true,std::memory_order_release);
+   const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+   while(!release.load(std::memory_order_acquire)&&std::chrono::steady_clock::now()<deadline)QThread::msleep(1);
+   timed_out.store(!release.load(std::memory_order_acquire),std::memory_order_release);
+ },Qt::QueuedConnection);
+ const bool held=wait([&]{return preparing.load(std::memory_order_acquire);});
+ Replies replies(host);const auto request=host.submit(apply(graph));
+ bool owner_turn=false;
+ QTimer::singleShot(0,&host,[&]{owner_turn=true;release.store(true,std::memory_order_release);});
+ const bool completed=wait([&]{return replies.values.contains(request);});
+ release.store(true,std::memory_order_release);
+ require(held && request && owner_turn && !timed_out.load() && completed,"owner event loop stalled during accepted Apply");
+ require(replies.values.at(request).accepted && host.snapshot().processing.id()==graph.graph_id,
+         "asynchronous Apply reply lost correlation or committed the wrong graph");
 }
 static void reentrant(const char* mode){NumericDesktopHost host;Replies replies(host);auto g=graph();replies.accepted(apply(g));require(host.subscribe_numeric_frames({sink(g)}),"host subscription");
  std::size_t frames=0;bool changed=false;quint64 target=0;
@@ -281,10 +353,10 @@ static void lifetime(){auto host=std::make_unique<NumericDesktopHost>();auto g=g
 }
 static void newest_and_rebind(){NumericDesktopHost host;auto g=graph();{Replies replies(host);replies.accepted(apply(g));}require(host.subscribe_numeric_frames({sink(g)}),"newest subscription");
  std::size_t calls=0;bool unavailable=false;
- host.set_numeric_frame_handler([&](const DeliveredNumericFrame& f){++calls;unavailable=f.status==Status::unavailable||(f.frame&&!f.frame.view().stamp.available);});
+ host.set_numeric_frame_handler([&](const DeliveredNumericFrame& f){++calls;unavailable=f.status==Status::unavailable||(f.frame&&!pipeline::frame_view(f.frame).stamp.available);});
  for(std::uint64_t i=1;i<=32;++i)feed(*host.local_engine(),1,i,i);QThread::msleep(40);
  auto c=contract();FrameStamp stamp;stamp.sequence=33;stamp.source_sequence=33;stamp.producer_epoch=host.snapshot().epoch;stamp.generation=1;stamp.available=false;
- require(host.feed_numeric(0,{stamp,NumericView{&c,{},{},{1,1}}})==Status::ok,"unavailable terminal ingress");QThread::msleep(40);
+ require(desktop_frame_fixture::feed(host,0,{stamp,NumericView{&c,{},{},{1,1}}})==Status::ok,"unavailable terminal ingress");QThread::msleep(40);
  require(wait([&]{return calls>0;})&&unavailable&&calls<=8,"bounded GUI saturation lost newest terminal unavailable");
  calls=0;host.set_numeric_frame_handler([&](auto){++calls;host.set_numeric_frame_handler({});});
  feed(*host.local_engine(),1,34,34);feed(*host.local_engine(),1,35,35);QThread::msleep(40);require(wait([&]{return calls==1;}),"rebind first frame");settle();require(calls==1,"old handler continued after reentrant unset");
@@ -292,14 +364,14 @@ static void newest_and_rebind(){NumericDesktopHost host;auto g=graph();{Replies 
 }
 static domain::NumericProcessingGraph matrix_query_graph(){
  auto c=contract(6);c.shape={Rank::Matrix,{Axis::Declared,Axis::Declared},{ExtentBounds{2,2},ExtentBounds{3,3}}};
- domain::OwnedProcessingContract owner;require(domain::own_processing_contract(c,bdsp_protocol::numeric_control::desktop_limits().frame,16384,owner)==Status::ok,"async Matrix contract");
+ domain::OwnedProcessingContract owner;require(domain::own_processing_contract(c,sdk_frame_limits(),16384,owner)==Status::ok,"async Matrix contract");
  auto g=graph("async.matrix",6);g.nodes[0].outputs[0].contract=owner;g.nodes[1].inputs[0].contract=owner;return g;
 }
 static void feed_query_matrix(NumericDesktopHost& host,const domain::NumericProcessingGraph& g){
  const auto c=std::get<NumericContract>(g.nodes[0].outputs[0].contract.view());
  std::array<std::uint64_t,6> values{41,42,43,44,45,46};PlaneLayout plane{0,{24,8}};FrameStamp stamp;
  stamp.producer_epoch=host.snapshot().epoch;stamp.generation=1;stamp.sequence=stamp.source_sequence=1;
- require(host.feed_numeric(0,{stamp,NumericView{&c,std::as_bytes(std::span(values)),std::span(&plane,1),{2,3}}})==Status::ok,"async Matrix feed");
+ require(desktop_frame_fixture::feed(host,0,{stamp,NumericView{&c,std::as_bytes(std::span(values)),std::span(&plane,1),{2,3}}})==Status::ok,"async Matrix feed");
 }
 static void worker_queries_do_not_wait(){
  NumericDesktopHost host;auto g=matrix_query_graph();{Replies replies(host);replies.accepted(apply(g));}
@@ -325,7 +397,7 @@ static void asynchronous_snapshot_query(){
  NumericDesktopHost host;auto g=matrix_query_graph();{Replies replies(host);replies.accepted(apply(g));}
  require(host.subscribe_numeric_frames({sink(g)}),"async snapshot subscription");
  feed_query_matrix(host,g);settle();
- {DeliveredNumericFrame cached;require(host.query_numeric(sink(g),cached)==Status::ok&&value(cached)==41,"async fixture must support owning cold Matrix query");}
+ {DeliveredNumericFrame cached;require(desktop_frame_fixture::query(host,sink(g),cached)==Status::ok&&value(cached)==41,"async fixture must support owning cold Matrix query");}
  struct Gate {std::mutex mutex;std::condition_variable changed;bool entered=false,released=false;};
  auto gate=std::make_shared<Gate>();
  require(QMetaObject::invokeMethod(host.local_engine(),[gate]{std::unique_lock lock(gate->mutex);gate->entered=true;gate->changed.notify_all();gate->changed.wait_for(lock,std::chrono::seconds(2),[&]{return gate->released;});},Qt::QueuedConnection),"worker gate queued");
@@ -363,19 +435,19 @@ static void slow_history_preview_preserves_taps(){
  engine.unsubscribe_numeric_tap(tap);
 }
 static std::pair<domain::NumericProcessingGraph,std::vector<EndpointIdentity>> fanout_graph(int count=24){auto g=graph();g.nodes.resize(1);g.edges.clear();std::vector<EndpointIdentity> selected;
- for(int i=0;i<count;++i){auto output=graph().nodes[1];output.id=100+i;g.nodes.push_back(output);g.edges.push_back({0,output.id,0,0});selected.push_back({g.graph_id,output.id,domain::PortDirection::Input,0});}
+ for(int i=0;i<count;++i){auto output=graph().nodes[1];output.id=100+i;g.nodes.push_back(output);g.edges.push_back({0,output.id,0,0});selected.push_back({g.graph_id,output.id,pipeline::PortDirection::Input,0});}
  return {std::move(g),std::move(selected)};
 }
 static void wide_host_preview_fairness(){
  auto [g,selected]=fanout_graph(65);NumericDesktopHost host;{Replies replies(host);replies.accepted(apply(g));}
  require(host.subscribe_numeric_frames(selected),"wide host subscription");host.set_numeric_preview_cadence_hz(240);
- FrameProbe peer(*host.local_engine(),{g.graph_id,0,domain::PortDirection::Output,0});
+ FrameProbe peer(*host.local_engine(),{g.graph_id,0,pipeline::PortDirection::Output,0});
  struct Seen {unsigned count=0;std::uint64_t first=0,last=0;};std::array<Seen,65> seen{};bool invalid=false;
  host.set_numeric_frame_handler([&](const DeliveredNumericFrame& frame){
   if(!frame.context || frame.context->endpoint.node<100 || frame.context->endpoint.node>=165)return;
-  if(frame.status!=Status::ok || !frame.frame || !frame.frame.view().stamp.available){invalid=true;return;}
+  if(frame.status!=Status::ok || !frame.frame || !pipeline::frame_view(frame.frame).stamp.available){invalid=true;return;}
   auto& lane=seen[std::size_t(frame.context->endpoint.node-100)];std::uint64_t exact=0;
-  if(load_element(std::get<NumericView>(frame.frame.view().payload),{0,0,0},exact)!=Status::ok || exact!=frame.frame.view().stamp.source_sequence || (lane.count && exact<=lane.last)){invalid=true;return;}
+  if(load_element(std::get<NumericView>(pipeline::frame_view(frame.frame).payload),{0,0,0},exact)!=Status::ok || exact!=pipeline::frame_view(frame.frame).stamp.source_sequence || (lane.count && exact<=lane.last)){invalid=true;return;}
   if(!lane.count)lane.first=exact;lane.last=exact;++lane.count;
  });
  auto complete=[&]{return std::all_of(seen.begin(),seen.end(),[](const auto& lane){return lane.count>=5 && lane.last>lane.first;});};
@@ -394,27 +466,27 @@ static void wide_host_preview_fairness(){
  std::fprintf(stderr,"65-endpoint host fairness: five progressing frames each, rounds=%llu, paused GUI peer preserved\n",(unsigned long long)sequence);
 }
 static void local_delivery_saturation(){NumericEngine engine;auto [g,selected]=fanout_graph();{Replies replies(engine);replies.accepted(apply(g));}require(engine.subscribe_numeric_frames(selected),"core saturation selected ports");
- std::map<domain::NodeId,std::uint64_t> latest;std::set<domain::NodeId> gaps;engine.set_numeric_frame_handler([&](const auto& f){if(f.context&&f.frame&&f.frame.view().stamp.available){latest[f.context->endpoint.node]=value(f);if(f.frame.view().stamp.discontinuity)gaps.insert(f.context->endpoint.node);}});
+ std::map<domain::NodeId,std::uint64_t> latest;std::set<domain::NodeId> gaps;engine.set_numeric_frame_handler([&](const auto& f){if(f.context&&f.frame&&pipeline::frame_view(f.frame).stamp.available){latest[f.context->endpoint.node]=value(f);if(pipeline::frame_view(f.frame).stamp.discontinuity)gaps.insert(f.context->endpoint.node);}});
  for(std::uint64_t i=1;i<=200;++i)feed(engine,1,i,i);
  require(wait([&]{return latest.size()==24&&std::all_of(latest.begin(),latest.end(),[](const auto& item){return item.second==200;});}),"core ordinary backlog exhausted delivery arena or lost latest ports");
  require(gaps.empty(),"GUI preview coalescing mutated signal discontinuity");
 }
-static void evicted_endpoint_gap(){NumericEngine engine;auto [g,selected]=fanout_graph(0);selected.push_back({g.graph_id,0,domain::PortDirection::Output,0});
- for(int i=0;i<43;++i){domain::ConfiguredProcessingNode splitter;splitter.id=100+i;splitter.kind="Splitter";splitter.parameters=domain::RouteProcessingParameters{3,0,true};splitter.inputs=graph().nodes[1].inputs;for(int j=0;j<3;++j){auto output=graph().nodes[0].outputs.front();output.id=j;splitter.outputs.push_back(output);selected.push_back({g.graph_id,splitter.id,domain::PortDirection::Output,domain::PortId(j)});}g.nodes.push_back(splitter);g.edges.push_back({0,splitter.id,0,0});}
+static void evicted_endpoint_gap(){NumericEngine engine;auto [g,selected]=fanout_graph(0);selected.push_back({g.graph_id,0,pipeline::PortDirection::Output,0});
+ for(int i=0;i<43;++i){domain::ConfiguredProcessingNode splitter;splitter.id=100+i;splitter.kind="Splitter";splitter.parameters=domain::RouteProcessingParameters{3,0,true};splitter.inputs=graph().nodes[1].inputs;for(int j=0;j<3;++j){auto output=graph().nodes[0].outputs.front();output.id=j;splitter.outputs.push_back(output);selected.push_back({g.graph_id,splitter.id,pipeline::PortDirection::Output,domain::PortId(j)});}g.nodes.push_back(splitter);g.edges.push_back({0,splitter.id,0,0});}
  {Replies replies(engine);replies.accepted(apply(g));}require(engine.subscribe_numeric_frames(selected),"eviction selected ports");
- bool delivered=false,gap=false;engine.set_numeric_frame_handler([&](const auto& f){if(f.context&&f.context->endpoint==selected.front()&&f.frame){delivered=value(f)==2;gap=f.frame.view().stamp.discontinuity;}});
+ bool delivered=false,gap=false;engine.set_numeric_frame_handler([&](const auto& f){if(f.context&&f.context->endpoint==selected.front()&&f.frame){delivered=value(f)==2;gap=pipeline::frame_view(f.frame).stamp.discontinuity;}});
  feed(engine,1,1,1);require(engine.subscribe_numeric_frames({selected.front()}),"eviction selected endpoint");feed(engine,1,2,2);
  require(wait([&]{return delivered;}),"evicted endpoint fresh delivery");require(!gap,"GUI preview eviction mutated signal discontinuity");
 }
 static void resume_ingress(std::uint64_t sequence,std::uint64_t& lastSequence,auto& values,std::uint64_t producerEpoch,std::uint64_t generation,bool discontinuity,NumericDesktopHost& producer,const NumericContract& c,const PlaneLayout& plane,const auto& frequencyBytes,bool remote) {
-lastSequence=sequence;values.fill(float(sequence));FrameStamp stamp;stamp.producer_epoch=producerEpoch;stamp.generation=generation;stamp.discontinuity=discontinuity;stamp.sequence=stamp.source_sequence=sequence;stamp.timestamp_ticks=sequence;const auto status=producer.feed_numeric(1,{stamp,NumericView{&c,std::as_bytes(std::span(values)),std::span(&plane,1),{50,1},{},CoordinateView{{std::span<const std::byte>(frequencyBytes),{}}}}});if(status!=Status::ok)std::fprintf(stderr,"resume ingress remote=%d sequence=%llu producer=%llu generation=%llu discontinuity=%d status=%d\n",int(remote),(unsigned long long)sequence,(unsigned long long)producerEpoch,(unsigned long long)generation,int(discontinuity),int(status));require(status==Status::ok,"resume ingress");}
+lastSequence=sequence;values.fill(float(sequence));FrameStamp stamp;stamp.producer_epoch=producerEpoch;stamp.generation=generation;stamp.discontinuity=discontinuity;stamp.sequence=stamp.source_sequence=sequence;stamp.timestamp_ticks=sequence;const auto status=desktop_frame_fixture::feed(producer,1,{stamp,NumericView{&c,std::as_bytes(std::span(values)),std::span(&plane,1),{50,1},{},CoordinateView{{std::span<const std::byte>(frequencyBytes),{}}}}});if(status!=Status::ok)std::fprintf(stderr,"resume ingress remote=%d sequence=%llu producer=%llu generation=%llu discontinuity=%d status=%d\n",int(remote),(unsigned long long)sequence,(unsigned long long)producerEpoch,(unsigned long long)generation,int(discontinuity),int(status));require(status==Status::ok,"resume ingress");}
 
 static void resume_warm_history(const auto& process,std::uint64_t& row,DeliveredNumericFrame& full,std::uint64_t& fullOrdinal,std::uint64_t& fullFilled,bool remote) {
  process(1);require(wait([&]{return row==1||fullOrdinal==1;}),"resume initial delivery");full={};fullOrdinal=row=0;
  for(std::uint64_t i=2;i<=80;++i){process(i);QThread::msleep(3);}QThread::msleep(40);
- require(wait([&]{return bool(full.frame)&&fullOrdinal==80;}),"GUI History overflow did not restore authoritative full snapshot");auto view=std::get<NumericView>(full.frame.view().payload);float first=0,last=0;const auto firstStatus=load_element(view,{0,0,0},first),lastStatus=load_element(view,{0,63,0},last);
+ require(wait([&]{return bool(full.frame)&&fullOrdinal==80;}),"GUI History overflow did not restore authoritative full snapshot");auto view=std::get<NumericView>(pipeline::frame_view(full.frame).payload);float first=0,last=0;const auto firstStatus=load_element(view,{0,0,0},first),lastStatus=load_element(view,{0,63,0},last);
  if(fullOrdinal!=80||view.actual[0]!=64||first!=17||last!=80)std::fprintf(stderr,"remote=%d full ordinal=%llu rows=%llu first=%f last=%f\n",int(remote),(unsigned long long)fullOrdinal,(unsigned long long)view.actual[0],first,last);
- require(fullOrdinal==80&&fullFilled==64&&view.actual[0]==64&&firstStatus==Status::ok&&first==17&&lastStatus==Status::ok&&last==80,"resume lost History ring rows");require(full.frame.view().stamp.producer_epoch==701,"resume changed producer");
+ require(fullOrdinal==80&&fullFilled==64&&view.actual[0]==64&&firstStatus==Status::ok&&first==17&&lastStatus==Status::ok&&last==80,"resume lost History ring rows");require(pipeline::frame_view(full.frame).stamp.producer_epoch==701,"resume changed producer");
  process(81);require(wait([&]{return row==81;}),"compact History did not continue after resync");
 }
 
@@ -423,7 +495,7 @@ static void resume_capacity_changes(auto& g,const NumericContract& hc,NumericDes
  // Exercise the actual local/remote cold bridge, including wire metadata.
  auto resize=[&](std::uint64_t capacity){
   auto resized=hc;resized.shape.extents[0].maximum=capacity;
-  domain::OwnedProcessingContract contract;require(domain::own_processing_contract(resized,bdsp_protocol::numeric_control::desktop_limits().frame,16384,contract)==Status::ok,"resize bridge contract");
+  domain::OwnedProcessingContract contract;require(domain::own_processing_contract(resized,sdk_frame_limits(),16384,contract)==Status::ok,"resize bridge contract");
   g.nodes[1].outputs[0].contract=contract;g.nodes[1].parameters=domain::HistoryProcessingParameters{capacity};g.nodes[2].inputs[0].contract=contract;
   {Replies replies(producer);replies.accepted(apply(g));}
   require(wait([&]{return host.snapshot().graph_revision==producer.snapshot().graph_revision;}),"resize remote revision");
@@ -433,7 +505,7 @@ static void resume_capacity_changes(auto& g,const NumericContract& hc,NumericDes
   full={};fullOrdinal=fullFilled=0;require(host.subscribe_numeric_frames({selected}),"resize cold subscription");
   require(wait([&]{return full.frame && fullOrdinal==81;}),"resize full snapshot absent");
  };
- resize(96);auto view=std::get<NumericView>(full.frame.view().payload);
+ resize(96);auto view=std::get<NumericView>(pipeline::frame_view(full.frame).payload);
  require(view.actual[0]==96 && fullFilled==64,"expanded snapshot fabricated occupancy from capacity or ordinal");
  float padding=1,retainedFirst=0,retainedLast=0;
  require(load_element(view,{0,0,0},padding)==Status::ok && padding==0 &&
@@ -445,7 +517,7 @@ static void resume_capacity_changes(auto& g,const NumericContract& hc,NumericDes
 static void selected_port_burst(NumericDesktopHost& producer,std::uint64_t& sequence) {
 std::fprintf(stderr,"phase selected burst enter\n");for(std::uint64_t i=1;i<=20;++i)feed(*producer.local_engine(),1,++sequence,i);std::fprintf(stderr,"phase selected burst done\n");}
 static void selected_port_frame(const auto& f,auto& latest,auto& retained,auto& overflow_gaps) {
-if(f.context&&f.frame&&f.frame.view().stamp.available){latest[f.context->endpoint.node]=value(f);retained[f.context->endpoint.node]=f;if(f.frame.view().stamp.discontinuity)overflow_gaps.insert(f.context->endpoint.node);}
+if(f.context&&f.frame&&pipeline::frame_view(f.frame).stamp.available){latest[f.context->endpoint.node]=value(f);retained[f.context->endpoint.node]=f;if(pipeline::frame_view(f.frame).stamp.discontinuity)overflow_gaps.insert(f.context->endpoint.node);}
 }
 
 static void verify_selected_port_recovery(bool remote,NumericDesktopHost& producer,NumericDesktopHost& host,const std::map<domain::NodeId,std::uint64_t>& latest,const std::set<domain::NodeId>& overflow_gaps,std::uint64_t& sequence) {
@@ -470,10 +542,10 @@ static void all_selected_ports(bool remote){std::fprintf(stderr,"phase selected 
 }
 static void all_selected_cold_matrices(){
  auto g=matrix_query_graph();auto sink_node=g.nodes[1];g.nodes.resize(1);g.edges.clear();std::vector<EndpointIdentity> selected;
- for(int i=0;i<24;++i){sink_node.id=100+i;g.nodes.push_back(sink_node);g.edges.push_back({0,sink_node.id,0,0});selected.push_back({g.graph_id,sink_node.id,domain::PortDirection::Input,0});}
+ for(int i=0;i<24;++i){sink_node.id=100+i;g.nodes.push_back(sink_node);g.edges.push_back({0,sink_node.id,0,0});selected.push_back({g.graph_id,sink_node.id,pipeline::PortDirection::Input,0});}
  NumericDesktopHost host;{Replies replies(host);replies.accepted(apply(g));}
  require(host.subscribe_numeric_frames(selected),"cold Matrix fanout subscription");feed_query_matrix(host,g);settle();
- for(const auto& endpoint:selected){DeliveredNumericFrame cached;require(host.query_numeric(endpoint,cached)==Status::ok&&value(cached)==41,"cold Matrix fanout query precondition");}
+ for(const auto& endpoint:selected){DeliveredNumericFrame cached;require(desktop_frame_fixture::query(host,endpoint,cached)==Status::ok&&value(cached)==41,"cold Matrix fanout query precondition");}
  std::set<domain::NodeId> restored;host.set_numeric_frame_handler([&](const auto& f){if(f.context&&f.frame&&value(f)==41)restored.insert(f.context->endpoint.node);});
  host.request_numeric_snapshots();require(wait([&]{return restored.size()==24;}),"bounded cold query batches evicted selected Matrix endpoints");
 }
@@ -484,8 +556,8 @@ static void history_resume(bool remote){NumericDesktopHost producer;
  auto c=std::get<NumericContract>(inputOwner.view());auto hc=std::get<NumericContract>(historyOwner.view());
  {Replies replies(producer);replies.accepted(apply(g));}std::unique_ptr<NumericDesktopHost> receiver;
  if(remote){require(producer.listen(QHostAddress::LocalHost,0),"resume actual server");receiver=std::make_unique<NumericDesktopHost>(AudioSourceFactory{},"127.0.0.1",producer.server_port());receiver->connect_remote();require(wait([&]{return receiver->snapshot().graph_revision==producer.snapshot().graph_revision;}),"resume remote connected");}
- auto& host=remote?*receiver:producer;const EndpointIdentity selected{"main",8,domain::PortDirection::Input,0};require(host.subscribe_numeric_frames({selected}),"resume subscription");
- DeliveredNumericFrame full;signal_contracts::FrameStamp compactStamp;std::uint64_t row=0,fullOrdinal=0,fullFilled=0;host.set_numeric_history_snapshot_handler([&](auto f,std::uint64_t ordinal,std::uint64_t filled_count){if(f.context&&f.context->endpoint==selected){full=std::move(f);fullOrdinal=ordinal;fullFilled=filled_count;}});host.set_numeric_history_handler([&](auto r){if(r.compact.context&&r.compact.context->endpoint==selected){row=r.accepted_row_ordinal;compactStamp=r.compact.frame.view().stamp;compactStamp.stream_id={};}});
+ auto& host=remote?*receiver:producer;const EndpointIdentity selected{"main",8,pipeline::PortDirection::Input,0};require(host.subscribe_numeric_frames({selected}),"resume subscription");
+ DeliveredNumericFrame full;signal_contracts::FrameStamp compactStamp;std::uint64_t row=0,fullOrdinal=0,fullFilled=0;host.set_numeric_history_snapshot_handler([&](auto f,std::uint64_t ordinal,std::uint64_t filled_count){if(f.context&&f.context->endpoint==selected){full=std::move(f);fullOrdinal=ordinal;fullFilled=filled_count;}});host.set_numeric_history_handler([&](auto r){if(r.compact.context&&r.compact.context->endpoint==selected){row=r.accepted_row_ordinal;compactStamp=pipeline::frame_view(r.compact.frame).stamp;compactStamp.stream_id={};}});
  std::uint64_t producerEpoch=701,generation=9;bool discontinuity=false;
  std::uint64_t lastSequence=0;
  std::array<std::byte,50*8> frequencyBytes{};
@@ -498,9 +570,9 @@ static void history_resume(bool remote){NumericDesktopHost producer;
 
 }
 static void active_remote_rebind(){NumericDesktopHost producer;auto g=graph();g.nodes.clear();g.edges.clear();std::vector<EndpointIdentity> selected;
- for(int i=0;i<60;++i){auto pair=graph();pair.nodes[0].id=i;pair.nodes[1].id=100+i;g.nodes.push_back(pair.nodes[0]);g.nodes.push_back(pair.nodes[1]);g.edges.push_back({domain::NodeId(i),domain::NodeId(100+i),0,0});selected.push_back({g.graph_id,domain::NodeId(100+i),domain::PortDirection::Input,0});}
+ for(int i=0;i<60;++i){auto pair=graph();pair.nodes[0].id=i;pair.nodes[1].id=100+i;g.nodes.push_back(pair.nodes[0]);g.nodes.push_back(pair.nodes[1]);g.edges.push_back({domain::NodeId(i),domain::NodeId(100+i),0,0});selected.push_back({g.graph_id,domain::NodeId(100+i),pipeline::PortDirection::Input,0});}
  {Replies replies(producer);replies.accepted(apply(g));}require(producer.listen(QHostAddress::LocalHost,0),"active rebind server");NumericDesktopHost receiver({},"127.0.0.1",producer.server_port());require(receiver.subscribe_numeric_frames(selected),"active initial60 subscription");receiver.connect_remote();require(wait([&]{return receiver.snapshot().graph_revision==producer.snapshot().graph_revision;}),"active rebind connected");
- std::map<domain::NodeId,DeliveredNumericFrame> retained;receiver.set_numeric_frame_handler([&](const auto& f){if(f.context&&f.frame&&f.frame.view().stamp.available)retained[f.context->endpoint.node]=f;});
+ std::map<domain::NodeId,DeliveredNumericFrame> retained;receiver.set_numeric_frame_handler([&](const auto& f){if(f.context&&f.frame&&pipeline::frame_view(f.frame).stamp.available)retained[f.context->endpoint.node]=f;});
  std::array<std::uint64_t,60> source_sequences{};
  auto deliver=[&](std::uint64_t expected){
   QElapsedTimer round;round.start();
@@ -520,6 +592,7 @@ static void active_remote_rebind(){NumericDesktopHost producer;auto g=graph();g.
 }
 
 static void async_delivery() {
+ apply_does_not_block_owner();
  live_replies();
  reentrant("apply");
  reentrant("subscribe");
@@ -540,7 +613,45 @@ static void preview_cadence() {
  cadence_fixture::preview_cadence();
 }
 
+static void check_native_preflight_bounds(const domain::NumericProcessingGraph& draft,std::size_t metadata_bytes) {
+ const domain::ProcessingAdmissionLimits admission{32,1,16,16,256,65536,sdk_frame_limits()};
+ domain::NumericProcessingGraph result;
+ {
+  PreflightAllocationProbe alloc;
+  require(resolve_native_capture_graph(draft,result,admission),"native preflight consumes only executable links");
+  require(alloc.maximum<metadata_bytes,"native preflight allocated durable-only links");
+ }
+ require(result.configuration_bindings.empty(),"native execution candidate carries durable-only links");
+ auto over_budget=draft;
+ over_budget.configuration_bindings.back().to=over_budget.nodes[1].id;
+ result.graph_id="prior";
+ QString error;
+ PreflightAllocationProbe alloc;
+ require(!resolve_native_capture_graph(over_budget,result,admission,{},&error)&&!error.isEmpty(),
+         "native preflight exceeds combined execution edge budget");
+ require(result.graph_id=="prior"&&alloc.maximum<metadata_bytes,"native preflight changed output or copied a rejected graph");
+}
+static void desktop_prepare_ignores_durable_metadata() {
+ auto draft=graph("native-admission-projection");
+ const auto input=draft.nodes[1].inputs[0].contract;
+ domain::ConfiguredProcessingNode view;view.id=9;view.kind="ScalarView";
+ view.inputs={{0,domain::PortDirection::Input,input}};
+ draft.nodes.push_back(std::move(view));
+ const domain::ConfigurationBinding legacy{0,9,domain::ConfigurationRole::FrequencyGrid,domain::ConfigurationRole::FrequencyGrid};
+ constexpr std::size_t count=262144;
+ constexpr auto metadata_bytes=count*sizeof(legacy);
+ draft.configuration_bindings.assign(count,legacy);
+ check_native_preflight_bounds(draft,metadata_bytes);
+ auto owned=std::make_shared<const domain::NumericProcessingGraph>(std::move(draft));
+ EngineCommand request;request.kind=EngineCommand::ValidateGraph;request.processing.definition=CoreGraphAccess::snapshot(owned);
+ NumericEngine engine;Replies replies(engine);
+ PreflightAllocationProbe alloc;
+ const auto reply=replies.submit(std::move(request));
+ require(reply.accepted&&alloc.maximum<metadata_bytes,"desktop Validate copied durable-only links before native preparation");
+ require(owned->configuration_bindings.size()==count&&owned->configuration_bindings.back()==legacy,"desktop Validate changed durable metadata");
+}
 static void delivery_resources() {
+ desktop_prepare_ignores_durable_metadata();
  capacity();
  local_delivery_saturation();
  all_selected_ports(false);
@@ -561,6 +672,7 @@ static void remote_history() {
  ordinary_matrix_query(true,Semantic::Numeric);
  ordinary_matrix_query(true,Semantic::History);
  history_resume(true);
+ number_accumulator_vector_history_snapshot(true);
 }
 
 int main(int argc,char** argv) {
@@ -580,7 +692,7 @@ int main(int argc,char** argv) {
   else if(scenario=="--wide-preview")wide_host_preview_fairness();
   else if(scenario=="--delivery-resources")delivery_resources();
   else if(scenario=="--eviction-gap")evicted_endpoint_gap();
-  else if(scenario=="--vector-history")number_accumulator_vector_history_snapshot();
+  else if(scenario=="--vector-history")number_accumulator_vector_history_snapshot(false);
   else if(scenario=="--local-history")local_history();
   else if(scenario=="--remote-delivery")remote_delivery();
   else if(scenario=="--remote-history")remote_history();

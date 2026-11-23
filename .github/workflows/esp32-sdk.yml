@@ -44,7 +44,7 @@ jobs:
           key: esp32-idf61-ubuntu-py312-v1
       - name: Install compiler only when missing
         run: |
-          python "$IDF_PATH/tools/idf_tools.py" install xtensa-esp-elf
+          python "$IDF_PATH/tools/idf_tools.py" install xtensa-esp-elf esp32ulp-elf esp-rom-elfs
           compiler=$(find "$IDF_TOOLS_PATH/tools/xtensa-esp-elf" -type f -path "*/bin/xtensa-esp-elf-g++" -print -quit)
           test -n "$compiler"
           "$compiler" --version
@@ -54,13 +54,20 @@ jobs:
       - name: Runner unit checks
         run: python tests/platform/esp32_sdk_runner_tests.py
       - name: Prepare Python, compile and install library
-        run: python scripts/build-esp32-sdk.py --prepare-python --tools-cache build-sdk-python --backend ${{ matrix.backend }} --fft-capacity ${{ matrix.fft }}
+        run: python scripts/build-esp32-sdk.py --prepare-python --tools-cache build-sdk-python --backend ${{ matrix.backend }} --fft-capacity ${{ matrix.fft }} --link-smoke
       - name: Check archive package
         run: |
           test -f build-sdk-esp32/prefix/lib/esp32/libportable_sdk.a
           test -f build-sdk-esp32/prefix/lib/esp32/libbdsp.a
           test -f build-sdk-esp32/prefix/include/dataflow_runtime/runtime.h
-          test -z "$(find build-sdk-esp32 -name '*.elf' -print -quit)"
+          test -f build-sdk-esp32/prefix/lib/esp32/libbarelief_core.a
+          test ! -e build-sdk-esp32/prefix/lib/esp32/libembedded_application.a
+          test -z "$(find build-sdk-esp32/prefix -name '*.elf' -print -quit)"
+          test -f build-sdk-esp32/installed-link/barelief_installed_link.elf
+          test -f build-sdk-esp32/installed-stock-tcp/barelief_installed_link.elf
+          test -f build-sdk-esp32/installed-stock-uart/barelief_installed_link.elf
+          grep -qx 'CONFIG_STREAMER_TCP=y' build-sdk-esp32/installed-stock-tcp/sdkconfig
+          grep -qx 'CONFIG_STREAMER_UART=y' build-sdk-esp32/installed-stock-uart/sdkconfig
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: esp32-sdk-${{ matrix.backend }}-${{ matrix.fft }}

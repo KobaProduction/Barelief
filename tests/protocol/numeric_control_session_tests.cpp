@@ -39,7 +39,7 @@ void mapper_dtype_rank_case(const auto& dt,Rank rank,const nc::Limits& limits,st
         c.representation.alignment=dt.alignment;
         if(rank!=Rank::Scalar) {c.shape.axes[0]=Axis::Declared;c.shape.extents[0]={3,7};}
         if(rank==Rank::Matrix) {c.shape.axes[1]=Axis::Declared;c.shape.extents[1]={2,5};}
-        nc::Port port{0,domain::PortDirection::Output,c};
+        nc::Port port{0,nc::PortDirection::Output,c};
         nc::Node node;node.id=1;node.kind="NetworkInput";node.parameters=nc::EndpointParameters{values};
         node.outputs=std::span(&port,1);
         nc::Graph graph{identity,{},std::span(&node,1),{},{1,125}};
@@ -59,7 +59,7 @@ void mapper_dtype_rank_case(const auto& dt,Rank rank,const nc::Limits& limits,st
         graph.versions.processing=99;ASSERT(!control::numeric::own_graph(graph,limits,retained));ASSERT(retained.graph_id=="unchanged");
 }
 void structured_mapper_case(const nc::Limits& limits){
-    nc::Port p{0,domain::PortDirection::Output,StructuredContract{"custom.packet",7,"little.endian",{4,44}}};
+    nc::Port p{0,nc::PortDirection::Output,StructuredContract{"custom.packet",7,"little.endian",{4,44}}};
     nc::Node n;n.id=1;n.kind="NetworkInput";n.outputs=std::span(&p,1);
     nc::Graph g{"structured",{},std::span(&n,1),{}};domain::NumericProcessingGraph out;
     ASSERT(control::numeric::own_graph(g,limits,out));
@@ -94,7 +94,7 @@ void mapper_cases() {
     policy.policy.scaling.mode=ScaleMode::DyadicAffine;
     policy.policy.scaling.gain={NumericLiteral{UINT64_MAX},-17};policy.policy.scaling.offset={NumericLiteral{INT64_MIN},7};
     policy.policy.nan_replacement=std::bit_cast<float>(std::uint32_t{0x80000000});
-    nc::Parameters parameters=policy;domain::ProcessingParameters parameter_owner;
+    nc::Parameters parameters=nc::ConverterParameters{policy.policy};domain::ProcessingParameters parameter_owner;
     ASSERT(control::numeric::own_parameters(parameters,limits,parameter_owner));
     ASSERT(domain::same_processing_parameters(domain::ProcessingParameters{policy},parameter_owner));
     domain::NumericProcessingGraph converter;converter.graph_id="converter";
@@ -106,49 +106,51 @@ void mapper_cases() {
     nc::Message m;nc::Command cmd;cmd.id=nc::CommandId::Prepare;cmd.graph=projection.wire();m.body=cmd;
     converter_codec_roundtrips(m,limits,parameter_owner);
 }
-struct Clock final:application::ControlClock {
+struct Clock final:graph_core::ControlClock {
     std::uint64_t now=100;std::uint64_t now_ms() const noexcept override{return now;}
 };
-struct FaultRuntime final:application::ProcessingControlRuntimePort {
+struct FaultRuntime final:graph_core::ProcessingControlRuntimePort {
     std::shared_ptr<const domain::NumericProcessingGraph> pending,working;
-    application::LifecycleState lifecycle=application::LifecycleState::Empty;
+    graph_core::LifecycleState lifecycle=graph_core::LifecycleState::Empty;
     bool intent=true;int prepares=0,applies=0;
     Status apply_status=Status::ok;
     domain::NumericDeviceCapabilities capabilities;
     std::optional<domain::ProcessingGraphAdmission> pending_admission,working_admission;
-    application::LifecycleResult prepare_numeric_transactional(const domain::NumericProcessingGraph& g,const application::NumericRuntimeLimits& limits) override {
+    graph_core::LifecycleResult prepare_numeric_transactional(const domain::NumericProcessingGraph& g,const graph_core::NumericRuntimeLimits& limits) override {
         std::vector<std::size_t> workspace(g.nodes.size()*2);domain::ProcessingGraphAdmission admitted;
         auto device=capabilities;device.profile=limits.resources;
         auto diagnostic=domain::admit_processing_graph(g,limits.admission,device,workspace,admitted);
         if(!diagnostic)return {Status::invalid_argument,diagnostic};
         ++prepares;pending=std::make_shared<const domain::NumericProcessingGraph>(g);pending_admission=admitted;return {};
     }
-    application::LifecycleResult apply_transactional() override {
+    graph_core::LifecycleResult apply_transactional() override {
         ++applies;if(apply_status!=Status::ok)return {apply_status,{}};
         working=std::move(pending);pending.reset();working_admission=pending_admission;pending_admission.reset();
-        intent=true;lifecycle=application::LifecycleState::Running;return {};
+        intent=true;lifecycle=graph_core::LifecycleState::Running;return {};
     }
     void discard_prepared() noexcept override{pending.reset();pending_admission.reset();}
-    application::MemoryRequirements pending_memory_requirements() const noexcept override{return {64,128,64};}
-    application::LifecycleState state() const noexcept override{return lifecycle;}
+    graph_core::MemoryRequirements pending_memory_requirements() const noexcept override{return {64,128,64};}
+    graph_core::LifecycleState state() const noexcept override{return lifecycle;}
     const domain::NumericProcessingGraph* working_numeric_graph() const noexcept override{return working?&*working:nullptr;}
     std::shared_ptr<const domain::NumericProcessingGraph> working_numeric_snapshot() const noexcept override{return working;}
     std::optional<domain::ProcessingGraphAdmission> pending_numeric_admission() const noexcept override{return pending_admission;}
     std::optional<domain::ProcessingGraphAdmission> working_numeric_admission() const noexcept override{return working_admission;}
 };
-struct Transport final:bdsp_protocol::ByteTransport {
+struct Transport final:graph_core::ByteTransport {
     std::deque<std::uint8_t> input;Transport* other=nullptr;bool connected=true,blocked=false;
     std::size_t segment=13;
-    bdsp_protocol::TransportState state() const noexcept override{return connected?bdsp_protocol::TransportState::connected:bdsp_protocol::TransportState::disconnected;}
-    bdsp_protocol::IoResult read(std::span<std::uint8_t> out) noexcept override {
-        const auto count=std::min({out.size(),input.size(),segment});
-        for(std::size_t i=0;i<count;++i){out[i]=input.front();input.pop_front();}return {Status::ok,count};
+    graph_core::TransportState state() const noexcept override {
+        return connected?graph_core::TransportState::Connected:graph_core::TransportState::Disconnected;
     }
-    bdsp_protocol::IoResult write(std::span<const std::uint8_t> bytes) noexcept override {
-        if(blocked)return {Status::would_block,0};
+    graph_core::ByteTransfer read(std::span<std::uint8_t> out) noexcept override {
+        const auto count=std::min({out.size(),input.size(),segment});
+        for(std::size_t i=0;i<count;++i){out[i]=input.front();input.pop_front();}return {graph_core::frames::Status::ok,count};
+    }
+    graph_core::ByteTransfer write(std::span<const std::uint8_t> bytes) noexcept override {
+        if(blocked)return {graph_core::frames::Status::would_block,0};
         const auto count=std::min(bytes.size(),segment);
         if(other)other->input.insert(other->input.end(),bytes.begin(),bytes.begin()+std::ptrdiff_t(count));
-        return {Status::ok,count};
+        return {graph_core::frames::Status::ok,count};
     }
 };
 struct Receipt {
@@ -156,32 +158,34 @@ struct Receipt {
     bool intent=false,applied=false;std::size_t rows=0;
     domain::NumericProcessingGraph graph;
     nc::Resources resources;
+    std::optional<domain::ProcessingError> diagnostic_category;
     void take(const nc::Message& m) {
         ++calls;request=m.request;const auto& r=std::get<nc::Reply>(m.body);
         error=r.error;revision=r.state.revision;token=r.state.token;intent=r.state.run_intent;applied=r.state.applied.has_value();
+        diagnostic_category=control::numeric::processing_diagnostic_category(m);
         rows=r.capabilities?r.capabilities->rows.size():0;resources=r.state.resources;
         if(r.state.applied)ASSERT(control::numeric::own_graph(*r.state.applied,nc::desktop_limits(),graph));
     }
 };
 struct Fixture {
-    Clock clock;FaultRuntime runtime;application::ProcessingCapabilities caps;
-    std::array<application::ControlSessionSlot,4> slots;
-    application::ProcessingControlService service;
+    Clock clock;FaultRuntime runtime;graph_core::ProcessingCapabilities caps;
+    std::array<graph_core::ControlSessionSlot,4> slots;
+    graph_core::ProcessingControlService service;
     std::array<std::uint32_t,1> channels{5};NumericContract contract;
     std::array<nc::Port,1> source_ports,sink_ports;
-    std::array<nc::Node,2> nodes;std::array<domain::Edge,1> edges{{{1,2,0,0}}};
+    std::array<nc::Node,2> nodes;std::array<nc::Edge,1> edges{{{1,2,0,0}}};
     std::array<nc::CapabilityRow,2> rows;nc::Capabilities advertised;
     Fixture():service(runtime,clock,profile(),slots,77) {
         contract.dtype=DType::UInt64;contract.semantic=Semantic::Scalar;contract.channel_order=channels;
         contract.representation.encoding=native_scenario?StorageEncoding::Native:StorageEncoding::FixedLittleEndian;
         contract.clock.domain="exact.clock";
-        source_ports[0]={0,domain::PortDirection::Output,contract};sink_ports[0]={0,domain::PortDirection::Input,contract};
+        source_ports[0]={0,nc::PortDirection::Output,contract};sink_ports[0]={0,nc::PortDirection::Input,contract};
         nodes[0].id=1;nodes[0].kind="NetworkInput";nodes[0].outputs=source_ports;
         nodes[1].id=2;nodes[1].kind="NetworkOutput";nodes[1].inputs=sink_ports;
         for(std::size_t i=0;i<2;++i)rows[i]={nodes[i],"test.fault.port","host",ValueDomain::FiniteOnly,{64,128,64,32,288}};
         advertised.rows=rows;advertised.maximum={100000,100000,100000,100000,1000000};
     }
-    const application::ProcessingCapabilities& profile() {
+    const graph_core::ProcessingCapabilities& profile() {
         caps.control.max_sessions=4;caps.control.max_replay_bytes_per_session=1024*1024;
         caps.control.max_replay_bytes_total=4*1024*1024;caps.control.max_control_scratch_bytes=1024*1024;caps.numeric.emplace();
         auto& c=*caps.numeric;c.runtime.admission={16,32,8,16,256,32768,nc::desktop_limits().frame};
@@ -228,20 +232,25 @@ void refused_remote_mutations(Fixture& f,Link& a,Link& b,nc::Command& c){
         auto applied=*f.runtime.working;const auto after=a.receipt.revision;
         c={};c.id=nc::CommandId::Stop;ASSERT(b.client.send(c,3,after)!=Status::ok);
         c.id=nc::CommandId::Start;ASSERT(b.client.send(c,4,after)!=Status::ok);
-        ASSERT(application::same_numeric_processing_graph(applied,*f.runtime.working)&&f.runtime.intent);
+        ASSERT(graph_core::same_numeric_processing_graph(applied,*f.runtime.working)&&f.runtime.intent);
         const auto stopped=after;
         nc::Parameter ui{"position",NumericLiteral{1.0f}};
         c={};c.id=nc::CommandId::SetParameters;c.node=1;c.parameters=nc::EndpointParameters{std::span(&ui,1)};
         a.request(c,5,stopped);ASSERT(a.receipt.error==nc::Error::Validation&&a.receipt.revision==stopped);
-        ASSERT(application::same_numeric_processing_graph(applied,*f.runtime.working)&&f.runtime.intent);
+        ASSERT(graph_core::same_numeric_processing_graph(applied,*f.runtime.working)&&f.runtime.intent);
         f.source_ports[0].contract=NumericContract{f.contract};
         std::get<NumericContract>(f.source_ports[0].contract).dtype=DType::Float64;
         c={};c.id=nc::CommandId::Prepare;c.graph=f.graph();a.request(c,6,stopped);
         ASSERT(a.receipt.error==nc::Error::Validation||a.receipt.error==nc::Error::Unsupported);
-        ASSERT(application::same_numeric_processing_graph(applied,*f.runtime.working)&&f.runtime.intent);
+        ASSERT(graph_core::same_numeric_processing_graph(applied,*f.runtime.working)&&f.runtime.intent);
         f.source_ports[0].contract=f.contract;
         c={};c.id=nc::CommandId::Prepare;c.graph=f.graph();auto versions=c.graph->versions;versions.control=99;c.graph->versions=versions;
-        ASSERT(a.client.send(c,7,a.receipt.revision)!=Status::ok);ASSERT(application::same_numeric_processing_graph(applied,*f.runtime.working));
+        ASSERT(a.client.send(c,7,a.receipt.revision)!=Status::ok);ASSERT(graph_core::same_numeric_processing_graph(applied,*f.runtime.working));
+        f.edges[0].to=3;
+        c.graph=f.graph();
+        a.request(c,8,stopped);
+        ASSERT(a.receipt.diagnostic_category==domain::ProcessingError::MissingEndpoint);
+        ASSERT(a.receipt.revision==stopped&&graph_core::same_numeric_processing_graph(applied,*f.runtime.working));
         a.client.reset();a.server.reset();ASSERT(a.client.identity().session==0);
 }
 void negotiated_session_case(unsigned mask){
@@ -435,10 +444,29 @@ void compact_storage_mask(unsigned mask){
         const auto graph=complete_deferred_prepare(link,fixture,workspace,observed,config);
         refused_shared_workspace(workspace,message,state,codec,bytes,scratch,config,link,fixture,observed);
 }
+void odd_arena_capacity_sessions() {
+    for(const auto mask:{1u,2u}) {
+        Fixture fixture;
+        auto config=Link::config(fixture,1,3,true,true);
+        ++config.codec_limits.arena_bytes;
+        config.max_packet_bytes=512;
+        const auto storage=control::numeric::ControlSession::storage_requirements(config);
+        ASSERT(storage && storage->external_staging_bytes==0);
+        config.storage_budget_bytes=storage->persistent_bytes;
+        Link link(fixture,1,mask,true,3,&config);
+        link.open(701+mask);
+        nc::Command capabilities;capabilities.id=nc::CommandId::Capabilities;
+        link.request(capabilities,1);ASSERT(link.receipt.error==nc::Error::None);
+        nc::Command state;state.id=nc::CommandId::State;
+        link.request(state,2);ASSERT(link.receipt.error==nc::Error::None);
+        link.client.reset();link.server.reset();link.open(801+mask);
+        link.request(capabilities,1);ASSERT(link.receipt.error==nc::Error::None);
+    }
+}
 void compact_storage_cases() {
     for(const auto mask:{1u,2u}) {
         compact_storage_mask(mask);
     }
 }
-int main(int argc,char**) {native_scenario=argc>1;mapper_cases();session_cases();data_fence_cases();reconnect_nonce_cases();compact_storage_cases();std::puts("numeric control: all10 dtype/rank BOTH codecs + negotiated sessions/replay/two clients/rejected Apply/data fence/reconnect/compact leases GREEN");}
+int main(int argc,char**) {native_scenario=argc>1;mapper_cases();session_cases();data_fence_cases();reconnect_nonce_cases();compact_storage_cases();odd_arena_capacity_sessions();std::puts("numeric control: all10 dtype/rank BOTH codecs + negotiated sessions/replay/two clients/rejected Apply/data fence/reconnect/compact leases GREEN");}
 

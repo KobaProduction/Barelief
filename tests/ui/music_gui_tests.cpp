@@ -1,3 +1,7 @@
+#include <application/display_analysis.h>
+#include "../support/desktop_frame_fixture.h"
+#include <pipeline/graph_editor_access.h>
+#include "../support/frame_access.h"
 #include "isolated_gui_platform.h"
 #include "../support/test_assertions.h"
 #include "../support/synthetic_capture.h"
@@ -7,12 +11,12 @@
 #include <core_app/numeric_default_graph.h>
 #include <core_app/numeric_view_adapter.h>
 #include <core_app/plot_composition.h>
-#include <application/graph_lifecycle.h>
+#include <graph_core/graph_lifecycle.h>
 #include <core_app/scheme_editor/editor_widget.h>
 #include <core_app/scheme_editor/numeric_editor_model.h>
 #include <core_app/scheme_editor/audio_node_model.h>
 #include <core_app/scheme_editor/node_parameter_model.h>
-#include <desktop/numeric_project_document.h>
+#include <desktop/editor_project_access.h>
 #include <offline/profile_json.h>
 #include <dsp_kernels/window_math.h>
 #include <barelief/numeric_image_view.h>
@@ -41,7 +45,8 @@
 #include <map>
 #include <mutex>
 
-using namespace signal_contracts;
+using namespace application::editor_numeric;
+using signal_contracts::NumericView;
 #define CHECK(x) do { if(!test_assertions::verify(bool(x),#x,__FILE__,__LINE__))return 1; } while(false)
 static void trace_music_application() {
     if(!music_gui_diagnostics::enabled())return;
@@ -66,12 +71,12 @@ static bool wait_until(const std::function<bool()>& predicate,int timeout=7000) 
     music_gui_diagnostics::event("FINAL_PREDICATE_BEGIN");const bool ready=predicate();music_gui_diagnostics::event("FINAL_PREDICATE_END",ready);
     trace_music_application();return ready;
 }
-static void trace_music_frame(int node,Status status,const pipeline::DeliveredNumericFrame& frame,long long filled=-1) {
+static void trace_music_frame(int node,signal_contracts::Status status,const pipeline::DeliveredNumericFrame& frame,long long filled=-1) {
     if(!music_gui_diagnostics::enabled())return;
     if(!frame.frame){music_gui_diagnostics::endpoint(node,int(status),false,0,0,filled);return;}
-    const auto& value=frame.frame.view();const auto* view=std::get_if<NumericView>(&value.payload);
+    const auto& value=pipeline::frame_view(frame.frame);const auto* view=std::get_if<NumericView>(&value.payload);
     if(!view || !view->contract){music_gui_diagnostics::endpoint(node,int(status),value.stamp.available,0,0,filled);return;}
-    music_gui_diagnostics::endpoint(node,int(status),value.stamp.available,view->actual[0],view->contract->shape.rank==Rank::Matrix?view->actual[1]:1,filled);
+    music_gui_diagnostics::endpoint(node,int(status),value.stamp.available,view->actual[0],view->contract->shape.rank==signal_contracts::Rank::Matrix?view->actual[1]:1,filled);
 }
 static QByteArray read(const QString& path) {QFile f(path);return f.open(QIODevice::ReadOnly)?f.readAll():QByteArray{};}
 static bool write_tones(const QString& path) {
@@ -97,13 +102,14 @@ static bool separated_layout(MainWindow* window,NumericEditorGraphModel* model) 
     return !bounds.empty();
 }
 static bool finite_values(const pipeline::DeliveredNumericFrame& frame) {
-    if(!frame.frame || !frame.frame.view().stamp.available)return false;
-    const auto view=std::get<NumericView>(frame.frame.view().payload);
-    const auto columns=view.contract->shape.rank==Rank::Matrix?view.actual[1]:1;
-    for(size_t plane=0;plane<view.planes.size();++plane)
-        for(size_t row=0;row<view.actual[0];++row)for(size_t column=0;column<columns;++column) {
-            NumericLiteral value;if(pipeline::read_numeric_literal(view,{plane,row,column},value)!=Status::ok)return false;
-            if(!std::visit([](auto x){return std::isfinite(double(x));},value))return false;
+    if(!frame.frame.stamp().available)return false;
+    const auto view=frame.frame.description();
+    if(!view || !view->dtype)return false;
+    const auto columns=view->shape==pipeline::SessionFrameShape::Matrix?view->extents[1]:1;
+    for(size_t plane=0;plane<view->planes;++plane)
+        for(size_t row=0;row<view->extents[0];++row)for(size_t column=0;column<columns;++column) {
+            const auto value=frame.frame.number(plane,row,column);
+            if(!value || !std::visit([](auto x){return std::isfinite(double(x));},*value))return false;
         }
     return true;
 }
@@ -186,17 +192,17 @@ pipeline::DeliveredNumericFrame note;
 return 0;
 }
 
-static bool profile_gains_preserved(const domain::NumericProcessingGraph& graph,const std::vector<float>& expected) {
+static bool profile_gains_preserved(const application::editor_graph::NumericProcessingGraph& graph,const std::vector<float>& expected) {
     for(const auto& node:graph.nodes)if(node.id==6)
-        for(const auto& parameter:std::get<domain::TransformProcessingParameters>(node.parameters).values)
-            if(parameter.key=="gains")return std::get<domain::NumericArray>(parameter.value).values==expected;
+        for(const auto& parameter:std::get<application::editor_graph::TransformProcessingParameters>(node.parameters).values)
+            if(parameter.key=="gains")return std::get<application::editor_graph::NumericArray>(parameter.value).values==expected;
     return false;
 }
 static int save_reload_workflow(CoreApplication& app,MainWindow* window,NumericEditorGraphModel* model,const QString& input_path,const QString& saved_path,const QByteArray& original,const QByteArray& profile_json,const auto& query) {
     music_gui_diagnostics::Scope trace("save_reload_workflow");
 pipeline::DeliveredNumericFrame note;
     CHECK(read(input_path)==original);app.save_configuration_as(saved_path);CHECK(QFile::exists(saved_path));
-    desktop::NumericProjectDocument saved;domain::NumericProcessingGraph reloaded;CHECK(desktop::load_numeric_project(saved_path,saved,reloaded));
+    desktop::NumericProjectDocument saved;application::editor_graph::NumericProcessingGraph reloaded;CHECK(desktop::load_numeric_project(saved_path,saved,reloaded));
     CHECK(reloaded.execution_interval==(Ratio{1,64}));CHECK(reloaded.nodes.size()==model->numeric_graph().nodes.size());
     desktop_analysis::offline::ProfileDocument profile;QString profile_error;
     CHECK(desktop_analysis::offline::decode_profile(profile_json,profile,profile_error));
@@ -243,7 +249,7 @@ static int profile_and_source_selection(CoreApplication& app,NumericEditorGraphM
 pipeline::DeliveredNumericFrame note;
     // A real canonical profile document from the offline export adapter.
     desktop_analysis::offline::ProfileDocument profile;
-    profile.profile.compatibility.resampler_mode=dsp_kernels::ResamplerMode::CompactFir;
+    profile.profile.compatibility.resampler_mode=application::frequency_analysis::ResamplerMode::CompactFir;
     profile.profile.gains.assign(2049,1.f);profile.profile.mean_spectrum.assign(2049,.1);
     profile.preserved["future_padding"]=QString(96*1024,QLatin1Char('p'));
     profile_json=desktop_analysis::offline::encode_profile(profile);CHECK(profile_json.size()>64*1024&&profile_json.size()<=1024*1024);
@@ -260,8 +266,8 @@ return 0;
 
 static int music_projection_representations(const auto& edit) {
     music_gui_diagnostics::Scope trace("music_projection_representations");
-    using enum dsp_kernels::SpectrumProjection;
-    const auto choices=dsp_kernels::amplitude_spectrum_projections();
+    using enum application::display_analysis::SpectrumProjection;
+    const auto choices=application::display_analysis::amplitude_spectrum_projections();
     for(const auto representation:{Magnitude,PeakAmplitude,Psd,RmsAmplitude,BinPower,WindowScaledMagnitude,Power}){
         const auto found=std::find(choices.begin(),choices.end(),representation);
         CHECK(found!=choices.end() && edit(30,"representation",int(found-choices.begin())));
@@ -272,17 +278,17 @@ static int broadband_projection_cells(const auto& query,const auto& edit) {
     music_gui_diagnostics::Scope trace("broadband_projection_cells");
 pipeline::DeliveredNumericFrame broad;
     if(const auto result=music_projection_representations(edit))return result;
-    CHECK(edit(33,"bits",1));CHECK(query(7,broad));CHECK(std::get<NumericView>(broad.frame.view().payload).contract->dtype==DType::UInt16);
+    CHECK(edit(33,"bits",1));CHECK(query(7,broad));CHECK(std::get<NumericView>(pipeline::frame_view(broad.frame).payload).contract->dtype==signal_contracts::DType::UInt16);
     CHECK(edit(33,"bits",0));
     CHECK(edit(31,"boundaries_hz",QString{"0,60,120,300,650,1250,3500,7000,16000"}));
-    CHECK(query(7,broad));CHECK(std::get<NumericView>(broad.frame.view().payload).actual[1]==56);
+    CHECK(query(7,broad));CHECK(std::get<NumericView>(pipeline::frame_view(broad.frame).payload).actual[1]==56);
 return 0;
 }
 static int projection_and_cells(NumericEditorGraphModel* model,const auto& query,const auto& edit) {
     music_gui_diagnostics::Scope trace("projection_and_cells");
 pipeline::DeliveredNumericFrame note;
     if(const auto result=broadband_projection_cells(query,edit))return result;
-    CHECK(edit(32,"notes",NumericLiteral{std::int64_t{24}}));CHECK(query(7,note));CHECK(std::get<NumericView>(note.frame.view().payload).actual[1]==32);
+    CHECK(edit(32,"notes",NumericLiteral{std::int64_t{24}}));CHECK(query(7,note));CHECK(std::get<NumericView>(pipeline::frame_view(note.frame).payload).actual[1]==32);
     auto* notes=model->delegateModel<AudioNodeModel>(32);CHECK(notes&&notes->parameter_model()->field("noteGridReadout"));
     CHECK(std::get<QString>(notes->parameter_model()->field("noteGridReadout")->read()).contains("C3"));
     CHECK(edit(6,"manual_gain",NumericLiteral{2.}));CHECK(edit(6,"mode",1));
@@ -294,14 +300,14 @@ static int music_resampler_mode(const auto& query,const auto& edit,int mode) {
     music_gui_diagnostics::edit(201,"mode",mode);
 pipeline::DeliveredNumericFrame pcm;
         CHECK(edit(201,"mode",mode));CHECK(query(201,pcm));
-        CHECK(std::get<NumericView>(pcm.frame.view().payload).contract->clock.sample_rate==32768);
+        CHECK(std::get<NumericView>(pipeline::frame_view(pcm.frame).payload).contract->clock.sample_rate==32768);
 return 0;
 }
-static int verify_music_bypass_draft(CoreApplication& app,NumericEditorGraphModel* model,const domain::NumericProcessingGraph& working,std::uint64_t revision) {
-    domain::NumericProcessingGraph exported;QString error;
+static int verify_music_bypass_draft(CoreApplication& app,NumericEditorGraphModel* model,const application::editor_graph::NumericProcessingGraph& working,std::uint64_t revision) {
+    application::editor_graph::NumericProcessingGraph exported;QString error;
     CHECK(!model->export_numeric_graph(exported,&error)&&!error.isEmpty());
     const auto applied=app.presenter().applied_numeric_graph();
-    CHECK(applied&&application::same_numeric_processing_graph(working,*applied));
+    CHECK(applied&&application::editor_graph::same_numeric_processing_graph(working,*applied));
     CHECK(!app.presenter().graph_request_pending()&&app.presenter().client().snapshot().graph_revision==revision);
     return 0;
 }
@@ -319,17 +325,17 @@ static int music_resampler_bypass_draft(CoreApplication& app,NumericEditorGraphM
     music_gui_diagnostics::event("BYPASS_RESTORE_BEGIN");
     CHECK(resampler->parameter_model()->edit("mode",original));
     music_gui_diagnostics::event("BYPASS_RESTORE_END");
-    domain::NumericProcessingGraph restored;QString error;CHECK(model->export_numeric_graph(restored,&error));
+    application::editor_graph::NumericProcessingGraph restored;QString error;CHECK(model->export_numeric_graph(restored,&error));
     return 0;
 }
 
 
-static void music_fft_literal(domain::ConfiguredProcessingNode& node,const char* key,NumericLiteral value) {
-    auto& parameters=std::get<domain::TransformProcessingParameters>(node.parameters).values;
+static void music_fft_literal(application::editor_graph::ConfiguredProcessingNode& node,const char* key,NumericLiteral value) {
+    auto& parameters=std::get<application::editor_graph::TransformProcessingParameters>(node.parameters).values;
     const auto found=std::find_if(parameters.begin(),parameters.end(),[key](const auto& field){return field.key==key;});
     if(found==parameters.end())parameters.push_back({key,value});else found->value=value;
 }
-static void music_fft_parameters(domain::ConfiguredProcessingNode& node,std::uint64_t size,double sample_rate) {
+static void music_fft_parameters(application::editor_graph::ConfiguredProcessingNode& node,std::uint64_t size,double sample_rate) {
     if(node.id==2)music_fft_literal(node,"size",size);
     if(node.id==4 || node.id==5 || node.id==30 || node.id==6)music_fft_literal(node,"fft_size",size);
     if(node.id==31 || node.id==32)music_fft_literal(node,"bin_hz",sample_rate/double(size));
@@ -338,18 +344,18 @@ static void music_fft_parameters(domain::ConfiguredProcessingNode& node,std::uin
         music_fft_literal(node,"power_bandwidth_hz",1.5*sample_rate/double(size));
     }
 }
-static int commit_music_geometry(CoreApplication& app,NumericEditorGraphModel* model,const auto& query,const domain::NumericProcessingGraph& requested,int changed_node,int observed_node) {
+static int commit_music_geometry(CoreApplication& app,NumericEditorGraphModel* model,const auto& query,const application::editor_graph::NumericProcessingGraph& requested,int changed_node,int observed_node) {
     music_gui_diagnostics::Scope trace("commit_music_geometry");
     const auto revision=app.presenter().client().snapshot().graph_revision;
-    domain::NumericProcessingGraph evaluated,executable;
-    CHECK(domain::resolve_numeric_parameter_bindings(requested,numeric_editor::limits(),evaluated,executable,changed_node));
+    application::editor_graph::NumericProcessingGraph evaluated,executable;
+    CHECK(application::editor_graph::resolve_numeric_parameter_bindings(requested,numeric_editor::limits(),evaluated,executable,changed_node));
     CHECK(model->edit_nodes(evaluated.nodes));
     CHECK(wait_until([&]{pipeline::DeliveredNumericFrame terminal,changed;
         return !app.presenter().graph_request_pending()&&app.presenter().client().snapshot().graph_revision>revision&&query(7,terminal)&&query(observed_node,changed);}));
     return 0;
 }
-static void music_text_parameter(domain::ConfiguredProcessingNode& node,const char* key,std::string value) {
-    auto& fields=std::get<domain::TransformProcessingParameters>(node.parameters).values;
+static void music_text_parameter(application::editor_graph::ConfiguredProcessingNode& node,const char* key,std::string value) {
+    auto& fields=std::get<application::editor_graph::TransformProcessingParameters>(node.parameters).values;
     const auto found=std::find_if(fields.begin(),fields.end(),[key](const auto& field){return field.key==key;});
     if(found==fields.end())fields.push_back({key,std::move(value)});else found->value=std::move(value);
 }
@@ -372,16 +378,16 @@ static int resampler_modes_and_rate(CoreApplication& app,NumericEditorGraphModel
     if(const int failure=music_resampler_bypass_draft(app,model);failure)return failure;
     // This route carries Float32; Q15 has separate PCM16 pipeline coverage.
     for(const std::string_view mode:{"existing_fir","compact_fir","speex","iir","linear","existing_fir"}) {
-        const auto choices=signal_contracts::resampler_policies();
+        const auto choices=application::editor_numeric::resampler_policies();
         const auto found=std::find_if(choices.begin(),choices.end(),[mode](const auto& choice){return choice.id==mode;});
         CHECK(found!=choices.end());
         if(const int failure=music_resampler_mode(query,edit,int(std::distance(choices.begin(),found)));failure)return failure;
     }
     if(const int failure=edit_music_rate(app,model,query,32000);failure)return failure;
-    CHECK(query(201,pcm));CHECK(std::get<NumericView>(pcm.frame.view().payload).contract->clock.sample_rate==32000);
+    CHECK(query(201,pcm));CHECK(std::get<NumericView>(pipeline::frame_view(pcm.frame).payload).contract->clock.sample_rate==32000);
     return edit_music_rate(app,model,query,32768);
 }
-static void music_window_calibration(domain::ConfiguredProcessingNode& node,signal_contracts::WindowFunction function,std::uint64_t size,double rate) {
+static void music_window_calibration(application::editor_graph::ConfiguredProcessingNode& node,signal_contracts::WindowFunction function,std::uint64_t size,double rate) {
     const auto name=std::string(signal_contracts::window_function_name(function));
     if(node.id==3)music_text_parameter(node,"function",name);
     if(node.id==5||node.id==6||node.id==30)music_text_parameter(node,"window_function",name);
@@ -419,9 +425,9 @@ pipeline::DeliveredNumericFrame fft;
     if(const auto result=resampler_modes_and_rate(app,model,query,edit))return result;
     if(const auto result=music_window_function_choices(app,model,query))return result;
     if(const auto result=edit_music_fft_geometry(app,model,query,512))return result;
-    CHECK(query(4,fft));CHECK(std::get<NumericView>(fft.frame.view().payload).actual[0]==257);
+    CHECK(query(4,fft));CHECK(std::get<NumericView>(pipeline::frame_view(fft.frame).payload).actual[0]==257);
     if(const auto result=edit_music_fft_geometry(app,model,query,4096))return result;
-    CHECK(query(4,fft));CHECK(std::get<NumericView>(fft.frame.view().payload).actual[0]==2049);
+    CHECK(query(4,fft));CHECK(std::get<NumericView>(pipeline::frame_view(fft.frame).payload).actual[0]==2049);
     CHECK(edit(4,"radix",1));CHECK(edit(4,"radix",0));
 return 0;
 }
@@ -465,9 +471,14 @@ static int render_history_image(const pipeline::DeliveredNumericFrame& history,p
     port.set_snapshot=[&](auto snapshot,bool age){image.set_snapshot(std::move(snapshot),age);};
     presentation::NumericRenderTarget target;target.image=&port;target.visible=true;
     target.axes={true,true};
-    target.presentation=presentation::audio_plot_presentation(*std::get<NumericView>(history.frame.view().payload).contract);
+    const auto view=std::get<NumericView>(pipeline::frame_view(history.frame).payload);
+    const auto limits=pipeline::core_editor_limits(numeric_editor::limits());
+    domain::OwnedProcessingContract raw;
+    CHECK(domain::own_processing_contract(*view.contract,limits.frame,limits.max_owned_metadata_bytes,raw)==signal_contracts::Status::ok);
+    const auto contract=pipeline::editor_owned_contract(std::move(raw));
+    target.presentation=presentation::audio_plot_presentation(std::get<NumericContract>(contract.view()));
     target.presentation.value_title="Quantized code (Y)";
-    CHECK(adapter.render(endpoint(7),0,target)==Status::ok);
+    CHECK(adapter.render(endpoint(7),0,target)==pipeline::SessionStatus::ok);
     CHECK(image.value_count()==512*64 && image.peak_value()>0);
     CHECK(!image.numeric_raster().isNull());
     if(!image_dir.isEmpty()){
@@ -480,10 +491,10 @@ static int render_histories(CoreApplication& app,const auto& endpoint,const QStr
     music_gui_diagnostics::Scope trace("render_histories");
     // The single research History contains 512 x (16 broadband + 48 note) UInt8 codes.
     std::uint64_t ordinal=0,filled=0;pipeline::DeliveredNumericFrame history;
-    CHECK(app.pipeline().query_numeric(endpoint(7),history,&ordinal,&filled)==Status::ok);
+    CHECK(desktop_frame_fixture::query(app.pipeline(),endpoint(7),history,&ordinal,&filled)==signal_contracts::Status::ok);
     presentation::NumericViewAdapter adapter({1,{512,96,1024*1024,{false,512*96}},{false,512*96}});
-    CHECK(adapter.bind(endpoint(7))==Status::ok);
-    CHECK(adapter.accept_history_snapshot(history,ordinal,filled)==Status::ok);
+    CHECK(adapter.bind(endpoint(7))==pipeline::SessionStatus::ok);
+    CHECK(adapter.accept_history_snapshot(history,ordinal,filled)==pipeline::SessionStatus::ok);
     return render_history_image(history,adapter,endpoint,image_dir);
 }
 
@@ -492,11 +503,11 @@ static int filled_histories(CoreApplication& app,const auto& endpoint) {
     pipeline::DeliveredNumericFrame history;
     std::uint64_t ordinal=0,filled=0;
     CHECK(wait_until([&]{music_gui_diagnostics::event("HISTORY_QUERY_BEGIN");
-        const auto status=app.pipeline().query_numeric(endpoint(7),history,&ordinal,&filled);
-        trace_music_frame(7,status,history,filled);music_gui_diagnostics::event("HISTORY_QUERY_END");return status==Status::ok&&filled==512;},16000));
-    const auto view=std::get<NumericView>(history.frame.view().payload);
-    CHECK(view.actual[0]==512 && view.actual[1]==64 && view.contract->dtype==DType::UInt8);
-    CHECK(view.contract->shape.rank==Rank::Matrix && 512*view.actual[1]==32768);
+        const auto status=desktop_frame_fixture::query(app.pipeline(),endpoint(7),history,&ordinal,&filled);
+        trace_music_frame(7,status,history,filled);music_gui_diagnostics::event("HISTORY_QUERY_END");return status==signal_contracts::Status::ok&&filled==512;},16000));
+    const auto view=std::get<NumericView>(pipeline::frame_view(history.frame).payload);
+    CHECK(view.actual[0]==512 && view.actual[1]==64 && view.contract->dtype==signal_contracts::DType::UInt8);
+    CHECK(view.contract->shape.rank==signal_contracts::Rank::Matrix && 512*view.actual[1]==32768);
     CHECK(view.storage.size()==32768);
     std::printf("Research History PASS: 512x64 UInt8, payload=%zu bytes, all 512 rows delivered\n",view.storage.size());
     return 0;
@@ -511,31 +522,31 @@ static int initial_music_delivery(CoreApplication& app,const auto& graph_id,cons
             static_cast<unsigned long long>(app.presenter().client().snapshot().graph_revision),
             QJsonDocument(app.pipeline().snapshot().diagnostics).toJson(QJsonDocument::Compact).constData());
         for(int id:{200,201,2,3,4,5,6,30,31,32,35,33,7}) {
-            pipeline::DeliveredNumericFrame frame;const auto status=app.pipeline().query_numeric(endpoint(id),frame);
-            const bool present=bool(frame.frame),available=present&&frame.frame.view().stamp.available;
+            pipeline::DeliveredNumericFrame frame;const auto status=desktop_frame_fixture::query(app.pipeline(),endpoint(id),frame);
+            const bool present=bool(frame.frame),available=present&&pipeline::frame_view(frame.frame).stamp.available;
             std::fprintf(stderr,"Node %d query=%u owner=%d available=%d finite=%d\n",id,unsigned(status),present,available,
-                status==Status::ok&&present&&available?finite_values(frame):false);
+                status==signal_contracts::Status::ok&&present&&available?finite_values(frame):false);
             pipeline::DeliveredNumericFrame tapped;std::fprintf(stderr,"Node %d current owning tap valid=%d\n",id,query(id,tapped));
         }
     }
     CHECK(initial_ready);
-    CHECK(std::get<NumericView>(pcm.frame.view().payload).contract->clock.sample_rate==32768);
-    CHECK(std::get<NumericView>(fft.frame.view().payload).actual[0]==2049);
-    CHECK(std::get<NumericView>(phase.frame.view().payload).contract->unit==NumericUnit::Radians);
-    CHECK(std::get<NumericView>(power.frame.view().payload).contract->unit==NumericUnit::SquaredAmplitude);
+    CHECK(std::get<NumericView>(pipeline::frame_view(pcm.frame).payload).contract->clock.sample_rate==32768);
+    CHECK(std::get<NumericView>(pipeline::frame_view(fft.frame).payload).actual[0]==2049);
+    CHECK(std::get<NumericView>(pipeline::frame_view(phase.frame).payload).contract->unit==signal_contracts::NumericUnit::Radians);
+    CHECK(std::get<NumericView>(pipeline::frame_view(power.frame).payload).contract->unit==signal_contracts::NumericUnit::SquaredAmplitude);
 return 0;
 }
 
-static int view_parameter_port(const domain::ConfiguredProcessingNode& configured,const domain::ProcessingPort& port) {
+static int view_parameter_port(const application::editor_graph::ConfiguredProcessingNode& configured,const application::editor_graph::ProcessingPort& port) {
     const bool piano=configured.kind=="PianoView";
-    CHECK(port.id==(piano?domain::note_first_input:domain::frequency_step_input));
+    CHECK(port.id==(piano?application::editor_graph::note_first_input:application::editor_graph::frequency_step_input));
     const auto value=std::get<NumericContract>(port.contract.view());
     CHECK(value.dtype==(piano?DType::UInt32:DType::Float64));
     CHECK(value.shape.rank==Rank::Scalar);
     CHECK(value.unit==(piano?NumericUnit::Values:NumericUnit::Hertz));
     return 0;
 }
-static int view_frequency_ports(const domain::ConfiguredProcessingNode& configured) {
+static int view_frequency_ports(const application::editor_graph::ConfiguredProcessingNode& configured) {
     for(const auto& port:configured.inputs){
         if(port.id==0)continue;
         if(const auto result=view_parameter_port(configured,port))return result;
@@ -544,8 +555,8 @@ static int view_frequency_ports(const domain::ConfiguredProcessingNode& configur
 }
 static int view_configuration_case(NumericEditorGraphModel* model,int id) {
 
-        CHECK(!domain::has_configuration_binding(model->numeric_graph(),id,domain::ConfigurationRole::SampleClock));
-        CHECK(!domain::has_configuration_binding(model->numeric_graph(),id,domain::ConfigurationRole::FrequencyGrid));
+        CHECK(!application::editor_graph::has_configuration_binding(model->numeric_graph(),id,application::editor_graph::ConfigurationRole::SampleClock));
+        CHECK(!application::editor_graph::has_configuration_binding(model->numeric_graph(),id,application::editor_graph::ConfigurationRole::FrequencyGrid));
         const auto* view=model->delegateModel<AudioNodeModel>(id);CHECK(view);
         const auto* configured=view->numeric_node();CHECK(configured);
         CHECK(std::any_of(configured->inputs.begin(),configured->inputs.end(),[](const auto& p){return p.id==0;}));
@@ -559,14 +570,14 @@ static int view_configuration_inputs(NumericEditorGraphModel* model) {
 return 0;
 }
 
-static int coefficient_wires(const domain::NumericProcessingGraph& research_graph) {
+static int coefficient_wires(const application::editor_graph::NumericProcessingGraph& research_graph) {
     CHECK(std::any_of(research_graph.edges.begin(),research_graph.edges.end(),[](const auto& e){return e.from==1000 && e.to==3 && e.input_port==0;}));
     CHECK(std::any_of(research_graph.edges.begin(),research_graph.edges.end(),[](const auto& e){return e.from==2 && e.to==1001 && e.input_port==0;}));
     CHECK(std::any_of(research_graph.edges.begin(),research_graph.edges.end(),[](const auto& e){return e.from==3 && e.to==1001 && e.input_port==1;}));
     CHECK(std::any_of(research_graph.edges.begin(),research_graph.edges.end(),[](const auto& e){return e.from==1001 && e.to==4 && e.input_port==0;}));
 return 0;
 }
-static int research_history_topology(const domain::NumericProcessingGraph& research_graph) {
+static int research_history_topology(const application::editor_graph::NumericProcessingGraph& research_graph) {
     const auto history=std::find_if(research_graph.nodes.begin(),research_graph.nodes.end(),[](const auto& n){return n.id==7;});
     CHECK(history!=research_graph.nodes.end() && history->kind=="Spectrogram");
     const auto contract=std::get<NumericContract>(history->outputs.front().contract.view());
@@ -577,7 +588,7 @@ static int research_history_topology(const domain::NumericProcessingGraph& resea
     return 0;
 }
 static int research_topology(NumericEditorGraphModel* model,const auto& initial_graph) {
-    CHECK(model->numeric_graph().execution_interval==(Ratio{1,60}));
+    CHECK(model->numeric_graph().execution_interval==(application::editor_numeric::Ratio{1,60}));
     CHECK(model->numeric_graph().graph_id==initial_graph.graph_id);
     const auto research_graph=model->numeric_graph();
     const auto coefficient_generator=std::find_if(research_graph.nodes.begin(),research_graph.nodes.end(),[](const auto& n){return n.id==3;});
@@ -599,7 +610,7 @@ static int fresh_rfft_parameter_edits(AudioNodeModel& node) {
 static int fresh_catalog_kind(NumericEditorGraphModel* model,const char* kind) {
     music_gui_diagnostics::Scope trace("fresh_catalog_kind");
         NumericEditorGraphModel fresh(model->dataModelRegistry());
-        domain::NumericProcessingGraph draft;draft.graph_id="fresh-catalog-node";
+        application::editor_graph::NumericProcessingGraph draft;draft.graph_id="fresh-catalog-node";
         auto node=numeric_editor::default_node(kind);node.id=900;draft.nodes={node};CHECK(fresh.set_numeric_graph(draft));
         auto* delegate=fresh.delegateModel<AudioNodeModel>(900);CHECK(delegate);
         if(kind==std::string_view("RFFT"))return fresh_rfft_parameter_edits(*delegate);
@@ -618,8 +629,8 @@ return 0;
 static int catalog_contracts() {
     music_gui_diagnostics::Scope trace("catalog_contracts");
     for(const auto* kind:{"RFFT","SpectrumProjection","FrequencyNormalizer","BroadbandFeatures","NoteSalience","SpectralQuantize"}) {
-        const auto node=numeric_editor::default_node(kind);domain::ResolvedProcessingNode resolved;
-        CHECK(domain::resolve_processing_node(node,numeric_editor::limits(),resolved));
+        const auto node=numeric_editor::default_node(kind);application::editor_graph::ResolvedProcessingNode resolved;
+        CHECK(application::editor_graph::resolve_processing_node(node,numeric_editor::limits(),resolved));
     }
 return 0;
 }
@@ -645,11 +656,11 @@ struct MusicFrameCache {
     }
     bool query(CoreApplication& app,const auto& endpoint,int id,pipeline::DeliveredNumericFrame& frame) {
         music_gui_diagnostics::Scope trace("endpoint_query");music_gui_diagnostics::event("ENDPOINT_QUERY_BEGIN",id);
-        if(id==7){const auto status=app.pipeline().query_numeric(endpoint(id),frame);trace_music_frame(id,status,frame);return status==Status::ok&&finite_values(frame);}
+        if(id==7){const auto status=desktop_frame_fixture::query(app.pipeline(),endpoint(id),frame);trace_music_frame(id,status,frame);return status==signal_contracts::Status::ok&&finite_values(frame);}
         {std::lock_guard lock(mutex);const auto found=latest.find(id);
             if(found==latest.end()){music_gui_diagnostics::endpoint(id,-1,false,0,0,-1);return false;}frame=found->second;}
-        trace_music_frame(id,frame.status,frame);
-        return frame.status==Status::ok&&frame.delivery.graph_revision==app.presenter().client().snapshot().graph_revision&&finite_values(frame);
+        trace_music_frame(id,pipeline::core_status(frame.status),frame);
+        return frame.status==pipeline::SessionStatus::ok&&frame.delivery.graph_revision==app.presenter().client().snapshot().graph_revision&&finite_values(frame);
     }
 };
 
@@ -666,7 +677,7 @@ static int music_control_workflow(CoreApplication& app,MainWindow* window,Numeri
 static int music_processing_workflow(CoreApplication& app,MainWindow* window,NumericEditorGraphModel* model,QMenu* menu,const QTemporaryDir& directory,const QString& input_path,const QString& saved_path,const QByteArray& original,const QString& export_path,const QString& image_dir,QString& edit_rejection) {
     music_gui_diagnostics::Scope trace("music_processing_workflow");
     const auto graph_id=model->numeric_graph().graph_id;
-    auto endpoint=[&](int id,domain::PortId port=0){return pipeline::EndpointIdentity{graph_id,id,domain::PortDirection::Output,port};};
+    auto endpoint=[&](int id,domain::PortId port=0){return pipeline::EndpointIdentity{graph_id,id,pipeline::PortDirection::Output,port};};
     MusicFrameCache cache;
     auto query=[&](int id,pipeline::DeliveredNumericFrame& frame){return cache.query(app,endpoint,id,frame);};
     std::vector<pipeline::EndpointIdentity> endpoints;
@@ -691,7 +702,7 @@ return 0;
 static int open_research_preset(CoreApplication& app,MainWindow* window,NumericEditorGraphModel* model,QMenu* menu,const auto& initial_graph) {
     music_gui_diagnostics::Scope trace("open_research_preset");
     CHECK(!menu->findChild<QAction*>("example-music-research"));
-    auto fixture=numeric_music_graph();fixture.graph_id=initial_graph.graph_id;
+    auto fixture=pipeline::editor_graph(numeric_music_graph());fixture.graph_id=initial_graph.graph_id;
     auto* editor=window->findChild<SchemeEditorWidget*>();CHECK(editor);QString error;
     const auto old_revision=app.presenter().client().snapshot().graph_revision;
     CHECK(editor->load_numeric_draft(fixture,&error));editor->initialize_default_layout();
@@ -702,10 +713,10 @@ static int open_research_preset(CoreApplication& app,MainWindow* window,NumericE
 return 0;
 }
 
-static int initial_project(const QString& input_path,domain::NumericProcessingGraph& initial_graph,QByteArray& original) {
+static int initial_project(const QString& input_path,application::editor_graph::NumericProcessingGraph& initial_graph,QByteArray& original) {
     desktop::NumericDraftPresentation display;
     display.application_settings={{"ui",QJsonObject{{"autosave_enabled",false},{"show_data_flow",true}}}};
-    initial_graph=numeric_generator_graph();initial_graph.graph_id="music-test-custom-stable";
+    initial_graph=pipeline::editor_graph(numeric_generator_graph());initial_graph.graph_id="music-test-custom-stable";
     desktop::NumericProjectDocument project;CHECK(desktop::create_numeric_project(initial_graph,display,project));
     CHECK(desktop::save_numeric_project(project,input_path));original=read(input_path);
 return 0;
@@ -733,7 +744,7 @@ static int scanner_gui_workflow(CoreApplication& app,const QTemporaryDir& direct
     if(!result)std::printf("Music scanner application menu workflow PASS (isolated offscreen)\n");
     return result;
 }
-static int music_window_workflow(CoreApplication& app,const QTemporaryDir& directory,const QString& input_path,const QString& saved_path,const QByteArray& original,const domain::NumericProcessingGraph& initial_graph,unsigned native_rate,const QString& export_path,const QString& image_dir) {
+static int music_window_workflow(CoreApplication& app,const QTemporaryDir& directory,const QString& input_path,const QString& saved_path,const QByteArray& original,const application::editor_graph::NumericProcessingGraph& initial_graph,unsigned native_rate,const QString& export_path,const QString& image_dir) {
     music_gui_diagnostics::Scope trace("music_window_workflow");
     if(const auto result=catalog_contracts())return result;
     app._ctx.file_configs.ui.autosave_enabled=false;
@@ -757,7 +768,7 @@ int main(int argc,char** argv) {
     // Preserve existing evidence exports; each repeated test still exercises Save As.
     if(!export_path.isEmpty() && QFile::exists(export_path))export_path=directory.filePath("fresh-export.json");
     const auto input_path=directory.filePath("original.json"),saved_path=directory.filePath("saved.json");
-    domain::NumericProcessingGraph initial_graph;QByteArray original;
+    application::editor_graph::NumericProcessingGraph initial_graph;QByteArray original;
     if(const auto result=initial_project(input_path,initial_graph,original))return result;
     auto encoded=input_path.toLocal8Bit();char executable[]="music_gui_tests",option[]="--config";
     char* args[]{executable,option,encoded.data(),nullptr};int count=3;

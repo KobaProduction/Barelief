@@ -1,4 +1,5 @@
-#include <bdsp_protocol/numeric_data_message.h>
+#include <graph_core/data_exchange.h>
+#include "../support/frame_access.h"
 #include "../support/numeric_transport_fixture.h"
 #include <control/numeric_routing_adapter.h>
 #include <control/numeric_desktop_host.h>
@@ -8,9 +9,9 @@
 #include <cstdio>
 using namespace transport_fixture;
 static QJsonObject advertised(NumericEngine& e,quint16 port,const char* graphId){
-    return {{"control_version",4},{"data_version",int(bdsp_protocol::numeric_data::PayloadVersion)},{"stream_port",int(port)},
+    return {{"control_version",4},{"data_version",int(graph_core::data_exchange::PayloadVersion)},{"stream_port",int(port)},
         {"publisher_incarnation",QString::number(e.snapshot().epoch)},{"graph_revision",QString::number(e.snapshot().graph_revision)},
-        {"streams",QJsonArray{QJsonObject{{"id","relay"},{"graph_id",graphId},{"node_id",1},{"direction","input"},{"port_index",0},{"payload_version",int(bdsp_protocol::numeric_data::PayloadVersion)}}}}};
+        {"streams",QJsonArray{QJsonObject{{"id","relay"},{"graph_id",graphId},{"node_id",1},{"direction","input"},{"port_index",0},{"payload_version",int(graph_core::data_exchange::PayloadVersion)}}}}};
 }
 static QJsonObject binding(QUuid provider){return {{"network",QJsonObject{{"routes",QJsonArray{QJsonObject{{"node_id",0},{"provider_uuid",provider.toString(QUuid::WithoutBraces)},{"stream_id","relay"},
     // An offline UUID must never fall through to this otherwise valid direct route.
@@ -38,14 +39,14 @@ static void worker_routing(){
     FrameProbe workerObservation(*c.local_engine(),sink(gc));
     std::uint64_t sequence=0;auto arrives=[&](std::uint64_t expected){feed(a,1,++sequence,expected);return workerObservation.equals(expected);};
     require(wait([&]{return arrives(31);},6000),"worker registry discovery and two-hop DATA4");
-    const auto baseline=workerObservation.latest().frame.view().stamp;
+    const auto baseline=pipeline::frame_view(workerObservation.latest().frame).stamp;
     require(c.subscribe_numeric_frames({sink(gc)}),"GUI-facing subscriber");
     // No processEvents or GUI callbacks here. Worker registry, control, stream
     // transports and route input must advance while the GUI thread is blocked.
     for(std::size_t i=0;i<160;++i){feed(a,1,++sequence,9007199254740993ULL+i);QThread::msleep(2);}
     QThread::msleep(250);
     require(workerObservation.equals(9007199254741152ULL),"TCP DATA4/registry routing stalls or loses pool slots with blocked GUI");
-    const auto final=workerObservation.latest().frame.view().stamp;
+    const auto final=pipeline::frame_view(workerObservation.latest().frame).stamp;
     require(final.producer_epoch==baseline.producer_epoch&&final.generation==baseline.generation,"blocked GUI burst changed producer provenance");
     const auto before=c.snapshot().graph_revision;
     // CONTROL mutation travels through a remote worker host while GUI delivery
@@ -64,8 +65,8 @@ static void routing_diagnostic(auto& rb, auto& rc, auto& fanout, std::uint64_t o
             QJsonDocument(rb.diagnostics()).toJson(QJsonDocument::Compact).constData(),QJsonDocument(rc.diagnostics()).toJson(QJsonDocument::Compact).constData(),
             (unsigned long long)fanout.snapshot().epoch,(unsigned long long)fanout.snapshot().graph_revision,(unsigned long long)observed,qPrintable(fanout.network_warning()));
         for(auto* probe:{&bObservation,&cObservation}){auto f=probe->latest();
-            std::fprintf(stderr,"probe status=%d frame=%d available=%d producer=%llu sequence=%llu\n",int(f.status),bool(f.frame),f.frame&&f.frame.view().stamp.available,
-                f.frame?(unsigned long long)f.frame.view().stamp.producer_epoch:0,f.frame?(unsigned long long)f.frame.view().stamp.sequence:0);}
+            std::fprintf(stderr,"probe status=%d frame=%d available=%d producer=%llu sequence=%llu\n",int(f.status),bool(f.frame),f.frame&&pipeline::frame_view(f.frame).stamp.available,
+                f.frame?(unsigned long long)pipeline::frame_view(f.frame).stamp.producer_epoch:0,f.frame?(unsigned long long)pipeline::frame_view(f.frame).stamp.sequence:0);}
 }
 static void replace_publisher(auto& ac, auto& ar, auto& a, auto& as, const auto& ga, const QUuid& aid, AggregatorServer& registry, std::uint64_t& sequence, const auto& endToEnd, FrameProbe& cObservation, std::uint64_t firstProducer, FrameProbe& unrelated) {
     // Replace publisher process identity while retaining its persistent directory UUID.
@@ -75,11 +76,11 @@ static void replace_publisher(auto& ac, auto& ar, auto& a, auto& as, const auto&
     ac=std::make_unique<AggregatorClient>(AggregatorClientConfig{aid,ComponentType::core,as->port(),321});
     ac->set_capabilities(advertised(*a,as->port(),"a"));ac->connect_to_aggregator_server(QHostAddress::LocalHost,registry.serverPort(),1000);sequence=0;
     require(wait([&]{return endToEnd(UINT64_MAX);},6000),"same UUID new publisher incarnation with restarted sequence");
-    require(cObservation.latest().frame.view().stamp.producer_epoch!=firstProducer,"publisher provenance was rewritten or stale");
+    require(pipeline::frame_view(cObservation.latest().frame).stamp.producer_epoch!=firstProducer,"publisher provenance was rewritten or stale");
     require(unrelated.equals(73),"publisher restart reset unrelated branch");
 }
 static void selective_retirement(auto& ac,auto& ar,auto& a,auto& as,const auto& ga,const QUuid& aid,AggregatorServer& registry,std::uint64_t& sequence,const auto& endToEnd,FrameProbe& cObservation,FrameProbe& unrelated,NumericEngine& b,AggregatorClient& directoryB,AggregatorClient& directoryC,NumericRoutingAdapter& rb,NumericRoutingAdapter& rc) {
-    const auto firstProducer=cObservation.latest().frame.view().stamp.producer_epoch;
+    const auto firstProducer=pipeline::frame_view(cObservation.latest().frame).stamp.producer_epoch;
     ac->disconnect_from_aggregator_server();as.reset();
     require(wait([&]{return directoryB.resolve_engine(aid).isEmpty()&&!cObservation.available();},6000),"offline provider propagated typed unavailable");
     feed(b,1,1,73,2);require(wait([&]{return unrelated.equals(73);}),"retirement cleared unrelated branch");
@@ -105,9 +106,9 @@ int main(int argc,char** argv){QCoreApplication app(argc,argv);try{
     for(auto* client:{ac.get(),&bc,&directoryB,&directoryC})client->connect_to_aggregator_server(QHostAddress::LocalHost,registry.serverPort(),1000);
     require(wait([&]{return !directoryB.resolve_engine(aid).isEmpty()&&!directoryC.resolve_engine(bid).isEmpty();}),"directory stream discovery");
     NumericRoutingAdapter rb(b,&directoryB),rc(c,&directoryC);require(rb.configure(binding(aid))&&rc.configure(binding(bid)),"provider routes");
-    FrameProbe bObservation(b,sink(gb)),cObservation(c,sink(gc)),unrelated(b,{"b",3,domain::PortDirection::Input,0});
+    FrameProbe bObservation(b,sink(gb)),cObservation(c,sink(gc)),unrelated(b,{"b",3,pipeline::PortDirection::Input,0});
     NumericRemoteEndpoint fanout("127.0.0.1",cs.port());connect(fanout);fanout.subscribe_numeric_frames({sink(gc)});std::uint64_t observed=0;
-    fanout.set_numeric_frame_handler([&](auto f){if(f.frame&&f.frame.view().stamp.available)observed=value(f);});
+    fanout.set_numeric_frame_handler([&](auto f){if(f.frame&&pipeline::frame_view(f.frame).stamp.available)observed=value(f);});
     std::uint64_t sequence=0;auto endToEnd=[&](std::uint64_t expected){feed(*a,1,++sequence,expected);return cObservation.equals(expected)&&observed==expected;};
     const auto relayed=wait([&]{return endToEnd(9007199254740993ULL);},6000);
     if(!relayed){

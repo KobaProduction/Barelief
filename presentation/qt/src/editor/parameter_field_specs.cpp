@@ -1,57 +1,57 @@
+#include <application/editor_contracts.h>
 #include "parameter_field_specs.h"
 #include <core_app/spectrum_projection_ui.h>
 #include <core_app/resampler_presentation.h>
-#include <domain/numeric/matrix_center.h>
 #include <QMap>
 namespace numeric_editor {
-domain::ArrayMathOperation array_operation(const domain::ConfiguredProcessingNode* node) {
-    if(!node)return domain::ArrayMathOperation::Multiply;
-    const auto* parameters=std::get_if<domain::TransformProcessingParameters>(&node->parameters);
+application::editor_graph::ArrayMathOperation array_operation(const application::editor_graph::ConfiguredProcessingNode* node) {
+    if(!node)return application::editor_graph::ArrayMathOperation::Multiply;
+    const auto* parameters=std::get_if<application::editor_graph::TransformProcessingParameters>(&node->parameters);
     if(parameters)for(const auto& field:parameters->values)if(field.key=="operation"){
         if(const auto* value=std::get_if<std::string>(&field.value))
-            if(const auto parsed=domain::array_math_operation(*value))return *parsed;
+            if(const auto parsed=application::editor_graph::array_math_operation(*value))return *parsed;
     }
-    return domain::ArrayMathOperation::Multiply;
+    return application::editor_graph::ArrayMathOperation::Multiply;
 }
 namespace {
-const char* arithmetic_input_title(domain::ArrayMathOperation operation,bool left) noexcept {
+const char* arithmetic_input_title(application::editor_graph::ArrayMathOperation operation,bool left) noexcept {
     switch(operation){
-    case domain::ArrayMathOperation::Multiply:return left?"Multiplicand":"Multiplier";
-    case domain::ArrayMathOperation::Add:return left?"Base value":"Added value";
-    case domain::ArrayMathOperation::Subtract:return left?"Minuend":"Subtrahend";
-    case domain::ArrayMathOperation::Divide:return left?"Numerator":"Denominator";
+    case application::editor_graph::ArrayMathOperation::Multiply:return left?"Multiplicand":"Multiplier";
+    case application::editor_graph::ArrayMathOperation::Add:return left?"Base value":"Added value";
+    case application::editor_graph::ArrayMathOperation::Subtract:return left?"Minuend":"Subtrahend";
+    case application::editor_graph::ArrayMathOperation::Divide:return left?"Numerator":"Denominator";
     }
     return "Values";
 }
-const char* arithmetic_output_title(domain::ArrayMathOperation operation) noexcept {
+const char* arithmetic_output_title(application::editor_graph::ArrayMathOperation operation) noexcept {
     switch(operation){
-    case domain::ArrayMathOperation::Multiply:return "Product";
-    case domain::ArrayMathOperation::Add:return "Sum";
-    case domain::ArrayMathOperation::Subtract:return "Difference";
-    case domain::ArrayMathOperation::Divide:return "Quotient";
+    case application::editor_graph::ArrayMathOperation::Multiply:return "Product";
+    case application::editor_graph::ArrayMathOperation::Add:return "Sum";
+    case application::editor_graph::ArrayMathOperation::Subtract:return "Difference";
+    case application::editor_graph::ArrayMathOperation::Divide:return "Quotient";
     }
     return "Values";
 }
 }
-const char* arithmetic_port_title(domain::ArrayMathOperation operation,bool input,bool left) noexcept {
+const char* arithmetic_port_title(application::editor_graph::ArrayMathOperation operation,bool input,bool left) noexcept {
     return input?arithmetic_input_title(operation,left):arithmetic_output_title(operation);
 }
 namespace {
-ParameterChoices array_input_choices(const domain::ConfiguredProcessingNode& node,bool automatic) {
+ParameterChoices array_input_choices(const application::editor_graph::ConfiguredProcessingNode& node,bool automatic) {
     ParameterChoices result;
     if(automatic){
-        result.values.push_back(QString::number(int(domain::ArrayTrigger::Automatic)));
+        result.values.push_back(QString::number(int(application::editor_graph::ArrayTrigger::Automatic)));
         result.labels.push_back("Automatic");
     }
-    for(const auto& port:domain::data_inputs(node)){
+    for(const auto& port:application::editor_graph::data_inputs(node)){
         result.values.push_back(QString::number(port.id));
         result.labels.push_back(arithmetic_port_title(array_operation(&node),true,
-            port.id==domain::PortId(domain::BinaryInput::Left)));
+            port.id==application::editor_graph::PortId(application::editor_graph::BinaryInput::Left)));
     }
     return result;
 }
 }
-ParameterChoices parameter_choices(const domain::ConfiguredProcessingNode& node,const QString& key) {
+ParameterChoices parameter_choices(const application::editor_graph::ConfiguredProcessingNode& node,const QString& key) {
     if(node.kind=="ArrayMultiply" && (key=="frame_input" || key=="trigger_input"))
         return array_input_choices(node,key=="trigger_input");
     return parameter_choices(QString::fromStdString(node.kind),key);
@@ -93,7 +93,7 @@ bool parameter_is_primary(const QString& kind,const QString& key) {
     };
     return fields.value(kind).contains(key);
 }
-QString numeric_array_text(const domain::NumericArray& array) {
+QString numeric_array_text(const application::editor_graph::NumericArray& array) {
     QStringList values;values.reserve(int(array.values.size()));
     for(const auto value:array.values)values.append(QString::number(value,'g',9));
     return values.join(',');
@@ -256,7 +256,7 @@ static const QMap<QString, const char *> titles{{"start_bpm","Preferred tempo, B
 namespace {
 ParameterChoices resampler_choices() {
     ParameterChoices result;
-    for(const auto& policy:signal_contracts::resampler_policies()) {
+    for(const auto& policy:application::editor_numeric::resampler_policies()) {
         result.values.append(QString::fromUtf8(policy.id.data(),int(policy.id.size())));
         result.labels.append(presentation::resampler_caption(policy.mode));
     }
@@ -327,9 +327,9 @@ ParameterChoices parameter_choices(const QString& kind,const QString& key) {
       {"ArrayMultiply/operation",{{"multiply","add","subtract","divide"},{"Multiply","Add","Subtract","Divide"}}},
       {"BroadbandFeatures/statistic",{{"sum_energy","mean_power","rms","maximum","flux"},{"Sum of spectral power values","Mean of spectral power values","Root sum of spectral power values","Maximum spectral power value","Positive spectral power flux"}}},
       {"AudioSource/source",{{"0","1"},{"System audio (loopback)","Microphone"}}},
-      {"MatrixCenter/method",{{QString::number(int(domain::MatrixCenterMethod::Mean)),
-                               QString::number(int(domain::MatrixCenterMethod::Midrange)),
-                               QString::number(int(domain::MatrixCenterMethod::ManualOffset))},
+      {"MatrixCenter/method",{{QString::number(int(application::editor_graph::MatrixCenterMethod::Mean)),
+                               QString::number(int(application::editor_graph::MatrixCenterMethod::Midrange)),
+                               QString::number(int(application::editor_graph::MatrixCenterMethod::ManualOffset))},
                               {"Subtract mean","Center between minimum and maximum","Manual offset"}}},
       {"OnsetStrength/aggregate",{{"mean","median","sum","none"},{"Mean","Median","Sum","Per-band differences"}}},
       {"FeatureAggregate/method",{{"1","2","3","4"},{"Mean","Median","Sum","Maximum"}}},

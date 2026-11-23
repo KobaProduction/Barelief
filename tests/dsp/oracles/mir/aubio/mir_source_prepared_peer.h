@@ -52,7 +52,7 @@ public:
         routes::annotate_ports(target_,schema,{"source-test",interval,setup.rate},profile_.admission.frame);
         buffers_=std::make_unique<graph_test::Buffers>(target_);
         executor_=std::make_unique<Executor>(profile_);
-        application::PreparedExecution prepared;
+        graph_core::PreparedExecution prepared;
         const auto graph=routes::definition(target_,interval);
         require(executor_->prepare_numeric(graph,{profile_.admission,profile_.resources},prepared)==graph_test::Status::ok,
                 "prepare actual source GraphExecutor route");

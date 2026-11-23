@@ -36,7 +36,7 @@ void apply_copies_latest_compatible_state() {
     run.push(1,std::span<const float>(third));run.capture.matches(std::span(&expected,1));
     auto invalid=run.graph;invalid.nodes[0].outputs[0].contract=contract(DType::UInt8,4);
     const auto* previous_plan=run.executor.plan();const auto* previous_context=run.executor.context();
-    application::PreparedExecution rejected;const auto p=profile();
+    graph_core::PreparedExecution rejected;const auto p=profile();
     require(run.executor.prepare_numeric(invalid,{p.admission,p.resources},rejected)!=Status::ok,"incompatible dtype graph rejected");
     require(run.executor.plan()==previous_plan && run.executor.context()==previous_context,"rejected prepare leaves working graph atomically owned");
     require(reference.process(fourth,expected),"source state after rejected prepare");run.push(1,std::span<const float>(fourth));run.capture.matches(std::span(&expected,1));

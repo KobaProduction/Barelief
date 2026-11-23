@@ -6,7 +6,7 @@
 #include <core_app/scheme_editor/editor_widget.h>
 #include <core_app/scheme_editor/numeric_editor_model.h>
 #include <core_app/scheme_editor/audio_node_model.h>
-#include <desktop/numeric_project_document.h>
+#include <desktop/editor_project_access.h>
 #include <QtNodes/internal/NodeGraphicsObject.hpp>
 #include <QAbstractButton>
 #include <QAction>
@@ -90,7 +90,7 @@ static void exercise_exact_parameter(ActionContext& context,QtNodes::NodeId conv
     require(type && literal,"Exact parameter controls missing");
     type->setCurrentIndex(int(signal_contracts::NumericLiteral{std::uint64_t{0}}.index()));literal->setText("18446744073709551615");literal->setModified(true);
     QMetaObject::invokeMethod(literal,"editingFinished",Qt::DirectConnection);
-    auto nan=[&]{return std::get<domain::ConverterProcessingParameters>(model->numeric_node()->parameters).policy.nan_replacement;};
+    auto nan=[&]{return std::get<application::editor_graph::ConverterProcessingParameters>(model->numeric_node()->parameters).policy.nan_replacement;};
     require(std::get<std::uint64_t>(nan())==UINT64_MAX,"Actual edit rounds UInt64");
     trigger(context.window,"undoDataFlow");require(std::get<std::uint64_t>(nan())==0,"File Undo does not undo parameter edit");
     trigger(context.window,"redoDataFlow");require(std::get<std::uint64_t>(nan())==UINT64_MAX,"File Redo loses exact parameter");
@@ -112,7 +112,7 @@ static void exercise_converter_copy(ActionContext& context,QtNodes::NodeId conve
     auto copied=copy_selected(context,converter);
     auto* source=context.graph->delegateModel<AudioNodeModel>(converter);
     auto* duplicate=context.graph->delegateModel<AudioNodeModel>(copied);
-    require(domain::same_processing_parameters(source->numeric_node()->parameters,duplicate->numeric_node()->parameters) &&
+    require(application::editor_graph::same_processing_parameters(source->numeric_node()->parameters,duplicate->numeric_node()->parameters) &&
             duplicate->parameter_on_block("numericNan"),"Copy/Paste loses exact parameter or block flag");
     trigger(context.window,"undoDataFlow");require(!context.graph->nodeExists(copied),"Paste Undo leaves node");
     trigger(context.window,"redoDataFlow");require(context.graph->nodeExists(copied),"Paste Redo loses node");
@@ -182,7 +182,7 @@ static void reject_future_presentation(ActionContext& context,const QJsonObject&
             context.editor->document()==beforeInvalid,"Future presentation mutates draft");
 }
 static void exercise_coordinate_free_preset(ActionContext& context,QtNodes::NodeId converter){
-    domain::NumericProcessingGraph typed;QString exportError;
+    application::editor_graph::NumericProcessingGraph typed;QString exportError;
     const bool exported=context.editor->numeric_draft(typed,&exportError);
     if(!exported)std::fprintf(stderr,"Typed export diagnostic: %s\n",qPrintable(exportError));
     require(exported,"Typed export failed");
@@ -261,7 +261,7 @@ static void verify_source_group(QTreeWidget& tree,const QString& kind,const char
 }
 
 static float pitch_silence_value(const AudioNodeModel& model) {
-    const auto& params=std::get<domain::TransformProcessingParameters>(model.numeric_node()->parameters);
+    const auto& params=std::get<application::editor_graph::TransformProcessingParameters>(model.numeric_node()->parameters);
     const auto value=std::find_if(params.values.begin(),params.values.end(),[](const auto& option){return option.key=="silence";});
     require(value!=params.values.end(),"Pitch DTO has explicit source silence");
     return std::get<float>(std::get<signal_contracts::NumericLiteral>(value->value));
@@ -300,7 +300,7 @@ int main(int argc,char** argv){
     try{
         QTemporaryDir temporary;require(temporary.isValid(),"Temporary directory missing");
         const auto path=temporary.filePath("project.json");
-        domain::NumericProcessingGraph empty;empty.graph_id="main";
+        application::editor_graph::NumericProcessingGraph empty;empty.graph_id="main";
         desktop::NumericDraftPresentation presentation;
         presentation.application_settings={{"ui",QJsonObject{{"autosave_enabled",false},{"pipeline_auto_apply",false},
             {"language","en"},{"show_spectrogram",false},{"show_data_flow",true}}}};

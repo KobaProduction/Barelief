@@ -27,6 +27,7 @@ void tracking(Composition& c,const librosa_rhythm::Ports& p,const librosa_rhythm
 }
 void append_librosa(Composition& c,const Config& config) {
     const auto p=librosa_rhythm::append(c.graph,c.frontend,config.frontend,config.librosa,12000);
+    c.ready_tempogram=p.fourier_real.node;
     auto onset=base("onset-strength-peaks",config.librosa);onset.outputs={events("onsets","onsets",p.onsets,"snapshot_frames",p.refresh)};
     add(c,std::move(onset),{p.mel,p.log_power,p.feature_history,p.grouped_odf,p.envelope,p.onsets});
     auto backtrack=base("onset-backtrack",config.librosa);backtrack.outputs={events("onsets","onsets",p.backtracked_onsets,"snapshot_frames",p.refresh)};

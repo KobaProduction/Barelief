@@ -1,3 +1,4 @@
+#include <application/editor_contracts.h>
 #include "literal_edit_binding.h"
 #include "core_app/scheme_editor/node_parameter_model.h"
 #include "core_app/scheme_editor/typed_parameter_helper.h"
@@ -25,7 +26,7 @@ void bind_literal_signals(const QPointer<NodeParameterModel>& guarded,const QStr
 }
 
 void refresh_clean_literal(const NodeParameterModel::Field& field,QComboBox* type,QLineEdit* edit) {
-    const auto value=std::get<signal_contracts::NumericLiteral>(field.read());
+    const auto value=std::get<application::editor_numeric::NumericLiteral>(field.read());
     // A schema integer editor can store an unsigned literal internally.
     // Keep its declared editor type rather than silently selecting the
     // hidden unsigned combo item and rejecting the next user edit.

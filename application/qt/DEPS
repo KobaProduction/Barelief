@@ -1,0 +1,9 @@
+include_rules = ['+Qt']
+specific_include_rules = {
+    r'^engine_models\.h$': [
+        '+core/runtime_state_model.h',
+        '+pipeline/numeric_delivery.h',
+        '+pipeline/owned_frame.h',
+    ],
+    r'^engine_port\.h$': ['+pipeline/engine_models.h'],
+}

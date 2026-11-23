@@ -68,8 +68,10 @@ Instrumentation/collection add overhead. Explicit runtime buffers are reported
 once by physical storage identity. Opaque kernel/backend allocations and
 allocator overhead remain unmeasured; admission totals are not process RSS.
 
-The baseline is sequential. Parallel/adaptive scheduling remains future
-research/calibration work. PC measurements establish neither an MCU15ms guarantee
+The baseline uses one thread. `--comparison-threads 2` or `4` includes the
+dispatcher in the thread budget and offloads the independent Librosa Fourier
+tempogram on owned snapshots. The measurement includes ordered commit and a
+per-task lifecycle trace. PC measurements establish neither an MCU15ms guarantee
 nor recognizer accuracy. GMD MIDI-clock references differ from perceptual beats;
 MusicNet note onsets differ from beat/tempo groundtruth. Reports cannot establish
 an unspecified accuracy target or the uniqueness of a research hypothesis.

@@ -1,7 +1,8 @@
+#include <application/editor_contracts.h>
 #include "core_app/scheme_editor/numeric_editor_model.h"
 #include "core_app/scheme_editor/audio_node_model.h"
 #include "barelief/ui_text.h"
-#include <desktop/numeric_project_document.h>
+#include <desktop/editor_project_access.h>
 #include <QJsonDocument>
 #include <QtNodes/internal/ConnectionIdUtils.hpp>
 #include <QJsonArray>
@@ -16,7 +17,6 @@
 #include <QTreeWidget>
 #include "numeric_graph_draft.h"
 #include <core_app/plot_composition.h>
-#include <domain/graph/node_factory.h>
 
 namespace numeric_editor {
 namespace {
@@ -197,12 +197,22 @@ void filter_catalog(QTreeWidget* tree,const QString& query) {
 bool registered_model(const QtNodes::NodeDelegateModelRegistry& registry,const QString& kind) {
     return registry.registeredModelCreators().contains(kind);
 }
-using namespace domain;
-using namespace signal_contracts;
+using namespace application::editor_graph;
+using namespace application::editor_numeric;
+static int capture_literal_kind(const ProcessingParameterValue& value) {
+    const auto* literal=std::get_if<NumericLiteral>(&value);
+    if(!literal)return -1;
+    return std::visit([](auto number) {
+        if constexpr(std::is_integral_v<decltype(number)>)return number==0?0:number==1?1:-1;
+        else return -1;
+    },*literal);
+}
 int capture_source_kind(const ConfiguredProcessingNode& node) {
-    if(const auto* p=std::get_if<EndpointProcessingParameters>(&node.parameters))for(const auto& value:p->values)
-        if(value.key=="source")if(const auto* literal=std::get_if<NumericLiteral>(&value.value))return std::visit([](auto v){return int(v);},*literal);
-    return 0;
+    const auto* parameters=std::get_if<EndpointProcessingParameters>(&node.parameters);
+    if(!parameters)return -1;
+    const auto source=std::find_if(parameters->values.begin(),parameters->values.end(),
+        [](const auto& value){return value.key=="source";});
+    return source==parameters->values.end()?0:capture_literal_kind(source->value);
 }
 QStringList model_catalog() {
     QStringList result;
@@ -257,7 +267,7 @@ QStringList catalog_path(const QString& kind) {
 }
 ConfiguredProcessingNode default_node(const QString& name) {
     ConfiguredProcessingNode result;
-    if(!domain::make_processing_node(name.toStdString(),0,limits(),result))return {};
+    if(!application::editor_graph::make_processing_node(name.toStdString(),0,limits(),result))return {};
     return result;
 }
 }

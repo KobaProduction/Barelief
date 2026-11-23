@@ -5,6 +5,7 @@
 #include <bit>
 #include <dsp_kernels/recursive_filter.h>
 #include <dsp_kernels/vector_normalization.h>
+#include <dsp_kernels/fourier_backend.h>
 #include <cmath>
 #include <limits>
 namespace {
@@ -130,6 +131,84 @@ void matrix_inverse_and_log(){
     require(logarithm.processor->process(std::span(&input,1),logarithm.outputs(),{})==Status::ok,"row log10");
     logarithm.expected(0,std::array<float,4>{-2,-1,0,2},2,2,1e-6f);
 }
+using dsp_kernels::FourierBackend;
+using dsp_kernels::FourierBackendFactory;
+using dsp_kernels::FourierBackendRequest;
+using dsp_kernels::FourierBackendResources;
+using dsp_kernels::FourierBackendTransform;
+constexpr FourierBackendRequest selected_inverse_request{4,FourierBackendTransform::ComplexInverse};
+class InverseProviderPlan final:public FourierBackend {
+public:
+    explicit InverseProviderPlan(std::shared_ptr<unsigned> calls):calls_(std::move(calls)){}
+    bool process(std::span<const float> input,std::span<float> output) noexcept override {
+        if(!dsp_kernels::fourier_backend_call_valid(selected_inverse_request,input,output))return false;
+        if(!std::all_of(input.begin()+2,input.end(),[](float x){return x==0;}))return false;
+        ++*calls_;
+        for(std::size_t i=0;i<4;++i){output[2*i]=input[0]/4;output[2*i+1]=input[1]/4;}
+        return true;
+    }
+    FourierBackendResources resources() const noexcept override {return {sizeof(InverseProviderPlan),sizeof(InverseProviderPlan)+2048,16,32};}
+    std::unique_ptr<FourierBackend> clone() const override {return std::make_unique<InverseProviderPlan>(*this);}
+private:
+    std::shared_ptr<unsigned> calls_;
+};
+class InverseProvider final:public FourierBackendFactory {
+public:
+    explicit InverseProvider(bool available=true):available_(available){}
+    const char* id() const noexcept override {return "test-complex-inverse-only";}
+    bool query(FourierBackendRequest request,FourierBackendResources& out) const noexcept override {
+        if(!available_ || request!=selected_inverse_request)return false;
+        out=InverseProviderPlan(calls).resources();return true;
+    }
+    std::unique_ptr<FourierBackend> prepare(FourierBackendRequest request) const override {
+        FourierBackendResources resources;
+        if(!query(request,resources))return {};
+        ++preparations;return std::make_unique<InverseProviderPlan>(calls);
+    }
+    const std::shared_ptr<unsigned> calls=std::make_shared<unsigned>();
+    mutable unsigned preparations=0;
+private:
+    bool available_;
+};
+ConfiguredProcessingNode inverse_selection(const OwnedProcessingContract& input,std::string id) {
+    TransformProcessingParameters settings{{size_parameter("fft_size",4),{"backend_id",std::move(id)}}};
+    return array_node("InverseFourier",input,std::move(settings),&input);
+}
+void inverse_backend_admission(const ConfiguredProcessingNode& node,const NumericRuntimeProfile& runtime,bool supported) {
+    const auto graph=graph_for(node);
+    GraphExecutor executor{runtime};
+    graph_core::PreparedExecution prepared;
+    const auto status=executor.prepare_numeric(graph,{runtime.admission,runtime.resources},prepared);
+    require((status==Status::ok)==supported,"graph preparation honors inverse provider admission");
+}
+void selected_inverse_provider(){
+    const auto input=contract(DType::Float32,4);
+    auto provider=std::make_shared<InverseProvider>();
+    auto runtime=profile();runtime.additional_fourier_backends={provider};
+    const auto selected=inverse_selection(input,provider->id());
+    inverse_backend_admission(selected,runtime,true);
+    const auto absent=inverse_selection(input,"unregistered-test-backend");
+    inverse_backend_admission(absent,runtime,false);
+    auto malformed=selected;
+    std::get<TransformProcessingParameters>(malformed.parameters).values.back().value=true;
+    inverse_backend_admission(malformed,runtime,false);
+    auto unavailable=runtime;unavailable.additional_fourier_backends={std::make_shared<InverseProvider>(false)};
+    inverse_backend_admission(selected,unavailable,false);
+    auto budget=runtime;budget.resources.maximum.scratch_bytes=1024;
+    inverse_backend_admission(selected,budget,false);
+    require(provider->preparations>0,"graph prepared the selected ComplexInverse provider");
+    ArrayOperation operation(array_node("InverseFourier",input,TransformProcessingParameters{{size_parameter("fft_size",4)}},&input));
+    std::shared_ptr<const NumericOperationDescriptor> descriptor;
+    const auto view=numeric_operation_node_view(resolved(selected));
+    require(runtime.operation_factory->describe(view,descriptor)==Status::ok,"describe selected inverse settings");
+    require(runtime.operation_factory->prepare(std::move(descriptor),numeric_operation_profile(runtime),operation.processor)==Status::ok,
+        "prepare inverse-only provider without a forward plan");
+    const std::array<float,4> real{4,0,0,0},imaginary{8,0,0,0};
+    const std::array inputs{operation.input(0,std::span<const float>(real)),operation.input(1,std::span<const float>(imaginary))};
+    require(operation.processor->process(inputs,operation.outputs(),{})==Status::ok && *provider->calls==1,"execute selected ComplexInverse provider");
+    operation.expected(0,std::array{1.f,1.f,1.f,1.f},4,1);
+    operation.expected(1,std::array{2.f,2.f,2.f,2.f},4,1);
+}
 void renewal_tick_grid(){
     const std::array contracts{contract(DType::Float32,128),contract(DType::Float32,1,true),contract(DType::Float32,1,true)};
     const float rate=44100.f/1024.f,resolution=1.f/(2*rate);
@@ -165,6 +244,6 @@ void expansion_and_quantile(){
 }
 }
 int main(){
-    explicit_filter_state();state_rejection_is_atomic();matrix_normalization();matrix_correlation();fixed_vector_correlation();explicit_reduction_order();matrix_inverse_and_log();renewal_tick_grid();expansion_and_quantile();
+    explicit_filter_state();state_rejection_is_atomic();matrix_normalization();matrix_correlation();fixed_vector_correlation();explicit_reduction_order();matrix_inverse_and_log();selected_inverse_provider();renewal_tick_grid();expansion_and_quantile();
     std::puts("common array processing PASS");
 }

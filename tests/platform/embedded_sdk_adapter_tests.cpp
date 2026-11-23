@@ -4,7 +4,7 @@
 #include <array>
 #include <algorithm>
 #include <cerrno>
-using signal_contracts::Status;
+using graph_core::frames::Status;
 namespace {
 int socket_result=3,uart_result=2;
 bool event_pending=false,fail_flags=false;uart_event_type_t event_type=UART_FIFO_OVF;

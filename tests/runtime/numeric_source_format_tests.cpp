@@ -1,10 +1,32 @@
 #include <desktop/numeric_source_format.h>
 #include <desktop/numeric_project_document.h>
+#include <desktop/editor_project_access.h>
 #include <domain/graph/node_factory.h>
 #include <core_app/numeric_default_graph.h>
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <new>
 #include <stdexcept>
+
+namespace {
+thread_local std::size_t* maximum_allocation=nullptr;
+struct AllocationProbe {
+    std::size_t maximum=0;
+    AllocationProbe(){maximum_allocation=&maximum;}
+    ~AllocationProbe(){maximum_allocation=nullptr;}
+};
+}
+void* operator new(std::size_t bytes) {
+    if(auto* maximum=maximum_allocation)*maximum=std::max(*maximum,bytes);
+    if(auto* memory=std::malloc(bytes?bytes:1))return memory;
+    throw std::bad_alloc();
+}
+void* operator new[](std::size_t bytes){return ::operator new(bytes);}
+void operator delete(void* memory) noexcept {std::free(memory);}
+void operator delete[](void* memory) noexcept {std::free(memory);}
+void operator delete(void* memory,std::size_t) noexcept {std::free(memory);}
+void operator delete[](void* memory,std::size_t) noexcept {std::free(memory);}
 
 namespace {
 using namespace domain;
@@ -110,8 +132,60 @@ void owning_profile_limits() {
     restrictive_profile_is_atomic(bounded);
 }
 
+namespace eg=application::editor_graph;
+namespace en=application::editor_numeric;
+constexpr eg::ProcessingAdmissionLimits editor_limits{8,0,16,32,256,65536,{8,32768,65536,16384,256,8192}};
+constexpr eg::ConfigurationBinding frequency_grid{13,14,eg::ConfigurationRole::FrequencyGrid,eg::ConfigurationRole::FrequencyGrid};
+constexpr eg::ConfigurationBinding sample_clock{13,14,eg::ConfigurationRole::SampleClock,eg::ConfigurationRole::SampleClock};
+constexpr std::size_t legacy_count=262144,legacy_bytes=legacy_count*sizeof(eg::ConfigurationBinding);
+eg::NumericProcessingGraph editor_capture_graph() {
+    eg::NumericProcessingGraph draft;
+    draft.graph_id="editor-native-format";
+    draft.nodes.resize(2);
+    require(bool(eg::make_processing_node("AudioSource",13,editor_limits,draft.nodes[0])),"editor source factory");
+    require(bool(eg::make_processing_node("AudioLineView",14,editor_limits,draft.nodes[1])),"editor view factory");
+    draft.configuration_bindings.assign(legacy_count,frequency_grid);
+    draft.configuration_bindings.back()=sample_clock;
+    return draft;
+}
+bool editor_source_uses(const eg::NumericProcessingGraph& draft,std::uint32_t rate) {
+    const auto outputs=eg::data_outputs(draft.nodes.front());
+    return outputs.size()==2 && std::all_of(outputs.begin(),outputs.end(),[=](const auto& port) {
+        return std::get<en::NumericContract>(port.contract.view()).clock.sample_rate==rate;
+    });
+}
+void editor_source_format_keeps_durable_links() {
+    auto draft=editor_capture_graph();
+    const auto* original=draft.configuration_bindings.data();
+    AllocationProbe allocations;
+    require(desktop::resolve_numeric_source_format(draft,13,44100,2,editor_limits),"editor must budget only executable bindings");
+    require(allocations.maximum<legacy_bytes,"editor allocated a Core copy of durable-only bindings");
+    require(draft.configuration_bindings.data()==original&&draft.configuration_bindings.size()==legacy_count&&
+            draft.configuration_bindings.front()==frequency_grid&&draft.configuration_bindings.back()==sample_clock,
+            "editor changed durable presentation bindings");
+    require(editor_source_uses(draft,44100),"editor did not publish the resolved source format");
+}
+void editor_source_format_rejects_executable_binding_budget() {
+    auto draft=editor_capture_graph();
+    require(desktop::resolve_numeric_source_format(draft,13,44100,2,editor_limits),"initialize editor source format");
+    draft.configuration_bindings.back().to=99;
+    const auto* original=draft.configuration_bindings.data();
+    desktop::NumericSourceFormatDiagnostic diagnostic;
+    AllocationProbe allocations;
+    require(!desktop::resolve_numeric_source_format(draft,13,48000,2,editor_limits,nullptr,&diagnostic)&&
+            diagnostic.error==desktop::NumericSourceFormatError::AdmissionLimit,"editor must count unknown destinations as executable");
+    auto one_link=editor_limits;one_link.max_edges=1;
+    require(!desktop::resolve_numeric_source_format(draft,13,48000,2,one_link,nullptr,&diagnostic)&&
+            diagnostic.route&&diagnostic.route->error==eg::ProcessingError::MissingEndpoint,
+            "editor must preserve invalid destination diagnostics within the edge budget");
+    require(allocations.maximum<legacy_bytes&&draft.configuration_bindings.data()==original&&
+            draft.configuration_bindings.back().to==99&&editor_source_uses(draft,44100),
+            "editor copied durable bindings or published a rejected source format");
+}
+
 }
 int main(){
-    try{no_implicit_retuning();declared_source_rate_bounds();incompatible_route_is_atomic();removed_channel_refuses_atomically();owning_profile_limits();return 0;}
+    try{no_implicit_retuning();declared_source_rate_bounds();incompatible_route_is_atomic();removed_channel_refuses_atomically();owning_profile_limits();
+        editor_source_format_keeps_durable_links();editor_source_format_rejects_executable_binding_budget();return 0;}
     catch(const std::exception& error){std::fprintf(stderr,"FAIL native format: %s\n",error.what());return 1;}
 }

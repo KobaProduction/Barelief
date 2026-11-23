@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('quick','dsp','node','pipeline','ui','capture','network','integration','performance','full')]
+    [ValidateSet('quick','unit','dsp','node','pipeline','ui','capture','network','integration','performance','full')]
     [string]$Profile = 'quick',
     [string]$BuildDirectory = 'cmake-build-release',
     [string]$CTest = 'ctest',
@@ -19,9 +19,7 @@ if ($TestName.Count) {
         default { $Profile.ToLowerInvariant() }
     }
     $testArgs += @('-L', "^$label`$")
-    if ($Profile -eq 'quick') {
-        $testArgs += @('-LE', '^(integration|audit|native|long)$')
-    } elseif ($Profile -eq 'node') {
+    if ($Profile -eq 'node') {
         $testArgs += @('-LE', '^(integration|ui|audit|native|long)$')
     } elseif ($Profile -eq 'dsp') {
         $testArgs += @('-LE', '^(ui|native|graphics|performance|device|integration)$')

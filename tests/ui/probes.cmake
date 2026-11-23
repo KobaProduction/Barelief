@@ -1,14 +1,14 @@
-# Opt-in native graph capture; deliberately not registered as an offscreen CTest.
-# The same harness can be injected into the pre-QML checkout for A/B evidence.
-if(BUILD_GUI AND NOT BUILD_DSP_ONLY AND NOT BUILD_PORTABLE_SDK)
+if(BUILD_GUI AND NOT BUILD_DSP_ONLY AND NOT BUILD_PORTABLE_SDK AND NOT BUILD_BARELIEF_CORE)
+# Keep the compact renderer check on the offscreen backend in every test configuration.
 add_executable(compact_spectrogram_tests ui/compact_spectrogram_tests.cpp)
 target_link_libraries(compact_spectrogram_tests PRIVATE barelief desktop_numeric_defaults desktop_gui_composition)
 deploy_desktop_runtime(compact_spectrogram_tests)
 add_test(NAME compact_spectrogram_tests COMMAND compact_spectrogram_tests)
 get_filename_component(compact_test_platform_path "${Qt6_DIR}/../../../plugins/platforms" ABSOLUTE)
-set_tests_properties(compact_spectrogram_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORM_PLUGIN_PATH=${compact_test_platform_path};QT_FORCE_STDERR_LOGGING=1" TIMEOUT 20)
+set_tests_properties(compact_spectrogram_tests PROPERTIES LABELS "numeric;ui;integration" ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORM_PLUGIN_PATH=${compact_test_platform_path};QT_FORCE_STDERR_LOGGING=1" TIMEOUT 20)
 add_executable(telemetry_probe ui/telemetry_probe.cpp)
 target_link_libraries(telemetry_probe PRIVATE runtime_performance)
+# Opt-in native graph capture. This harness also supports A/B evidence.
 add_executable(graph_visual_compare ui/graph_visual_compare.cpp)
 target_link_libraries(graph_visual_compare PRIVATE desktop_gui_composition Qt6::Test)
 target_compile_definitions(graph_visual_compare PRIVATE NUMERIC_QML)

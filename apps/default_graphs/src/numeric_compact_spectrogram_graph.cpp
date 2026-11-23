@@ -1,13 +1,14 @@
 #include <core_app/numeric_default_graph.h>
 #include "example_builder.h"
 #include "compact_spectrogram_frequency_profile.h"
-#include <dsp_kernels/musical_features.h>
+#include <graph_core/preset_configuration.h>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 namespace {
+using graph_core::preset_graph::literal;
 using namespace domain;
-using namespace signal_contracts;
+using namespace graph_core::frames;
 constexpr std::uint64_t fft_size=4096,rate=36000,hop=600;
 constexpr std::uint64_t capture_packet_samples=1024;
 constexpr double bin_hz=double(rate)/fft_size;
@@ -67,34 +68,32 @@ void spectrogram_positions(NumericExampleGraph& result) {
 }
 void converter(examples::Builder& b,NodeId id,NodeId from,bool integer) {
     b.chain(id,"Converter",from);
-    auto data=b.output(from).view();auto output=std::get<NumericContract>(data);
+    auto data=describe(b.output(from));auto output=std::get<NumericContract>(data);
     output.dtype=integer?DType::Int16:DType::Float32;
     output.representation.normalization=integer?Normalization::SignedUnit:Normalization::FloatUnit;
     output.representation.alignment=integer?alignof(std::int16_t):alignof(float);
-    auto& policy=std::get<ConverterProcessingParameters>(b.node(id).parameters).policy;
-    policy.scaling.mode=integer?ScaleMode::PcmDenormalize:ScaleMode::PcmNormalize;
-    policy.precision_loss=PrecisionLoss::AllowDeclared;policy.overflow=Overflow::Saturate;
-    if(own_processing_contract(output,b.limits.frame,b.limits.max_owned_metadata_bytes,b.node(id).outputs[0].contract)!=Status::ok)
+    graph_core::preset_graph::configure_pcm_conversion(std::get<ConverterProcessingParameters>(b.node(id).parameters),integer);
+    if(graph_core::preset_graph::own_contract(output,b.limits,b.node(id).outputs[0].contract)!=Status::ok)
         throw std::runtime_error("Spectrogram PCM conversion contract");
     b.derive(id);
 }
 void normalized_source(examples::Builder& b,NodeId id) {
-    auto value=b.output(id).view();auto& pcm=std::get<NumericContract>(value);
+    auto value=describe(b.output(id));auto& pcm=std::get<NumericContract>(value);
     pcm.unit=NumericUnit::NormalizedAmplitude;pcm.representation.normalization=Normalization::FloatUnit;
     pcm.shape.extents[0].minimum=1;
     if(id!=1)pcm.shape.extents[0].maximum=capture_packet_samples;
-    if(own_processing_contract(value,b.limits.frame,b.limits.max_owned_metadata_bytes,b.node(id).outputs[0].contract)!=Status::ok)
+    if(graph_core::preset_graph::own_contract(value,b.limits,b.node(id).outputs[0].contract)!=Status::ok)
         throw std::runtime_error("Spectrogram normalized source contract");
 }
 OwnedProcessingContract selector_envelope(examples::Builder& b) {
-    auto envelope=b.output(13).view();std::get<NumericContract>(envelope).shape.extents[0]={1,capture_packet_samples};
+    auto envelope=describe(b.output(13));std::get<NumericContract>(envelope).shape.extents[0]={1,capture_packet_samples};
     OwnedProcessingContract pcm;
-    if(own_processing_contract(envelope,b.limits.frame,b.limits.max_owned_metadata_bytes,pcm)!=Status::ok)throw std::runtime_error("Spectrogram selector envelope");
+    if(graph_core::preset_graph::own_contract(envelope,b.limits,pcm)!=Status::ok)throw std::runtime_error("Spectrogram selector envelope");
     return pcm;
 }
 void selector(examples::Builder& b) {
     for(const auto id:{1,13,14})normalized_source(b,id);
-    b.add(200,"InputSelector",examples::transform({{"selected_input",NumericLiteral{std::uint64_t{0}}},{"channels_per_stream",NumericLiteral{std::uint64_t{2}}}}));
+    b.add(200,"InputSelector",examples::transform({{"selected_input",literal(std::uint64_t{0})},{"channels_per_stream",literal(std::uint64_t{2})}}));
     const auto pcm=selector_envelope(b);
     b.node(200).inputs.clear();b.node(200).outputs={{0,PortDirection::Output,pcm},{1,PortDirection::Output,b.output(13,sample_rate_output)}};
     unsigned stream=0;
@@ -105,12 +104,12 @@ void selector(examples::Builder& b) {
 }
 void sources(examples::Builder& b) {
     b.add(1,"SignalGenerator");b.add(16,"SampleClock");b.node(1).clock_node=16;b.configuration(16,1);
-    b.add(13,"AudioSource",EndpointProcessingParameters{{{"source",NumericLiteral{std::int64_t{0}}},{"output_count",NumericLiteral{std::uint64_t{1}}}}});
-    b.add(14,"AudioSource",EndpointProcessingParameters{{{"source",NumericLiteral{std::int64_t{1}}},{"output_count",NumericLiteral{std::uint64_t{1}}}}});
+    b.add(13,"AudioSource",EndpointProcessingParameters{{{"source",literal(std::int64_t{0})},{"output_count",literal(std::uint64_t{1})}}});
+    b.add(14,"AudioSource",EndpointProcessingParameters{{{"source",literal(std::int64_t{1})},{"output_count",literal(std::uint64_t{1})}}});
     selector(b);
 }
 void amplitude(examples::Builder& b) {
-    b.add(5,"AmplitudePhase",examples::transform({{"representation",std::string{"peak_amplitude"}},{"sample_rate",NumericLiteral{rate}},{"real_endpoints",true}}));
+    b.add(5,"AmplitudePhase",examples::transform({{"representation",std::string{"peak_amplitude"}},{"sample_rate",literal(rate)},{"real_endpoints",true}}));
     b.connect(4,5);b.connect(4,5,1,1);b.derive(5);
     b.connect(1000,5,0,window_size_input);
     b.connect(3,5,0,window_coefficients_input);
@@ -118,19 +117,19 @@ void amplitude(examples::Builder& b) {
 }
 void frontend(examples::Builder& b) {
     converter(b,201,200,true);
-    b.chain(202,"PcmResampler",201,examples::transform({{"mode",std::string{"speex_q15"}},{"output_rate",NumericLiteral{rate}},{"quality",NumericLiteral{std::uint64_t{5}}}}));
+    b.chain(202,"PcmResampler",201,examples::transform({{"mode",std::string{"speex_q15"}},{"output_rate",literal(rate)},{"quality",literal(std::uint64_t{5})}}));
     b.connect(200,202,1,input_sample_rate_input);
-    b.chain(2,"FrameBuffer",202,examples::transform({{"size",NumericLiteral{fft_size}},{"hop_samples",NumericLiteral{hop}}}));
+    b.chain(2,"FrameBuffer",202,examples::transform({{"size",literal(fft_size)},{"hop_samples",literal(hop)}}));
     converter(b,203,2,false);
     b.chain(1000,"ArrayLength",2);
-    b.chain(3,"WindowFunction",1000,examples::transform({{"size",NumericLiteral{fft_size}},{"function",std::string{"hann"}},{"periodic",true}}));
+    b.chain(3,"WindowFunction",1000,examples::transform({{"size",literal(fft_size)},{"function",std::string{"hann"}},{"periodic",true}}));
     b.add(1001,"ArrayMultiply");b.connect(203,1001);b.connect(3,1001,0,1);b.derive(1001);
 }
 void magnitude_projection(examples::Builder& b) {
-    b.chain(4,"RFFT",1001,examples::transform({{"fft_size",NumericLiteral{fft_size}},{"sample_rate",NumericLiteral{rate}}}));
+    b.chain(4,"RFFT",1001,examples::transform({{"fft_size",literal(fft_size)},{"sample_rate",literal(rate)}}));
     b.connect(202,4,sample_rate_output,target_sample_rate_input);
     b.chain(5,"SpectrumProjection",4,examples::transform({{"representation",std::string{"peak_amplitude"}},
-        {"fft_size",NumericLiteral{fft_size}},{"sample_rate",NumericLiteral{rate}},{"normalize",true},
+        {"fft_size",literal(fft_size)},{"sample_rate",literal(rate)},{"normalize",true},
         {"periodic",true},{"window_function",std::string{"hann"}},{"real_endpoints",true}}));
     b.connect(202,5,sample_rate_output,target_sample_rate_input);
 }
@@ -139,22 +138,22 @@ void compensation(examples::Builder& b,bool include_dc=false) {
     const auto& gains=spectrogram_profile::kBillboardGain36k;
     const auto first=gains.begin()+!include_dc;
     b.chain(1005,"ArrayFill",1004,examples::transform({{"values",NumericArray{{first,gains.end()}}},
-        {"size",NumericLiteral{std::uint64_t(gains.end()-first)}}}));
-    b.add(15,"ArrayMultiply",examples::transform({{"frame_input",NumericLiteral{std::uint64_t{1}}}}));
+        {"size",literal(std::uint64_t(gains.end()-first))}}));
+    b.add(15,"ArrayMultiply",examples::transform({{"frame_input",literal(std::uint64_t{1})}}));
     b.connect(1005,15);b.connect(5,15,0,1);b.derive(15);
 }
 void broadband(examples::Builder& b,std::uint64_t first_bin) {
     b.chain(31,"BroadbandFeatures",15,examples::transform({{"statistic",std::string{"maximum"}},{"boundaries_hz",rhythm_boundaries()},
-        {"first_bin",NumericLiteral{first_bin}},{"bin_hz",NumericLiteral{bin_hz}}}));
+        {"first_bin",literal(first_bin)},{"bin_hz",literal(bin_hz)}}));
     b.connect(1003,31,0,frequency_step_input);
 }
 void quantize(examples::Builder& b,NodeId input) {
-    b.chain(33,"SpectralQuantize",input,examples::transform({{"bits",NumericLiteral{std::uint64_t{8}}},{"min_value",NumericLiteral{0.}},{"max_value",NumericLiteral{1.}}}));
+    b.chain(33,"SpectralQuantize",input,examples::transform({{"bits",literal(std::uint64_t{8})},{"min_value",literal(0.)},{"max_value",literal(1.)}}));
 }
 void features(examples::Builder& b) {
     broadband(b,1);
-    b.chain(32,"NoteSpectrum",15,examples::transform({{"first_midi",NumericLiteral{std::uint64_t{first_note_midi}}},{"last_midi",NumericLiteral{std::uint64_t{last_note_midi}}},
-        {"first_bin",NumericLiteral{std::uint64_t{1}}},{"bin_hz",NumericLiteral{bin_hz}},{"input_representation",std::string{"peak_amplitude"}}}));
+    b.chain(32,"NoteSpectrum",15,examples::transform({{"first_midi",literal(std::uint64_t{first_note_midi})},{"last_midi",literal(std::uint64_t{last_note_midi})},
+        {"first_bin",literal(std::uint64_t{1})},{"bin_hz",literal(bin_hz)},{"input_representation",std::string{"peak_amplitude"}}}));
     b.connect(1003,32,0,frequency_step_input);
     b.add(35,"ArrayConcat");b.connect(31,35);b.connect(32,35,0,1);b.derive(35);
     quantize(b,35);
@@ -163,7 +162,7 @@ void features(examples::Builder& b) {
     b.chain(9,"AudioSurfaceView",7);
 }
 void classic_view(examples::Builder& b) {
-    b.chain(10,"SpectralQuantize",15,examples::transform({{"bits",NumericLiteral{std::uint64_t{8}}},{"min_value",NumericLiteral{0.}},{"max_value",NumericLiteral{1.}}}));
+    b.chain(10,"SpectralQuantize",15,examples::transform({{"bits",literal(std::uint64_t{8})},{"min_value",literal(0.)},{"max_value",literal(1.)}}));
     b.chain(11,"Spectrogram",10,HistoryProcessingParameters{64});
     b.chain(12,"ClassicSpectrogramView",11);
 }
@@ -186,7 +185,7 @@ constexpr examples::BeatStages compact_beat{
     .db=2101,.onset=2102,.aggregate=2103,.history=2104,.stride=2105,.length=2106,
     .acf=2107,.tempo=2108,.beats=2109};
 void add_beat(examples::Builder& b,const examples::BeatStages& stages) {
-    b.add(stages.hop_source,"UInt32Constant",EndpointProcessingParameters{{{"value",NumericLiteral{hop}}}});
+    b.add(stages.hop_source,"UInt32Constant",EndpointProcessingParameters{{{"value",literal(hop)}}});
     examples::add_beat_stages(b,stages);
 }
 void beat_views(examples::Builder& b) {
@@ -197,10 +196,9 @@ void beat_views(examples::Builder& b) {
 void compact_layout(NumericExampleGraph& result) {
     rhythm_labels(result);spectrogram_positions(result);
     const auto edges=rhythm_boundaries();const std::vector<double> frequencies(edges.values.begin(),edges.values.end());
-    dsp_kernels::BroadbandFeatures layout;
-    if(!layout.prepare(2048,bin_hz,frequencies,dsp_kernels::BandStatistic::Maximum,1))throw std::runtime_error("Research frequency layout");
-    const auto centers=layout.centers_hz();
-    result.compact_layouts.push_back({8,{centers.begin(),centers.end()},first_note_midi});
+    auto centers=graph_core::preset_configuration::broadband_centers(2048,bin_hz,frequencies,1);
+    if(!centers)throw std::runtime_error("Research frequency layout");
+    result.compact_layouts.push_back({8,std::move(*centers),first_note_midi});
 }
 void beat_layout(NumericExampleGraph& result) {
     std::erase_if(result.positions,[](const auto& position){return position.node>=10 && position.node<=12;});

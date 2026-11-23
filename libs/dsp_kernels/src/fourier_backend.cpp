@@ -43,8 +43,11 @@ bool fourier_backend_sizes(FourierBackendRequest request,std::size_t& input,std:
     const auto n=request.samples;
     if(!n || n>(std::numeric_limits<std::size_t>::max()-2)/2 ||
        unsigned(request.transform)>unsigned(FourierBackendTransform::ComplexInverse))return false;
-    if(real_transform(request.transform) && (n<2 || n%2))return false;
-    input=real_transform(request.transform)?n:2*n;output=real_transform(request.transform)?n+2:2*n;
+    const bool real=real_transform(request.transform);
+    if(request.real_packing==FourierRealPacking::EvenHalfSpectrum){
+        if(real && (n<2 || n%2))return false;
+    }else if(!real || request.real_packing!=FourierRealPacking::FlexibleHalfSpectrum)return false;
+    input=real?n:2*n;output=real?2*(n/2+1):2*n;
     if(request.transform==FourierBackendTransform::RealInverse)std::swap(input,output);
     return true;
 }
@@ -58,7 +61,8 @@ template<class T>
 bool valid_call(FourierBackendRequest request,std::span<const T> input,std::span<T> output) noexcept {
     if(!valid_buffers(request,input,output))return false;
     if(!std::all_of(input.begin(),input.end(),[](T value){return std::isfinite(value);}))return false;
-    return request.transform!=FourierBackendTransform::RealInverse || (input[1]==0 && input[request.samples+1]==0);
+    return request.transform!=FourierBackendTransform::RealInverse ||
+        (input[1]==0 && (request.samples%2 || input.back()==0));
 }
 }
 bool fourier_backend_call_buffers_valid(FourierBackendRequest request,std::span<const float> input,std::span<float> output) noexcept {
@@ -129,6 +133,18 @@ bool PreparedFourierBackend::state_compatible(const PreparedFourierBackend& othe
 }
 bool PreparedFourierBackend::process(std::span<const float> input,std::span<float> output) noexcept {
     return backend_ && !float64_ && backend_->process(input,output);
+}
+bool PreparedFourierBackend::process_split(std::span<const float> real,std::span<const float> imaginary,
+    std::span<float> staging,std::span<float> output) noexcept {
+    if(!backend_ || float64_ || real_transform(request_.transform) || real.size()!=request_.samples ||
+        (!imaginary.empty() && imaginary.size()!=real.size()))return false;
+    if(!fourier_backend_call_buffers_valid(request_,staging,output) || !disjoint(real,staging) ||
+        (!imaginary.empty() && !disjoint(imaginary,staging)))return false;
+    for(std::size_t i=0;i<real.size();++i){
+        staging[2*i]=real[i];
+        staging[2*i+1]=imaginary.empty()?0.f:imaginary[i];
+    }
+    return backend_->process(staging,output);
 }
 bool PreparedFourierBackend::process(std::span<const double> input,std::span<double> output) noexcept {
     return backend_ && float64_ && backend_->process(input,output);

@@ -1,3 +1,6 @@
+#include <pipeline/graph_value_access.h>
+#include <desktop/editor_project_access.h>
+#include "../support/frame_access.h"
 #include "isolated_gui_platform.h"
 #include "../support/synthetic_capture.h"
 #include "editor_ui_test_fixture.h"
@@ -126,10 +129,10 @@ public:
     }
     void verify_reorder(QtNodes::NodeId id,QtNodes::PortType side,QtNodes::PortIndex from,QtNodes::PortIndex to,
                         QPoint start,QPoint end,const std::unordered_set<QtNodes::ConnectionId>& edges,
-                        const domain::ProcessingParameters& parameters,int undo,AudioNodeModel& delegate){
+                        const application::editor_graph::ProcessingParameters& parameters,int undo,AudioNodeModel& delegate){
         const auto order=delegate.visual_port_order(side);
-        if(order.front()!=from || model.allConnectionIds(id)!=edges || !domain::same_processing_parameters(parameters,delegate.numeric_node()->parameters))std::fprintf(stderr,"Alt reorder node=%u start=%d,%d end=%d,%d first=%u from=%u edges=%d parameters=%d undo=%d/%d\n",unsigned(id),start.x(),start.y(),end.x(),end.y(),unsigned(order.front()),unsigned(from),int(model.allConnectionIds(id)==edges),int(domain::same_processing_parameters(parameters,delegate.numeric_node()->parameters)),undo,editor.history().index());
-        require(order.front()==from && model.allConnectionIds(id)==edges && domain::same_processing_parameters(parameters,delegate.numeric_node()->parameters),"Alt port reorder changed stable wiring or DSP parameters");
+        if(order.front()!=from || model.allConnectionIds(id)!=edges || !application::editor_graph::same_processing_parameters(parameters,delegate.numeric_node()->parameters))std::fprintf(stderr,"Alt reorder node=%u start=%d,%d end=%d,%d first=%u from=%u edges=%d parameters=%d undo=%d/%d\n",unsigned(id),start.x(),start.y(),end.x(),end.y(),unsigned(order.front()),unsigned(from),int(model.allConnectionIds(id)==edges),int(application::editor_graph::same_processing_parameters(parameters,delegate.numeric_node()->parameters)),undo,editor.history().index());
+        require(order.front()==from && model.allConnectionIds(id)==edges && application::editor_graph::same_processing_parameters(parameters,delegate.numeric_node()->parameters),"Alt port reorder changed stable wiring or DSP parameters");
         require(editor.history().index()==undo+1,"Alt reorder must be a presentation undo command");editor.history().undo();require(delegate.visual_port_order(side).front()==to && model.allConnectionIds(id)==edges,"Alt reorder undo changed wiring");editor.history().redo();require(delegate.visual_port_order(side).front()==from,"Alt reorder redo lost visual order");
     }
 };
@@ -199,26 +202,26 @@ static void verify_disk_layout(GestureScenario& scenario,QTemporaryDir& temporar
     require(restart.exitStatus()==QProcess::NormalExit && restart.exitCode()==0,
             "Layout did not survive application restart");
 }
-static domain::ConfiguredProcessingNode invalid_converter(const signal_contracts::NumericContract& scalar){
+static application::editor_graph::ConfiguredProcessingNode invalid_converter(const application::editor_numeric::NumericContract& scalar){
     auto invalidConverter=numeric_editor::default_node("Converter");invalidConverter.id=14;
-    require(numeric_editor::set_contract(invalidConverter,domain::PortDirection::Input,0,scalar),
+    require(numeric_editor::set_contract(invalidConverter,application::editor_graph::PortDirection::Input,0,scalar),
             "Reported converter input fixture invalid");
-    auto mel=scalar;mel.dtype=signal_contracts::DType::Float32;
-    mel.semantic=signal_contracts::Semantic::MelEnergy;
-    mel.shape={signal_contracts::Rank::Vector,{signal_contracts::Axis::Band,signal_contracts::Axis::None},
-               {signal_contracts::ExtentBounds{50,50},signal_contracts::ExtentBounds{}}};
-    require(numeric_editor::set_contract(invalidConverter,domain::PortDirection::Output,0,mel),
+    auto mel=scalar;mel.dtype=application::editor_numeric::DType::Float32;
+    mel.semantic=application::editor_numeric::Semantic::MelEnergy;
+    mel.shape={application::editor_numeric::Rank::Vector,{application::editor_numeric::Axis::Band,application::editor_numeric::Axis::None},
+               {application::editor_numeric::ExtentBounds{50,50},application::editor_numeric::ExtentBounds{}}};
+    require(numeric_editor::set_contract(invalidConverter,application::editor_graph::PortDirection::Output,0,mel),
             "Reported converter output fixture invalid");
     return invalidConverter;
 }
-static std::pair<domain::NumericProcessingGraph,domain::ConfiguredProcessingNode> matching_invalid_draft(){
-    domain::NumericProcessingGraph screenshot;screenshot.graph_id="main";
+static std::pair<application::editor_graph::NumericProcessingGraph,application::editor_graph::ConfiguredProcessingNode> matching_invalid_draft(){
+    application::editor_graph::NumericProcessingGraph screenshot;screenshot.graph_id="main";
     auto invalidSource=numeric_editor::default_node("SignalGenerator");invalidSource.id=1;
-    auto scalar=std::get<signal_contracts::NumericContract>(invalidSource.outputs[0].contract.view());
+    auto scalar=std::get<application::editor_numeric::NumericContract>(invalidSource.outputs[0].contract.view());
     scalar.clock.sample_rate=44100;
-    scalar.dtype=signal_contracts::DType::Int64;scalar.semantic=signal_contracts::Semantic::Scalar;
+    scalar.dtype=application::editor_numeric::DType::Int64;scalar.semantic=application::editor_numeric::Semantic::Scalar;
     scalar.shape={};scalar.coordinates={};scalar.channel_order=scalar.channel_order.first(1);
-    require(numeric_editor::set_contract(invalidSource,domain::PortDirection::Output,0,scalar),
+    require(numeric_editor::set_contract(invalidSource,application::editor_graph::PortDirection::Output,0,scalar),
             "Reported source contract fixture invalid");
     auto invalidConverter=invalid_converter(scalar);
     screenshot.nodes={invalidSource,invalidConverter};
@@ -228,8 +231,8 @@ static void verify_invalid_contract_and_atomic_import(GestureScenario& scenario)
     const auto [screenshot,invalidSource]=matching_invalid_draft();
     require(scenario.editor.load_numeric_draft(screenshot),
             "Structurally valid draft must retain invalid contracts for diagnostics");
-    domain::ResolvedProcessingNode resolved;
-    require(!domain::resolve_processing_node(invalidSource,numeric_editor::limits(),resolved),
+    application::editor_graph::ResolvedProcessingNode resolved;
+    require(!application::editor_graph::resolve_processing_node(invalidSource,numeric_editor::limits(),resolved),
             "Matching labels must not bypass invalid configured source clock");
     auto malformed=screenshot;
     malformed.nodes.push_back(invalidSource);
@@ -241,16 +244,16 @@ static void verify_invalid_contract_and_atomic_import(GestureScenario& scenario)
 }
 static QtNodes::NodeId connect_generator_to_window(GestureScenario& scenario){
     auto& model=scenario.model;auto& editor=scenario.editor;auto& gestures=scenario.gestures;
-    require(editor.load_numeric_draft(numeric_default_graph()),"Shipped graph fixture refused");
+    require(editor.load_numeric_draft(pipeline::editor_graph(numeric_default_graph())),"Shipped graph fixture refused");
     model.deleteNode(1);
     const auto signal=gestures.create("SignalGenerator"),clock=gestures.create("SampleClock");
     auto bound=*model.delegateModel<AudioNodeModel>(signal)->numeric_node();
-    bound.clock_node=domain::NodeId(clock);
+    bound.clock_node=application::editor_graph::NodeId(clock);
     require(model.edit_node(signal,bound),"Explicit generator clock binding failed");
     auto* generator=model.delegateModel<AudioNodeModel>(signal);
     auto* frequencyStep=model.delegateModel<AudioNodeModel>(1003);
     require(frequencyStep,"Shipped FrequencyStep missing from Apply fixture");
-    const auto rate=generator->port_index(QtNodes::PortType::Out,domain::sample_rate_output);
+    const auto rate=generator->port_index(QtNodes::PortType::Out,application::editor_graph::sample_rate_output);
     const auto stepRate=frequencyStep->port_index(QtNodes::PortType::In,0);
     require(rate!=QtNodes::InvalidPortIndex && stepRate!=QtNodes::InvalidPortIndex,
             "Explicit Fs ports missing from Apply fixture");
@@ -259,10 +262,10 @@ static QtNodes::NodeId connect_generator_to_window(GestureScenario& scenario){
     require(model.connectionExists(clockEdge),"Fresh generator must restore FrequencyStep Fs input");
     gestures.drag(signal,0,2,0);
     const auto* source=model.delegateModel<AudioNodeModel>(signal)->numeric_node();
-    const auto sourceContract=std::get<signal_contracts::NumericContract>(source->outputs[0].contract.view());
+    const auto sourceContract=std::get<application::editor_numeric::NumericContract>(source->outputs[0].contract.view());
     std::fprintf(stderr,"fresh SignalGenerator channels=%zu; shipped Window channels=%zu; actual edge=%d\n",
         sourceContract.channel_order.size(),
-        std::get<signal_contracts::NumericContract>(model.delegateModel<AudioNodeModel>(2)->numeric_node()->inputs[0].contract.view()).channel_order.size(),
+        std::get<application::editor_numeric::NumericContract>(model.delegateModel<AudioNodeModel>(2)->numeric_node()->inputs[0].contract.view()).channel_order.size(),
         model.connectionExists({signal,0,2,0}));
     require(model.connectionExists({signal,0,2,0}),"Fresh generator cannot drag-connect shipped mono Window");
     gestures.drag(signal,0,9,0);
@@ -336,14 +339,14 @@ static void exercise_invalid_source_edits(GestureScenario& scenario,QtNodes::Nod
     const auto before=source->save();
     const auto edges=scenario.model.allConnectionIds(signal);
     const int undo=scenario.editor.history().index();
-    refuse_invalid_source_field(scenario,*source,*form,signal,before,edges,undo,"output0Dtype",int(signal_contracts::DType::Int8));
-    refuse_invalid_source_field(scenario,*source,*form,signal,before,edges,undo,"output0Rank",int(signal_contracts::Rank::Scalar));
+    refuse_invalid_source_field(scenario,*source,*form,signal,before,edges,undo,"output0Dtype",int(application::editor_numeric::DType::Int8));
+    refuse_invalid_source_field(scenario,*source,*form,signal,before,edges,undo,"output0Rank",int(application::editor_numeric::Rank::Scalar));
     form->hide();
     auto impossible=*source->numeric_node();
-    require(numeric_editor::set_dtype(impossible,domain::PortDirection::Output,0,signal_contracts::DType::Int64),
+    require(numeric_editor::set_dtype(impossible,application::editor_graph::PortDirection::Output,0,application::editor_numeric::DType::Int64),
             "Direct source rejection fixture contract is not valid");
-    domain::ResolvedProcessingNode resolved;
-    require(!domain::resolve_processing_node(impossible,numeric_editor::limits(),resolved),
+    application::editor_graph::ResolvedProcessingNode resolved;
+    require(!application::editor_graph::resolve_processing_node(impossible,numeric_editor::limits(),resolved),
             "Generator must reject unsupported primitive at its operation boundary");
     require(!scenario.model.edit_node(signal,impossible) && source->save()==before &&
             scenario.model.allConnectionIds(signal)==edges,"Direct inadmissible source edit bypasses GUI guard");
@@ -351,8 +354,8 @@ static void exercise_invalid_source_edits(GestureScenario& scenario,QtNodes::Nod
 struct DeliveryOracle {int delivered=0;std::uint64_t first=0,last=0;float peak=0;bool nonzero=false,progressing=false;};
 static void observe_pcm(DeliveryOracle& result,const pipeline::DeliveredNumericFrame& frame){
     if(!frame.context || frame.context->endpoint.node!=9 || !frame.frame ||
-       frame.status!=signal_contracts::Status::ok || !frame.frame.view().stamp.available)return;
-    const auto data=frame.frame.view();
+       frame.status!=pipeline::SessionStatus::ok || !pipeline::frame_view(frame.frame).stamp.available)return;
+    const auto data=pipeline::frame_view(frame.frame);
     const auto* numeric=std::get_if<signal_contracts::NumericView>(&data.payload);if(!numeric)return;
     for(std::size_t i=0;i<numeric->actual[0];++i){
         float value=0;
@@ -366,11 +369,11 @@ static void observe_pcm(DeliveryOracle& result,const pipeline::DeliveredNumericF
     result.last=sequence;++result.delivered;
 }
 static void report_export_failure(const GestureScenario& scenario,const QString& error){
-    domain::NumericProcessingGraph raw,evaluated,executable;
+    application::editor_graph::NumericProcessingGraph raw,evaluated,executable;
     if(!scenario.editor.numeric_draft(raw,nullptr,false)){
         std::fprintf(stderr,"Actual Apply raw draft unavailable: %s\n",qPrintable(error));return;
     }
-    const auto diagnostic=domain::resolve_numeric_parameter_bindings(
+    const auto diagnostic=application::editor_graph::resolve_numeric_parameter_bindings(
         raw,numeric_editor::limits(),evaluated,executable);
     const auto node=std::find_if(raw.nodes.begin(),raw.nodes.end(),[&](const auto& value){
         return value.id==diagnostic.node;
@@ -383,7 +386,7 @@ static void report_export_failure(const GestureScenario& scenario,const QString&
 }
 static void apply_valid_draft(GestureScenario& scenario){
     QSignalSpy applied(&scenario.presenter,&GuiPresenter::graph_apply_finished);
-    domain::NumericProcessingGraph graph;QString error;
+    application::editor_graph::NumericProcessingGraph graph;QString error;
     const bool exportable=scenario.editor.numeric_draft(graph,&error);
     if(!exportable)report_export_failure(scenario,error);
     require(exportable,"Actual Apply draft is not exportable");
@@ -444,7 +447,7 @@ int main(int argc,char** argv) {
         if(argc==4 && QByteArray(argv[1])=="--layout-reload")return run_layout_reload(argv);
         QTemporaryDir temporary;require(temporary.isValid(),"Fixture directory absent");
         const auto path=temporary.filePath("gesture-project.json");
-        domain::NumericProcessingGraph empty;empty.graph_id="main";
+        application::editor_graph::NumericProcessingGraph empty;empty.graph_id="main";
         desktop::NumericDraftPresentation presentation;
         presentation.application_settings={{"ui",QJsonObject{{"autosave_enabled",false},{"pipeline_auto_apply",false},
             {"language","en"},{"show_data_flow",true}}}};

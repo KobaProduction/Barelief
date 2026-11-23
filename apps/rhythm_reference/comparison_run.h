@@ -8,7 +8,7 @@ struct ComparisonArguments {
     full_comparison::Config configuration;
     double synthetic_seconds=15,maximum_seconds=0;
     std::size_t tempogram_workers=1;
-    bool synthetic=false,catalog=false,capacity=false;
+    bool synthetic=false,catalog=false,capacity=false,controlled_overlap=false;
 };
 void add_comparison_options(QCommandLineParser&);
 ComparisonArguments comparison_arguments(const QCommandLineParser&);

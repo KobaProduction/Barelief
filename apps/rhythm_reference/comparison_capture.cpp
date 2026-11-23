@@ -76,6 +76,7 @@ struct MethodState {
     bool seen=false,pending_error=false,pending_unavailable=false;
     bool ready=true;
     bool frame_published=false;
+    bool accepts_delayed_tempogram=false;
 };
 QJsonObject lineage(const FrameStamp& stamp) {
     return {{"epoch",qint64(stamp.epoch)},{"producer_epoch",qint64(stamp.producer_epoch)},
@@ -142,7 +143,9 @@ struct ComparisonCapture::Impl {
     FrameStamp marker;
     double source_origin=0;
     bool overflow=false,marker_error=false,active=false,frame_open=false;
-    Impl(const full_comparison::Composition& composition,const PreparedGraph& plan,const rhythm_frontend::Profile& p,std::size_t maximum):profile(p) {
+    domain::NodeId delayed_node=-1;
+    Impl(const full_comparison::Composition& composition,const PreparedGraph& plan,const rhythm_frontend::Profile& p,
+        std::size_t maximum,bool delayed_tempogram):profile(p),delayed_node(delayed_tempogram?composition.ready_tempogram:-1) {
         const auto contract=plan.port_contract(composition.frontend.unwindowed_pcm.node,domain::PortDirection::Output,composition.frontend.unwindowed_pcm.port);
         if(!contract || !std::holds_alternative<NumericContract>(*contract))throw std::invalid_argument("Missing comparison analysis marker");
         marker_contract=std::get<NumericContract>(*contract);allocate(composition,plan,maximum);
@@ -161,6 +164,10 @@ struct ComparisonCapture::Impl {
         for(const auto& output:method.outputs)state.endpoints.push_back(prepare_endpoint(output,plan));
         if(std::all_of(method.outputs.begin(),method.outputs.end(),[](const auto& output){return output.semantic=="diagnostic";}) && !state.endpoints.empty())
             state.endpoints.front().authoritative=true;
+        state.accepts_delayed_tempogram=delayed_node>=0 && !method.outputs.empty() &&
+            std::all_of(method.outputs.begin(),method.outputs.end(),[this](const auto& output){
+                return output.port.node==delayed_node && output.semantic=="diagnostic";
+            });
         methods.push_back(std::move(state));
     }
     static Endpoint prepare_endpoint(const full_comparison::Output& output,const PreparedGraph& plan) {
@@ -198,9 +205,15 @@ struct ComparisonCapture::Impl {
         if(!same(endpoint.specification.snapshot,event))return;
         const auto* view=std::get_if<NumericView>(&event.frame.payload);
         rhythm_frontend::SnapshotExtent candidate;
-        if(event.status!=Status::ok || !event.frame.stamp.available || !view || !rhythm_frontend::snapshot_extent(*view,profile,candidate))return;
+        if(event.status!=Status::ok || !event.frame.stamp.available || !view || !snapshot_extent(*view,candidate))return;
         endpoint.extent=candidate;endpoint.has_extent=true;endpoint.extent_fresh=true;
         endpoint.extent_stamp=event.frame.stamp;endpoint.extent_stamp.stream_id={};
+    }
+    bool snapshot_extent(const NumericView& view,rhythm_frontend::SnapshotExtent& out) const noexcept {
+        if(!view.contract || (view.contract->shape.rank!=Rank::Vector && view.contract->shape.rank!=Rank::Matrix))return false;
+        const auto& axis=view.contract->coordinates[0];
+        return axis.mode==CoordinateMode::ExplicitFloat64LE && axis.unit==NumericUnit::Seconds &&
+            rhythm_frontend::snapshot_extent(view.coordinates.axes[0],view.actual[0],profile,out);
     }
     bool geometry(MethodState& method,const Endpoint& endpoint) noexcept {
         if(!endpoint.has_extent)return false;
@@ -300,21 +313,58 @@ struct ComparisonCapture::Impl {
         if(event.status!=Status::ok && event.status!=Status::unavailable)method.pending_error=true;
         else method.pending_unavailable=true;
     }
-    void observe(const NumericPortFrameView& event) noexcept {
+    void observe(const NumericPortFrameView& event,std::optional<std::size_t> delayed_observation) noexcept {
         if(event.direction!=domain::PortDirection::Output)return;
-        if(!frame_open){observe_outside(event);return;}
+        if(!frame_open){observe_outside(event,delayed_observation);return;}
         observe_frame(event);
     }
     void observe_frame(const NumericPortFrameView& event) noexcept {
         for(auto& method:methods)for(auto& endpoint:method.endpoints){extent(endpoint,event);gate(endpoint,event);}
         for(auto& method:methods)for(auto& endpoint:method.endpoints)publication(method,endpoint,event);
     }
-    void observe_outside(const NumericPortFrameView& event) noexcept {
-        for(const auto& method:methods)for(const auto& endpoint:method.endpoints){
+    void observe_outside(const NumericPortFrameView& event,std::optional<std::size_t> observation) noexcept {
+        for(auto& method:methods)for(auto& endpoint:method.endpoints){
             if(!same(endpoint.specification.port,event))continue;
+            if(method.accepts_delayed_tempogram){observe_delayed(method,endpoint,event,observation);continue;}
             ++outside_deliveries;
             if(event.status!=Status::ok && event.status!=Status::unavailable)++outside_errors;
         }
+    }
+    Record* delayed_record(MethodState& method,const FrameStamp& stamp,std::optional<std::size_t> observation) noexcept {
+        if(!observation || *observation>=count)return nullptr;
+        auto& record=method.records[*observation];
+        const auto& source=record.observation_stamp;
+        if(!same_source(source,stamp) || source.graph_revision!=stamp.graph_revision || source.source_sequence!=stamp.source_sequence)return nullptr;
+        return &record;
+    }
+    void delayed_available(Record& record,const FrameStamp& stamp) const noexcept {
+        record.stamp=stamp;
+        record.stamp.stream_id={};
+        record.has_publication=record.current_publication=true;
+        record.published=record.observed;
+        record.available=frontier;
+        if(record.state!=3)record.state=2;
+    }
+    static void delayed_unavailable(Endpoint& endpoint,Record* record,Status status) noexcept {
+        ++endpoint.unavailable;
+        if(status!=Status::ok && status!=Status::unavailable){
+            ++endpoint.errors;
+            if(record)record->state=3;
+        }else if(record && endpoint.authoritative){
+            record->state=0;
+        }
+    }
+    void observe_delayed(MethodState& method,Endpoint& endpoint,const NumericPortFrameView& event,
+        std::optional<std::size_t> observation) noexcept {
+        auto* record=delayed_record(method,event.frame.stamp,observation);
+        if(event.status!=Status::ok || !event.frame.stamp.available){
+            delayed_unavailable(endpoint,record,event.status);
+            return;
+        }
+        const auto* view=std::get_if<NumericView>(&event.frame.payload);
+        if(!record || !view){marker_error=true;return;}
+        diagnostic(endpoint,*view);
+        if(endpoint.authoritative)delayed_available(*record,event.frame.stamp);
     }
     unsigned state(const MethodState& method) const noexcept {
         if(method.pending_error)return 3;
@@ -401,14 +451,39 @@ struct ComparisonCapture::Impl {
         }
         return result;
     }
+    QJsonArray records(const MethodState& method) const {
+        QJsonArray result;
+        Record previous;
+        for(std::size_t i=0;i<count;++i){
+            auto record=method.records[i];
+            if(method.accepts_delayed_tempogram)restore_delayed_publication(record,previous);
+            result.append(record_json(method,record,i));
+        }
+        return result;
+    }
+    static void restore_delayed_publication(Record& record,Record& previous) noexcept {
+        if(record.current_publication){previous=record;return;}
+        if(!previous.has_publication || previous.reset_id!=record.reset_id)return;
+        record.has_publication=true;
+        record.published=previous.published;
+        record.stamp=previous.stamp;
+        record.available=std::max(record.available,previous.available);
+        if(record.state==1)record.state=2;
+    }
 };
 
 ComparisonCapture::ComparisonCapture(const full_comparison::Composition& composition,const PreparedGraph& plan,
-    const rhythm_frontend::Profile& profile,std::size_t maximum):impl_(std::make_unique<Impl>(composition,plan,profile,maximum)) {}
+    const rhythm_frontend::Profile& profile,std::size_t maximum,bool delayed_tempogram)
+    :impl_(std::make_unique<Impl>(composition,plan,profile,maximum,delayed_tempogram)) {}
 ComparisonCapture::~ComparisonCapture()=default;
 void ComparisonCapture::set_frontier(double seconds) noexcept {impl_->frontier=seconds;}
 void ComparisonCapture::begin_frame(const FrameStamp& stamp) noexcept {impl_->begin(stamp);}
-void ComparisonCapture::observe(const NumericPortFrameView& event) noexcept {impl_->observe(event);}
+std::optional<std::size_t> ComparisonCapture::current_frame() const noexcept {
+    return impl_->frame_open?std::optional{impl_->count}:std::nullopt;
+}
+void ComparisonCapture::observe(const NumericPortFrameView& event,std::optional<std::size_t> delayed_observation) noexcept {
+    impl_->observe(event,delayed_observation);
+}
 void ComparisonCapture::finish_frame(const FrameStamp& stamp,std::uint64_t elapsed) noexcept {impl_->finish(stamp,elapsed);}
 void ComparisonCapture::mark_packet_error(std::size_t first) noexcept {impl_->packet_error(first);}
 bool ComparisonCapture::complete() const noexcept {return !impl_->overflow && !impl_->marker_error && !impl_->frame_open && impl_->count>0;}
@@ -424,13 +499,12 @@ std::size_t ComparisonCapture::reserved_bytes() const noexcept {
 QJsonArray ComparisonCapture::streams(const QString& family_filter,const QString& variant_filter) const {
     QJsonArray result;
     for(const auto& method:impl_->methods){
-        QJsonArray records;for(std::size_t i=0;i<impl_->count;++i)records.append(impl_->record_json(method,method.records[i],i));
         const auto& specification=method.specification;
         result.append(QJsonObject{{"family",text(specification.family)},{"variant",text(specification.variant)},
             {"declared_status","supported"},{"tempo_supported",specification.tempo_supported},
             {"event_policy",QJsonObject{{"onsets",policy(method,"onsets")},{"beats",policy(method,"beats")}}},
             {"selected",(family_filter.isEmpty() || family_filter==text(specification.family)) && (variant_filter.isEmpty() || variant_filter==text(specification.variant))},
-            {"configuration",text(specification.configuration)},{"diagnostics",impl_->diagnostics(method)},{"frames",records}});
+            {"configuration",text(specification.configuration)},{"diagnostics",impl_->diagnostics(method)},{"frames",impl_->records(method)}});
     }
     return result;
 }
@@ -449,11 +523,11 @@ QJsonObject ComparisonCapture::telemetry() const {
         {"bounded_capture_overflow",impl_->overflow},{"frame_cpu_us",comparison_distribution(std::span(impl_->costs).first(impl_->count))},
         {"frame_marker_error",impl_->marker_error},{"source_resets",qint64(impl_->reset_id)},
         {"outside_frame_method_deliveries",qint64(impl_->outside_deliveries)},{"outside_frame_method_errors",qint64(impl_->outside_errors)},
-        {"outside_frame_scope","logical catalog output endpoint deliveries outside complete frame fan-out; excluded from frame state; packet/global status and physical node ledger remain separate"},
+        {"outside_frame_scope","out-of-frame endpoint deliveries excluding the declared ready tempogram; unmatched deliveries are not attributed to source frames"},
         {"availability_vs_observation_us",comparison_distribution(lag)},{"analysis_interval_us",interval},
         {"cpu_exceeds_analysis_interval",qint64(std::count_if(costs.begin(),costs.end(),[&](double value){return value>interval;}))},
         {"gui_delivery_lag_us",QJsonValue::Null},
-        {"availability_clock","external accepted PCM packet frontier; shared by all frames in that packet"}};
+        {"availability_clock","accepted PCM frontier at synchronous publication or ordered ready-task commit"}};
 }
 QJsonObject comparison_distribution(std::span<const double> values) {
     if(values.empty())return {{"count",0},{"p50",QJsonValue::Null},{"p95",QJsonValue::Null},{"p99",QJsonValue::Null},{"max",QJsonValue::Null},{"strict_over_15000_us",0}};

@@ -1,6 +1,7 @@
 #include "numeric_gui_fixture.h"
 #include <core_app/graph_panel.h>
 #include <core_app/config_manager.h>
+#include <desktop/numeric_project_document.h>
 #include <barelief/charts/line.h>
 #include <barelief/ui_text.h>
 #include <QFile>
@@ -78,7 +79,7 @@ static void refresh_live_descriptor(gui_fixture::App& app,WorkspaceDock* dock,Gr
     // Exercise the existing presentation subscription with the authoritative
     // graph; an identical processing Apply intentionally publishes no graph change.
     const QPointer<GraphPanel> panel=original;
-    emit app.presenter().active_graph_changed(before.graph);
+    emit app.presenter().active_graph_changed(app.presenter().active_graph_document());
     const bool refreshed=wait([&]{
         if(!panel || dock->widget()!=panel)return false;
         const auto* chart=panel->active_chart();

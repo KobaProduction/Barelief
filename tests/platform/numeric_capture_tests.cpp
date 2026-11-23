@@ -1,3 +1,6 @@
+#include "../support/desktop_frame_fixture.h"
+#include "../support/frame_access.h"
+#include <pipeline/graph_editor_access.h>
 #include <pipeline/numeric_engine.h>
 #include <dataflow_runtime/runtime.h>
 #include <pipeline/capture_buffer.h>
@@ -19,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <climits>
+#include <limits>
 
 using namespace pipeline;
 static void require(bool value,const char* message) {if(!value)throw std::runtime_error(message);}
@@ -85,29 +89,29 @@ static void selected_native_lane() {
     std::vector<std::shared_ptr<Probe>> probes;
     NumericEngine engine([&](auto){auto p=std::make_shared<Probe>();probes.push_back(p);return std::make_unique<ProbeSource>(p);});
     append_capture_history(graph,engine.capabilities().numeric->runtime.admission);
-    QByteArray bytes;require(bool(desktop::encode_numeric_graph(graph,bytes)),"limited native graph encode");
+
     bool replied=false,accepted=false;engine.set_reply_handler([&](const auto& r){replied=true;accepted=r.accepted;});
-    EngineCommand command;command.kind=EngineCommand::ApplyGraph;command.graph=QJsonDocument::fromJson(bytes).object();engine.submit(command);
+    EngineCommand command;command.kind=EngineCommand::ApplyGraph;command.processing=make_graph_submission(graph);engine.submit(command);
     require(wait([&]{return replied;})&&accepted&&probes.size()==2,"limited native graph accepted");
     require(probes[0]->configuration.value("channel_count").toInt()==0,"capture retains native geometry for selected lanes");
     unsigned received=0;bool exact=true;
     auto token=engine.subscribe_numeric_tap({},[&](const auto& e){if(!e.context || e.context->endpoint.node!=3 || !e.frame)return;
-        const auto f=e.frame.view();if(!f.stamp.available || !f.stamp.has_sample_interval)return;
+        const auto f=pipeline::frame_view(e.frame);if(!f.stamp.available || !f.stamp.has_sample_interval)return;
         const auto* data=std::get_if<NumericView>(&f.payload);if(!data)return;
         float value=0;exact=exact && load_element(*data,{0,0,0},value)==Status::ok && value==.25f;++received;
     },{});
     auto frame=tones();frame.channel_count=2;frame.samples.assign(512,-.75f);std::fill_n(frame.samples.begin(),256,.25f);
-    const EndpointIdentity output{graph.graph_id,5,domain::PortDirection::Output,0};
+    const EndpointIdentity output{graph.graph_id,5,pipeline::PortDirection::Output,0};
     DeliveredNumericFrame before,queued;std::uint64_t prior=0,current=0;
-    const auto priorStatus=engine.query_numeric(output,before,&prior);
+    const auto priorStatus=desktop_frame_fixture::query(engine,output,before,&prior);
     CaptureBuffer buffer;
     std::array<float,512> interleaved;
     queue_native_capture(buffer,interleaved,frame);
-    require(engine.query_numeric(output,queued,&current)==priorStatus && current==prior && received==0,
+    require(desktop_frame_fixture::query(engine,output,queued,&current)==priorStatus && current==prior && received==0,
             "device-ring producer must not execute DSP before consumer dispatch");
     require(buffer.pop(frame) && buffer.dropped()==0,"native consumer receives queued PCM without drops");
     probes[0]->audio(frame);
-    require(engine.query_numeric(output,queued,&current)==Status::ok && current==prior+1,
+    require(desktop_frame_fixture::query(engine,output,queued,&current)==Status::ok && current==prior+1,
             "direct consumer callback processes one prepared block without a GUI turn");
     require(wait([&]{return received>0;})&&exact,"mono output selects first native stereo lane without mixing");
     engine.unsubscribe_numeric_tap(token);
@@ -117,7 +121,7 @@ static void observe_downstream_error(const DeliveredNumericFrame& delivered,doma
  using namespace signal_contracts;
         if(!delivered.context)return;
         if(delivered.context->endpoint.node==product && delivered.status==Status::overflow)++errors;
-        if(!delivered.frame)return;const auto frame=delivered.frame.view();
+        if(!delivered.frame)return;const auto frame=pipeline::frame_view(delivered.frame);
         if(delivered.context->endpoint.node==source && delivered.context->endpoint.port==0){++sourceFrames;boundaries+=frame.stamp.discontinuity;}
         if(delivered.context->endpoint.node==window && frame.stamp.available){
             const auto& values=std::get<NumericView>(frame.payload);windowPrefix=0;
@@ -135,8 +139,8 @@ struct CaptureObservations {
  void observe(const DeliveredNumericFrame& delivered) {
         if(!delivered.context)return;const auto node=delivered.context->endpoint.node;
         if(node!=3 && node!=4)return;const auto index=node-3;
-        if(delivered.frame && delivered.frame.view().stamp.available) {
-            ++available[index];const auto frame=delivered.frame.view();observe_generation(frame.stamp);
+        if(delivered.frame && pipeline::frame_view(delivered.frame).stamp.available) {
+            ++available[index];const auto frame=pipeline::frame_view(delivered.frame);observe_generation(frame.stamp);
             if(const auto* numeric=std::get_if<signal_contracts::NumericView>(&frame.payload)) {
                 bool silent=true;for(std::size_t i=0;i<numeric->actual[0];++i) {
                     float value=0;require(signal_contracts::load_element(*numeric,{0,i,0},value)==signal_contracts::Status::ok,"capture value");silent&=value==0;
@@ -150,8 +154,8 @@ template<class Submit>
 static void verify_capture_retirement(NumericEngine& engine,const domain::NumericProcessingGraph& graph,
  EngineCommand& apply,const Submit& submit,const std::vector<std::shared_ptr<Probe>>& probes,CaptureObservations& observation) {
     auto detached=graph;for(auto& node:detached.nodes)if(node.kind=="AudioSource"){node.kind="NetworkInput";node.parameters=domain::EndpointProcessingParameters{};}
-    QByteArray detached_bytes;require(bool(desktop::encode_numeric_graph(detached,detached_bytes)),"detached graph");
-    EngineCommand detach=apply;detach.graph=QJsonDocument::fromJson(detached_bytes).object();submit(detach);
+
+    EngineCommand detach=apply;detach.processing=make_graph_submission(detached);submit(detach);
     require(engine.snapshot().statuses.value("capture").state==State::Stopped,"removed physical resources remain active");
     require(probes[0]->stops==1 && probes[1]->stops==1,"source replacement did not stop retired providers");
     const auto stale_audio=probes[0]->audio;const auto stale_status=probes[0]->status;
@@ -248,7 +252,7 @@ static void deliver_lanes(const std::shared_ptr<Probe>& probe,unsigned lanes,std
 static bool resumed_window_ready(const DeliveredNumericFrame& frame) {
     using namespace signal_contracts;
     if(!frame.frame || !frame.context)return false;
-    const auto view=frame.frame.view();
+    const auto view=pipeline::frame_view(frame.frame);
     const auto* values=std::get_if<NumericView>(&view.payload);
     if(!values || values->actual[0]!=1024)return false;
     float first=0;
@@ -259,7 +263,7 @@ static void describe_resumed_windows(const auto& frames) {
     using namespace signal_contracts;
     for(const auto& frame:frames){
         if(!frame.frame || !frame.context){std::fputs("resume: no frame\n",stderr);continue;}
-        const auto view=frame.frame.view();const auto* values=std::get_if<NumericView>(&view.payload);
+        const auto view=pipeline::frame_view(frame.frame);const auto* values=std::get_if<NumericView>(&view.payload);
         float first=0,last=0;
         if(values){load_element(*values,{0,0,0},first);load_element(*values,{0,values->actual[0]-1,0},last);}
         std::fprintf(stderr,"resume node=%d generation=%llu producer=%llu begin=%lld count=%llu first=%g last=%g\n",
@@ -272,7 +276,7 @@ static void verify_resumed_lanes(unsigned lanes,const auto& observed) {
 using namespace signal_contracts;
         for(std::uint16_t lane=0;lane<lanes;++lane) {
             const auto& frame=observed[lane];require(frame.status==Status::ok && frame.frame,"resumed lane Window unavailable");
-            const auto view=std::get<NumericView>(frame.frame.view().payload);require(view.actual[0]==1024,"resumed Window size");
+            const auto view=std::get<NumericView>(pipeline::frame_view(frame.frame).payload);require(view.actual[0]==1024,"resumed Window size");
             for(std::size_t sample=0;sample<1024;++sample){float value=0;require(load_element(view,{0,sample,0},value)==Status::ok && value==10+float(lane),"later lane resume reset earlier lane Window");}
         }
 }
@@ -281,17 +285,17 @@ static void downstream_error_preserves_capture_continuity() {
     using namespace signal_contracts;
     auto graph=downstream_error_graph();
     std::shared_ptr<Probe> probe;NumericEngine engine([&](auto){probe=std::make_shared<Probe>();return std::make_unique<ProbeSource>(probe);});
-    QByteArray bytes;require(bool(desktop::encode_numeric_graph(graph,bytes)),"error isolation encode");
+
     bool replied=false,accepted=false;engine.set_reply_handler([&](const auto& r){replied=true;accepted=r.accepted;});
-    EngineCommand command;command.kind=EngineCommand::ApplyGraph;command.graph=QJsonDocument::fromJson(bytes).object();engine.submit(command);
+    EngineCommand command;command.kind=EngineCommand::ApplyGraph;command.processing=make_graph_submission(graph);engine.submit(command);
     require(wait([&]{return replied;}) && accepted && probe,"error isolation Apply");
     unsigned boundaries=0,sourceFrames=0,errors=0;std::size_t windowPrefix=4096;
     // Observe only the three outputs under test, rather than exhausting each
     // endpoint's bounded FIFO share with unrelated inputs and metadata ports.
     const std::vector<EndpointIdentity> endpoints{
-        {graph.graph_id,graph.nodes[0].id,domain::PortDirection::Output,0},
-        {graph.graph_id,graph.nodes[2].id,domain::PortDirection::Output,0},
-        {graph.graph_id,graph.nodes[1].id,domain::PortDirection::Output,0}};
+        {graph.graph_id,graph.nodes[0].id,pipeline::PortDirection::Output,0},
+        {graph.graph_id,graph.nodes[2].id,pipeline::PortDirection::Output,0},
+        {graph.graph_id,graph.nodes[1].id,pipeline::PortDirection::Output,0}};
     const auto token=engine.subscribe_numeric_tap(endpoints,[&](const DeliveredNumericFrame& delivered){
         observe_downstream_error(delivered,graph.nodes[0].id,graph.nodes[2].id,graph.nodes[1].id,sourceFrames,boundaries,errors,windowPrefix);
     },{});require(token!=0,"error isolation tap");
@@ -313,12 +317,11 @@ static void downstream_error_preserves_capture_continuity() {
 static void capture_lifecycle() {
     std::vector<std::shared_ptr<Probe>> probes;
     NumericEngine engine([&](auto){auto probe=std::make_shared<Probe>();probes.push_back(probe);return std::make_unique<ProbeSource>(probe);});
-    const auto graph=graph_with_two_sources();QByteArray bytes;
-    require(bool(desktop::encode_numeric_graph(graph,bytes)),"encode graph");
+    const auto graph=graph_with_two_sources();
     bool replied=false,accepted=false;
     engine.set_reply_handler([&](const auto& reply){replied=true;accepted=reply.accepted;});
     auto submit=[&](EngineCommand command){replied=false;engine.submit(std::move(command));require(wait([&]{return replied;})&&accepted,"command refused");};
-    EngineCommand apply;apply.kind=EngineCommand::ApplyGraph;apply.graph=QJsonDocument::fromJson(bytes).object();submit(apply);
+    EngineCommand apply;apply.kind=EngineCommand::ApplyGraph;apply.processing=make_graph_submission(graph);submit(apply);
     require(probes.size()==2 && wait([&]{return engine.snapshot().statuses.value("capture").state==State::Running;}),"both sources running");
     require(probes[0]->configuration.value("sample_rate").toInt()==48000,"capture contract rate");
     CaptureObservations observation;auto& available=observation.available;auto& unavailable=observation.unavailable;auto& zero=observation.zero;
@@ -342,9 +345,9 @@ static void capture_declared_rate() {
         const auto sample_rate=std::find_if(parameters.values.begin(),parameters.values.end(),[](const auto& field){return field.key=="sample_rate";});
         require(sample_rate!=parameters.values.end(),"factory declares source sample rate");
         sample_rate->value=signal_contracts::NumericLiteral{std::uint64_t(rate)};
-        QByteArray bytes;require(bool(desktop::encode_numeric_graph(graph,bytes)),"rate graph encode");
+
         bool replied=false,accepted=false;engine.set_reply_handler([&](const auto& r){replied=true;accepted=r.accepted;});
-        EngineCommand apply;apply.kind=EngineCommand::ApplyGraph;apply.graph=QJsonDocument::fromJson(bytes).object();engine.submit(apply);
+        EngineCommand apply;apply.kind=EngineCommand::ApplyGraph;apply.processing=make_graph_submission(graph);engine.submit(apply);
         require(wait([&]{return replied;}) && accepted,"non-default source rate refused");
         require(probe && probe->configuration.value("sample_rate").toInt()==int(rate),"declared rate not sent to capture");
     }
@@ -355,14 +358,14 @@ static void capture_multichannel() {
         verify_multichannel_ring(lanes);
         auto graph=multichannel_graph(lanes);
         std::shared_ptr<Probe> probe;NumericEngine engine([&](auto){probe=std::make_shared<Probe>();return std::make_unique<ProbeSource>(probe);});
-        QByteArray bytes;require(bool(desktop::encode_numeric_graph(graph,bytes)),"N-lane graph encode");
+
         bool replied=false,accepted=false;engine.set_reply_handler([&](const auto& reply){replied=true;accepted=reply.accepted;});
-        EngineCommand apply;apply.kind=EngineCommand::ApplyGraph;apply.graph=QJsonDocument::fromJson(bytes).object();engine.submit(apply);
+        EngineCommand apply;apply.kind=EngineCommand::ApplyGraph;apply.processing=make_graph_submission(graph);engine.submit(apply);
         require(wait([&]{return replied;})&&accepted&&probe,"N-lane Apply");
         require(probe->configuration["channel_count"].toInt()==int(lanes),"admitted N not passed to capture owner");
         const auto deliver=[&](std::uint64_t generation,std::size_t begin,std::size_t count,float base) {deliver_lanes(probe,lanes,generation,begin,count,base);
         };
-        std::vector<EndpointIdentity> selected;for(std::uint16_t lane=0;lane<lanes;++lane)selected.push_back({"main",10+lane,domain::PortDirection::Output,0});
+        std::vector<EndpointIdentity> selected;for(std::uint16_t lane=0;lane<lanes;++lane)selected.push_back({"main",10+lane,pipeline::PortDirection::Output,0});
         std::vector<DeliveredNumericFrame> observed(lanes);
         const auto tap=engine.subscribe_numeric_tap(selected,[&](DeliveredNumericFrame frame){const auto lane=frame.context->endpoint.node-10;if(lane>=0 && std::size_t(lane)<observed.size())observed[std::size_t(lane)]=std::move(frame);},{});
         require(tap!=0,"N-lane Window tap");
@@ -381,9 +384,9 @@ static void measured_processing_telemetry() {
     using namespace signal_contracts;
     std::vector<std::shared_ptr<Probe>> probes;
     NumericEngine engine([&](auto){auto probe=std::make_shared<Probe>();probes.push_back(probe);return std::make_unique<ProbeSource>(probe);});
-    QByteArray bytes;require(bool(desktop::encode_numeric_graph(graph_with_two_sources(),bytes)),"telemetry graph encode");
+    const auto graph=graph_with_two_sources();
     bool replied=false,accepted=false;engine.set_reply_handler([&](const auto& reply){replied=true;accepted=reply.accepted;});
-    EngineCommand apply;apply.kind=EngineCommand::ApplyGraph;apply.graph=QJsonDocument::fromJson(bytes).object();engine.submit(apply);
+    EngineCommand apply;apply.kind=EngineCommand::ApplyGraph;apply.processing=make_graph_submission(graph);engine.submit(apply);
     require(wait([&]{return replied;})&&accepted&&probes.size()==2,"telemetry Apply");
     require(wait([&]{return !engine.snapshot().diagnostics["node_stats"].toArray().isEmpty();}),"telemetry baseline absent");
     for(std::uint64_t i=0;i<12;++i){AudioFrame frame;frame.sample_rate=48000;frame.channel_count=1;frame.frame_count=256;
@@ -399,22 +402,38 @@ static void measured_processing_telemetry() {
     require(source_seen,"measured source node omitted");
     require(wait([&]{const auto next=engine.snapshot().diagnostics;return next["processing_measured"].toBool()&&next["processing_hz"].toDouble()==0;}),"idle source retained stale measured activity");
 }
+static domain::NumericProcessingGraph with_opaque_capture_source(const domain::NumericProcessingGraph& graph) {
+    QByteArray bytes;
+    require(bool(desktop::encode_numeric_graph(graph,bytes)),"backend identity encode");
+    auto document=QJsonDocument::fromJson(bytes).object();
+    auto nodes=document["nodes"].toArray();
+    auto first=nodes[0].toObject();
+    auto parameters=first["parameters"].toObject();
+    auto values=parameters["values"].toArray();
+    values.append(QJsonObject{{"key","source"},{"value",0}});
+    parameters["values"]=values;
+    first["parameters"]=parameters;
+    nodes[0]=first;
+    document["nodes"]=nodes;
+    domain::NumericProcessingGraph typed;
+    require(bool(desktop::decode_numeric_graph(QJsonDocument(document).toJson(),typed)),"backend source fixture decode");
+    return typed;
+}
 static void test_signal_backend_identity() {
     std::vector<std::shared_ptr<Probe>> probes;std::vector<AudioSourceKind> kinds;
     NumericEngine engine([&](auto kind){kinds.push_back(kind);auto probe=std::make_shared<Probe>();probes.push_back(probe);return std::make_unique<ProbeSource>(probe);});
     bool replied=false,accepted=false;engine.set_reply_handler([&](const auto& reply){replied=true;accepted=reply.accepted;});
-    const auto apply=[&](const auto& graph,bool opaque_source=false){QByteArray bytes;require(bool(desktop::encode_numeric_graph(graph,bytes)),"backend identity encode");
-        auto document=QJsonDocument::fromJson(bytes).object();
-        if(opaque_source){auto nodes=document["nodes"].toArray();auto first=nodes[0].toObject();auto parameters=first["parameters"].toObject();auto values=parameters["values"].toArray();
-            values.append(QJsonObject{{"key","source"},{"value",0}});parameters["values"]=values;first["parameters"]=parameters;nodes[0]=first;document["nodes"]=nodes;}
-        EngineCommand command;command.kind=EngineCommand::ApplyGraph;command.graph=document;replied=false;engine.submit(command);
+    const auto apply=[&](domain::NumericProcessingGraph graph){
+        EngineCommand command;command.kind=EngineCommand::ApplyGraph;
+        command.processing=make_graph_submission(std::move(graph));
+        replied=false;engine.submit(std::move(command));
         require(wait([&]{return replied;})&&accepted,"backend identity Apply");};
     apply(numeric_default_graph());require(kinds.size()==1&&kinds.front()==AudioSourceKind::SystemOutput,"physical AudioSource mapping");
     auto fixture=numeric_test_graph();
     // Unknown JSON fields are opaque document data, not typed processing
     // parameters. A field belonging to AudioSource must not select the backend
     // of an explicit TestSignal after canonical decoding.
-    apply(fixture,true);
+    apply(with_opaque_capture_source(fixture));
     require(kinds.size()==2&&kinds.back()==AudioSourceKind::TestSignal&&probes.front()->stops==1,"TestSignal kind was overridden by physical source setting");
     require(probes.back()->configuration["tones"].toInt()==8&&probes.back()->configuration["sample_rate"].toInt()==48000,"TestSignal settings lost during backend replacement");
     apply(fixture);require(kinds.size()==2&&probes.back()->stops==0,"unchanged TestSignal unnecessarily reopened capture");
@@ -424,12 +443,12 @@ static void capture_partial_interval_gap() {
     auto graph=graph_with_two_sources();graph.nodes.resize(2);graph.edges.resize(1);
     std::shared_ptr<Probe> probe;
     NumericEngine engine([&](auto){probe=std::make_shared<Probe>();return std::make_unique<ProbeSource>(probe);});
-    QByteArray bytes;require(bool(desktop::encode_numeric_graph(graph,bytes)),"partial gap graph encode");
+
     bool replied=false,accepted=false;engine.set_reply_handler([&](const auto& r){replied=true;accepted=r.accepted;});
-    EngineCommand apply;apply.kind=EngineCommand::ApplyGraph;apply.graph=QJsonDocument::fromJson(bytes).object();engine.submit(apply);
+    EngineCommand apply;apply.kind=EngineCommand::ApplyGraph;apply.processing=make_graph_submission(graph);engine.submit(apply);
     require(wait([&]{return replied;})&&accepted&&probe,"partial gap Apply");
     std::vector<DeliveredNumericFrame> observed;
-    const auto tap=engine.subscribe_numeric_tap({{"main",3,domain::PortDirection::Input,0}},[&](auto frame){observed.push_back(std::move(frame));},{});
+    const auto tap=engine.subscribe_numeric_tap({{"main",3,pipeline::PortDirection::Input,0}},[&](auto frame){observed.push_back(std::move(frame));},{});
     require(tap!=0,"partial gap tap");
     auto deliver=[&](std::uint64_t begin,float value){
         AudioFrame frame;frame.sample_rate=48000;frame.channel_count=1;frame.frame_count=128;
@@ -439,7 +458,7 @@ static void capture_partial_interval_gap() {
     deliver(0,1);deliver(384,9);deliver(512,9);
     require(wait([&]{return !observed.empty();})&&observed.size()==1,"partial gap fabricated an extra PCM block");
     require(observed.front().status==Status::ok && bool(observed.front().frame),"partial gap PCM unavailable");
-    const auto frame=observed.front().frame.view();const auto& view=std::get<NumericView>(frame.payload);
+    const auto frame=pipeline::frame_view(observed.front().frame);const auto& view=std::get<NumericView>(frame.payload);
     require(frame.stamp.discontinuity && frame.stamp.sample_begin==384 && frame.stamp.sample_count==256,"partial gap lost its true sample interval/boundary");
     for(std::size_t i=0;i<256;++i){float value=0;require(load_element(view,{0,i,0},value)==Status::ok&&value==9,"partial gap mixed old and new PCM");}
     engine.unsubscribe_numeric_tap(tap);
@@ -453,12 +472,12 @@ static void variable_capture_packet_cadence() {
     graph.nodes[1].inputs.front().contract=port.contract;
     std::shared_ptr<Probe> probe;
     NumericEngine engine([&](auto){probe=std::make_shared<Probe>();return std::make_unique<ProbeSource>(probe);});
-    QByteArray bytes;require(bool(desktop::encode_numeric_graph(graph,bytes)),"variable capture graph encode");
+
     bool replied=false,accepted=false;engine.set_reply_handler([&](const auto& r){replied=true;accepted=r.accepted;});
-    EngineCommand apply;apply.kind=EngineCommand::ApplyGraph;apply.graph=QJsonDocument::fromJson(bytes).object();engine.submit(apply);
+    EngineCommand apply;apply.kind=EngineCommand::ApplyGraph;apply.processing=make_graph_submission(graph);engine.submit(apply);
     require(wait([&]{return replied;})&&accepted&&probe,"variable capture Apply");
     std::vector<DeliveredNumericFrame> observed;
-    const auto tap=engine.subscribe_numeric_tap({{"main",3,domain::PortDirection::Input,0}},[&](auto frame){observed.push_back(std::move(frame));},{});
+    const auto tap=engine.subscribe_numeric_tap({{"main",3,pipeline::PortDirection::Input,0}},[&](auto frame){observed.push_back(std::move(frame));},{});
     std::size_t begin=0;
     for(const auto count:{128u,64u,256u}) {
         AudioFrame input;input.sample_rate=48000;input.channel_count=1;input.generation=1;
@@ -467,7 +486,7 @@ static void variable_capture_packet_cadence() {
         const auto prior=observed.size();probe->audio(input);
         require(wait([&]{return observed.size()>prior;}),"available PCM waits for the maximum block");
         require(observed.size()==prior+1,"variable capture duplicates a packet");
-        const auto frame=observed.back().frame.view();const auto& values=std::get<NumericView>(frame.payload);
+        const auto frame=pipeline::frame_view(observed.back().frame);const auto& values=std::get<NumericView>(frame.payload);
         require(values.actual[0]==count && frame.stamp.sample_count==count && frame.stamp.sample_begin==std::int64_t(begin),"partial capture geometry/clock mismatch");
         for(std::size_t i=0;i<count;++i){float value=0;require(load_element(values,{0,i,0},value)==Status::ok && value==.125f,"partial capture values changed");}
         begin+=count;
@@ -498,7 +517,7 @@ static void capture_resource_admission() {
     });
     require(engine.capabilities().numeric->runtime.resources.max_peak_bytes==fixed_retained+capture_headroom,"capture fixture selects an explicit finite process quota");
     bool replied=false,accepted=false;engine.set_reply_handler([&](const auto& r){replied=true;accepted=r.accepted;});
-    auto apply=[&](const auto& graph){QByteArray bytes;require(bool(desktop::encode_numeric_graph(graph,bytes)),"budget graph encode");EngineCommand command;command.kind=EngineCommand::ApplyGraph;command.graph=QJsonDocument::fromJson(bytes).object();replied=false;engine.submit(command);require(wait([&]{return replied;}),"budget Apply reply");return accepted;};
+    auto apply=[&](const auto& graph){EngineCommand command;command.kind=EngineCommand::ApplyGraph;command.processing=make_graph_submission(graph);replied=false;engine.submit(command);require(wait([&]{return replied;}),"budget Apply reply");return accepted;};
     const auto working=graph_with_two_sources();require(apply(working),"budget initial Apply");
     const auto revision=engine.snapshot().graph_revision;
     const auto oversized=oversized_capture_graph(working);
@@ -513,7 +532,7 @@ static void capture_resource_admission() {
     const auto token=engine.subscribe_numeric_tap({},[&](const auto& frame){
         if(!frame.context||!frame.frame||frame.status!=signal_contracts::Status::ok)return;
         const auto& endpoint=frame.context->endpoint;
-        if(endpoint.direction==domain::PortDirection::Input&&endpoint.port==0&&(endpoint.node==3||endpoint.node==4))++delivered[endpoint.node==3?0:1];
+        if(endpoint.direction==pipeline::PortDirection::Input&&endpoint.port==0&&(endpoint.node==3||endpoint.node==4))++delivered[endpoint.node==3?0:1];
     },{});
     probes[0]->audio(tones());probes[1]->audio(tones());
     require(wait([&]{return delivered[0]&&delivered[1];}),"capture budget refusal must leave both previous providers processing PCM");
@@ -523,18 +542,18 @@ static void external_clock_exhaustion() {
     using namespace signal_contracts;
     auto graph=graph_with_two_sources();graph.nodes.resize(2);graph.edges.resize(1);
     graph.nodes.front().kind="NetworkInput";graph.nodes.front().parameters=domain::EndpointProcessingParameters{};
-    NumericEngine engine;QByteArray bytes;require(bool(desktop::encode_numeric_graph(graph,bytes)),"external exhausted graph encode");
+    NumericEngine engine;
     bool replied=false,accepted=false;engine.set_reply_handler([&](const auto& r){replied=true;accepted=r.accepted;});
-    EngineCommand command;command.kind=EngineCommand::ApplyGraph;command.graph=QJsonDocument::fromJson(bytes).object();engine.submit(command);
+    EngineCommand command;command.kind=EngineCommand::ApplyGraph;command.processing=make_graph_submission(graph);engine.submit(command);
     require(wait([&]{return replied;})&&accepted,"external exhausted Apply");
     const auto contract=std::get<NumericContract>(graph.nodes.front().outputs.front().contract.view());
     std::array<float,256> values{};PlaneLayout plane{0,{sizeof(float),0}};
     FrameStamp stamp;stamp.producer_epoch=44;stamp.sequence=stamp.source_sequence=1;
     stamp.timestamp_ticks=INT64_MAX-1;stamp.sample_begin=INT64_MAX-256;stamp.sample_count=256;stamp.has_sample_interval=true;
     NumericView view{&contract,std::as_bytes(std::span(values)),std::span(&plane,1),{256,1}};
-    require(engine.feed_numeric(1,{stamp,view})==Status::ok,"external near-boundary input rejected");
+    require(desktop_frame_fixture::feed(engine,1,{stamp,view})==Status::ok,"external near-boundary input rejected");
     stamp.sequence=2;stamp.available=false;view.storage={};
-    const auto result=engine.feed_numeric(1,{stamp,view});require(result==Status::ok || result==Status::unavailable,"external disconnect rejected");
+    const auto result=desktop_frame_fixture::feed(engine,1,{stamp,view});require(result==Status::ok || result==Status::unavailable,"external disconnect rejected");
     require(wait([&]{return engine.snapshot().statuses.value("input:1").state==State::Failed;}),"external signed clock exhaustion not diagnosed");
     require(engine.snapshot().statuses.value("analyzer").state==State::Running,"exhausted source clock stopped executor");
 }
@@ -563,8 +582,8 @@ static void physical_probe(bool require_nonzero=false,bool pinned=false) {
 static void unavailable_provider() {
     int attempts=0;
     NumericEngine engine([&](auto)->std::unique_ptr<IAudioSource>{++attempts;return {};});
-    QByteArray bytes;require(bool(desktop::encode_numeric_graph(graph_with_two_sources(),bytes)),"encode unavailable graph");
-    EngineCommand apply;apply.kind=EngineCommand::ApplyGraph;apply.graph=QJsonDocument::fromJson(bytes).object();
+    const auto graph=graph_with_two_sources();
+    EngineCommand apply;apply.kind=EngineCommand::ApplyGraph;apply.processing=make_graph_submission(graph);
     engine.submit(apply);
     require(wait([&]{return engine.snapshot().statuses.value("capture").state==State::Failed;}),"missing provider not reported");
     require(engine.snapshot().statuses.value("capture").error.contains("Capture source unavailable") && attempts>=2,"missing provider error lost");
@@ -578,18 +597,18 @@ static void capture_device_selection() {
     auto document=QJsonDocument::fromJson(bytes).object();
     auto selected=[&](const char* id){auto value=document;auto nodes=value["nodes"].toArray();auto node=nodes[0].toObject();node["adapter"]=QJsonObject{{"device_identity",id}};nodes[0]=node;value["nodes"]=nodes;return value;};
     bool replied=false,accepted=false;engine.set_reply_handler([&](const auto& r){replied=true;accepted=r.accepted;});
-    auto apply=[&](QJsonObject graph){EngineCommand c;c.kind=EngineCommand::ApplyGraph;c.graph=graph;replied=false;engine.submit(c);require(wait([&]{return replied;}),"device apply completion");return accepted;};
+    auto apply=[&](QJsonObject graph){EngineCommand c;c.kind=EngineCommand::ApplyGraph;domain::NumericProcessingGraph typed;require(bool(desktop::decode_numeric_graph(QJsonDocument(graph).toJson(),typed)),"capture fixture decode");c.processing=make_graph_submission(std::move(typed),graph);replied=false;engine.submit(c);require(wait([&]{return replied;}),"device apply completion");return accepted;};
     require(apply(selected("endpoint-A")),"initial device Apply");
     require(wait([&]{return probes.size()==2&&engine.snapshot().statuses.value("capture").state==State::Running;}),"device start");
     require(probes[0]->configuration["device_id"]=="endpoint-A","owning adapter endpoint not forwarded");
-    require(engine.snapshot().graph["nodes"].toArray()[0].toObject()["adapter"].toObject()["device_identity"]=="endpoint-A","accepted endpoint absent from authoritative snapshot");
+    require(engine.snapshot().capture_devices.value(1)=="endpoint-A","accepted endpoint absent from authoritative snapshot");
     const auto unaffected=probes[1];
     require(apply(selected("endpoint-B")),"device switch Apply");
     require(wait([&]{return probes.size()==3;}),"device switch producer");
     require(probes[0]->stops==1&&probes[2]->configuration["device_id"]=="endpoint-B"&&unaffected->stops==0,"device switch affected unrelated source");
     auto invalid=invalid_device_graph(selected("endpoint-C"));
     require(!apply(invalid),"invalid device graph accepted");
-    require(engine.snapshot().graph["nodes"].toArray()[0].toObject()["adapter"].toObject()["device_identity"]=="endpoint-B","rejected device leaked into authoritative snapshot");
+    require(engine.snapshot().capture_devices.value(1)=="endpoint-B","rejected device leaked into authoritative snapshot");
     require(apply(selected("endpoint-B"))&&probes.size()==3&&probes[2]->stops==0,"refused graph changed accepted endpoint");
     require(apply(document)&&probes.size()==4&&probes[2]->stops==1&&!probes[3]->configuration.contains("device_id")&&unaffected->stops==0,"return to OS default changed unrelated source or retained pinned endpoint");
     require(engine.snapshot().statuses.value("analyzer").state==State::Running,"device selection stopped core");
@@ -629,6 +648,28 @@ static void capture_continuity() {
     variable_capture_packet_cadence();
 }
 
+static void reject_invalid_native_source_kind() {
+    NumericEngine engine;
+    const auto revision=engine.snapshot().graph_revision;
+    std::optional<EngineReply> response;
+    engine.set_reply_handler([&](EngineReply reply){response=std::move(reply);});
+    const std::array<signal_contracts::NumericLiteral,7> invalid{std::numeric_limits<double>::quiet_NaN(),
+        std::numeric_limits<double>::infinity(),std::numeric_limits<std::uint64_t>::max(),0.5,std::int64_t{-1},0.0,1.0f};
+    for(const auto& source:invalid){
+        auto graph=graph_with_two_sources();
+        auto& node=graph.nodes.front();
+        const auto node_id=node.id;
+        node.parameters=domain::EndpointProcessingParameters{{{"source",source}}};
+        EngineCommand request;request.kind=EngineCommand::ApplyGraph;request.processing=make_graph_submission(std::move(graph));
+        response.reset();engine.submit(std::move(request));
+        require(wait([&]{return response.has_value();}),"Invalid native source completion missing");
+        const auto& diagnostic=response->numeric_diagnostic;
+        require(!response->accepted && diagnostic && diagnostic->error==GraphError::InvalidParameters &&
+            diagnostic->node==node_id && diagnostic->parameter=="source" && response->snapshot.graph_revision==revision,
+            "Invalid source must reject atomically with a typed node and key");
+    }
+}
+
 static void capture_packet_cadence() {
     measured_processing_telemetry();
 }
@@ -651,7 +692,7 @@ int main(int argc,char** argv) {
     const QByteArray mode=argv[1];
     try {
         if(mode=="--resource-admission")capture_resource_admission();
-        else if(mode=="--continuity")capture_continuity();
+        else if(mode=="--continuity"){reject_invalid_native_source_kind();capture_continuity();}
         else if(mode=="--packet-cadence")capture_packet_cadence();
         else if(mode=="--physical-discovery")physical_discovery();
         else if(mode.startsWith("--physical"))run_physical_probe(mode);

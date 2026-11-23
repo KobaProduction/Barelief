@@ -23,9 +23,13 @@ bool audio_vector_view(std::string_view kind) noexcept {
     return kind=="AudioLineView" || kind=="AudioPointView" || kind=="AudioBarView" || kind=="AudioPieView";
 }
 bool frequency_step_consumer(std::string_view kind) noexcept {
-    constexpr std::string_view kinds[]{"SpectrumPeak","NoteSalience","BroadbandFeatures","MusicalSpectrogram","BroadbandRow","NoteSpectrum","FFTView","Mel"};
-    return audio_vector_view(kind) || std::find(std::begin(kinds),std::end(kinds),kind)!=std::end(kinds);
+    constexpr std::string_view kinds[]{"SpectrumPeak","NoteSalience","BroadbandFeatures","MusicalSpectrogram","BroadbandRow","NoteSpectrum","Mel"};
+    return std::find(std::begin(kinds),std::end(kinds),kind)!=std::end(kinds);
 }
+}
+bool auxiliary_observer_input(std::string_view kind,PortId input) noexcept {
+    if(kind=="PianoView")return input==note_first_input;
+    return input==frequency_step_input && (kind=="FFTView" || audio_vector_view(kind));
 }
 std::span<const ProcessingPort> data_inputs(const ConfiguredProcessingNode& node) noexcept {
     const auto ports=std::span<const ProcessingPort>(node.inputs);
@@ -49,7 +53,6 @@ std::string_view rhythm_parameter_key(std::string_view kind,PortId input) noexce
 }
 std::string_view primitive_parameter_key(std::string_view kind,PortId input) noexcept {
     if(kind=="DirectCorrelation" && input==window_size_input)return "lags";
-    if(kind=="PianoView" && input==note_first_input)return "first_midi";
     if((kind=="Window" || kind=="FrameBuffer") && input==window_size_input)return "size";
     if(kind=="PcmResampler" && input==input_sample_rate_input)return "input_rate";
     return {};
@@ -102,7 +105,7 @@ void plan_parameter_inputs(const ConfiguredProcessingNode& node,ParameterPortPla
     if(window_size_parameter(node))plan.inputs[plan.input_count++]=window_size_input;
     if(!numeric_parameter_key(kind,target_sample_rate_input).empty())plan.inputs[plan.input_count++]=target_sample_rate_input;
     if(kind=="SpectrumPeak" || kind=="NoteSalience")plan.inputs[plan.input_count++]=spectrum_first_bin_input;
-    if(frequency_step_consumer(kind))plan.inputs[plan.input_count++]=frequency_step_input;
+    if(frequency_step_consumer(kind) || kind=="FFTView" || audio_vector_view(kind))plan.inputs[plan.input_count++]=frequency_step_input;
     plan_gain_inputs(kind,plan);
 }
 void plan_gain_inputs(std::string_view kind,ParameterPortPlan& plan) noexcept {
@@ -587,6 +590,11 @@ std::optional<bool> derive_routing_contract(ConfiguredProcessingNode& node,const
     if(node.kind=="InputSelector")return derive_selector(node,limits);
     return {};
 }
+bool derive_primary_input(ConfiguredProcessingNode& node,const ProcessingAdmissionLimits& limits) {
+    const auto data=node.inputs.front().contract.view();
+    const auto* input=std::get_if<NumericContract>(&data);
+    return input && derive_numeric_input(node,*input,limits);
+}
 bool derive(ConfiguredProcessingNode& node,const ProcessingAdmissionLimits& limits) {
     if(external_numeric_extension_kind(node.kind)){
         ResolvedProcessingNode resolved;
@@ -595,8 +603,7 @@ bool derive(ConfiguredProcessingNode& node,const ProcessingAdmissionLimits& limi
     if(const auto kind=node_kind(node.kind);kind && node_role(*kind)==NodeRole::Sink)return true;
     if(node.inputs.empty() || node.outputs.empty())return true;
     if(const auto routed=derive_routing_contract(node,limits))return *routed;
-    const auto data=node.inputs.front().contract.view();const auto* input=std::get_if<NumericContract>(&data);if(!input)return false;
-    return derive_numeric_input(node,*input,limits);
+    return derive_primary_input(node,limits);
 }
 }
 ProcessingDiagnostic derive_processing_node_contracts(ConfiguredProcessingNode& node,const ProcessingAdmissionLimits& limits) {
@@ -973,16 +980,26 @@ ProcessingDiagnostic publish_parameter_graph(const NumericProcessingGraph& candi
     clear_materialized_windows(canonical);
     evaluated=std::move(canonical);executable=std::move(processing);return {};
 }
-
+ProcessingDiagnostic bind_ordered_nodes(NumericProcessingGraph& candidate,const ProcessingAdmissionLimits& limits,
+    const PreparationValueProvider* provider,std::span<const std::size_t> order,NodeId changed_node,std::size_t source_nodes) {
+    std::vector<bool> changed(source_nodes,false);
+    BindingContext context{candidate,limits,provider,changed};
+    for(const auto index:order){
+        const auto result=bind_node(context,index,changed_node);
+        if(!result)return result;
+    }
+    return {};
+}
 }
 ProcessingDiagnostic resolve_numeric_parameter_bindings(const NumericProcessingGraph& source,const ProcessingAdmissionLimits& limits,
     NumericProcessingGraph& evaluated,NumericProcessingGraph& executable,NodeId changed_node,const PreparationValueProvider* provider) {
-    if(source.nodes.size()>limits.max_nodes || source.edges.size()>limits.max_edges)return {ProcessingError::Limit};
+    std::size_t owned=0;
+    if(processing_graph_owned_bytes(source,limits,owned)!=Status::ok)return {ProcessingError::Limit};
     std::vector<std::size_t> order;order.reserve(source.nodes.size());
     const auto valid=preparation_order(source,changed_node,order);if(!valid)return valid;
-    auto candidate=source;std::vector<bool> changed(source.nodes.size(),false);
-    BindingContext context{candidate,limits,provider,changed};
-    for(const auto index:order){const auto result=bind_node(context,index,changed_node);if(!result)return result;}
+    auto candidate=copy_executable_processing_graph(source);
+    const auto bound=bind_ordered_nodes(candidate,limits,provider,order,changed_node,source.nodes.size());
+    if(!bound)return bound;
     return publish_parameter_graph(candidate,limits,evaluated,executable);
 }
 namespace {
@@ -1051,7 +1068,7 @@ ProcessingDiagnostic lower_node_metadata(const NumericProcessingGraph& source,co
 }
 ProcessingDiagnostic lower_numeric_metadata_outputs(const NumericProcessingGraph& source,const ProcessingAdmissionLimits& limits,
     NumericProcessingGraph& out,std::vector<RoutingAlias>& aliases,const PreparationValueProvider* provider) {
-    auto candidate=source;std::vector<RoutingAlias> mapped;NodeId next=0;
+    auto candidate=copy_executable_processing_graph(source);std::vector<RoutingAlias> mapped;NodeId next=0;
     const auto available=next_metadata_node_id(source,next);if(!available)return available;
     for(const auto& node:source.nodes){
         const auto result=lower_node_metadata(source,node,limits,next,candidate,mapped,provider);if(!result)return result;

@@ -82,6 +82,11 @@ ProcessingDiagnostic lower_routing_points(const NumericProcessingGraph&,const Pr
 ProcessingDiagnostic lower_numeric_metadata_outputs(const NumericProcessingGraph&,const ProcessingAdmissionLimits&,
     NumericProcessingGraph&,std::vector<RoutingAlias>&,const PreparationValueProvider* provider=nullptr);
 ProcessingDiagnostic resolve_configuration_bindings(const NumericProcessingGraph&,const ProcessingAdmissionLimits&,NumericProcessingGraph&);
+bool presentation_configuration_binding(std::string_view target_kind,ConfigurationRole) noexcept;
+bool presentation_configuration_binding(const NumericProcessingGraph&,const ConfigurationBinding&) noexcept;
+std::size_t executable_configuration_count(const NumericProcessingGraph&) noexcept;
+// Copies only execution data. A durable graph retains its presentation bindings.
+NumericProcessingGraph copy_executable_processing_graph(const NumericProcessingGraph&);
 bool configuration_output_supported(const ConfiguredProcessingNode&,ConfigurationRole) noexcept;
 bool configuration_input_supported(const ConfiguredProcessingNode&,ConfigurationRole) noexcept;
 bool has_configuration_binding(const NumericProcessingGraph&,NodeId,ConfigurationRole) noexcept;

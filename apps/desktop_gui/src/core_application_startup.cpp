@@ -1,3 +1,6 @@
+#include <desktop/editor_project_access.h>
+#include <application/editor_contracts.h>
+#include <application/editor_session.h>
 #include <core_app/core_application.h>
 #include <core_app/main_window.h>
 #include <core_app/settings_widget.h>
@@ -6,6 +9,7 @@
 #include <core_app/scheme_editor/numeric_editor_model.h>
 #include <core_app/scheme_editor/audio_node_model.h>
 #include <core_app/example_presentation.h>
+#include <core_app/editor_example_graph.h>
 #include <desktop/processor_discovery_adapter.h>
 #include <control/numeric_desktop_host.h>
 #include <pipeline/serial_config.h>
@@ -97,11 +101,13 @@ void CoreApplication::_read_startup_project(StartupState& state) {
 void CoreApplication::_admit_startup_project(StartupState& state,std::unique_ptr<desktop::NumericProjectDocument> source,desktop::NumericDocumentResult result) {
     std::uint32_t edition=0;
     if(result)result=desktop::read_project_graph_edition(*source,edition);
-    if(result && edition==domain::ProcessingVersions{}.graph){
-        state.loaded=_config_manager.loadNumeric(*source,state.numeric_draft,&state.load_error) &&
+    if(result && edition==application::editor_graph::ProcessingVersions{}.graph){
+        application::editor_graph::NumericProcessingGraph draft;
+        state.loaded=_config_manager.loadNumeric(*source,draft,&state.load_error) &&
             _config_manager.readNumericSettings(*source,_ctx.file_configs,&state.load_error);
+        if(state.loaded)state.numeric_draft=std::move(draft);
         _numeric_draft_loaded=state.loaded;
-    }else if(result)state.load_error=QStringLiteral("Canonical numeric graph version %1 is required").arg(domain::ProcessingVersions{}.graph);
+    }else if(result)state.load_error=QStringLiteral("Canonical numeric graph version %1 is required").arg(application::editor_graph::ProcessingVersions{}.graph);
     else state.load_error=result.path.isEmpty()?result.error:result.path+": "+result.error;
     if(state.loaded)_numeric_document=std::move(source);
 }
@@ -148,7 +154,7 @@ void CoreApplication::_create_startup_example(StartupState& state) {
         state.startup_error.isEmpty() && _remote_host.isEmpty() && !pipeline::read_serial_binding(state.runtime_config).configured;
     if(state.first_run_demo) {
         state.first_example=numeric_startup_example();
-        state.numeric_draft=state.first_example->graph;
+        state.numeric_draft=editor_example_graph(*state.first_example);
         auto source=std::make_unique<desktop::NumericProjectDocument>();
         const auto created=desktop::create_numeric_startup_project(state.numeric_draft,*source);
         if(!created)state.startup_error=created.error;
@@ -199,6 +205,7 @@ void CoreApplication::_compose_engine(StartupState& state,pipeline::AudioSourceF
         if(_remote_host.isEmpty())_remote_host=serial.endpoint.port_name;
     }
     _presenter = std::make_unique<GuiPresenter>(_ctx, _engine_provider, _remote_host, _remote_port);
+    connect(_presenter.get(),&GuiPresenter::views_cleared,this,&CoreApplication::_bind_editor_capabilities);
 #if defined(BARELIEF_MIR_PREPARED_OPERATIONS)
     connect(_presenter.get(),&GuiPresenter::views_cleared,this,&CoreApplication::_bind_research_editor_catalogue);
 #endif
@@ -218,27 +225,18 @@ void CoreApplication::_bind_research_editor_catalogue() {
 #endif
 void CoreApplication::_bind_editor_capabilities() {
     auto* model=dynamic_cast<NumericEditorGraphModel*>(_ctx.data_flow_graph.get());if(!model)return;
-    const auto* host=dynamic_cast<pipeline::NumericDesktopHost*>(&_presenter->client());
-    const auto* engine=host?host->local_engine():nullptr;
-    const auto capabilities=engine?engine->capabilities():application::ProcessingCapabilities{};
-    model->set_admission_limits(capabilities.numeric
-        ?std::optional{capabilities.numeric->runtime.admission}:std::nullopt);
+    model->set_admission_limits(pipeline::editor_admission(_presenter->client().admission_limits()));
     model->set_capture_device_provider([this](int kind,QString* error){return _capture_devices(kind,error);});
-    model->set_node_validator([this](const domain::ConfiguredProcessingNode& node){return _validate_node(node);});
+    model->set_node_validator([this](const application::editor_graph::ConfiguredProcessingNode& node){
+        return pipeline::check_editor_node(_presenter->client(),node);
+    });
 }
 QJsonArray CoreApplication::_capture_devices(int kind,QString* error) const {
     QJsonArray choices;
-    const auto* host=dynamic_cast<pipeline::NumericDesktopHost*>(&_presenter->client());
-    if(!host || !host->local_engine()){if(error)*error=QStringLiteral("Capture device discovery requires the local desktop device");return choices;}
-    if(kind<0 || kind>1){if(error)*error=QStringLiteral("Invalid capture source kind");return choices;}
-    for(const auto& device:pipeline::enumerate_audio_capture_devices(pipeline::AudioSourceKind(kind),error))
+    for(const auto& device:_presenter->client().capture_devices(kind,error))
         choices.append(QJsonObject{{"id",device.id},{"name",device.name},{"is_default",device.is_default},
             {"native_sample_rate",int(device.native_sample_rate)},{"native_channels",int(device.native_channels)}});
     return choices;
-}
-domain::ProcessingDiagnostic CoreApplication::_validate_node(const domain::ConfiguredProcessingNode& node) const {
-    auto* host=dynamic_cast<pipeline::NumericDesktopHost*>(&_presenter->client());
-    return host?host->validate_numeric_node(node):domain::ProcessingDiagnostic{};
 }
 void CoreApplication::_create_main_window() {
     _processor_discovery = std::make_shared<desktop::ProcessorDiscoveryAdapter>();

@@ -1,3 +1,4 @@
+#include <application/editor_contracts.h>
 #include "core_app/scheme_editor/node_parameter_model.h"
 #include "core_app/scheme_editor/numeric_node_operations.h"
 #include "core_app/scheme_editor/typed_parameter_helper.h"
@@ -13,16 +14,16 @@
 #include <QMessageBox>
 #include "node_field_builder.h"
 namespace {
-void write_history_capacity(domain::ConfiguredProcessingNode& node,const signal_contracts::NumericLiteral& literal) {
-    using namespace signal_contracts;
+void write_history_capacity(application::editor_graph::ConfiguredProcessingNode& node,const application::editor_numeric::NumericLiteral& literal) {
+    using namespace application::editor_numeric;
     const auto* capacity=std::get_if<std::uint64_t>(&literal);
     if(!capacity || !*capacity)throw std::invalid_argument("capacity type");
-    std::get<domain::HistoryProcessingParameters>(node.parameters).capacity=*capacity;
+    std::get<application::editor_graph::HistoryProcessingParameters>(node.parameters).capacity=*capacity;
 }
 
 }
 void NodeParameterModel::append_accumulation_fields() {
-    using namespace signal_contracts;using namespace domain;
+    using namespace application::editor_numeric;using namespace application::editor_graph;
     if (std::holds_alternative<HistoryProcessingParameters>(_node.parameters)){
         literal(
             _node.kind=="NumberAccumulator"?"History capacity, values":"History capacity, frames", "numericCapacity",

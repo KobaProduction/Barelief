@@ -1,6 +1,7 @@
 #ifndef BARELIEF_EDITOR_WIDGET_H
 #define BARELIEF_EDITOR_WIDGET_H
 
+#include <application/editor_contracts.h>
 #include <QtNodes/DataFlowGraphicsScene>
 #include <QtNodes/GraphicsView>
 #include <QtCore/QString>
@@ -14,7 +15,6 @@
 #include <functional>
 #include <map>
 #include <pipeline/owned_frame.h>
-#include <domain/processing_contracts.h>
 namespace pipeline { struct DeliveredNumericHistoryRow; }
 class QHBoxLayout;
 class QFormLayout;
@@ -50,8 +50,8 @@ class SchemeEditorWidget final : public QWidget {
     QJsonObject document() const;
     QJsonObject graph_adapter_metadata() const;
     bool restore_graph_adapters(const QJsonObject &node_adapters,QString *error=nullptr);
-    bool numeric_draft(domain::NumericProcessingGraph&,QString* error=nullptr,bool resolve_native=true) const;
-    bool load_numeric_draft(const domain::NumericProcessingGraph&,QString* error=nullptr,const QJsonObject& node_adapters={});
+    bool numeric_draft(application::editor_graph::NumericProcessingGraph&,QString* error=nullptr,bool resolve_native=true) const;
+    bool load_numeric_draft(const application::editor_graph::NumericProcessingGraph&,QString* error=nullptr,const QJsonObject& node_adapters={});
     void sync_preferences();
     void set_navigation_speed(float speed);
     QWidget* execution_settings_widget(QWidget* parent=nullptr);
@@ -116,9 +116,9 @@ protected:
     bool decode_graph_adapters(const QJsonObject& node_adapters,AdapterMap& checked,QString* error) const;
     bool apply_graph_adapters(const AdapterMap& checked,QString* error);
     void restore_previous_adapters(const AdapterMap&);
-    bool prepare_draft_import(NumericEditorGraphModel* numeric,const domain::NumericProcessingGraph& graph,
-                              const QJsonObject& adapters,domain::NumericProcessingGraph& prepared,QString* error);
-    bool commit_draft_import(NumericEditorGraphModel* numeric,const domain::NumericProcessingGraph& prepared,
+    bool prepare_draft_import(NumericEditorGraphModel* numeric,const application::editor_graph::NumericProcessingGraph& graph,
+                              const QJsonObject& adapters,application::editor_graph::NumericProcessingGraph& prepared,QString* error);
+    bool commit_draft_import(NumericEditorGraphModel* numeric,const application::editor_graph::NumericProcessingGraph& prepared,
                              const QJsonObject& adapters,QString* error);
     void finish_draft_import(NumericEditorGraphModel* numeric);
     void populate_node_inspector(AudioNodeModel* model,QtNodes::NodeId id);
@@ -159,6 +159,9 @@ protected:
     void observe_active_graph(const QJsonObject&);
     void bind_preview_delivery();
     void bind_application_feedback();
+    void on_apply_status_changed(const QString&);
+    void on_selected_device_changed(const QJsonObject&,const QJsonObject&);
+    void update_session_connection_error();
     void restore_initial_camera();
     void apply_saved_camera(const QJsonObject& saved);
     void bind_execution_rate(QLineEdit*);

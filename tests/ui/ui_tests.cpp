@@ -52,7 +52,7 @@ static void settings_navigation(MainWindow* window,QTabWidget* sections) {
 }
 
 static void unchanged_graph_and_autosave(CoreApplication& app,const pipeline::EngineSnapshot& initial,QtNodes::GraphicsView* canvas,double initialScale,const QPointF& initialCenter,const QString& path,const QByteArray& initialFile,QCheckBox* autosave) {
-        const auto observed=app.presenter().client().snapshot();require(observed.graph==initial.graph && observed.graph_revision==initial.graph_revision,"Theme/language/settings applied DSP graph");require(canvas->getScale()==initialScale && QLineF(initialCenter,canvas->mapToScene(canvas->viewport()->rect().center())).length()<3/initialScale,"Preferences reset editor camera");require(read(path)==initialFile,"Disabled autosave writes user-style changes");
+        const auto observed=app.presenter().client().snapshot();require(observed.processing==initial.processing && observed.graph_revision==initial.graph_revision,"Theme/language/settings applied DSP graph");require(canvas->getScale()==initialScale && QLineF(initialCenter,canvas->mapToScene(canvas->viewport()->rect().center())).length()<3/initialScale,"Preferences reset editor camera");require(read(path)==initialFile,"Disabled autosave writes user-style changes");
         autosave->setChecked(true);require(wait_until([&]{return read(path)!=initialFile;}),"Enabling autosave does not persist current UI choices");desktop::NumericProjectDocument saved;domain::NumericProcessingGraph savedGraph;require(bool(desktop::load_numeric_project(path,saved,savedGraph)) && savedGraph.nodes.empty(),"UI autosave corrupted canonical draft");
 
 }

@@ -1,4 +1,5 @@
 #pragma once
+#include <application/frequency_analysis.h>
 #include <QDialog>
 #include <memory>
 #include <core_app/frequency_profile_binding.h>
@@ -8,7 +9,7 @@ class MusicAnalysisDialog final : public QDialog {
  public:
     explicit MusicAnalysisDialog(QWidget* parent = nullptr);
     using Targets=std::function<std::vector<FrequencyProfileTarget>()>;
-    using Apply=std::function<bool(const FrequencyProfileTarget&,const dsp_kernels::FrequencyProfile&,QString&)>;
+    using Apply=std::function<bool(const FrequencyProfileTarget&,const application::frequency_analysis::FrequencyProfile&,QString&)>;
     MusicAnalysisDialog(Targets,Apply,desktop_analysis::offline::AnalysisServices,QWidget* parent=nullptr);
     ~MusicAnalysisDialog() override;
     bool save_profile_to(const QString& path,QString& error) const;

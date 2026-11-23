@@ -1,5 +1,5 @@
 #pragma once
-#include <domain/processing_contracts.h>
+#include <application/editor_contracts.h>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -23,9 +23,9 @@ struct ProfileTrainingCadence {
 };
 struct ProfileRoute {
     std::string graph_id;
-    domain::NodeId coefficients=-1, arithmetic=-1, frame_source=-1;
-    domain::PortId coefficient_output=0, coefficient_input=0;
-    domain::PortId frame_output=0, frame_input=0;
+    editor_graph::NodeId coefficients=-1, arithmetic=-1, frame_source=-1;
+    editor_graph::PortId coefficient_output=0, coefficient_input=0;
+    editor_graph::PortId frame_output=0, frame_input=0;
     std::size_t gain_first_bin=1, gain_count=0;
     ProfileFrontend frontend;
     ProfileTrainingCadence training;
@@ -52,13 +52,13 @@ struct ProfileApplyResult {
     ProfileApplyRefusal refusal=ProfileApplyRefusal::None;
     std::vector<ProfileMismatchReason> mismatches;
     ProfileFrontend expected_frontend;
-    domain::ConfiguredProcessingNode coefficients, arithmetic;
+    editor_graph::ConfiguredProcessingNode coefficients, arithmetic;
     explicit operator bool() const noexcept { return refusal==ProfileApplyRefusal::None; }
 };
 
-std::vector<ProfileRoute> frequency_profile_routes(const domain::NumericProcessingGraph&,
+std::vector<ProfileRoute> frequency_profile_routes(const editor_graph::NumericProcessingGraph&,
     const ProfileMatcher&);
 // gains is borrowed only during this call; the returned node owns its copied slice.
-ProfileApplyResult apply_frequency_profile(const domain::NumericProcessingGraph&,
+ProfileApplyResult apply_frequency_profile(const editor_graph::NumericProcessingGraph&,
     const ProfileRoute&,std::span<const float> gains,const ProfileMatcher&);
 }

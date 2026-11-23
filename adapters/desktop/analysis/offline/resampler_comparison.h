@@ -1,5 +1,5 @@
 #pragma once
-#include <dsp_kernels/prepared_resampler.h>
+#include <application/frequency_analysis.h>
 #include <atomic>
 #include <vector>
 
@@ -9,14 +9,18 @@ struct ComparisonRequest {
     unsigned quality=5;
     std::size_t block_samples=480, blocks=200;
 };
+struct ComparisonResources {
+    std::size_t owned_bytes=0,coefficient_bytes=0,state_bytes=0;
+    std::uint32_t fixed_delay_input_samples=0;
+    bool frequency_dependent_delay=false,experimental=false,alias_warning=false;
+};
 struct ComparisonResult {
-    dsp_kernels::ResamplerMode mode{};
+    application::frequency_analysis::ResamplerMode mode{};
     std::uint32_t rate=0;
     double prepare=0, p50=0, p95=0;
-    dsp_kernels::ResamplerResources resources;
+    ComparisonResources resources;
     bool valid=false;
 };
 // Silent, bounded synthetic processing. No widgets, threads or audio devices.
-std::vector<ComparisonResult> compare_resamplers(const ComparisonRequest&, const std::atomic_bool&,
-    const dsp_kernels::ResamplerBackendFactory* external=nullptr);
+std::vector<ComparisonResult> compare_host_resamplers(const ComparisonRequest&, const std::atomic_bool&);
 }

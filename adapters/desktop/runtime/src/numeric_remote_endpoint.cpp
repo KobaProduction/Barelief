@@ -1,3 +1,4 @@
+#include <pipeline/graph_editor_access.h>
 #include <control/numeric_remote_endpoint.h>
 #include <control/numeric_remote_support.h>
 #include <QTimer>
@@ -13,7 +14,7 @@ struct NumericRemoteEndpoint::Impl {
     std::optional<desktop::SerialEndpoint> serial_endpoint;
     QTcpSocket socket;std::unique_ptr<desktop::QtTcpByteTransport> tcp;
     std::unique_ptr<desktop::QtSerialByteTransport> serial;
-    QTimer timer;Clock clock;std::unique_ptr<control::numeric::ControlSession> control;
+    QTimer timer;Clock clock;std::unique_ptr<nc::Session> control;
     CodecStorage codec;std::shared_ptr<ArenaBudget> arena_budget=std::make_shared<ArenaBudget>();std::shared_ptr<Arena> arena,staged_arena;
     EngineSnapshot state;domain::NumericProcessingGraph graph;
     std::function<void(EngineSnapshot)> snapshot_handler;std::function<void(EngineReply)> reply_handler;
@@ -27,7 +28,10 @@ struct NumericRemoteEndpoint::Impl {
     std::deque<Ingress> ingress;
     std::deque<Queued> received;
     struct Work {quint64 id;EngineCommand command;};std::deque<Work> work;
-    std::optional<Work> active;control::numeric::GraphProjection projection;
+    std::optional<Work> active;
+    struct PublicPreparation {std::uint64_t token;std::string graph;};
+    std::optional<PublicPreparation> public_preparation;
+    std::optional<SessionResources> probe_resources;
     struct Query {EndpointIdentity endpoint;std::uint64_t request;bool sent=false;};std::deque<Query> queries;
     bool cold_snapshot=false,cold_selected=false;std::uint64_t cold_started=0,next_query=1;
     DeliveryLosses receive_losses,ingress_losses;
@@ -37,7 +41,7 @@ struct NumericRemoteEndpoint::Impl {
     std::uint64_t selection_generation=0;
     std::uint64_t snapshot_handler_generation=0,reply_handler_generation=0,frame_handler_generation=0,history_handler_generation=0;
     nc::CommandId phase=nc::CommandId::Capabilities;
-    bool connected=false,pumping=false,retiring=false,capabilities=false,bootstrapped=false,rebind=false,apply_next=false;
+    bool connected=false,pumping=false,retiring=false,capabilities=false,bootstrapped=false,rebind=false,apply_next=false,release_next=false;
     Impl(NumericRemoteEndpoint& q):owner(q) {
         timer.setInterval(5);QObject::connect(&timer,&QTimer::timeout,&owner,[this]{pump();});
         QObject::connect(&socket,&QTcpSocket::connected,&owner,[this]{start();});
@@ -54,6 +58,7 @@ struct NumericRemoteEndpoint::Impl {
             if(handler_generation!=reply_handler_generation)return;
             if(generation!=snapshot_generation) {
                 reply.accepted=false;reply.error=QStringLiteral("Remote session retired after command");reply.numeric_diagnostic.reset();reply.snapshot=state;
+                reply.prepared_token=0;reply.preparation_resources.reset();
             } else reply.snapshot=state;
             if(reply_handler)reply_handler(std::move(reply));
         },Qt::QueuedConnection);
@@ -63,9 +68,10 @@ struct NumericRemoteEndpoint::Impl {
             if(generation==snapshot_generation&&handler_generation==snapshot_handler_generation&&snapshot_handler)snapshot_handler(state);
         },Qt::QueuedConnection);
     }
-    void finish(bool accepted,QString error={},std::optional<EngineDiagnostic> diagnostic={}) {
-        if(active)emit_reply({active->id,accepted,std::move(error),state,std::move(diagnostic)});
-        active.reset();apply_next=false;
+    void finish(bool accepted,QString error={},std::optional<EngineDiagnostic> diagnostic={},std::uint64_t prepared_token=0) {
+        if(active)emit_reply({active->id,accepted,std::move(error),state,std::move(diagnostic),prepared_token,
+            accepted?probe_resources:std::nullopt});
+        active.reset();apply_next=release_next=false;probe_resources.reset();
         cold_snapshot=cold_selected=false;queries.clear();
     }
     void retire_selection() {
@@ -88,8 +94,8 @@ struct NumericRemoteEndpoint::Impl {
     }
     void notify_retired_binding(const Binding& binding,const std::function<void(DeliveredNumericFrame)>& on_frame,const std::function<void(DeliveredNumericHistoryRow)>& on_history,
         std::uint64_t frame_generation,std::uint64_t history_generation) {
-            const auto contract=binding.context->contract.view();const auto* history=std::get_if<signal_contracts::NumericContract>(&contract);
-            DeliveredNumericFrame unavailable{binding.context,{state.graph_revision,state.epoch},{},Status::unavailable};
+            const auto contract=FrameLeaseAccess::contract(binding.context->contract);const auto* history=std::get_if<frames::NumericContract>(&contract);
+            DeliveredNumericFrame unavailable{binding.context,{state.graph_revision,state.epoch},{},SessionStatus::unavailable};
             if(history&&binding.ring) {
                 DeliveredNumericHistoryRow marker;marker.compact=std::move(unavailable);marker.event=NumericHistoryEvent::Unavailable;
                 marker.capacity=history->shape.extents[0].maximum;if(on_history && history_generation==history_handler_generation)on_history(std::move(marker));
@@ -105,19 +111,30 @@ struct NumericRemoteEndpoint::Impl {
         }
         return true;
     }
-    void retire_snapshot(QString error) {
+    void reset_snapshot_state() {
         auto diagnostics=std::move(state.diagnostics);
-        ++snapshot_generation;graph={};state={};state.diagnostics=std::move(diagnostics);token=0;nonce=0;
+        ++snapshot_generation;
+        graph={};state={};state.diagnostics=std::move(diagnostics);
+        token=0;nonce=0;public_preparation.reset();
+    }
+    void reject_pending_work(const QString& error) {
+        while(!work.empty()) {
+            auto pending=std::move(work.front());work.pop_front();
+            emit_reply({pending.id,false,error,state});
+        }
+    }
+    void retire_snapshot(QString error) {
+        reset_snapshot_state();
         state.statuses[QStringLiteral("analyzer")]={State::Stopped,error,0};
         emit_snapshot();
         if(active)finish(false,error);
-        while(!work.empty()) {auto w=std::move(work.front());work.pop_front();emit_reply({w.id,false,error,state});}
+        reject_pending_work(error);
         if(!error.isEmpty())warning=std::move(error);
     }
     void initialize_remote_control() {
         auto config=desktop_session_config();
         config.endpoint_authorized=true;config.device_identity=device.toStdString();config.codec_limits=control_limits();
-        control=std::make_unique<control::numeric::ControlSession>(config,clock);
+        control=std::make_unique<nc::Session>(config,clock);
         bind_control_handlers();
     }
     void reset_session_identity() {
@@ -134,62 +151,83 @@ struct NumericRemoteEndpoint::Impl {
     }
     void bind_control_handlers() {
         control->set_reply_handler([](const nc::Message& message,void* context){static_cast<Impl*>(context)->reply(message);},this);
-        control->set_packet_handler([](bdsp_protocol::PacketView packet,void* context){static_cast<Impl*>(context)->packet(packet);},this);
+        control->set_packet_handler([](graph_core::PacketView packet,void* context){static_cast<Impl*>(context)->packet(packet);},this);
     }
     void finish_rejected(const nc::Reply& reply) {
         std::optional<EngineDiagnostic> diagnostic;
-        if(reply.diagnostic.reason!=domain::ProcessingReason::None) {
+        const auto category=reply.diagnostic.category;
+        if(category || reply.diagnostic.reason!=domain::ProcessingReason::None) {
             domain::ProcessingDiagnostic value;
-            value.error=domain::ProcessingError::InvalidParameters;
+            value.error=category.value_or(domain::ProcessingError::InvalidParameters);
             value.node=reply.diagnostic.node.value_or(-1);
             value.port=reply.diagnostic.port.value_or(0);
             if(reply.diagnostic.edge && *reply.diagnostic.edge<=std::numeric_limits<std::size_t>::max())
                 value.edge=std::size_t(*reply.diagnostic.edge);
             value.reason=reply.diagnostic.reason;value.parameter=reply.diagnostic.parameter;
-            diagnostic=EngineDiagnostic::own(value);
+            diagnostic=own_diagnostic(value);
         }
         finish(false,QStringLiteral("Remote control rejected (%1)").arg(int(reply.error)),std::move(diagnostic));
     }
 
-    bool accept_reply_graph(const nc::Reply& value) {
-        const auto* r=&value;
-        if(r->state.applied) {
-            domain::NumericProcessingGraph next;
-            if(!control::numeric::own_graph(*r->state.applied,control_limits(),next)||!project_graph(next,state.graph)) {
-                warning=QStringLiteral("Invalid remote canonical graph");finish(false,warning);return false;
-            }
-            graph=std::move(next);
-        } else {graph={};state.graph={};}
-        return true;
+    void accept_reply_graph(const nc::Reply& value) {
+        if(value.state.applied) {
+            graph=*value.state.applied;
+            state.processing=make_graph_submission(graph).definition;
+        } else {graph={};state.processing={};}
     }
     void accept_capabilities_reply(const nc::Reply& value) {
         const auto* r=&value;
+        const bool previously_ready=bootstrapped && capabilities;
             capabilities=r->error==nc::Error::None&&r->capabilities&&r->capabilities->control_version==nc::SchemaVersion&&
                 r->capabilities->data_version==nd::PayloadVersion&&(r->capabilities->codec_mask&3);
-            if(!capabilities)warning=QStringLiteral("Remote numeric CONTROL2/DATA4 unsupported");
-            bootstrapped=true;rebind=true;
+            if(capabilities){
+                const auto& limits=r->capabilities->maximum;
+                SessionCapabilities profile{false,limits.plan,limits.payload,limits.scratch,limits.stack,limits.peak};
+                profile.prepare_available=control->allows_mutations();
+                profile.advertised_combinations=application_capability_rows(r->capabilities->rows);
+                state.capabilities=std::move(profile);
+            } else {
+                state.capabilities.reset();warning=QStringLiteral("Remote numeric CONTROL2/DATA4 unsupported");
+            }
+            bootstrapped=true;
+            if(previously_ready!=capabilities)rebind=true;
     }
     void complete_active_command(const nc::Reply& value) {
-        const auto* r=&value;
-        if(phase==nc::CommandId::Prepare) {token=r->state.token;if(!token){finish(false,QStringLiteral("Missing preparation token"));return;}apply_next=true;}
-        else finish(true);
+        if(phase==nc::CommandId::Prepare){complete_preparation(value.state);return;}
+        if(phase==nc::CommandId::Apply || phase==nc::CommandId::Release)public_preparation.reset();
+        finish(true);
     }
-    void complete_control_reply(const nc::Reply& value) {
-        const auto* r=&value;
-        if(phase==nc::CommandId::Capabilities) {
-            accept_capabilities_reply(*r);return;
-        }
+    void complete_preparation(const nc::State& prepared) {
+        token=prepared.token;
+        if(!token){finish(false,QStringLiteral("Missing preparation token"));return;}
+        if(active->command.kind==EngineCommand::ApplyGraph){apply_next=true;return;}
+        probe_resources=application_resources(prepared.resources);
+        if(active->command.kind==EngineCommand::ValidateGraph){release_next=true;return;}
+        public_preparation=PublicPreparation{token,std::string(active->command.processing.definition.id())};
+        finish(true,{},std::nullopt,token);
+    }
+    void begin_cold_snapshot() {
+        cold_snapshot=true;cold_started=clock.now_ms();
+        cold_selected=false;state.numeric_frames.clear();
+    }
+    void complete_capabilities(const nc::Reply& reply) {
+        accept_capabilities_reply(reply);emit_snapshot();
+        if(active)finish(capabilities,capabilities?QString{}:warning);
+    }
+    void complete_control_reply(const nc::Reply& reply) {
+        if(phase==nc::CommandId::Capabilities) {complete_capabilities(reply);return;}
         if(!active)return;
-        if(r->error!=nc::Error::None) {finish_rejected(*r);return;}
-        if(phase==nc::CommandId::State&&active->command.kind==EngineCommand::Snapshot) {
-            cold_snapshot=true;cold_started=clock.now_ms();cold_selected=false;state.numeric_frames.clear();return;
+        if(reply.error!=nc::Error::None) {finish_rejected(reply);return;}
+        if(phase==nc::CommandId::State && active->command.kind==EngineCommand::Snapshot) {
+            begin_cold_snapshot();return;
         }
-        complete_active_command(*r);
+        complete_active_command(reply);
     }
     void update_reply_state(const nc::Message& m,const nc::Reply& value) {
         const auto* r=&value;
-        state.epoch=m.epoch;state.revision=r->state.revision;state.graph_revision=remote_numeric::graph_revision(m);
+        state.epoch=m.epoch;state.revision=r->state.revision;state.graph_revision=m.graph_revision;
         state.statuses[QStringLiteral("analyzer")]={r->state.run_intent?State::Running:State::Stopped,{},state.revision};
+        if(public_preparation && value.state.token!=public_preparation->token)public_preparation.reset();
     }
     void reply(const nc::Message& m) {
         if(m.request!=waiting)return;waiting=0;
@@ -201,9 +239,11 @@ struct NumericRemoteEndpoint::Impl {
     }
     void apply_graph_reply(const nc::Message& m,const nc::Reply& reply) {
         const auto previous=state.graph_revision;
+        const auto previous_epoch=state.epoch;
         update_reply_state(m,reply);
-        if(!accept_reply_graph(reply))return;
-        if(previous!=state.graph_revision) {fence();rebind=true;}
+        const bool changed=previous!=state.graph_revision || previous_epoch!=state.epoch;
+        if(changed || (!state.processing && reply.state.applied))accept_reply_graph(reply);
+        if(changed) {fence();rebind=true;}
         emit_snapshot();
         complete_control_reply(reply);
     }
@@ -255,8 +295,8 @@ struct NumericRemoteEndpoint::Impl {
         auto found=std::find_if(bindings.begin(),bindings.end(),[&](const auto& b){return b.context->endpoint==endpoint(m.endpoint);});
         if(found==bindings.end())return;
         if(id==nd::AckId){accept_ack(m,*found);return;}
-        if(!found->acknowledged||!m.envelope.delivery_sequence||m.envelope.delivery_sequence<=received_sequence)return;
-        if(m.envelope.request)receive_snapshot(m,*found);
+        if(!found->acknowledged||!m.delivery.delivery_sequence||m.delivery.delivery_sequence<=received_sequence)return;
+        if(m.delivery.request)receive_snapshot(m,*found);
         else receive_delivery(m,*found);
     }
     bool decode_data_message(std::uint8_t id,std::span<const std::uint8_t> bytes,nd::Message& m) {
@@ -268,26 +308,26 @@ struct NumericRemoteEndpoint::Impl {
             if(id!=nd::AckId && std::any_of(bindings.begin(),bindings.end(),[](const auto& binding){return !binding.acknowledged;}))return false;
             warning=QStringLiteral("Remote numeric decode refused: status=%1").arg(int(decoded));return false;
         }
-        if(m.envelope.nonce!=nonce||m.envelope.session!=identity.session||m.envelope.revision!=state.graph_revision||m.envelope.delivery_epoch!=state.epoch||
-           (id!=nd::AckId&&m.envelope.delivery_generation!=m.stamp.generation))return false;
+        if(m.delivery.nonce!=nonce||m.delivery.session!=identity.session||m.delivery.revision!=state.graph_revision||m.delivery.delivery_epoch!=state.epoch||
+           (id!=nd::AckId&&m.delivery.delivery_generation!=m.frame.stamp.generation))return false;
         return true;
     }
-    void packet(bdsp_protocol::PacketView p) {
+    void packet(graph_core::PacketView p) {
         if(!capabilities||!control)return;
         auto bytes=p.payload;
-        if(p.id==nd::FragmentId) {if(codec.assembler.accept(bytes,bytes)!=Status::ok||bytes.empty())return;}
+        if(p.id==nd::FragmentId) {if(codec.assembler.accept(bytes,bytes)!=frames::Status::ok||bytes.empty())return;}
         else if(p.id!=nd::AckId&&p.id!=nd::EventsId&&p.id!=nd::SnapshotId)return;
         nd::Message m;if(!decode_data_message(p.id,bytes,m))return;
         dispatch_data_message(p.id,m);
     }
     void accept_ack(const nd::Message& m,Binding& binding) {
-        if(m.kind==nd::Kind::Unavailable&&!m.stamp.available&&m.envelope.delivery_sequence==1&&
-           m.envelope.delivery_generation==selection_generation&&!m.stamp.generation&&m.envelope.request==binding.id&&m.stamp.stream_id==binding.stream&&
-           signal_contracts::same_contract(m.contract,binding.wire_owner.view()))binding.acknowledged=true;
+        if(m.kind==nd::Kind::Unavailable&&!m.frame.stamp.available&&m.delivery.delivery_sequence==1&&
+           m.delivery.delivery_generation==selection_generation&&!m.frame.stamp.generation&&m.delivery.request==binding.id&&m.frame.stamp.stream_id==binding.stream&&
+           frames::same_contract(m.contract,frames::describe(binding.wire_owner)))binding.acknowledged=true;
     }
     void receive_snapshot(nd::Message& m,Binding& binding) {
         auto query=std::find_if(queries.begin(),queries.end(),[&](const auto& pending){
-            return pending.sent&&pending.request==m.envelope.request&&pending.endpoint==binding.context->endpoint;});
+            return pending.sent&&pending.request==m.delivery.request&&pending.endpoint==binding.context->endpoint;});
         if(query==queries.end())return;
         DeliveredNumericFrame retained;if(retain_snapshot(m,binding,codec,arena,retained)!=Status::ok)return;
         binding.ring=m.history.capacity!=0;
@@ -295,7 +335,7 @@ struct NumericRemoteEndpoint::Impl {
             Queued ordinary=retained;enqueue_delivery(received,ordinary,receive_losses);
         }else if(history_snapshot_handler&&history_snapshots.size()<QueueSize)
             history_snapshots.push_back({retained,m.history.ordinal,m.history.filled});
-        received_sequence=m.envelope.delivery_sequence;
+        received_sequence=m.delivery.delivery_sequence;
         state.numeric_frames.push_back(std::move(retained));queries.erase(query);
     }
     void receive_delivery(nd::Message& m,Binding& binding) {
@@ -303,12 +343,12 @@ struct NumericRemoteEndpoint::Impl {
         if(retain_delivery(m,binding,codec,arena,retained)!=Status::ok){
             receive_losses.insert(binding.context->endpoint);warning=QStringLiteral("Remote numeric delivery refused");return;}
         binding.ring=m.history.capacity!=0;
-        received_sequence=m.envelope.delivery_sequence;
+        received_sequence=m.delivery.delivery_sequence;
         if(enqueue_delivery(received,retained,receive_losses)==EnqueueResult::Overflow)
             warning=QStringLiteral("Remote numeric delivery mailbox overflow");
     }
     void discard_outbound_if_ready() {
-        if(discard_data&&control->state()==control::ControlSessionState::Ready)
+        if(discard_data&&control->state()==nc::SessionState::Ready)
             discard_data=control->discard_outbound_data()==Status::would_block;
     }
     void pump() {
@@ -317,12 +357,12 @@ struct NumericRemoteEndpoint::Impl {
         if(!poll_control())return;
         discard_outbound_if_ready();
         if(!drain_received(lifetime)||!drain_history_snapshots(lifetime))return;
-        if(control->state()!=control::ControlSessionState::Ready||waiting){pumping=false;return;}
+        if(control->state()!=nc::SessionState::Ready||waiting){pumping=false;return;}
         process_ready();
         if(lifetime)pumping=false;
     }
     bool poll_control() {
-        auto* transport=serial?static_cast<bdsp_protocol::ByteTransport*>(serial.get()):tcp.get();
+        auto* transport=serial?static_cast<graph_core::ByteTransport*>(serial.get()):tcp.get();
         const auto pending=serial?serial->device().bytesToWrite():socket.bytesToWrite();
         const auto result=control->poll(*transport,pending);
         if(result==Status::ok||result==Status::would_block)return true;
@@ -330,7 +370,7 @@ struct NumericRemoteEndpoint::Impl {
                 {"status",int(result)},{"command",int(phase)},{"request",QString::number(waiting)},
                 {"wire_pending",QString::number(control->pending_bytes())},{"assembly_bytes",QString::number(control->assembly_bytes())},
                 {"device_pending",QString::number(pending)},{"receive_buffered",QString::number(serial?serial->device().bytesAvailable():socket.bytesAvailable())}};
-        const auto timeout=control->error()==control::ControlSessionError::Timeout;
+        const auto timeout=control->error()==nc::SessionError::Timeout;
         state.diagnostics["control_failure"]=diagnostic;
         pumping=false;retire(timeout?QStringLiteral("Remote control timed out"):QStringLiteral("Remote session failed"));
         return false;
@@ -362,20 +402,28 @@ struct NumericRemoteEndpoint::Impl {
         nc::Command c;c.id=nc::CommandId::Capabilities;send(c,state.revision);
     }
     void send_prepared_apply() {
-        nc::Command c;c.id=nc::CommandId::Apply;c.token=token;c.graph_id=projection.wire().graph_id;send(c,state.revision);
+        nc::Command c;c.id=nc::CommandId::Apply;c.token=token;c.graph_id=active->command.processing.definition.id();send(c,state.revision);
+    }
+    void send_validation_release() {
+        nc::Command c;c.id=nc::CommandId::Release;c.token=token;send(c,state.revision);
     }
     void send_periodic_state() {
             nc::Command command;command.id=nc::CommandId::State;
             if(send(command,state.revision))last_state=clock.now_ms();
     }
+    bool process_control_work() {
+        if(unsent) {auto command=*unsent;send(command,unsent_expected);}
+        else if(!bootstrapped)send_capabilities_request();
+        else if(active && release_next)send_validation_release();
+        else if(active && apply_next)send_prepared_apply();
+        else return false;
+        return true;
+    }
     void process_ready() {
-        if(unsent) {auto c=*unsent;send(c,unsent_expected);}
-        else if(!bootstrapped) send_capabilities_request();
-        else if(active&&apply_next) send_prepared_apply();
-        else if(!active&&!work.empty())start_work();
-        else if(!active&&clock.now_ms()-last_state>=500) {
-            send_periodic_state();
-        } else if(capabilities)schedule_data();
+        if(process_control_work())return;
+        if(!active && !work.empty())start_work();
+        else if(!active && clock.now_ms()-last_state>=500)send_periodic_state();
+        else if(capabilities)schedule_data();
     }
     static bool has_routing_adapter(const QJsonObject& graph) {
         const auto nodes=graph.value("nodes").toArray();
@@ -386,34 +434,66 @@ struct NumericRemoteEndpoint::Impl {
         }
         return false;
     }
+    QString preparation_error() const {
+        const auto& processing=active->command.processing;
+        if(!state.capabilities || !state.capabilities->prepare_available)return QStringLiteral("Remote preparation unavailable");
+        if(public_preparation)return QStringLiteral("A preparation is already pending");
+        if(has_routing_adapter(processing.node_adapters))return QStringLiteral("Remote adapter routing configuration is not supported by CONTROL2");
+        if(active->command.expected_revision!=std::numeric_limits<quint64>::max() &&
+           active->command.expected_revision!=state.graph_revision)return QStringLiteral("Graph revision conflict");
+        if(!processing.definition)return QStringLiteral("Missing processing graph");
+        return {};
+    }
     bool prepare_work_graph(nc::Command& command) {
-        if(has_routing_adapter(active->command.graph)) {
-            finish(false,QStringLiteral("Remote adapter routing configuration is not supported by CONTROL2"));return false;}
-        if(active->command.expected_revision!=std::numeric_limits<quint64>::max()&&
-           active->command.expected_revision!=state.graph_revision){
-            finish(false,QStringLiteral("Graph revision conflict"));return false;}
-        domain::NumericProcessingGraph next;
-        const auto decoded=desktop::decode_numeric_graph(
-            QJsonDocument(active->command.graph).toJson(QJsonDocument::Compact),next);
-        if(!decoded||!projection.assign(next,control_limits())){
-            finish(false,decoded?QStringLiteral("Remote graph exceeds CONTROL2 limits"):decoded.error);return false;}
-        command.id=nc::CommandId::Prepare;command.graph=projection.wire();return true;
+        const auto error=preparation_error();
+        if(!error.isEmpty()){finish(false,error);return false;}
+        command.id=nc::CommandId::Prepare;
+        command.graph=CoreGraphAccess::definition(active->command.processing.definition);
+        return true;
+    }
+    bool select_public_preparation(nc::Command& command) {
+        const auto& request=active->command;
+        if(!public_preparation || public_preparation->token!=request.prepared_token || state.epoch!=request.prepared_epoch){
+            finish(false,QStringLiteral("Preparation unavailable"));return false;}
+        if(request.expected_revision!=std::numeric_limits<quint64>::max() && request.expected_revision!=state.graph_revision){
+            finish(false,QStringLiteral("Graph revision conflict"));return false;
+        }
+        command.id=request.kind==EngineCommand::ApplyPrepared?nc::CommandId::Apply:nc::CommandId::Release;
+        command.token=request.prepared_token;
+        if(command.id==nc::CommandId::Apply)command.graph_id=public_preparation->graph;
+        return true;
+    }
+    bool complete_local_work() {
+        if(active->command.kind==EngineCommand::Subscribe){rebind=true;finish(true);}
+        else finish(false,QStringLiteral("Remote canonical command unsupported"));
+        return false;
+    }
+    bool select_graph_command(nc::Command& command) {
+        switch(active->command.kind) {
+        case EngineCommand::ApplyGraph:case EngineCommand::ValidateGraph:case EngineCommand::PrepareGraph:
+            return prepare_work_graph(command);
+        case EngineCommand::ApplyPrepared:case EngineCommand::ReleasePrepared:
+            return select_public_preparation(command);
+        default:return complete_local_work();
+        }
+    }
+    bool select_work_command(nc::Command& command) {
+        const auto kind=active->command.kind;
+        if(kind==EngineCommand::Snapshot)command.id=nc::CommandId::State;
+        else if(kind==EngineCommand::Capabilities)command.id=nc::CommandId::Capabilities;
+        else return select_graph_command(command);
+        return true;
     }
     void start_work() {
-        active=std::move(work.front());work.pop_front();nc::Command command;
+        active=std::move(work.front());work.pop_front();
+        nc::Command command;
         const auto expected=state.revision;
-        switch(active->command.kind) {
-        case EngineCommand::Snapshot:command.id=nc::CommandId::State;break;
-        case EngineCommand::ApplyGraph:if(!prepare_work_graph(command))return;break;
-        case EngineCommand::Subscribe:rebind=true;finish(true);return;
-        default:finish(false,QStringLiteral("Remote canonical command unsupported"));return;
-        }
-        send(command,expected);
+        if(select_work_command(command))send(command,expected);
     }
     bool transmit_subscription(Binding& binding,std::uint64_t now) {
         auto* unbound=&binding;
         auto message=handshake(*unbound,nonce,control->identity().session,state.graph_revision,state.epoch);
-        message.envelope.delivery_generation=selection_generation;
+        message.delivery.delivery_generation=selection_generation;
         if(codec.encode(message,nd::SubscribeId)==Status::ok){
             unbound->sent=true;unbound->sent_at=now;codec.flush(*control);}
         return true;
@@ -430,9 +510,11 @@ struct NumericRemoteEndpoint::Impl {
     void select_cold_queries() {
         if(cold_selected||!std::all_of(bindings.begin(),bindings.end(),[](const auto& binding){return binding.acknowledged;}))return;
         for(const auto& binding:bindings) {
-            const auto contract=binding.context->contract.view();
-            const auto* history=std::get_if<signal_contracts::NumericContract>(&contract);
-            if(history&&history->shape.rank==signal_contracts::Rank::Matrix)
+            const auto& selected=active->command.snapshot_endpoints;
+            if(!selected.empty()&&std::find(selected.begin(),selected.end(),binding.context->endpoint)==selected.end())continue;
+            const auto contract=FrameLeaseAccess::contract(binding.context->contract);
+            const auto* history=std::get_if<frames::NumericContract>(&contract);
+            if(history&&snapshot_shape(*history))
                 queries.push_back({binding.context->endpoint,next_query++,false});
         }
         cold_selected=true;
@@ -444,8 +526,8 @@ struct NumericRemoteEndpoint::Impl {
         if(binding==bindings.end())return;
         auto message=handshake(*binding,nonce,control->identity().session,state.graph_revision,state.epoch);
         message.kind=nd::Kind::Query;
-        message.history.capacity=std::get<signal_contracts::NumericContract>(message.contract).shape.extents[0].maximum;
-        message.stamp.available=true;message.envelope.request=query->request;message.envelope.delivery_sequence=++sequence;
+        message.history.capacity=std::get<frames::NumericContract>(message.contract).shape.extents[0].maximum;
+        message.frame.stamp.available=true;message.delivery.request=query->request;message.delivery.delivery_sequence=++sequence;
         if(codec.encode(message,nd::QueryId)==Status::ok){query->sent=true;codec.flush(*control);}
     }
     void schedule_cold_snapshot() {
@@ -525,11 +607,11 @@ struct NumericRemoteEndpoint::Impl {
                                  const domain::ProcessingPort* port) {
         if(ingress.size()>=QueueSize && port)ingress_losses.insert(endpoint);
         return connected&&port&&frame.context&&frame.frame&&ingress.size()<QueueSize&&
-               signal_contracts::same_contract(port->contract.view(),frame.context->contract.view());
+               frames::same_contract(frames::describe(port->contract),FrameLeaseAccess::contract(frame.context->contract));
     }
     static bool is_history_payload(const DeliveredNumericFrame& frame) {
-        const auto incoming=frame.frame.view();
-        const auto* payload=std::get_if<signal_contracts::NumericView>(&incoming.payload);
+        const auto incoming=FrameLeaseAccess::lease(frame.frame).view();
+        const auto* payload=std::get_if<frames::NumericView>(&incoming.payload);
         return payload&&payload->ring.capacity;
     }
     bool publish_frame(const EndpointIdentity& endpoint,DeliveredNumericFrame frame,QString* error) {
@@ -557,11 +639,11 @@ struct NumericRemoteEndpoint::Impl {
     }
     static bool valid_history_snapshot(const domain::ProcessingPort& port,const DeliveredNumericFrame& frame,
                                        std::uint64_t ordinal,std::uint64_t filled_count) {
-        const auto contract=port.contract.view();
-        const auto* history=std::get_if<signal_contracts::NumericContract>(&contract);
-        const auto value=frame.frame.view();
-        const auto* payload=std::get_if<signal_contracts::NumericView>(&value.payload);
-        return history&&history->shape.rank==signal_contracts::Rank::Matrix&&payload&&
+        const auto contract=frames::describe(port.contract);
+        const auto* history=std::get_if<frames::NumericContract>(&contract);
+        const auto value=FrameLeaseAccess::lease(frame.frame).view();
+        const auto* payload=std::get_if<frames::NumericView>(&value.payload);
+        return history&&snapshot_shape(*history)&&payload&&
                (!value.stamp.available||payload->ring.capacity)&&
                (!value.stamp.available||(filled_count<=payload->actual[0]&&ordinal>=filled_count));
     }

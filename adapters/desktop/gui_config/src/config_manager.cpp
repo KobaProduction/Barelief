@@ -3,6 +3,7 @@
 
 
 #include "core_app/config_manager.h"
+#include <desktop/numeric_project_document.h>
 
 
 #include <QFile>
@@ -69,6 +70,11 @@ bool ConfigManager::loadNumeric(desktop::NumericProjectDocument& document,domain
     const auto result=desktop::load_numeric_project(_config_path,document,graph);
     if(error)*error=result.path.isEmpty()?result.error:result.path+": "+result.error;
     return static_cast<bool>(result);
+}
+bool ConfigManager::loadNumeric(desktop::NumericProjectDocument& document,application::editor_graph::NumericProcessingGraph& graph,QString* error) const {
+    const auto result=desktop::load_numeric_project(_config_path,document,graph);
+    if(error)*error=result.path.isEmpty()?result.error:result.path+": "+result.error;
+    return bool(result);
 }
 
 bool ConfigManager::readNumericSettings(const desktop::NumericProjectDocument& document,FileSaveApplicationConfig& config,QString* error) const {

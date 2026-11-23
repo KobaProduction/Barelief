@@ -55,7 +55,7 @@ bool Footprint::stateful_parameters(const ProcessingParameters& parameters) noex
 }
 bool graph_container_bytes(const NumericProcessingGraph& graph,Footprint& footprint) noexcept {
     return footprint.container(graph.nodes.capacity()-graph.nodes.size(),sizeof(ConfiguredProcessingNode)) &&
-        footprint.container(graph.configuration_bindings.capacity(),sizeof(ConfigurationBinding)) &&
+        footprint.container(executable_configuration_count(graph),sizeof(ConfigurationBinding)) &&
         footprint.container(graph.edges.capacity(),sizeof(Edge)) && footprint.container(graph.graph_id.capacity()) && footprint.container(1);
 }
 }
@@ -82,7 +82,8 @@ bool processing_node_owned_bytes(const ConfiguredProcessingNode& node,const Proc
 }
 }
 signal_contracts::Status processing_graph_owned_bytes(const NumericProcessingGraph& graph,const ProcessingAdmissionLimits& limits,std::size_t& out) noexcept {
-    if(graph.nodes.size()>limits.max_nodes || graph.edges.size()>limits.max_edges)return signal_contracts::Status::exhausted;
+    if(graph.nodes.size()>limits.max_nodes || graph.edges.size()>limits.max_edges ||
+       executable_configuration_count(graph)>limits.max_edges-graph.edges.size())return signal_contracts::Status::exhausted;
     Footprint footprint{limits,sizeof(NumericProcessingGraph)};
     if(!graph_container_bytes(graph,footprint))return signal_contracts::Status::overflow;
     if(footprint.bytes>limits.max_owned_metadata_bytes)return signal_contracts::Status::exhausted;

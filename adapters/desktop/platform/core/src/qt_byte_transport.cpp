@@ -4,15 +4,15 @@
 #include <limits>
 
 namespace desktop {
-using signal_contracts::Status;
-using bdsp_protocol::TransportState;
+using graph_core::frames::Status;
+using graph_core::TransportState;
 QtDeviceByteTransport::QtDeviceByteTransport(QIODevice &device, qint64 budget)
     : device_(device), write_budget_(std::max(qint64(1), budget)) {}
 TransportState QtDeviceByteTransport::state() const noexcept {
-    return device_.isOpen() ? TransportState::connected : TransportState::disconnected;
+    return device_.isOpen() ? TransportState::Connected : TransportState::Disconnected;
 }
-bdsp_protocol::IoResult QtDeviceByteTransport::read(std::span<std::uint8_t> destination) noexcept {
-    if(state()!=TransportState::connected || !device_.isReadable()) return {Status::disconnected,0};
+graph_core::ByteTransfer QtDeviceByteTransport::read(std::span<std::uint8_t> destination) noexcept {
+    if(state()!=TransportState::Connected || !device_.isReadable()) return {Status::disconnected,0};
     if(destination.empty()) return {Status::ok,0};
     if(!device_.bytesAvailable()) return {Status::would_block,0};
     const auto limit=std::min(destination.size(),std::size_t(std::numeric_limits<qint64>::max()));
@@ -20,8 +20,8 @@ bdsp_protocol::IoResult QtDeviceByteTransport::read(std::span<std::uint8_t> dest
     if(count<0) return {Status::unavailable,0};
     return {count?Status::ok:Status::would_block,std::size_t(count)};
 }
-bdsp_protocol::IoResult QtDeviceByteTransport::write(std::span<const std::uint8_t> source) noexcept {
-    if(state()!=TransportState::connected || !device_.isWritable()) return {Status::disconnected,0};
+graph_core::ByteTransfer QtDeviceByteTransport::write(std::span<const std::uint8_t> source) noexcept {
+    if(state()!=TransportState::Connected || !device_.isWritable()) return {Status::disconnected,0};
     if(source.empty()) return {Status::ok,0};
     const auto room=write_budget_-device_.bytesToWrite();
     // A full device queue is reversible backpressure: the packet owner retains
@@ -35,11 +35,11 @@ QtTcpByteTransport::QtTcpByteTransport(QTcpSocket &socket,qint64 budget)
     : QtDeviceByteTransport(socket,budget),socket_(socket) { socket_.setReadBufferSize(65536); }
 TransportState QtTcpByteTransport::state() const noexcept {
     switch(socket_.state()) {
-    case QAbstractSocket::ConnectedState:return TransportState::connected;
-    case QAbstractSocket::HostLookupState:case QAbstractSocket::ConnectingState:return TransportState::connecting;
+    case QAbstractSocket::ConnectedState:return TransportState::Connected;
+    case QAbstractSocket::HostLookupState:case QAbstractSocket::ConnectingState:return TransportState::Connecting;
     default:
         return socket_.error()!=QAbstractSocket::UnknownSocketError && socket_.error()!=QAbstractSocket::RemoteHostClosedError
-            ? TransportState::failed : TransportState::disconnected;
+            ? TransportState::Failed : TransportState::Disconnected;
     }
 }
 QtSerialByteTransport::QtSerialByteTransport(qint64 budget):io_(port_,budget) { port_.setReadBufferSize(65536); }
@@ -56,16 +56,16 @@ Status QtSerialByteTransport::open(const SerialEndpoint &endpoint) {
 }
 void QtSerialByteTransport::close() { port_.close();failed_=false; }
 TransportState QtSerialByteTransport::state() const noexcept {
-    if(failed_ || (port_.isOpen() && (port_.error()==QSerialPort::ResourceError || port_.error()==QSerialPort::ReadError || port_.error()==QSerialPort::WriteError))) return TransportState::failed;
+    if(failed_ || (port_.isOpen() && (port_.error()==QSerialPort::ResourceError || port_.error()==QSerialPort::ReadError || port_.error()==QSerialPort::WriteError))) return TransportState::Failed;
     return io_.state();
 }
-bdsp_protocol::IoResult QtSerialByteTransport::read(std::span<std::uint8_t> bytes) noexcept {
-    return state()==TransportState::failed?bdsp_protocol::IoResult{Status::unavailable,0}:io_.read(bytes);
+graph_core::ByteTransfer QtSerialByteTransport::read(std::span<std::uint8_t> bytes) noexcept {
+    return state()==TransportState::Failed?graph_core::ByteTransfer{Status::unavailable,0}:io_.read(bytes);
 }
-bdsp_protocol::IoResult QtSerialByteTransport::write(std::span<const std::uint8_t> bytes) noexcept {
-    return state()==TransportState::failed?bdsp_protocol::IoResult{Status::unavailable,0}:io_.write(bytes);
+graph_core::ByteTransfer QtSerialByteTransport::write(std::span<const std::uint8_t> bytes) noexcept {
+    return state()==TransportState::Failed?graph_core::ByteTransfer{Status::unavailable,0}:io_.write(bytes);
 }
-QtPacketChannel::QtPacketChannel(QIODevice &device,bdsp_protocol::ByteTransport &transport,QObject *parent,
+QtPacketChannel::QtPacketChannel(QIODevice &device,graph_core::ByteTransport &transport,QObject *parent,
                                std::size_t incoming_budget,std::size_t outgoing_budget)
     : QObject(parent),device_(device),transport_(transport),
       incoming_(std::clamp(incoming_budget,std::size_t(1),std::size_t(65539))),
@@ -74,11 +74,11 @@ QtPacketChannel::QtPacketChannel(QIODevice &device,bdsp_protocol::ByteTransport 
     bind_device_signals();
 }
 void QtPacketChannel::bind_stream_handlers() {
-    stream_.set_packet_handler([](bdsp_protocol::PacketView packet,void *context) {
+    stream_.set_packet_handler([](graph_core::PacketView packet,void *context) {
         auto *self=static_cast<QtPacketChannel *>(context);
         emit self->packetReceived(packet.id,QByteArray(reinterpret_cast<const char *>(packet.payload.data()),qsizetype(packet.payload.size())));
     },this);
-    stream_.set_error_handler([](BDSP::parse_packet_status_t status,void *context) {
+    stream_.set_error_handler([](graph_core::PacketError status,void *context) {
         emit static_cast<QtPacketChannel *>(context)->parsingError(status);
     },this);
 }
@@ -108,7 +108,7 @@ void QtPacketChannel::discard_retired_bytes(std::span<std::uint8_t> bytes) {
 }
 void QtPacketChannel::reset() noexcept { ++receive_generation_;stream_.reset(); }
 Status QtPacketChannel::send_packet(quint8 id,const QByteArray &payload) {
-    if(transport_.state()!=TransportState::connected) return Status::disconnected;
+    if(transport_.state()!=TransportState::Connected) return Status::disconnected;
     const auto result=stream_.enqueue(id,{reinterpret_cast<const std::uint8_t *>(payload.constData()),std::size_t(payload.size())});
     if(result!=Status::ok)return result;
     const auto status=flush();

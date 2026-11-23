@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
 #include <core_app/numeric_shared_rhythm_frontend.h>
-#include <rhythm_reference_ports/onset_decision.h>
-#include <rhythm_reference_ports/onset_recipes.h>
+#include <rhythm_graph_adapters/preset_geometry.h>
 #include <optional>
 
 namespace aubio_adapted {
 struct Config {
-    rhythm_reference_ports::OnsetRecipe method=rhythm_reference_ports::OnsetRecipe::FrequencyContent;
-    rhythm_reference_ports::OnsetRecipe tempo_method=rhythm_reference_ports::OnsetRecipe::SpectralFlux;
+    rhythm_graph_adapters::preset::AubioDescriptor method=rhythm_graph_adapters::preset::AubioDescriptor::FrequencyContent;
+    rhythm_graph_adapters::preset::AubioDescriptor tempo_method=rhythm_graph_adapters::preset::AubioDescriptor::SpectralFlux;
     // Absent overrides select the corresponding source recipe, with the
     // whitening frame period replaced by the explicit frontend hop/Fs.
-    std::optional<rhythm_reference_ports::OnsetRecipeParameters> onset,tempo;
+    std::optional<rhythm_graph_adapters::preset::AubioRecipe> onset,tempo;
     double context_seconds=8,history_seconds=8;
     float preferred_bpm=120,context_variance_seconds=.0453f,min_period_seconds=.3f;
     std::size_t picker_pre=1,picker_post=5;
@@ -32,7 +31,7 @@ NumericExampleGraph example(const rhythm_frontend::Profile& = {},const Config& =
 }
 namespace btrack_adapted {
 struct Config {
-    rhythm_reference_ports::PredictiveOnsetMethod method=rhythm_reference_ports::PredictiveOnsetMethod::PositiveComplexDifference;
+    rhythm_graph_adapters::preset::BTrackDescriptor method=rhythm_graph_adapters::preset::BTrackDescriptor::PositiveComplexDifference;
     double context_seconds=6;
     float minimum_bpm=80,maximum_bpm=160,preferred_bpm=120,alpha=.9f,tightness=5;
 };

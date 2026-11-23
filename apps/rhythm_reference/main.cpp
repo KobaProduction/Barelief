@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#include <pipeline/graph_editor_access.h>
 #include "export_graphs.h"
 #include "value_probe.h"
 #include "fourier_profile.h"
@@ -56,12 +57,11 @@ pipeline::AudioSourceFactory capture_factory(bool synthetic) {
     auto source=pipeline::default_audio_source_factory();
     return [source=std::move(source)](auto){return source(pipeline::AudioSourceKind::TestSignal);};
 }
-bool apply(pipeline::NumericEngine& engine,const NumericExampleGraph& example,QCoreApplication& app,bool& applied) {
-    QByteArray bytes;const auto encoded=desktop::encode_numeric_graph(example.graph,bytes);
-    if(!encoded){qCritical()<<encoded.error;return false;}
+void apply(pipeline::NumericEngine& engine,const NumericExampleGraph& example,QCoreApplication& app,bool& applied) {
     engine.set_reply_handler([&app,&applied](const pipeline::EngineReply& reply){applied=reply.accepted;if(!applied){qCritical()<<reply.error;app.exit(3);}});
-    pipeline::EngineCommand command;command.kind=pipeline::EngineCommand::ApplyGraph;command.graph=QJsonDocument::fromJson(bytes).object();
-    engine.submit(std::move(command));return true;
+    pipeline::EngineCommand command;command.kind=pipeline::EngineCommand::ApplyGraph;
+    command.processing=pipeline::make_graph_submission(example.graph);
+    engine.submit(std::move(command));
 }
 void finish(QCoreApplication& app,pipeline::NumericEngine& engine,const ValueProbe& probe,bool applied) {
     qInfo().noquote()<<QJsonDocument(engine.snapshot().diagnostics).toJson(QJsonDocument::Compact);
@@ -69,12 +69,20 @@ void finish(QCoreApplication& app,pipeline::NumericEngine& engine,const ValuePro
     app.exit(applied?(probe.satisfied()?0:4):3);
 }
 void control_ledger(pipeline::NumericEngine& engine,const NumericExampleGraph& example) {
-    const auto capabilities=engine.capabilities();auto limits=pipeline::remote_numeric::control_limits();
-    control::numeric::GraphProjection ordinary,research;
-    const auto first=ordinary.assign(example.graph,limits);
-    limits=pipeline::remote_numeric::control_limits(capabilities.numeric->runtime.admission.frame,research_local_control_envelope_bytes);
-    const auto second=research.assign(example.graph,limits);
-    qInfo()<<"Research CONTROL projection"<<unsigned(first.status)<<"profile projection"<<unsigned(second.status)
+    namespace control=graph_core::control_exchange;
+    using pipeline::remote_numeric::control_limits;
+    const auto capabilities=engine.capabilities();
+    pipeline::remote_numeric::CapabilitySnapshot advertised;
+    const auto status=advertised.assign(example.graph,capabilities);
+    if(status!=graph_core::frames::Status::ok) {
+        qInfo()<<"Research CONTROL capabilities"<<unsigned(status);
+        return;
+    }
+    const auto first=control::reply_envelope_fits(example.graph,control_limits(),advertised.value);
+    const auto frame_limits=graph_core::frames::frame_limits(capabilities.numeric->runtime.admission);
+    const auto research=control_limits(frame_limits,research_local_control_envelope_bytes);
+    const auto second=control::reply_envelope_fits(example.graph,research,advertised.value);
+    qInfo()<<"Research CONTROL reply envelope"<<unsigned(first.status)<<"profile reply envelope"<<unsigned(second.status)
         <<"local_reply_bound_bytes"<<qulonglong(research_local_control_envelope_bytes);
 }
 struct RunSettings {int duration=0,port=0;};
@@ -88,7 +96,7 @@ int run(QCoreApplication& app,const QCommandLineParser& parser,const NumericExam
     pipeline::NumericEngine engine(capture_factory(parser.isSet("synthetic")),nullptr,profile_for(example),research_local_control_envelope_bytes);
     control_ledger(engine,example);
     ValueProbe probe(engine,example.graph,parser.value("observe"));
-    bool applied=false;if(!apply(engine,example,app,applied))return 3;
+    bool applied=false;apply(engine,example,app,applied);
     pipeline::NumericControlServer server(engine);
     if(settings->port && !server.listen(QHostAddress::LocalHost,quint16(settings->port),true)){qCritical()<<server.error_string();return 3;}
     QTimer::singleShot(settings->duration,&app,[&]{finish(app,engine,probe,applied);});

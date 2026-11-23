@@ -1,3 +1,5 @@
+#include <application/editor_contracts.h>
+#include <application/frequency_analysis.h>
 #include <core_app/core_application.h>
 #include <core_app/main_window.h>
 #include <core_app/scheme_editor/editor_widget.h>
@@ -10,7 +12,6 @@
 #include <core_app/resampler_comparison_dialog.h>
 #include <core_app/music_analysis_dialog.h>
 #include <core_app/analysis_services.h>
-#include <speex_backend.h>
 #include <barelief/ui_text.h>
 #include <QMenuBar>
 #include <QMenu>
@@ -38,18 +39,18 @@ void CoreApplication::_bind_analysis_tools() {
     connect(analyze,&QAction::triggered,this,&CoreApplication::_show_music_analysis);
 }
 void CoreApplication::_show_resampler_comparison() {
-    show_resampler_comparison(_main_window,[](const auto& request,const auto& cancelled){return desktop_analysis::offline::compare_resamplers(request,cancelled,&desktop_resampling::speex_backend_factory());});
+    show_resampler_comparison(_main_window,desktop_analysis::offline::compare_host_resamplers);
 }
 void CoreApplication::_show_music_analysis() {
     auto targets=[this]{auto* graph=dynamic_cast<NumericEditorGraphModel*>(_presenter->state().data_flow_graph.get());return graph?core_app::frequency_profile_targets(graph->numeric_graph()):std::vector<core_app::FrequencyProfileTarget>{};};
-    auto apply=[this](const core_app::FrequencyProfileTarget& target,const dsp_kernels::FrequencyProfile& profile,QString& error){return _apply_frequency_profile(target,profile,error);};
+    auto apply=[this](const core_app::FrequencyProfileTarget& target,const application::frequency_analysis::FrequencyProfile& profile,QString& error){return _apply_frequency_profile(target,profile,error);};
     auto* dialog=new core_app::MusicAnalysisDialog(targets,apply,desktop_analysis_services(),_main_window);
     dialog->setAttribute(Qt::WA_DeleteOnClose);dialog->show();
 }
-bool CoreApplication::_apply_frequency_profile(const core_app::FrequencyProfileTarget& target,const dsp_kernels::FrequencyProfile& profile,QString& error) {
+bool CoreApplication::_apply_frequency_profile(const core_app::FrequencyProfileTarget& target,const application::frequency_analysis::FrequencyProfile& profile,QString& error) {
     if(_presenter->graph_request_pending()){error=ui::text("Wait for the current scheme update");return false;}
     auto* graph=dynamic_cast<NumericEditorGraphModel*>(_presenter->state().data_flow_graph.get());if(!graph)return false;
-    domain::ConfiguredProcessingNode coefficients,arithmetic;
+    application::editor_graph::ConfiguredProcessingNode coefficients,arithmetic;
     if(!core_app::frequency_profile_edits(graph->numeric_graph(),target,profile,coefficients,arithmetic,error))return false;
     return graph->edit_nodes({coefficients,arithmetic},&error);
 }

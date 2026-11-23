@@ -235,14 +235,15 @@ void display_multiplane_refusal(ConfiguredProcessingNode& display,const NumericC
 }
 void display_rank_contracts(ConfiguredProcessingNode& display,const NumericContract& vector) {
     ResolvedProcessingNode resolved;display.inputs[1].contract=owned(vector);
-    expect(!resolve_processing_node(display,limits,resolved));
+    const auto scalar=resolve_processing_node(display,limits,resolved);
+    expect(scalar.error==ProcessingError::IncompatiblePorts && scalar.port==7);
     display.kind="FFTView";display.inputs.resize(1);display.inputs[0].id=0;
     expect(resolve_processing_node(display,limits,resolved));
 }
-void reject_specialized_scalar_displays(ConfiguredProcessingNode& display) {
+void accept_numeric_observer_contracts(ConfiguredProcessingNode& display) {
     ResolvedProcessingNode resolved;
     for(const char* kind:{"AudioView","WindowView","WindowedView","MelView","SpectrogramView"}) {
-        display.kind=kind;expect(!resolve_processing_node(display,limits,resolved));
+        display.kind=kind;expect(resolve_processing_node(display,limits,resolved));
     }
 }
 void extractor_and_display_tests() {
@@ -250,7 +251,7 @@ void extractor_and_display_tests() {
     reject_extractor_contract(fixture);reject_extractor_parameter(fixture);
     auto display=scalar_display(fixture);ResolvedProcessingNode resolved;
     expect(resolve_processing_node(display,limits,resolved));display_multiplane_refusal(display,fixture.scalar);
-    display_rank_contracts(display,fixture.input);reject_specialized_scalar_displays(display);
+    display_rank_contracts(display,fixture.input);accept_numeric_observer_contracts(display);
 }
 void reordered_route(ConfiguredProcessingNode& node) {
     ResolvedProcessingNode resolved;std::swap(node.outputs[0],node.outputs[1]);
@@ -832,13 +833,14 @@ struct PhysicalConfigurationFixture {
     void check_coordinates() const {
         const auto actual=std::get<NumericContract>(resolved.nodes[2].inputs[0].contract.view());
         expect(actual.clock.sample_rate==rate&&actual.shape.extents[0].maximum==size/2&&actual.coordinates[0].step==Ratio(std::int64_t(rate),size));
-        expect(has_configuration_binding(resolved,3,ConfigurationRole::SampleClock)&&has_configuration_binding(resolved,3,ConfigurationRole::FrequencyGrid));
+        expect(resolved.configuration_bindings.empty());
     }
     void conflicting_grid() {
-        const auto retained=resolved;auto conflict=graph;auto changed=spectrum;changed.coordinates[0].step={1,1};
+        auto conflict=graph;auto changed=spectrum;changed.coordinates[0].step={1,1};
         conflict.nodes[2].inputs[0].contract=owned(changed);
-        expect(resolve_configuration_bindings(conflict,limits,resolved).error==ProcessingError::IncompatiblePorts);
-        expect(resolved.graph_id==retained.graph_id&&resolved.configuration_bindings==retained.configuration_bindings&&same_contract(resolved.nodes[2].inputs[0].contract.view(),retained.nodes[2].inputs[0].contract.view()));
+        expect(resolve_configuration_bindings(conflict,limits,resolved));
+        expect(resolved.configuration_bindings.empty() &&
+            same_contract(resolved.nodes[2].inputs[0].contract.view(),changed));
     }
     void missing_grid() {
         auto missing=graph;missing.configuration_bindings.pop_back();expect(resolve_configuration_bindings(missing,limits,resolved));
@@ -851,8 +853,13 @@ struct PhysicalConfigurationFixture {
     void dependency_cycles() {
         auto cyclic=graph;cyclic.configuration_bindings={{2,3,ConfigurationRole::SampleClock,ConfigurationRole::SampleClock},{3,2,ConfigurationRole::SampleClock,ConfigurationRole::SampleClock}};
         const auto before=resolved;reject_cycle(cyclic,before);
-        cyclic.configuration_bindings={{2,2,ConfigurationRole::FrequencyGrid,ConfigurationRole::FrequencyGrid}};
-        reject_cycle(cyclic,before);
+        cyclic.configuration_bindings={{2,4,ConfigurationRole::FrequencyGrid,ConfigurationRole::FrequencyGrid}};
+        const auto to_dsp=resolve_configuration_bindings(cyclic,limits,resolved);
+        expect(to_dsp.error==ProcessingError::InvalidPort && to_dsp.node==4);
+        cyclic.configuration_bindings[0].to=999;
+        const auto missing=resolve_configuration_bindings(cyclic,limits,resolved);
+        expect(missing.error==ProcessingError::MissingEndpoint && missing.node==999);
+        expect(resolved.configuration_bindings==before.configuration_bindings);
     }
 };
 static void physical_configuration_case(std::uint32_t rate,std::uint64_t size) {
@@ -1315,22 +1322,25 @@ void explicit_parameter_contract_regressions() {
     explicit_peak_contract_regression();profile_reason_regressions();
 }
 void fixed_view_factory_regression() {
-    constexpr std::array<std::pair<std::string_view,Rank>,14> views{{
+    struct ViewSpec {std::string_view id;Rank rank;bool observes_frequency_step=false;};
+    constexpr std::array<ViewSpec,14> views{{
         {"ScalarMetricsView",Rank::Scalar},{"ScalarSignedBarView",Rank::Scalar},
         {"VectorLineView",Rank::Vector},{"VectorPointView",Rank::Vector},
         {"VectorBarView",Rank::Vector},{"VectorPieView",Rank::Vector},
         {"MatrixImageView",Rank::Matrix},{"MatrixSurfaceView",Rank::Matrix},
-        {"AudioLineView",Rank::Vector},{"AudioPointView",Rank::Vector},
-        {"AudioBarView",Rank::Vector},{"AudioPieView",Rank::Vector},
+        {"AudioLineView",Rank::Vector,true},{"AudioPointView",Rank::Vector,true},
+        {"AudioBarView",Rank::Vector,true},{"AudioPieView",Rank::Vector,true},
         {"AudioImageView",Rank::Matrix},{"AudioSurfaceView",Rank::Matrix}}};
-    for(const auto& [id,rank]:views) {
+    for(const auto& [id,rank,observes_frequency_step]:views) {
         const auto kind=node_kind(id);expect(kind.has_value());if(!kind)continue;
         expect(is_view(*kind) && node_role(*kind)==NodeRole::Sink);
         ConfiguredProcessingNode node;const auto created=make_processing_node(id,90,limits,node);
         expect(created);if(!created)continue;
-        expect(data_inputs(node).size()==1 && node.outputs.empty());
-        if(data_inputs(node).empty())continue;
-        const auto contract=data_inputs(node).front().contract.view();
+        const auto inputs=data_inputs(node);
+        expect(inputs.size()==(observes_frequency_step?2u:1u) && node.outputs.empty());
+        if(inputs.empty())continue;
+        if(observes_frequency_step)expect(inputs.size()==2 && inputs[1].id==frequency_step_input);
+        const auto contract=inputs.front().contract.view();
         const auto* numeric=std::get_if<NumericContract>(&contract);
         expect(numeric && numeric->shape.rank==rank);
         expect(resolve(node));
@@ -1349,9 +1359,13 @@ void fixed_scalar_view_multi_input_regression() {
 void explicit_audio_axis_view_regression() {
     ConfiguredProcessingNode node;const auto created=make_processing_node("AudioLineView",92,limits,node);
     expect(created);if(!created)return;
-    expect(numeric_parameter_key(node.kind,frequency_step_input)=="bin_hz");
+    expect(numeric_parameter_key(node.kind,frequency_step_input).empty());
     expect(std::any_of(node.inputs.begin(),node.inputs.end(),[](const auto& port){return port.id==frequency_step_input;}));
     expect(resolve(node));
+    auto malformed=node;
+    malformed.inputs.back().contract=malformed.inputs.front().contract;
+    ResolvedProcessingNode checked;
+    expect(resolve_processing_node(malformed,limits,checked).error==ProcessingError::IncompatiblePorts);
     for(const auto* legacy:{"FFTView","MelView","WindowView","WindowedView","AudioView","SpectrogramView"})
         expect(node_kind(legacy).has_value());
 }

@@ -71,6 +71,16 @@ struct Binding {
 struct ReferenceContext {
     std::uint64_t nonce = 0, session = 0, revision = 0;
     std::span<const Binding> bindings;
+    // A caller may adapt another immutable binding table on demand. The
+    // returned binding's views must outlive this codec invocation.
+    using ReadBinding=Binding (*)(const void*,std::size_t) noexcept;
+    const void* table=nullptr;
+    std::size_t binding_count=0;
+    ReadBinding read_binding=nullptr;
+    std::size_t size() const noexcept {return read_binding?binding_count:bindings.size();}
+    Binding at(std::size_t index) const noexcept {
+        return read_binding?read_binding(table,index):bindings[index];
+    }
 };
 // Values owned by DTO; variable data borrowed. No pointer to a DTO's own contract.
 // frame_view() rebases after copy/move; arena/pool owner must outlive every view.

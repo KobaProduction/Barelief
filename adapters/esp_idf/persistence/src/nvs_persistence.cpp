@@ -1,6 +1,6 @@
 #include <esp_idf_adapter/nvs_persistence.h>
 namespace esp_idf_adapter {
-using signal_contracts::Status;
+using graph_core::Status;
 namespace {
 const char* key(unsigned slot) noexcept {return slot==0?"processing_a":"processing_b";}
 Status status(esp_err_t error) noexcept {

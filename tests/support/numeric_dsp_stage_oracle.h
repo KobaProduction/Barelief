@@ -231,7 +231,7 @@ void numeric_full_chain_oracle(bool retag=false) {
     auto p=profile();
     // N4096 coefficients, paired input storage and the Mel50 matrix exceed 1 MiB.
     p.resources.maximum.payload_bytes=2*1024*1024;
-    GraphExecutor executor(p);application::PreparedExecution pending;
+    GraphExecutor executor(p);graph_core::PreparedExecution pending;
     CHECK(executor.prepare_numeric(graph,{p.admission,p.resources},pending)==Status::ok);
     if(!pending)return;
     CHECK(executor.apply(std::move(pending))==Status::ok);

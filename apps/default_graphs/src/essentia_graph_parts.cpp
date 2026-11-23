@@ -1,32 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#include <rhythm_graph_adapters/preset_stage.h>
 #include "essentia_graph_parts.h"
 #include <domain/numeric/array_math.h>
 #include <domain/numeric/array_processing_ports.h>
-#include <dsp_kernels/sequence_statistics.h>
-#include <dsp_kernels/correlation.h>
-#include <dsp_kernels/vector_normalization.h>
+#include <graph_core/preset_configuration.h>
 #include <rhythm_graph_adapters/tracking_composition.h>
 #include <rhythm_graph_adapters/essentia_ports.h>
-#include <rhythm_reference_ports/triangular_spectral_bands.h>
+#include <rhythm_graph_adapters/preset_geometry.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <stdexcept>
 namespace essentia_graph {
 namespace {
-using namespace domain;using namespace signal_contracts;using namespace rhythm_graph_adapters;
+using graph_core::preset_graph::literal;
+using namespace domain;using namespace graph_core::frames;using namespace rhythm_graph_adapters;
 template<class T> constexpr PortId port(T value) noexcept {return static_cast<PortId>(value);}
-NumericLiteral integer(std::size_t value){return NumericLiteral{std::uint64_t(value)};}
+domain::ProcessingParameterValue integer(std::size_t value){return literal(std::uint64_t(value));}
 void connect(examples::Builder& b,NodeId source,NodeId target,PortId output,PortId input){b.connect(source,target,output,input);}
 void binary(examples::Builder& b,NodeId id,NodeId left,NodeId right,ArrayMathOperation operation=ArrayMathOperation::Multiply,bool late_right=false){
     b.add(id,"ArrayMultiply",examples::transform({{"operation",std::string(array_math_name(operation))},
-        {"frame_input",integer(0)},{"trigger_input",NumericLiteral{std::int64_t(late_right || operation==ArrayMathOperation::Add || operation==ArrayMathOperation::Subtract?1:-1)}}}));
+        {"frame_input",integer(0)},{"trigger_input",literal(std::int64_t(late_right || operation==ArrayMathOperation::Add || operation==ArrayMathOperation::Subtract?1:-1))}}));
     connect(b,left,id,port(ArrayOutput::Values),port(BinaryInput::Left));
     connect(b,right,id,port(ArrayOutput::Values),port(BinaryInput::Right));b.derive(id);
 }
 void fill(examples::Builder& b,NodeId id,NodeId input,NodeId length,std::size_t axis,std::size_t count,float value,std::span<const float> values={}){
     b.chain(length,"ArrayLength",input,examples::transform({{"axis",integer(axis)}}));
-    b.add(id,"ArrayFill",examples::transform({{"size",integer(count)},{"value",NumericLiteral{value}},
+    b.add(id,"ArrayFill",examples::transform({{"size",integer(count)},{"value",literal(value)},
         {"values",NumericArray{std::vector<float>(values.begin(),values.end())}}}));
     connect(b,length,id,port(ArrayOutput::Values),port(ArrayInput::Values));b.derive(id);
 }
@@ -45,26 +45,25 @@ void reindex(examples::Builder& b,NodeId id,NodeId input,std::size_t axis,std::s
         {"pad_before",integer(before)},{"pad_after",integer(after)},{"padding",integer(std::size_t(padding))},{"output_length",integer(total)},
         {"preserve_empty",preserve_empty}}));
 }
-void normalize(examples::Builder& b,NodeId id,NodeId input,dsp_kernels::VectorNormalization method,std::size_t axis){
-    b.chain(id,"VectorNormalize",input,examples::transform({{"axis",integer(axis)},{"method",integer(std::size_t(method))},{"minimum_scale",NumericLiteral{0.f}}}));
+void normalize(examples::Builder& b,NodeId id,NodeId input,graph_core::preset_configuration::VectorScale method,std::size_t axis){
+    b.chain(id,"VectorNormalize",input,examples::transform({{"axis",integer(axis)},{"method",integer(graph_core::preset_configuration::vector_scale_parameter(method))},{"minimum_scale",literal(0.f)}}));
 }
 void comb(examples::Builder& b,NodeId id,NodeId correlation,NodeId weights,std::size_t first,std::size_t stop){
     const std::array inputs{b.output(correlation),b.output(weights)};ConfiguredProcessingNode node;
-    const auto status=make_tracking_operation_node(id,"HarmonicComb",inputs,examples::transform({{"first",integer(first)},
-        {"stop",integer(stop)},{"harmonics",integer(4)}}),b.limits.frame,b.limits.max_owned_metadata_bytes,node);
+    const auto status=make_stage(rhythm_graph_adapters::preset::ContractStage::Tracking,id,"HarmonicComb",inputs,examples::transform({{"first",integer(first)},
+        {"stop",integer(stop)},{"harmonics",integer(4)}}),b.limits,node);
     if(status!=Status::ok)throw std::runtime_error("Essentia harmonic comb: id="+std::to_string(id)+" status="+std::to_string(unsigned(status)));
     b.graph.nodes.push_back(std::move(node));
     connect(b,correlation,id,port(ArrayOutput::Values),port(HarmonicCombInput::Correlation));
     connect(b,weights,id,port(ArrayOutput::Values),port(HarmonicCombInput::Weights));
 }
 std::vector<float> rayleigh(std::size_t count,float scale,bool normalized){
-    std::vector<float> result(count);
-    if(!dsp_kernels::rayleigh_weights(result,scale) || (normalized && !dsp_kernels::normalize_vector(result,dsp_kernels::VectorNormalization::Sum)))
-        throw std::runtime_error("Essentia Rayleigh coefficients");
-    return result;
+    auto result=rhythm_graph_adapters::preset::essentia_rayleigh(count,scale,normalized);
+    if(!result)throw std::runtime_error("Essentia Rayleigh coefficients");
+    return std::move(*result);
 }
 void band_threshold(examples::Builder& b,NodeId bands){
-    normalize(b,300,bands,dsp_kernels::VectorNormalization::StandardDeviation,0);
+    normalize(b,300,bands,graph_core::preset_configuration::VectorScale::StandardDeviation,0);
     reindex(b,301,300,0,0,0,0,16,ArrayPadding::Edge);
     filter(b,302,301,17,0,FilterStatePolicy::ResetRows);reindex(b,303,302,0,16);
     binary(b,304,300,303,ArrayMathOperation::Subtract);b.chain(305,"Clamp",304);
@@ -112,8 +111,8 @@ void band_correlation(examples::Builder& b,std::size_t frames){
 }
 void band_selection(examples::Builder& b){
     b.chain(325,"FeatureAggregate",324,examples::transform({{"method",integer(4)}}));
-    normalize(b,326,325,dsp_kernels::VectorNormalization::Maximum,0);
-    b.chain(327,"QuantileMask",326,examples::transform({{"fraction",NumericLiteral{.6f}}}));
+    normalize(b,326,325,graph_core::preset_configuration::VectorScale::Maximum,0);
+    b.chain(327,"QuantileMask",326,examples::transform({{"fraction",literal(.6f)}}));
     binary(b,328,326,327,ArrayMathOperation::Multiply,true);binary(b,329,305,328,ArrayMathOperation::Multiply,true);
     b.chain(45,"FeatureAggregate",329,examples::transform({{"method",integer(3)},{"compensated",false}}));
 }
@@ -131,14 +130,11 @@ NodeId mel_bands(examples::Builder& b,NodeId spectrum,std::span<const float> wei
 }
 }
 NodeId mel_input(examples::Builder& b,NodeId spectrum){
-    std::array<float,42> edges{};rhythm_reference_ports::TriangularSpectralBandConfig config;
-    config.weighting=rhythm_reference_ports::TriangleWarp::Log10Mel;
-    rhythm_reference_ports::PreparedTriangularSpectralBands projection;
-    if(!rhythm_reference_ports::warped_band_edges(edges,0,4000,config.weighting) || !projection.prepare(1025,edges,config))
-        throw std::runtime_error("Essentia explicit Mel coefficients");
-    const auto bands=mel_bands(b,spectrum,projection.weights());
-    b.chain(281,"Clamp",bands,examples::transform({{"minimum",NumericLiteral{1e-10f}}}));
-    b.chain(282,"LogCompression",281,examples::transform({{"multiply",NumericLiteral{1.f}},{"add",NumericLiteral{0.f}},{"base",integer(0)}}));
+    const auto weights=rhythm_graph_adapters::preset::essentia_mel_weights(1025,40,0,4000);
+    if(!weights)throw std::runtime_error("Essentia explicit Mel coefficients");
+    const auto bands=mel_bands(b,spectrum,*weights);
+    b.chain(281,"Clamp",bands,examples::transform({{"minimum",literal(1e-10f)}}));
+    b.chain(282,"LogCompression",281,examples::transform({{"multiply",literal(1.f)},{"add",literal(0.f)},{"base",integer(0)}}));
     fill(b,283,282,287,1,40,20);binary(b,284,282,283);return 284;
 }
 void band_emphasis(examples::Builder& b,NodeId bands,std::size_t frames){band_threshold(b,bands);band_correlation(b,frames);band_selection(b);}
@@ -147,13 +143,13 @@ struct Link {NodeId node;PortId output,input=0;};
 void tracking(examples::Builder& b,NodeId id,std::string_view kind,TransformProcessingParameters parameters,std::initializer_list<Link> links){
     std::vector<OwnedProcessingContract> inputs;for(const auto& link:links)inputs.push_back(b.output(link.node,link.output));
     ConfiguredProcessingNode node;
-    const auto status=make_tracking_operation_node(id,kind,inputs,std::move(parameters),b.limits.frame,b.limits.max_owned_metadata_bytes,node);
+    const auto status=make_stage(rhythm_graph_adapters::preset::ContractStage::Tracking,id,kind,inputs,std::move(parameters),b.limits,node);
     if(status!=Status::ok)throw std::runtime_error("Essentia "+std::string(kind)+": id="+std::to_string(id)+" status="+std::to_string(unsigned(status)));
     b.graph.nodes.push_back(std::move(node));
     for(const auto& link:links)connect(b,link.node,id,link.output,link.input);
 }
 void candidate_curve(examples::Builder& b,NodeId first,NodeId source,PortId curve,float rate,std::size_t up){
-    b.chain(first,"VectorNormalize",source,examples::transform({{"method",integer(std::size_t(dsp_kernels::VectorNormalization::Maximum))},{"minimum_scale",NumericLiteral{0.f}}}),curve);
+    b.chain(first,"VectorNormalize",source,examples::transform({{"method",integer(graph_core::preset_configuration::vector_scale_parameter(graph_core::preset_configuration::VectorScale::Maximum))},{"minimum_scale",literal(0.f)}}),curve);
     b.chain(first+1,"LinearExpansion",first,examples::transform({{"factor",integer(up)}}));
     const auto half=std::size_t(std::floor(.1f*rate));
     reindex(b,first+2,first+1,0,0,0,half,half,ArrayPadding::Edge,0,true);
@@ -167,7 +163,7 @@ void candidate_curve(examples::Builder& b,NodeId first,NodeId source,PortId curv
 }
 void candidate_comb(examples::Builder& b,NodeId first,float rate){
     const auto length=std::size_t(std::round(5.944308390022676f*rate)),hop=length/4;
-    b.add(first+8,"DirectCorrelation",examples::transform({{"lags",integer(length)},{"normalization",integer(std::size_t(dsp_kernels::CorrelationNormalization::Unbiased))}}));
+    b.add(first+8,"DirectCorrelation",examples::transform({{"lags",integer(length)},{"normalization",integer(graph_core::preset_configuration::unbiased_correlation_parameter())}}));
     connect(b,first+7,first+8,port(ArrayOutput::Values),port(BinaryInput::Left));
     connect(b,first+7,first+8,port(ArrayOutput::Values),port(BinaryInput::Right));b.derive(first+8);
     reindex(b,first+20,first+8,1,0,hop);
@@ -184,15 +180,15 @@ void candidate_observations(examples::Builder& b,NodeId first,float rate){
     const auto high=std::size_t(std::max(0.f,std::ceil(60.f*rate/40.f)-1.f));
     std::vector<float> mask(hop);for(std::size_t i=0;i<hop;++i)mask[i]=float(i>low && i<=high);
     values(b,first+16,mask,first+15,first+22,1);binary(b,first+17,first+15,first+16);
-    normalize(b,first+18,first+17,dsp_kernels::VectorNormalization::Sum,1);
+    normalize(b,first+18,first+17,graph_core::preset_configuration::VectorScale::Sum,1);
 }
 void candidate_decoders(examples::Builder& b,NodeId first,NodeId output,float frame_rate,std::size_t up){
     const float rate=frame_rate*float(up);const auto length=std::size_t(std::round(5.944308390022676f*rate));
-    tracking(b,first+19,"PeriodPath",examples::transform({{"frame_rate",NumericLiteral{rate}},
+    tracking(b,first+19,"PeriodPath",examples::transform({{"frame_rate",literal(rate)},
         {"frame_length",integer(length)},{"period_hop",integer(length/4)},
-        {"minimum_bpm",NumericLiteral{40.f}},{"maximum_bpm",NumericLiteral{208.f}}}),{{first+18,port(ArrayOutput::Values),port(PeriodPathInput::Observations)}});
-    tracking(b,output,"RenewalBeatDecoder",examples::transform({{"frame_rate",NumericLiteral{frame_rate}},
-        {"upsampling",integer(up)},{"maximum_period_s",NumericLiteral{float(length/4)/rate}}}),
+        {"minimum_bpm",literal(40.f)},{"maximum_bpm",literal(208.f)}}),{{first+18,port(ArrayOutput::Values),port(PeriodPathInput::Observations)}});
+    tracking(b,output,"RenewalBeatDecoder",examples::transform({{"frame_rate",literal(frame_rate)},
+        {"upsampling",integer(up)},{"maximum_period_s",literal(float(length/4)/rate)}}),
         {{first+1,port(ArrayOutput::Values),port(RenewalInput::OnsetCurve)},
          {first+19,port(PeriodPathOutput::Periods),port(RenewalInput::Periods)},{first+19,port(PeriodPathOutput::Ends),port(RenewalInput::Ends)}});
 }

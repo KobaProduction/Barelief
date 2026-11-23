@@ -4,11 +4,8 @@
 #include <QCryptographicHash>
 #include "archive_zip.h"
 #include "audio_decoder.h"
-#include <dsp_kernels/prepared_resampler.h>
-#include <dsp_kernels/sample_cadence.h>
-#include <dsp_kernels/frequency_measurements.h>
-#include <signal_contracts/spectral_calibration.h>
-#include <speex_backend.h>
+#include <application/frequency_analysis_core.h>
+#include <graph_core/offline_analysis.h>
 #include <QDirIterator>
 #include <QJsonDocument>
 #include <QSaveFile>
@@ -25,7 +22,9 @@
 #include <utility>
 
 namespace desktop_analysis::offline {
-using namespace dsp_kernels;
+using namespace application::frequency_analysis;
+namespace core_analysis=graph_core::offline_analysis;
+namespace profile_bridge=application::frequency_analysis::detail;
 QStringList scan_audio_files(const QString& folder,bool recursive) {
     QStringList out;QDirIterator it(folder,{"*.wav","*.flac","*.mp3"},QDir::Files,recursive?QDirIterator::Subdirectories:QDirIterator::NoIteratorFlags);
     while(it.hasNext())out.append(it.next());out.sort(Qt::CaseSensitive);return out;
@@ -42,7 +41,7 @@ void apply_preview_band(std::vector<float>& values,std::size_t rows,std::size_t 
 std::vector<float> SpectrogramPreview::normalized(const std::vector<float>& gains)const {
     if(!rows || !bands || rows>2048 || bands>2048 || values.size()!=rows*bands)return {};
     if(gains.empty())return values;
-    if(gains.size()<bands || !std::all_of(gains.begin(),gains.end(),signal_contracts::valid_profile_gain))return {};
+    if(gains.size()<bands || !std::all_of(gains.begin(),gains.end(),application::frequency_analysis::valid_profile_gain))return {};
     auto result=values;
     for(std::size_t band=0;band<bands;++band)apply_preview_band(result,rows,bands,band,preview_band_gain(gains,band,bands));
     return result;
@@ -56,11 +55,10 @@ class TrackAnalysis {
     SpectrogramPreview* preview_;
     QString& error_;
     AudioDecoder decoder_;
-    PreparedResampler resampler_;
-    PreparedRfft fft_;
-    PreparedSpectrumProjection projection_;
-    SampleCadence cadence_;
-    std::vector<float> weights_, window_, windowed_, raw_, spectrum_, decoded_, converted_;
+    core_analysis::PreparedResampler resampler_;
+    core_analysis::PreparedSpectrum transform_;
+    core_analysis::SampleCadence cadence_;
+    std::vector<float> window_, spectrum_, decoded_, converted_;
     std::size_t hop_=0, filled_=0;
     std::uint64_t written_=0, decoded_count_=0, expected_=0, discard_=0;
     double square_sum_=0, presence_floor_=0;
@@ -73,8 +71,8 @@ class TrackAnalysis {
         if(!decoder_.open(path,error_,c.channel_policy,c.channel_index))return false;
         configure_track_frontend();statistics_.source=path.toStdString();
         expected_=std::uint64_t(std::ceil(double(decoder_.length())*c.sample_rate/decoder_.sample_rate()));
-        return resampler_.prepare({c.resampler_mode,decoder_.sample_rate(),std::uint32_t(c.sample_rate),1,c.resampler_quality},
-                                   &desktop_resampling::speex_backend_factory()) || fail("Cannot prepare the declared resampler");
+        return resampler_.prepare({profile_bridge::to_core(c.resampler_mode),decoder_.sample_rate(),
+                                   std::uint32_t(c.sample_rate),1,c.resampler_quality}) || fail("Cannot prepare the declared resampler");
     }
     void configure_track_frontend() {
         const auto& c=frontend();
@@ -87,11 +85,11 @@ class TrackAnalysis {
     }
     bool prepare_spectrum() {
         const auto& c=frontend();const auto n=c.fft_size,bins=n/2+1;
-        weights_.resize(n);window_.resize(n);windowed_.resize(n);raw_.resize(2*bins);spectrum_.resize(bins);
-        dsp_kernels::window(weights_,c.window);
-        if(!fft_.prepare(n) || !projection_.prepare(n,c.sample_rate,profile_window_scaling(c),c.projection))return fail("Spectrum preparation failed");
+        window_.resize(n);spectrum_.resize(bins);
+        if(!transform_.prepare(profile_bridge::to_core(c)))return fail("Spectrum preparation failed");
         prepare_statistics(bins);
-        decoded_.resize(chunk);converted_.resize(PreparedResampler::maximum_output(chunk,decoder_.sample_rate(),std::uint32_t(c.sample_rate)));
+        decoded_.resize(chunk);
+        converted_.resize(core_analysis::PreparedResampler::maximum_output(chunk,decoder_.sample_rate(),std::uint32_t(c.sample_rate)));
         const bool amplitude=c.projection.representation==SpectrumProjection::Magnitude || c.projection.representation==SpectrumProjection::PeakAmplitude;
         presence_floor_=c.reference*std::pow(10.,c.floor_db/(amplitude?20.:10.));
         return true;
@@ -151,7 +149,7 @@ class TrackAnalysis {
         statistics_.maximum_frame_rms=std::max(statistics_.maximum_frame_rms,rms);
         if(!rms){++statistics_.digital_silence_frames;return;}
         if(!statistics_.active_frames || rms<statistics_.minimum_frame_rms)statistics_.minimum_frame_rms=rms;
-        accumulate_rms_band(statistics_,rms,spectrum_);
+        transform_.accumulate_rms_band(rms,spectrum_);
         if(rms<=options_.training.silence_rms)accumulate_quiet(rms);
         ++statistics_.active_frames;
         accumulate_spectrum();
@@ -175,8 +173,7 @@ class TrackAnalysis {
         }
     }
     bool process_window() {
-        for(std::size_t i=0;i<window_.size();++i)windowed_[i]=window_[i]*weights_[i];
-        if(!fft_.process(windowed_,raw_) || !projection_.process(raw_,spectrum_))return fail("Spectrum calculation failed");
+        if(!transform_.process(window_,spectrum_))return fail("Spectrum calculation failed");
         accumulate_statistics();accumulate_preview();
         hop_=cadence_.next();
         std::move(window_.begin()+hop_,window_.end(),window_.begin());filled_=window_.size()-hop_;
@@ -214,15 +211,20 @@ class TrackAnalysis {
         while(written_<expected_ && remaining){const auto count=std::min(remaining,chunk);if(!consume(count))return false;remaining-=count;}
         return written_==expected_ || fail("Incomplete resampler drain");
     }
+    void finish_quiet_statistics() {
+        if(!statistics_.quiet_frames)return;
+        statistics_.quiet_rms=std::sqrt(statistics_.quiet_rms/double(statistics_.quiet_frames));
+        for(auto& value:statistics_.quiet_mean_spectrum)value/=double(statistics_.quiet_frames);
+    }
     void finish_statistics() {
         statistics_.samples=written_;statistics_.rms=written_?std::sqrt(square_sum_/double(written_)):0;
         if(!statistics_.active_frames)return;
+        auto bands=transform_.take_rms_bands();
+        statistics_.rms_bands.reserve(bands.size());
+        for(auto& band:bands)statistics_.rms_bands.push_back(profile_bridge::from_core(std::move(band)));
         for(auto& value:statistics_.mean_spectrum)value/=double(statistics_.active_frames);
         for(auto& value:statistics_.frequency_presence)value/=double(statistics_.active_frames);
-        if(statistics_.quiet_frames){
-            statistics_.quiet_rms=std::sqrt(statistics_.quiet_rms/double(statistics_.quiet_frames));
-            for(auto& value:statistics_.quiet_mean_spectrum)value/=double(statistics_.quiet_frames);
-        }
+        finish_quiet_statistics();
     }
     void finish_preview() {
         if(!preview_)return;

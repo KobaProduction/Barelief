@@ -1,5 +1,9 @@
+#include <graph_core/processing_values.h>
+#include <dataflow_runtime/runtime.h>
+#include <pipeline/graph_editor_access.h>
 #include <pipeline/numeric_engine.h>
-#include <bdsp_protocol/version_admission.h>
+#include <graph_core/control_exchange.h>
+#include <graph_core/data_exchange.h>
 #include <pipeline/serial_config.h>
 #include <control/numeric_remote_endpoint.h>
 #include <control/numeric_control_server.h>
@@ -30,6 +34,8 @@ void project_options(QCommandLineParser& parser) {
     parser.addOption({"synthetic","Use eight silent changing tones instead of physical capture"});
     parser.addOption({"analysis-interval-ms","Analysis interval in milliseconds (1..60000)","ms"});
     parser.addOption({"analysis-rate","Analysis results per second (positive integer or numerator/denominator)","Hz"});
+    parser.addOption({"dsp-workers","DSP thread budget including the owner (1, 2 or 4)","count","1"});
+    parser.addOption({"ready-task-node","Stable node ID for the asynchronous branch pilot","id","-1"});
 }
 void network_options(QCommandLineParser& parser) {
     parser.addOption({"server","Enable the numeric CONTROL/DATA server"});
@@ -42,29 +48,32 @@ void network_options(QCommandLineParser& parser) {
     parser.addOption({"uuid","Stable registry identity","uuid"});
     pipeline::add_serial_options(parser);
 }
-struct LaunchOptions {int duration=0;quint16 port=0;};
+struct LaunchOptions {int duration=0;quint16 port=0;unsigned dsp_workers=1;int ready_task_node=-1;};
 bool read_launch_options(const QCommandLineParser& parser,LaunchOptions& out) {
-    bool duration_ok=false,port_ok=false;
+    bool duration_ok=false,port_ok=false,workers_ok=false,node_ok=false;
     const auto duration=parser.value("duration").toInt(&duration_ok);
     const auto port=parser.value("port").toUInt(&port_ok);
     if(!duration_ok || duration<0 || !port_ok || !port || port>65535)return false;
-    out={duration,quint16(port)};return true;
+    const auto workers=parser.value("dsp-workers").toUInt(&workers_ok);
+    const auto node=parser.value("ready-task-node").toInt(&node_ok);
+    if(!workers_ok || (workers!=1 && workers!=2 && workers!=4) || !node_ok || node<-1 || (workers>1 && node<0))return false;
+    out={duration,quint16(port),workers,node};return true;
 }
-std::optional<signal_contracts::Ratio> analysis_rate(const QString& text) {
+std::optional<graph_core::frames::Ratio> analysis_rate(const QString& text) {
     const auto parts=text.split('/');
     bool numerator_ok=false,denominator_ok=parts.size()==1;
     const auto numerator=parts.value(0).toLongLong(&numerator_ok);
     const auto denominator=parts.size()==1?qlonglong{1}:parts.value(1).toLongLong(&denominator_ok);
     if(parts.size()>2 || !numerator_ok || !denominator_ok || numerator<=0 || denominator<=0)return {};
     const auto divisor=std::gcd(numerator,denominator);
-    const signal_contracts::Ratio interval{denominator/divisor,std::uint64_t(numerator/divisor)};
-    return domain::valid_execution_interval(interval)?std::optional{interval}:std::nullopt;
+    const graph_core::frames::Ratio interval{denominator/divisor,std::uint64_t(numerator/divisor)};
+    return graph_core::processing_values::valid_execution_interval(interval)?std::optional{interval}:std::nullopt;
 }
-std::optional<signal_contracts::Ratio> analysis_interval(const QString& text) {
+std::optional<graph_core::frames::Ratio> analysis_interval(const QString& text) {
     bool valid=false;const auto interval=text.toLongLong(&valid);
     if(!valid || interval<1 || interval>60000)return {};
     const auto divisor=std::gcd(interval,qlonglong{1000});
-    return signal_contracts::Ratio{interval/divisor,std::uint64_t(1000/divisor)};
+    return graph_core::frames::Ratio{interval/divisor,std::uint64_t(1000/divisor)};
 }
 bool configure_analysis(const QCommandLineParser& parser,domain::NumericProcessingGraph& graph) {
     if(parser.isSet("analysis-rate") && parser.isSet("analysis-interval-ms")) {
@@ -74,7 +83,7 @@ bool configure_analysis(const QCommandLineParser& parser,domain::NumericProcessi
     if(!rate && !parser.isSet("analysis-interval-ms"))return true;
     const auto interval=rate?analysis_rate(parser.value("analysis-rate")):analysis_interval(parser.value("analysis-interval-ms"));
     if(!interval){qCritical()<<"Invalid or unsupported analysis interval/rate";return false;}
-    graph.execution_interval=*interval;return true;
+    graph_core::processing_values::set_execution_interval(graph,*interval);return true;
 }
 QJsonObject matching_preset(const QJsonArray& presets,const QString& key,const QString& selected,int& count) {
     QJsonObject result;count=0;
@@ -142,11 +151,12 @@ QMap<int,QJsonObject> graph_node_adapters(const QJsonObject& adapter_graph) {
     }
     return adapters;
 }
-void merge_adapters(QJsonObject& document,const QJsonObject& adapter_graph) {
+QJsonObject processing_adapters(const domain::NumericProcessingGraph& graph,const QJsonObject& adapter_graph) {
     const auto adapters=graph_node_adapters(adapter_graph);
-    auto nodes=document.value("nodes").toArray();
-    for(qsizetype i=0;i<nodes.size();++i){auto node=nodes[i].toObject();if(adapters.contains(node.value("id").toInt()))node["adapter"]=adapters.value(node.value("id").toInt());nodes[i]=node;}
-    document["nodes"]=nodes;
+    QJsonArray nodes;
+    for(const auto& node:graph.nodes)if(adapters.contains(node.id))
+        nodes.append(QJsonObject{{"id",node.id},{"kind",QString::fromStdString(node.kind)},{"adapter",adapters.value(node.id)}});
+    return {{"nodes",nodes}};
 }
 pipeline::AudioSourceFactory capture_factory(bool synthetic) {
     if(!synthetic)return {};
@@ -158,7 +168,7 @@ QJsonObject stream_identity(const domain::NumericProcessingGraph& graph,domain::
     const auto graph_id=QString::fromStdString(graph.graph_id);
     const auto identity=QString::fromLatin1(QJsonDocument(QJsonArray{graph_id,node,direction,port.id}).toJson(QJsonDocument::Compact).toHex());
     return {{"id",identity},{"graph_id",graph_id},{"node_id",node},{"direction",direction},
-        {"port_index",port.id},{"payload_version",int(bdsp_protocol::data_version)}};
+        {"port_index",port.id},{"payload_version",int(graph_core::data_exchange::PayloadVersion)}};
 }
 std::optional<QJsonArray> registry_streams(const domain::NumericProcessingGraph& graph) {
     QJsonArray streams;
@@ -173,7 +183,8 @@ class CliRuntime {
     const QCommandLineParser& parser;
     const LaunchOptions options;
     CliProject project;
-    QJsonObject network,document;
+    std::optional<domain::NumericProcessingGraph> native_graph;
+    QJsonObject network;
     bool remote=false,applied=false,submitted=false;
     quint64 advertised_revision=std::numeric_limits<quint64>::max(),advertised_epoch=0;
     // Routing belongs to the engine and may use discovery during teardown.
@@ -182,6 +193,12 @@ class CliRuntime {
     std::unique_ptr<pipeline::EnginePort> engine;
     std::unique_ptr<pipeline::NumericControlServer> server;
     QTimer exit_timer;
+    void create_local_engine() {
+        engine=std::make_unique<pipeline::NumericEngine>(capture_factory(parser.isSet("synthetic")),nullptr,
+            [node=options.ready_task_node](auto profile){
+                profile.ready_task_node=node;profile.drop_packet_on_ready_task_overload=true;return profile;
+            },4*1024*1024,options.dsp_workers);
+    }
     bool create_engine() {
         network=project.runtime_config;QString error;
         if(!pipeline::apply_serial_options(parser,network,error)){qCritical()<<error;return false;}
@@ -190,7 +207,7 @@ class CliRuntime {
         if(serial.configured && parser.isSet("remote")){qCritical()<<"Select one explicit transport";return false;}
         if(serial.configured)engine=std::make_unique<pipeline::NumericRemoteEndpoint>(serial.endpoint);
         else if(parser.isSet("remote"))engine=std::make_unique<pipeline::NumericRemoteEndpoint>(parser.value("remote"),options.port);
-        else engine=std::make_unique<pipeline::NumericEngine>(capture_factory(parser.isSet("synthetic")));
+        else create_local_engine();
         return true;
     }
     bool create_server() {
@@ -203,16 +220,12 @@ class CliRuntime {
     bool synchronize_capture() {
         if(remote || parser.isSet("synthetic"))return true;
         const auto* local=dynamic_cast<pipeline::NumericEngine*>(engine.get());
-        if(!local || !local->capabilities().numeric)return false;
+        const auto numeric=local?local->capabilities().numeric:std::nullopt;
+        if(!numeric)return false;
         QString error;
-        if(pipeline::resolve_native_capture_graph(project.graph,local->capabilities().numeric->runtime.admission,capture_devices(project.adapter_graph),&error))return true;
+        if(pipeline::resolve_native_capture_graph(project.graph,native_graph.emplace(),
+           numeric->runtime.admission,capture_devices(project.adapter_graph),&error))return true;
         qCritical()<<error;return false;
-    }
-    bool prepare_document() {
-        QByteArray bytes;const auto encoded=desktop::encode_numeric_graph(project.graph,bytes);
-        if(!encoded){qCritical()<<encoded.error;return false;}
-        document=QJsonDocument::fromJson(bytes).object();merge_adapters(document,project.adapter_graph);
-        return true;
     }
     bool create_registry() {
         if(!parser.isSet("registry-host"))return true;
@@ -238,8 +251,8 @@ class CliRuntime {
         qCritical()<<error;return false;
     }
     QJsonObject registry_metadata(const pipeline::EngineSnapshot& snapshot) const {
-        return {{"control_version",int(bdsp_protocol::control_version)},
-            {"data_version",int(bdsp_protocol::data_version)},{"stream_port",server?server->port():0},
+        return {{"control_version",int(graph_core::control_exchange::SchemaVersion)},
+            {"data_version",int(graph_core::data_exchange::PayloadVersion)},{"stream_port",server?server->port():0},
             {"publisher_incarnation",QString::number(snapshot.epoch)},{"graph_revision",QString::number(snapshot.graph_revision)},
             {"allow_mutations",parser.isSet("allow-mutations")},{"streams",QJsonArray{}}};
     }
@@ -253,13 +266,15 @@ class CliRuntime {
     }
     void advertise(const pipeline::EngineSnapshot& snapshot) {
         if(!registry || !snapshot.epoch || (snapshot.graph_revision==advertised_revision && snapshot.epoch==advertised_epoch))return;
-        domain::NumericProcessingGraph graph;
-        if(!desktop::decode_numeric_graph(QJsonDocument(snapshot.graph).toJson(QJsonDocument::Compact),graph))return;
-        if(!publish_registry(registry_metadata(snapshot),graph))return;
+        if(!snapshot.processing || !publish_registry(registry_metadata(snapshot),*pipeline::CoreGraphAccess::definition(snapshot.processing)))return;
         advertised_revision=snapshot.graph_revision;advertised_epoch=snapshot.epoch;
     }
     void submit_graph() {
-        pipeline::EngineCommand command;command.kind=pipeline::EngineCommand::ApplyGraph;command.graph=document;
+        pipeline::EngineCommand command;command.kind=pipeline::EngineCommand::ApplyGraph;
+        auto graph=native_graph?std::move(*native_graph):domain::copy_executable_processing_graph(project.graph);
+        native_graph.reset();
+        auto adapters=processing_adapters(graph,project.adapter_graph);
+        command.processing=pipeline::make_graph_submission(std::move(graph),std::move(adapters));
         engine->submit(std::move(command));
     }
     void receive_snapshot(const pipeline::EngineSnapshot& snapshot) {
@@ -284,7 +299,7 @@ public:
     int run() {
         if(!create_engine() || !create_server())return 2;
         if(!synchronize_capture())return 3;
-        if(!prepare_document() || !create_registry() || !configure_network())return 2;
+        if(!create_registry() || !configure_network())return 2;
         connect_callbacks();
         if(remote)engine->connect_remote();else submit_graph();
         return app.exec();

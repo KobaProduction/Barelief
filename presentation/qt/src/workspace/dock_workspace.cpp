@@ -1,3 +1,4 @@
+#include <application/editor_contracts.h>
 #include <core/telemetry.h>
 #include "core_app/main_window.h"
 #include "core_app/graph_panel.h"
@@ -7,8 +8,7 @@
 #include "core_app/scheme_editor/audio_node_model.h"
 #include "core_app/scheme_editor/presentation_labels.h"
 #include "core_app/scheme_editor/numeric_editor_model.h"
-#include <desktop/numeric_project_document.h>
-#include <domain/graph_definition.h>
+#include <desktop/editor_project_access.h>
 #include <optional>
 #include <utility>
 #include <DockAreaWidget.h>
@@ -130,7 +130,8 @@ void MainWindow::save_graph_panel_preferences(const QString& id,const QJsonObjec
     auto saved=_application.state().file_configs.ui.graph_views.value(id).toObject();
     for(auto it=prefs.constBegin();it!=prefs.constEnd();++it)saved[it.key()]=it.value();
     _application.state().file_configs.ui.graph_views[id]=saved;
-    if(prefs.size()!=1 || !prefs.contains("camera"))_numeric_render_dirty=true;
+    if(prefs.size()==1 && prefs.contains("camera"))return;
+    _numeric_render_dirty=true;
     _workspace_save_timer.start();
 }
 void MainWindow::sync_panel_toggle_controls(const QString& id,bool open) {
@@ -358,19 +359,19 @@ void MainWindow::restore_preset_visibility_flags(const QJsonObject& presentation
     ui.show_amplitudes=visible("show_amplitudes","fft");ui.show_test_amplitudes=visible("show_test_amplitudes","mel");
     ui.show_spectrogram=visible("show_spectrogram","spectrogram");ui.show_data_flow=visible("show_data_flow","dataFlow");
 }
-void MainWindow::begin_preset_restore(domain::NumericProcessingGraph&& draft,const QJsonObject& presentation) {
+void MainWindow::begin_preset_restore(application::editor_graph::NumericProcessingGraph&& draft,const QJsonObject& presentation) {
     _restoring_layout=_restoring_preset=true;
     _workspace_save_timer.stop();_camera_save_timer.stop();_last_graph_slot.clear();
     clear_preset_node_views();
     _view_draft=std::move(draft);_view_draft_device=_application.device_id();
     restore_preset_graph_preferences(presentation);
-    restore_node_views();sync_node_views(_application.client().snapshot().graph);
+    restore_node_views();sync_node_views(_application.active_graph_document());
     restore_preset_visibility_flags(presentation);
 }
 void MainWindow::restore_preset_presentation(const QJsonObject& supplied) {
     QJsonObject presentation;
     if(!supplied.isEmpty() && !desktop::decode_numeric_preset_presentation(QJsonDocument(supplied).toJson(QJsonDocument::Compact),presentation))return;
-    domain::NumericProcessingGraph draft;
+    application::editor_graph::NumericProcessingGraph draft;
     auto* editor=data_flow_editor();if(!editor || !editor->numeric_draft(draft))return;
     const bool restoring=_restoring_layout;
     begin_preset_restore(std::move(draft),presentation);
@@ -386,6 +387,10 @@ void MainWindow::collect_numeric_subscription_endpoints(std::vector<pipeline::En
         if(binding.device!=_application.device_id())continue;
         if(std::find(endpoints.begin(),endpoints.end(),binding.endpoint)==endpoints.end())
             endpoints.push_back(binding.endpoint);
+        const auto axis=_view_axis_bindings.constFind(it.key());
+        if(axis!=_view_axis_bindings.cend() &&
+            std::find(endpoints.begin(),endpoints.end(),axis->endpoint)==endpoints.end())
+            endpoints.push_back(axis->endpoint);
     }
     collect_metric_subscription_endpoints(endpoints);
 }
@@ -554,11 +559,11 @@ bool MainWindow::in_editor_window(WorkspaceDock *dock) const {
     auto *flow=_panels.value("dataFlow");
     return dock && flow && dock->sharesHost(flow);
 }
-bool MainWindow::graph_for_view(int node,domain::NumericProcessingGraph &graph) const {
+bool MainWindow::graph_for_view(int node,application::editor_graph::NumericProcessingGraph &graph) const {
     const auto contains=[node](const auto& candidate) {
         return std::any_of(candidate.nodes.begin(),candidate.nodes.end(),[node](const auto& entry){return entry.id==node;});
     };
-    const auto document=_application.client().snapshot().graph;
+    const auto document=_application.active_graph_document();
     if(_view_draft) {
         auto* editor=data_flow_editor();
         if(editor && editor->numeric_draft(graph) && contains(graph))return true;
@@ -567,8 +572,8 @@ bool MainWindow::graph_for_view(int node,domain::NumericProcessingGraph &graph) 
     auto* editor=data_flow_editor();
     return editor && editor->numeric_draft(graph) && contains(graph);
 }
-WorkspaceDock *MainWindow::create_graph_view_instance(int node,std::optional<domain::PortId> port,
-    const domain::NumericProcessingGraph& graph,const domain::ConfiguredProcessingNode& found,
+WorkspaceDock *MainWindow::create_graph_view_instance(int node,std::optional<application::editor_graph::PortId> port,
+    const application::editor_graph::NumericProcessingGraph& graph,const application::editor_graph::ConfiguredProcessingNode& found,
     const QJsonObject& document) {
     const auto instance=_next_view_instance++;
     const auto identity=QString::fromLatin1(QJsonDocument(QJsonArray{_application.device_id(),QString::fromStdString(graph.graph_id),node,instance}).toJson(QJsonDocument::Compact).toHex());
@@ -580,34 +585,44 @@ WorkspaceDock *MainWindow::create_graph_view_instance(int node,std::optional<dom
     if(!_active_node_views.contains(node))_active_node_views[node]=key;
     return _node_views.value(key).dock;
 }
-WorkspaceDock *MainWindow::new_graph_view(int node,std::optional<domain::PortId> port) {
-    const auto document=_application.client().snapshot().graph;
-    domain::NumericProcessingGraph graph;
+namespace {
+bool requested_view_port(const application::editor_graph::ConfiguredProcessingNode& node,
+    application::editor_graph::NodeRole role,std::optional<application::editor_graph::PortId> port) {
+    if(port && application::editor_graph::auxiliary_observer_input(node.kind,*port))return false;
+    const auto& ports=role==application::editor_graph::NodeRole::Sink?node.inputs:node.outputs;
+    return !ports.empty() && (!port || std::any_of(ports.begin(),ports.end(),[&](const auto& candidate){return candidate.id==*port;}));
+}
+}
+WorkspaceDock *MainWindow::new_graph_view(int node,std::optional<application::editor_graph::PortId> port) {
+    const auto document=_application.active_graph_document();
+    application::editor_graph::NumericProcessingGraph graph;
     if(!graph_for_view(node,graph))return nullptr;
-    const auto found=std::find_if(graph.nodes.begin(),graph.nodes.end(),[&](const auto& n){return n.id==node;});
+    const auto found=std::find_if(graph.nodes.begin(),graph.nodes.end(),[&](const auto& candidate){return candidate.id==node;});
     if(found==graph.nodes.end() || !numeric_editor::is_graph_view(QString::fromStdString(found->kind)))return nullptr;
-    domain::ResolvedProcessingNode resolved;
-    if(!domain::resolve_processing_node(*found,numeric_editor::limits(),resolved))return nullptr;
-    const auto& ports=resolved.role==domain::NodeRole::Sink?found->inputs:found->outputs;
-    if(ports.empty() || (port && std::none_of(ports.begin(),ports.end(),[&](const auto& p){return p.id==*port;})))return nullptr;
+    application::editor_graph::ResolvedProcessingNode resolved;
+    if(!application::editor_graph::resolve_processing_node(*found,numeric_editor::limits(),resolved) ||
+       !requested_view_port(*found,resolved.role,port))return nullptr;
     return create_graph_view_instance(node,port,graph,*found,document);
 }
-void MainWindow::append_graph_port_action(QMenu* menu,int node,domain::PortId port,bool input,int ordinal) {
+void MainWindow::append_graph_port_action(QMenu* menu,int node,application::editor_graph::PortId port,bool input,int ordinal) {
     auto* action=menu->addAction(ui::text(input?"Input port %1":"Output port %1").arg(ordinal));
     action->setObjectName(QStringLiteral("openGraphPort%1").arg(port));
     connect(action,&QAction::triggered,this,[this,node,port] {
         if(auto* dock=new_graph_view(node,port))place_graph(dock,1);
     });
 }
-void MainWindow::populate_graph_ports(int node,const domain::NumericProcessingGraph& graph,QMenu *menu) {
+void MainWindow::populate_graph_ports(int node,const application::editor_graph::NumericProcessingGraph& graph,QMenu *menu) {
     const auto found=std::find_if(graph.nodes.begin(),graph.nodes.end(),[&](const auto& n){return n.id==node;});
-    domain::ResolvedProcessingNode resolved;
-    if(found!=graph.nodes.end() && domain::resolve_processing_node(*found,numeric_editor::limits(),resolved)) {
-        const bool input=resolved.role==domain::NodeRole::Sink;
-        const auto ports=input?domain::data_inputs(*found):domain::data_outputs(*found);
-        if(ports.size()<2)return;
+    application::editor_graph::ResolvedProcessingNode resolved;
+    if(found!=graph.nodes.end() && application::editor_graph::resolve_processing_node(*found,numeric_editor::limits(),resolved)) {
+        const bool input=resolved.role==application::editor_graph::NodeRole::Sink;
+        const auto candidates=input?application::editor_graph::data_inputs(*found):application::editor_graph::data_outputs(*found);
+        const auto is_viewable=[&](const auto& port){
+            return !input || !application::editor_graph::auxiliary_observer_input(found->kind,port.id);
+        };
+        if(std::count_if(candidates.begin(),candidates.end(),is_viewable)<2)return;
         int data_ordinal=0;
-        for(const auto& port:ports)append_graph_port_action(menu,node,port.id,input,++data_ordinal);
+        for(const auto& port:candidates)if(is_viewable(port))append_graph_port_action(menu,node,port.id,input,++data_ordinal);
     }
 }
 void MainWindow::focus_graph_dock(WorkspaceDock* dock) {
@@ -649,7 +664,7 @@ void MainWindow::populate_graph_targets(int node,QMenu *menu) {
     beside->setEnabled(!beside->isEmpty());
 }
 void MainWindow::populate_graph_menu(int node,QMenu *menu) {
-    domain::NumericProcessingGraph graph;
+    application::editor_graph::NumericProcessingGraph graph;
     if(!graph_for_view(node,graph))return;
     const auto shown=std::find_if(graph.nodes.begin(),graph.nodes.end(),[&](const auto& n){return n.id==node;});
     if(shown==graph.nodes.end() || !numeric_editor::is_graph_view(QString::fromStdString(shown->kind)))return;
@@ -813,13 +828,13 @@ QList<QMetaObject::Connection> MainWindow::scalar_input_command_connections(Grap
     QList<QMetaObject::Connection> connections;
     connections.append(connect(panel,&GraphPanel::add_scalar_input_requested,panel,[guard]{if(guard)guard->add_scalar_input();}));
     connections.append(connect(panel,&GraphPanel::remove_scalar_input_requested,panel,[guard](int port){
-        if(guard && port>=0 && port<=65535)guard->remove_scalar_input(domain::PortId(port));
+        if(guard && port>=0 && port<=65535)guard->remove_scalar_input(application::editor_graph::PortId(port));
     }));
     connections.append(connect(panel,&GraphPanel::scalar_input_name_requested,panel,[guard](int port,const QString& name){
-        if(guard && port>=0 && port<=65535)guard->edit_scalar_input_name(domain::PortId(port),name);
+        if(guard && port>=0 && port<=65535)guard->edit_scalar_input_name(application::editor_graph::PortId(port),name);
     }));
     connections.append(connect(panel,&GraphPanel::scalar_input_enabled_requested,panel,[guard](int port,bool enabled){
-        if(guard && port>=0 && port<=65535)guard->set_scalar_input_enabled(domain::PortId(port),enabled);
+        if(guard && port>=0 && port<=65535)guard->set_scalar_input_enabled(application::editor_graph::PortId(port),enabled);
     }));
     return connections;
 }
@@ -881,9 +896,9 @@ void MainWindow::bind_graph_caption(WorkspaceDock *dock,AudioNodeModel *model,co
     initialize_graph_caption(model,title);
     connect(model,&AudioNodeModel::presentation_changed,dock,[this,dock]{
         refresh_graph_title(dock);_workspace_save_timer.start();
-        const auto kind=domain::node_kind(dock->property("graphKind").toString().toStdString());
-        if(kind && domain::is_scalar_view(*kind))
-            QTimer::singleShot(0,this,[this]{sync_node_views(_application.client().snapshot().graph);});
+        const auto kind=application::editor_graph::node_kind(dock->property("graphKind").toString().toStdString());
+        if(kind && application::editor_graph::is_scalar_view(*kind))
+            QTimer::singleShot(0,this,[this]{sync_node_views(_application.active_graph_document());});
     });
 }
 void MainWindow::save_graph_display_name(const QString& key,const QString& title) {
@@ -893,8 +908,8 @@ void MainWindow::save_graph_display_name(const QString& key,const QString& title
 }
 QString MainWindow::graph_title(WorkspaceDock *dock,const QString& key,AudioNodeModel *model,QString title) {
     if(model && numeric_editor::is_graph_view(model->name())){
-        const auto kind=domain::node_kind(model->name().toStdString());
-        if(kind && domain::is_scalar_view(*kind))refresh_scalar_input_binding(dock,model);
+        const auto kind=application::editor_graph::node_kind(model->name().toStdString());
+        if(kind && application::editor_graph::is_scalar_view(*kind))refresh_scalar_input_binding(dock,model);
         bind_graph_caption(dock,model,title);
         title=numeric_editor::presentation_label(model->presentation());
         save_graph_display_name(key,model->presentation().value("display_name").toString().trimmed());
@@ -912,8 +927,8 @@ void MainWindow::refresh_graph_title(WorkspaceDock *dock) {
     const bool current=is_current_graph_dock(dock,key);
     auto* model=current && dock->property("graphNode").isValid() && _application.state().data_flow_graph?
         _application.state().data_flow_graph->delegateModel<AudioNodeModel>(dock->property("graphNode").toUInt()):nullptr;
-    const auto kind=model?domain::node_kind(model->name().toStdString()):std::nullopt;
-    if(!kind || !domain::is_scalar_view(*kind))if(auto* panel=qobject_cast<GraphPanel*>(dock->widget())) {
+    const auto kind=model?application::editor_graph::node_kind(model->name().toStdString()):std::nullopt;
+    if(!kind || !application::editor_graph::is_scalar_view(*kind))if(auto* panel=qobject_cast<GraphPanel*>(dock->widget())) {
         clear_scalar_input_binding(panel);
     }
     title=graph_title(dock,key,model,title);

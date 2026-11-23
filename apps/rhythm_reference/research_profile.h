@@ -5,6 +5,7 @@ namespace dsp_graph_adapters { class TempogramRowExecutor; }
 inline constexpr std::size_t research_local_control_envelope_bytes=8*1024*1024;
 
 dataflow_runtime::NumericRuntimeProfile attach_research_operations(dataflow_runtime::NumericRuntimeProfile);
+dataflow_runtime::NumericRuntimeProfile research_profile_for_gui(dataflow_runtime::NumericRuntimeProfile);
 
 dataflow_runtime::NumericRuntimeProfile research_profile(
     dataflow_runtime::NumericRuntimeProfile,

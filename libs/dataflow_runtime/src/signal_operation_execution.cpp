@@ -143,10 +143,8 @@ Status project_polar(OperationKernelState& kernel,const PlanNode& node) noexcept
     return Status::ok;
 }
 bool complex_row(OperationKernelState& kernel,std::span<const float> real,std::span<const float> imaginary,std::span<float> output) noexcept {
-    if(auto* backend=std::get_if<dsp_kernels::PreparedFourierBackend>(&kernel.operation)){
-        for(std::size_t i=0;i<real.size();++i){kernel.fourier_input[2*i]=real[i];kernel.fourier_input[2*i+1]=imaginary[i];}
-        return backend->process(kernel.fourier_input,output);
-    }
+    if(auto* backend=std::get_if<dsp_kernels::PreparedFourierBackend>(&kernel.operation))
+        return backend->process_split(real,imaginary,kernel.fourier_input,output);
     return std::get<dsp_kernels::FFT>(kernel.operation).process_complex(real,imaginary,output);
 }
 bool real_row(OperationKernelState& kernel,std::span<const float> input,std::span<float> output) noexcept {
@@ -166,25 +164,30 @@ bool narrow_fourier_row(std::span<const double> input,std::span<float> output) n
     }
     return true;
 }
-Status precise_rows(OperationKernelState& kernel,std::size_t rows) noexcept {
+Status precise_rows(OperationKernelState& kernel,std::size_t rows,const FourierTrace& trace) noexcept {
     const auto n=kernel.fourier_size;
     for(std::size_t row=0;row<rows;++row){
         const auto input=std::span<const double>(kernel.precise_input).subspan(row*n,n);
         const auto output=std::span<float>(kernel.output).subspan(row*(n+2),n+2);
-        if(!precise_row(kernel,input) || !narrow_fourier_row(kernel.precise_output,output))return Status::overflow;
+        trace.record(ReadyTaskEvent::FftEnter);
+        const bool transformed=precise_row(kernel,input);
+        trace.record(ReadyTaskEvent::FftExit);
+        if(!transformed || !narrow_fourier_row(kernel.precise_output,output))return Status::overflow;
     }
     return Status::ok;
 }
-Status transform_rows(OperationKernelState& kernel,const PlanNode& node) noexcept {
+Status transform_rows(OperationKernelState& kernel,const PlanNode& node,const FourierTrace& trace) noexcept {
     const bool real=node.node.kind==NodeKind::RealFourier;
     const auto n=kernel.fourier_size,stride=real?n+2:2*n;
     const auto rows=std::get<NumericContract>(node.numeric_input).shape.rank==Rank::Matrix?kernel.pair_actual[0][0]:1;
-    if(!kernel.precise_input.empty())return precise_rows(kernel,rows);
+    if(!kernel.precise_input.empty())return precise_rows(kernel,rows,trace);
     for(std::size_t row=0;row<rows;++row){
         const auto input=std::span<const float>(kernel.input).subspan(row*n,n);
         auto output=std::span<float>(kernel.output).subspan(row*stride,stride);
+        trace.record(ReadyTaskEvent::FftEnter);
         const bool ready=real?real_row(kernel,input,output):
             complex_row(kernel,input,std::span<const float>(kernel.imaginary).subspan(row*n,n),output);
+        trace.record(ReadyTaskEvent::FftExit);
         if(!ready)return Status::overflow;
     }
     return Status::ok;
@@ -204,11 +207,11 @@ Status concatenate_pair(OperationKernelState& kernel) noexcept {
     }
     return Status::ok;
 }
-Status compute_paired(OperationKernelState& kernel,const PlanNode& node) noexcept {
+Status compute_paired(OperationKernelState& kernel,const PlanNode& node,const FourierTrace& trace) noexcept {
     if(!node.node.enabled){std::fill(kernel.output.begin(),kernel.output.end(),0);return Status::ok;}
     if(node.operation==ProcessingOperation::ArrayConcat)return concatenate_pair(kernel);
     if(node.operation==ProcessingOperation::ComplexPolar)return project_polar(kernel,node);
-    return transform_rows(kernel,node);
+    return transform_rows(kernel,node,trace);
 }
 std::size_t fourier_index(const OperationKernelState& kernel,const MutableNumericView& output,PortId port,std::size_t index,bool real) noexcept {
     const auto n=kernel.fourier_size;
@@ -309,25 +312,25 @@ Status publish_planes(OperationKernelState& kernel,const PlanNode& node,State& s
     }
     return Status::ok;
 }
-Status complete_signal_pair(OperationKernelState& kernel,const PlanNode& node,State& state,const DataFrameView& current) noexcept {
+Status complete_signal_pair(OperationKernelState& kernel,const PlanNode& node,State& state,const DataFrameView& current,const FourierTrace& trace) noexcept {
     const auto stamp=combined_stamp(kernel,current,node.node.kind!=NodeKind::RealFourier);kernel.pending={};
-    const auto computed=compute_paired(kernel,node);if(computed!=Status::ok)return computed;
+    const auto computed=compute_paired(kernel,node,trace);if(computed!=Status::ok)return computed;
     return publish_planes(kernel,node,state,stamp);
 }
 }
 namespace {
-Status accept_signal_pair(OperationKernelState& kernel,const PlanNode& node,State& state,std::size_t lane,const DataFrameView& current,const FrameLimits& limits) noexcept {
+Status accept_signal_pair(OperationKernelState& kernel,const PlanNode& node,State& state,std::size_t lane,const DataFrameView& current,const FrameLimits& limits,const FourierTrace& trace) noexcept {
     if(lane>=(node.node.kind==NodeKind::RealFourier?1u:2u))return Status::invalid_argument;
     if(!current.stamp.available){kernel.pending={};return Status::unavailable;}
     const auto retained=retain_plane(kernel,lane,current,limits,node.operation==ProcessingOperation::ComplexPolar,node.node.kind==NodeKind::AmplitudePhase,node.operation==ProcessingOperation::ArrayConcat);if(retained!=Status::ok)return retained;
     const auto paired=await_pair(kernel,node,lane);if(paired!=Status::ok)return paired;
-    return complete_signal_pair(kernel,node,state,current);
+    return complete_signal_pair(kernel,node,state,current,trace);
 }
 }
-Status accept_paired_operation(const PlanNode& node,State& state,std::size_t lane,const DataFrameView& current,const FrameLimits& limits) noexcept {
+Status accept_paired_operation(const PlanNode& node,State& state,std::size_t lane,const DataFrameView& current,const FrameLimits& limits,const FourierTrace& trace) noexcept {
     auto& kernel=*std::get<PreparedOperationKernel>(state.kernel).value_;
     if(kernel.tempo)return kernel.tempo->accept(node,state,lane,current,limits);
     if(node.operation==ProcessingOperation::ArrayProduct)return accept_array_product(kernel,node,state,lane,current,limits);
-    return accept_signal_pair(kernel,node,state,lane,current,limits);
+    return accept_signal_pair(kernel,node,state,lane,current,limits,trace);
 }
 }

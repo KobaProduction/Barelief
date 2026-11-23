@@ -27,7 +27,7 @@ esp_err_t nvs_commit(nvs_handle_t h) {
     if(interrupt){durable[target].resize(durable[target].size()/2);return ESP_FAIL;}return ESP_OK;
 }
 namespace {
-struct Clock final:application::ControlClock {std::uint64_t now_ms() const noexcept override{return 10;}};
+struct Clock final:graph_core::ControlClock {std::uint64_t now_ms() const noexcept override{return 10;}};
 void applied_save_reboot() {
     using signal_contracts::Status;namespace es=embedded_support;
     durable={};pending={};interrupt=no_space=false;target=-1;writes=commits=0;
@@ -36,34 +36,33 @@ void applied_save_reboot() {
     alignas(std::max_align_t) std::array<std::byte,16384> arena{},staging{};
     std::array<std::size_t,16> workspace{};
     es::Profile p;auto device=es::device_profile(p);auto caps=es::numeric_capabilities(device);
-    bdsp_protocol::numeric_control::CborCodec codec;
-    es::ProcessingPersistence store(nvs,{first,second,scratch,arena,staging,workspace},codec,
+    es::ProcessingPersistence store(nvs,{first,second,scratch,arena,staging,workspace},
         es::numeric_control_limits(p),device.runtime.admission,caps);
     es::AppliedProcessingPersistence persistence(store);dataflow_runtime::GraphExecutor executor(device.runtime);
-    application::NumericRuntimeLimits limits{device.runtime.admission,device.runtime.resources};
-    application::GraphLifecycle lifecycle(executor,executor,caps,limits);application::GraphLifecycleControlPort port(lifecycle);
-    Clock clock;application::ProcessingCapabilities capabilities;capabilities.control.max_sessions=1;
-    capabilities.explicit_persist=true;capabilities.numeric=application::NumericProcessingCapabilities{caps,limits};
-    std::array<application::ControlSessionSlot,1> sessions;
-    application::ProcessingControlService service(port,clock,capabilities,sessions,123,&persistence);
+    graph_core::NumericRuntimeLimits limits{device.runtime.admission,device.runtime.resources};
+    graph_core::GraphLifecycle lifecycle(executor,executor,caps,limits);graph_core::GraphLifecycleControlPort port(lifecycle);
+    Clock clock;graph_core::ProcessingCapabilities capabilities;capabilities.control.max_sessions=1;
+    capabilities.explicit_persist=true;capabilities.numeric=graph_core::NumericProcessingCapabilities{caps,limits};
+    std::array<graph_core::ControlSessionSlot,1> sessions;
+    graph_core::ProcessingControlService service(port,clock,capabilities,sessions,123,&persistence);
     const auto session=service.open_session(42);CHECK(session);if(!session)return;
-    application::ProcessingDTO dto;dto.numeric=es::default_processing_graph(p,"source");
-    auto prepared=service.submit(session.identity,{1,0},application::PrepareProcessing{&dto});CHECK(prepared.accepted && writes==0);
+    graph_core::ProcessingDTO dto;dto.numeric=es::default_processing_graph(p,"source");
+    auto prepared=service.submit(session.identity,{1,0},graph_core::PrepareProcessing{&dto});CHECK(prepared.accepted && writes==0);
     if(!prepared.accepted)return;
-    auto applied=service.submit(session.identity,{2,0},application::ApplyProcessing{prepared.prepared_token,"embedded-synthetic"});
+    auto applied=service.submit(session.identity,{2,0},graph_core::ApplyProcessing{prepared.prepared_token,"embedded-synthetic"});
     CHECK(applied.accepted && writes==0 && commits==0);if(!applied.accepted)return;
-    auto saved=service.submit(session.identity,{3,applied.state.revision},application::ExplicitPersist{applied.state.graph_revision});
+    auto saved=service.submit(session.identity,{3,applied.state.revision},graph_core::ExplicitPersist{applied.state.graph_revision});
     CHECK(saved.accepted && writes==1 && commits==1);
-    auto replay=service.submit(session.identity,{3,applied.state.revision},application::ExplicitPersist{applied.state.graph_revision});
+    auto replay=service.submit(session.identity,{3,applied.state.revision},graph_core::ExplicitPersist{applied.state.graph_revision});
     CHECK(replay.accepted && writes==1 && commits==1);
     interrupt=true;
-    auto interrupted=service.submit(session.identity,{4,saved.state.revision},application::ExplicitPersist{applied.state.graph_revision});
+    auto interrupted=service.submit(session.identity,{4,saved.state.revision},graph_core::ExplicitPersist{applied.state.graph_revision});
     CHECK(!interrupted.accepted && executor.running() && writes==2 && commits==2);
     esp_idf_adapter::NvsProcessingStorage reboot_nvs(42,16432);
-    es::ProcessingPersistence reboot(reboot_nvs,{first,second,scratch,arena,staging,workspace},codec,
+    es::ProcessingPersistence reboot(reboot_nvs,{first,second,scratch,arena,staging,workspace},
         es::numeric_control_limits(p),device.runtime.admission,caps);
     domain::NumericProcessingGraph restored;CHECK(reboot.restore(restored)==Status::ok);
-    CHECK(application::same_numeric_processing_graph(restored,*dto.numeric) && writes==2 && commits==2);
+    CHECK(graph_core::same_numeric_processing_graph(restored,*dto.numeric) && writes==2 && commits==2);
 }
 }
 int main() {

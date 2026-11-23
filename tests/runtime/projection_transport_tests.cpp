@@ -186,11 +186,11 @@ void push(GraphExecutor& executor,ProjectionFixture& fixture,RuntimeCapture& cap
 }
 void real_apply_rebinds_outputs() {
     ProjectionFixture fixture;auto graph=graph_for(fixture.node);auto p=profile();GraphExecutor executor(p);RuntimeCapture capture;
-    application::PreparedExecution first;require(executor.prepare_numeric(graph,{p.admission,p.resources},first)==Status::ok,"prepare real projection graph");
+    graph_core::PreparedExecution first;require(executor.prepare_numeric(graph,{p.admission,p.resources},first)==Status::ok,"prepare real projection graph");
     require(executor.apply(std::move(first))==Status::ok,"apply real projection graph");push(executor,fixture,capture,7);
-    application::PreparedExecution pending;require(executor.prepare_numeric(graph,{p.admission,p.resources},pending)==Status::ok,"prepare replacement while original lives");
+    graph_core::PreparedExecution pending;require(executor.prepare_numeric(graph,{p.admission,p.resources},pending)==Status::ok,"prepare replacement while original lives");
     push(executor,fixture,capture,8);require(executor.apply(std::move(pending))==Status::ok,"real Apply replaces runtime output owners");push(executor,fixture,capture,9);
-    graph=graph_for(projection_node(2));application::PreparedExecution changed;
+    graph=graph_for(projection_node(2));graph_core::PreparedExecution changed;
     require(executor.prepare_numeric(graph,{p.admission,p.resources},changed)==Status::ok,"prepare changed explicit weights");
     require(executor.apply(std::move(changed))==Status::ok,"Apply changed projection configuration");capture.gain=2;push(executor,fixture,capture,10);
     require(capture.calls==std::array<std::size_t,3>{4,4,4},"all three ports publish on all frames across Apply");

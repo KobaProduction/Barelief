@@ -1,0 +1,23 @@
+include_rules = [
+    '-application', '-dataflow_runtime', '-dsp_kernels', '-bdsp_protocol', '-wled_protocol',
+    '-embedded_support', '-control', '-desktop', '-pipeline', '-core_app',
+    '-project_storage', '-Qt', '-adapters', '-presentation', '-apps',
+    '-driver', '-freertos', '-lwip', '-esp_idf_adapter',
+]
+specific_include_rules = {
+    r'^host_dsp_profile\.cpp$': ['+dsp_graph_adapters/profile.h'],
+    r'^preset_graph\.cpp$': ['+signal_contracts/window_policy.h'],
+    r'^test_signal_generator\.cpp$': ['+dsp_kernels/oscillator_bank.h'],
+    r'^wled_output\.cpp$': ['+wled_protocol/wled_packet.h'],
+    r'^preset_configuration\.cpp$': [
+        '+dsp_kernels/interval_histogram.h', '+dsp_kernels/log_frequency_filter_bank.h',
+        '+dsp_kernels/musical_features.h', '+dsp_kernels/onset_strength.h', '+dsp_kernels/window_math.h',
+        '+dsp_kernels/axis_math.h', '+dsp_kernels/correlation.h',
+        '+dsp_kernels/temporal_window.h', '+dsp_kernels/vector_normalization.h',
+    ],
+    r'^offline_(profile_bridge\.h|profiles\.cpp|processing\.cpp)$': [
+        '+dsp_kernels/frequency_profile.h', '+dsp_kernels/frequency_measurements.h',
+        '+dsp_kernels/gaussian_mixture.h', '+dsp_kernels/musical_features.h',
+        '+dsp_kernels/sample_cadence.h', '+dsp_kernels/weighted_mix.h',
+    ],
+}

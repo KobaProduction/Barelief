@@ -14,15 +14,15 @@ pipeline::EndpointIdentity endpoint(const domain::NumericProcessingGraph& graph,
     const auto found=std::find_if(graph.nodes.begin(),graph.nodes.end(),[=](const auto& value){return value.id==node;});
     if(!node_ok || !port_ok || port>65535 || found==graph.nodes.end())throw std::invalid_argument("unknown observed node");
     if(std::none_of(found->outputs.begin(),found->outputs.end(),[=](const auto& value){return value.id==port;}))throw std::invalid_argument("unknown observed output");
-    return {graph.graph_id,node,domain::PortDirection::Output,domain::PortId(port)};
+    return {graph.graph_id,node,pipeline::PortDirection::Output,domain::PortId(port)};
 }
-QJsonValue first_value(const signal_contracts::NumericView& view) {
-    using namespace signal_contracts;
-    double value=0;float single=0;std::uint64_t integer=0;
-    if(view.contract->dtype==DType::Float32 && load_element(view,{0,0,0},single)==Status::ok)value=single;
-    else if(view.contract->dtype==DType::Float64 && load_element(view,{0,0,0},value)==Status::ok){}
-    else if(view.contract->dtype==DType::UInt64 && load_element(view,{0,0,0},integer)==Status::ok)return QString::number(integer);
-    else return "unsupported dtype";
+QJsonValue first_value(const pipeline::SessionFrame& frame,pipeline::SessionDType dtype) {
+    using DType=pipeline::SessionDType;
+    const auto sample=frame.number(0);
+    if(!sample)return "unsupported dtype";
+    if(dtype==DType::UInt64)return QString::number(std::get<std::uint64_t>(*sample));
+    if(dtype!=DType::Float32 && dtype!=DType::Float64)return "unsupported dtype";
+    const auto value=std::visit([](auto number){return double(number);},*sample);
     return std::isfinite(value)?QJsonValue(value):QJsonValue(QString::number(value));
 }
 }
@@ -34,10 +34,11 @@ struct ValueProbe::State {
     QJsonValue value;
     void observe(const pipeline::DeliveredNumericFrame& frame) {
         std::lock_guard lock(mutex);
-        if(frame.status!=signal_contracts::Status::ok || !frame.frame || !frame.frame.view().stamp.available){++unavailable;return;}
-        ++available;const auto borrowed=frame.frame.view();const auto* view=std::get_if<signal_contracts::NumericView>(&borrowed.payload);
-        if(!view || !view->actual[0] || !view->actual[1])return;
-        ++nonempty;shape={int(view->actual[0]),int(view->actual[1])};value=first_value(*view);
+        if(frame.status!=pipeline::SessionStatus::ok || !frame.frame.stamp().available){++unavailable;return;}
+        ++available;
+        const auto view=frame.frame.description();
+        if(!view || !view->dtype || !view->extents[0] || !view->extents[1])return;
+        ++nonempty;shape={int(view->extents[0]),int(view->extents[1])};value=first_value(frame.frame,*view->dtype);
     }
 };
 ValueProbe::ValueProbe(pipeline::NumericEngine& engine,const domain::NumericProcessingGraph& graph,const QString& text):engine_(engine) {

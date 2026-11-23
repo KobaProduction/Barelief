@@ -1,9 +1,12 @@
 # Native MIR reference runner
 
-Build the existing `mir_reference_inspect` target with
-`BARELIEF_MIR_NATIVE_REFERENCES=ON`. It executes the selected source method
-offline through the native reference registry. The executable uses local C++
-implementations and the existing TinyCBOR transport.
+The `mir_reference_inspect` target executes the selected source method offline
+through the Core native reference registry and uses TinyCBOR for the request
+and result. For a Release build, first install the PC SDK with `MIRReferences`,
+then build and install Core with `BARELIEF_MIR_NATIVE_REFERENCES=ON` to provide
+`MIRBindings`. Enable `BARELIEF_MIR_ESSENTIA_REFERENCES=ON` in Core to register
+the Essentia methods. Configure the application with the same MIR options and
+build `mir_reference_inspect`. See [the SDK and Core package options](embedded-sdk.md).
 
 | Command | Result |
 | --- | --- |

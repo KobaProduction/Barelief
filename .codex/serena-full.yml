@@ -1,0 +1,23 @@
+description: Full Serena tools for the shared Barelief LSP server
+prompt: |
+  Work in the active Barelief project through the shared Serena server.
+  Prefer semantic tools for symbol inspection, references and refactoring.
+  Use Serena file tools for non-symbolic reads, new files and text edits.
+  Follow AGENTS.md and the user's current scope; tool availability does not
+  authorize tests, diagnostics, shell commands or changes outside that scope.
+  Keep a separate client session for this chat and reuse the shared server.
+excluded_tools: []
+included_optional_tools:
+  - delete_lines
+  - replace_lines
+  - insert_at_line
+  - get_diagnostics_for_symbol
+  - restart_language_server
+  - serena_info
+  - serena_repl
+  - list_queryable_projects
+  - query_project
+  - open_dashboard
+  - remove_project
+tool_description_overrides: {}
+single_project: false

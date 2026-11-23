@@ -1,6 +1,7 @@
 #ifndef CORE_APP_GUI_PRESENTER_H
 #define CORE_APP_GUI_PRESENTER_H
 
+#include <application/editor_contracts.h>
 #include <QObject>
 #include <QLoggingCategory>
 #include <QMainWindow>
@@ -56,6 +57,7 @@ class GuiPresenter final : public QObject {
     void set_observer_numeric_endpoints(QObject* owner,std::vector<pipeline::EndpointIdentity>);
     void set_visible_views(quint32 mask);
     void set_numeric_preview_cadence_hz(int hz);
+    int numeric_preview_cadence_hz() const {return _numeric_preview_cadence_hz;}
     void report_graph_rejection(const QString& error);
     QString local_device_id() const {
         return _local_device_id;
@@ -74,7 +76,13 @@ class GuiPresenter final : public QObject {
     }
     QString file_protection_warning() const { return _file_protection_warning; }
     void clear_file_protection_warning();
-    const std::optional<domain::NumericProcessingGraph>& applied_numeric_graph() const { return _applied_numeric; }
+    const std::optional<application::editor_graph::NumericProcessingGraph>& applied_numeric_graph() const { return _applied_numeric; }
+    QJsonObject active_graph_document() const;
+    struct ConnectionDiagnostic {
+        application::editor_graph::Edge edge;
+        pipeline::EngineDiagnostic error;
+    };
+    const std::optional<ConnectionDiagnostic>& rejected_connection() const {return _rejected_connection;}
 
   public Q_SLOTS:
     void set_spectrum_channel(int channel);
@@ -127,6 +135,8 @@ class GuiPresenter final : public QObject {
     void dispatch_queued_graph();
     void accept_applied_graph(const pipeline::EngineReply&);
     void accept_graph_reply(const pipeline::EngineReply&);
+    void record_graph_rejection(const pipeline::EngineReply&,const pipeline::SessionGraph&);
+    void publish_applied_graph(const pipeline::EngineSnapshot&);
     void publish_component_statuses(const pipeline::EngineSnapshot&,bool incarnation_changed);
     void restore_selected_device_document();
     void switch_selected_client(const QString& uuid,const QString& host,quint16 port);
@@ -138,7 +148,7 @@ class GuiPresenter final : public QObject {
     };
     struct PendingGraph {
         quint64 logical_id = 0, epoch = 0, graph_revision = 0;
-        QJsonObject document;
+        pipeline::GraphSubmission graph;
         bool bootstrap = false;
         bool settings = false;
         std::vector<DraftPatch> patches;
@@ -149,11 +159,13 @@ class GuiPresenter final : public QObject {
     QString _local_device_id = "local";
     QString _device_id = "local", _graph_id = "main", _apply_status = "Draft";
     std::optional<pipeline::EngineDiagnostic> _last_numeric_rejection;
+    std::optional<ConnectionDiagnostic> _rejected_connection;
     quint64 dispatch_graph(PendingGraph request);
     void set_apply_status(QString status);
     QJsonObject _active_graph;
+    pipeline::SessionGraph _active_processing;
     QMap<QString, pipeline::ComponentStatus> _published_component_statuses;
-    std::optional<domain::NumericProcessingGraph> _applied_numeric;
+    std::optional<application::editor_graph::NumericProcessingGraph> _applied_numeric;
     QString _saved_graph_warning;
     bool _saved_draft_unsupported = false;
     bool _preserve_saved_pipeline = false;

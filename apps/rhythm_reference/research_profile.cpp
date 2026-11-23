@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "research_profile.h"
-#include <rhythm_graph_adapters/profile.h>
-#include <sinc_backend.h>
-#include <speex_backend.h>
+#include <rhythm_graph_adapters/host_providers.h>
 #include <algorithm>
 #if defined(BARELIEF_MIR_PREPARED_OPERATIONS)
 #include <mir_native_execution/reference_graph.h>
@@ -18,8 +16,7 @@ dataflow_runtime::NumericRuntimeProfile research_operations(dataflow_runtime::Nu
     profile.kernels.max_elements=std::max(profile.kernels.max_elements,research_elements);
     profile.kernels.max_input_bytes=std::max(profile.kernels.max_input_bytes,research_payload);
     profile.kernels.max_output_bytes=std::max(profile.kernels.max_output_bytes,research_payload);
-    auto result=rhythm_graph_adapters::with_reference_operations(std::move(profile),{},
-        std::shared_ptr<const dsp_kernels::ResamplerBackendFactory>(&desktop_resampling::sinc_backend_factory(),[](auto*){}),std::move(rows));
+    auto result=rhythm_graph_adapters::with_host_reference_operations(std::move(profile),std::move(rows));
 #if defined(BARELIEF_MIR_PREPARED_OPERATIONS)
     if(mir_native_execution::install_reference_graph_operations(result)!=signal_contracts::Status::ok)
         throw std::runtime_error("Cannot install native MIR graph operations");
@@ -46,7 +43,7 @@ dataflow_runtime::NumericRuntimeProfile with_research_profile(dataflow_runtime::
     profile.resources.max_peak_bytes=2147483648ULL;
     profile.resources.retained_working_bytes=std::max(std::size_t{335544320},profile.resources.retained_working_bytes);
     profile.shared_silence_bytes=research_payload;
-    profile.resampler_backend=&desktop_resampling::speex_backend_factory();
+    rhythm_graph_adapters::select_host_reference_speex(profile);
     profile.fourier_backend=std::move(fourier);
     return research_operations(std::move(profile),std::move(rows));
 }

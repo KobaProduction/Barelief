@@ -14,11 +14,21 @@ def git(source: Path, *arguments: str, binary: bool = False):
     return result if binary else result.decode("utf-8").strip()
 
 
+def generated_test_capture(name: bytes) -> bool:
+    """Recognize only the preserved 32 normalization UI evidence outputs."""
+    return re.fullmatch(
+        rb"tests/\.agent-workspace/normalization-ui/"
+        rb"(?:analysis|application|curve-comparison|musicGainCurve|musicMeanCurve|"
+        rb"results-preview|results-track-spectrum|setup)-(?:en|ru)-(?:dark|light)\.png", name
+    ) is not None
+
+
 def working_identity(source: Path, revision: str) -> tuple[str, bool, str]:
     diff = git(source, "diff", "--no-ext-diff", "--no-renames", "--diff-filter=CDMRTUXB", "--binary", "HEAD", binary=True)
     added = git(source, "diff", "--no-ext-diff", "--no-renames", "--diff-filter=A", "--name-only", "-z", "HEAD", binary=True)
     untracked = git(source, "ls-files", "--others", "--exclude-standard", "-z", binary=True)
     new_files = (set(added.split(b"\0")) | set(untracked.split(b"\0"))) - {b""}
+    new_files = {name for name in new_files if not generated_test_capture(name)}
     dirty = bool(diff or new_files)
     digest = hashlib.sha256(diff)
     for name in sorted(new_files):
@@ -33,7 +43,7 @@ def working_identity(source: Path, revision: str) -> tuple[str, bool, str]:
 def configure_inputs(source: Path, tag: str) -> tuple[list[str], list[str]]:
     files = git(source, "ls-files", "--cached", "--others", "--exclude-standard", "-z", binary=True)
     inputs = [(source / name.decode("utf-8")).as_posix() for name in files.split(b"\0")
-              if name and (source / name.decode("utf-8")).exists()]
+              if name and not generated_test_capture(name) and (source / name.decode("utf-8")).exists()]
     names = ["HEAD", "index", "packed-refs", f"refs/tags/{tag}"]
     branch = subprocess.run(["git", "-C", str(source), "symbolic-ref", "-q", "HEAD"], capture_output=True)
     if branch.returncode == 0:

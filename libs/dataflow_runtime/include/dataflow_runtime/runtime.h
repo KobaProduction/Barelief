@@ -1,22 +1,18 @@
 #pragma once
-#include <application/graph_lifecycle.h>
+#include <graph_core/graph_lifecycle.h>
+#include <graph_core/frame_runtime.h>
 #include <signal_contracts/numeric_frame_gather.h>
 #include <dsp_kernels/kernel_support.h>
 #include <dsp_kernels/prepared_resampler.h>
 #include <dsp_kernels/fourier_backend.h>
 #include <dsp_kernels/frequency_profile.h>
 #include <dataflow_runtime/numeric_operation.h>
+#include <dataflow_runtime/ready_tasks.h>
 
 namespace dataflow_runtime {
 using signal_contracts::Status;
 struct DeliveryStamp {std::uint64_t graph_revision=0,epoch=0;};
-struct NodeStats {
-    domain::NodeId node=-1;
-    std::uint64_t calls=0,produced=0,errors=0,self_nanoseconds=0,max_self_nanoseconds=0,deadline_misses=0;
-    std::array<std::uint64_t,16> self_histogram{};
-    std::uint64_t clipped_frames=0,clipped_values=0;
-    float maximum_before_clamp=0;
-};
+using NodeStats=graph_core::frames::NodeStats;
 struct MixerInputStats {domain::PortId port=0;std::size_t depth=0,capacity=0;std::uint64_t dropped_samples=0,underrun_samples=0;};
 // Optional synchronous observer at the existing operation boundary. Inclusive
 // times nest and must never be summed. The caller owns bounded sample storage.
@@ -67,6 +63,14 @@ struct NumericRuntimeProfile {
     void (*execution_sample)(void*,const NumericExecutionSample&) noexcept=nullptr;
     void* execution_sample_user=nullptr;
     domain::NodeId analysis_frame_node=-1;
+    // One explicitly chosen independent batch node. With no executor the
+    // same graph processes and publishes synchronously.
+    domain::NodeId ready_task_node=-1;
+    ReadyTaskExecutor* ready_task_executor=nullptr;
+    std::size_t ready_task_slots=2;
+    std::size_t ready_task_workers=1; // Additional to the serialized graph owner.
+    bool drop_packet_on_ready_task_overload=false;
+    domain::NodeId ready_task_trace_fft_node=-1;
 };
 struct NumericPortFrameView {
     std::string_view graph_id;
@@ -97,19 +101,23 @@ struct NumericRuntimeCallbacks {
 };
 class PreparedGraph;
 class NumericPreparation;
-class RuntimeContext final:public application::RuntimeContext {
+class RuntimeContext final:public graph_core::RuntimeContext {
 public:
     RuntimeContext();~RuntimeContext();
     RuntimeContext(const RuntimeContext&);RuntimeContext& operator=(const RuntimeContext&);
     RuntimeContext(RuntimeContext&&) noexcept;RuntimeContext& operator=(RuntimeContext&&) noexcept;
+    ReadyTaskQueue* ready_task_queue() noexcept;
+    std::uint64_t dropped_ready_task_packets() const noexcept;
+    std::uint64_t failed_ready_task_commits() const noexcept;
+    Status last_ready_task_commit_error() const noexcept;
 private:
     struct Impl;std::unique_ptr<Impl> impl_;
     friend class PreparedGraph;friend class GraphExecutor;friend class NumericPreparation;
 };
-class PreparedGraph final:public application::PreparedPlan {
+class PreparedGraph final:public graph_core::PreparedPlan {
 public:
     ~PreparedGraph();
-    application::MemoryRequirements memory_requirements() const noexcept override;
+    graph_core::MemoryRequirements memory_requirements() const noexcept override;
     const domain::NumericProcessingGraph* numeric_definition() const noexcept override;
     std::shared_ptr<const domain::NumericProcessingGraph> numeric_snapshot() const noexcept override;
     std::optional<domain::ProcessingGraphAdmission> numeric_admission() const noexcept override;
@@ -117,7 +125,11 @@ public:
     // Cold editor admission for an already resolved numeric extension.
     // Checks its declared metadata policy without preparing or running DSP.
     static Status validate_numeric_extension(const domain::ResolvedProcessingNode&,const NumericRuntimeProfile&);
+    static graph_core::frames::Status validate_platform_numeric_extension(const domain::ResolvedProcessingNode&,const NumericRuntimeProfile&);
     static Status prepare_numeric(const domain::NumericProcessingGraph&,const NumericRuntimeProfile&,
+        std::shared_ptr<const PreparedGraph>&,std::unique_ptr<RuntimeContext>&,
+        const PreparedGraph* previous=nullptr,const RuntimeContext* previous_context=nullptr);
+    static Status prepare_resolved(const graph_core::ProcessingPreparationDefinition&,const NumericRuntimeProfile&,
         std::shared_ptr<const PreparedGraph>&,std::unique_ptr<RuntimeContext>&,
         const PreparedGraph* previous=nullptr,const RuntimeContext* previous_context=nullptr);
     Status process_numeric_ports(domain::NodeId,const signal_contracts::DataFrameView&,RuntimeContext&,
@@ -130,6 +142,8 @@ public:
     Status process_numeric_owned_ports(domain::NodeId,const signal_contracts::OwnedDataFrame&,RuntimeContext&,
         DeliveryStamp,NumericRuntimeCallbacks={},std::optional<std::uint64_t> history_ordinal={},std::shared_ptr<const void> retention_owner={},std::optional<std::uint64_t> history_filled_count={}) const noexcept;
     Status process_clock(domain::NodeId,const signal_contracts::FrameStamp&,RuntimeContext&,DeliveryStamp,NumericRuntimeCallbacks={}) const noexcept;
+    Status commit_ready_tasks(RuntimeContext&,DeliveryStamp,NumericRuntimeCallbacks={}) const noexcept;
+    void cancel_ready_tasks(RuntimeContext&) const noexcept;
     // Local clock fallback: a known-clock numeric source emits typed silence;
     // unknown clocks or explicit axes remain unavailable. A vector without an
     // explicit/regular axis uses event.sample_count when has_sample_interval.
@@ -157,10 +171,15 @@ private:
     void refresh_state(RuntimeContext&,const PreparedGraph&,const RuntimeContext&) const noexcept;
     Status process_numeric_impl(domain::NodeId,const signal_contracts::DataFrameView&,RuntimeContext&,DeliveryStamp,
         NumericRuntimeCallbacks,const signal_contracts::OwnedDataFrame*,std::optional<std::uint64_t>,std::shared_ptr<const void>,std::optional<std::uint64_t>,domain::PortId=0) const noexcept;
+    Status process_numeric_source(std::size_t,signal_contracts::DataFrameView&,RuntimeContext&,DeliveryStamp,
+        NumericRuntimeCallbacks,const signal_contracts::OwnedDataFrame*,std::optional<std::uint64_t>,
+        std::shared_ptr<const void>&,std::optional<std::uint64_t>,domain::PortId) const noexcept;
+    Status publish_ready_task(RuntimeContext&,std::size_t,DeliveryStamp,NumericRuntimeCallbacks) const noexcept;
     friend class GraphExecutor;friend class NumericPreparation;
 };
 // One executor. All control and processing calls require serialized owner access.
-class GraphExecutor final:public application::NumericGraphPreparationPort,public application::GraphRuntimePort {
+class GraphExecutor final:public graph_core::NumericGraphPreparationPort,public graph_core::GraphRuntimePort,
+    public graph_core::frames::Runtime {
 public:
     explicit GraphExecutor(NumericRuntimeProfile);
     struct PreparationBase {
@@ -169,24 +188,47 @@ public:
     private:
         const GraphExecutor* owner=nullptr;
         mutable std::weak_ptr<const PreparedGraph> prepared;
-        mutable const application::RuntimeContext* prepared_context=nullptr;
+        mutable const graph_core::RuntimeContext* prepared_context=nullptr;
         const RuntimeContext* borrowed_context=nullptr;
         friend class GraphExecutor;
     };
     // Snapshot/register require serialized owner access. Detached preparation
     // only reads its owning snapshot and may run outside the processing lock.
     PreparationBase snapshot_preparation_base() const;
-    Status prepare_numeric_detached(const domain::NumericProcessingGraph&,const application::NumericRuntimeLimits&,
-        const PreparationBase&,application::PreparedExecution&) const;
-    Status register_prepared(const application::PreparedExecution&,const PreparationBase&) noexcept;
-    Status prepare_numeric(const domain::NumericProcessingGraph&,const application::NumericRuntimeLimits&,application::PreparedExecution&) override;
-    Status apply(application::PreparedExecution&&) override;
+    Status prepare_numeric_detached(const domain::NumericProcessingGraph&,const graph_core::NumericRuntimeLimits&,
+        const PreparationBase&,graph_core::PreparedExecution&) const;
+    Status prepare_resolved_detached(const graph_core::ProcessingPreparationDefinition&,const graph_core::NumericRuntimeLimits&,
+        const PreparationBase&,graph_core::PreparedExecution&) const;
+    Status register_prepared(const graph_core::PreparedExecution&,const PreparationBase&) noexcept;
+    graph_core::frames::Status stage_platform_execution(const graph_core::ProcessingPreparationDefinition&,
+        const graph_core::NumericRuntimeLimits&,const PreparationBase&,graph_core::PreparedExecution&) const;
+    graph_core::frames::Status register_platform_execution(const graph_core::PreparedExecution&,const PreparationBase&) noexcept;
+    graph_core::frames::Status apply_platform_execution(graph_core::PreparedExecution&&);
+    graph_core::frames::Status shutdown_platform_execution();
+    Status prepare_numeric(const domain::NumericProcessingGraph&,const graph_core::NumericRuntimeLimits&,graph_core::PreparedExecution&) override;
+    Status prepare_resolved(const graph_core::ProcessingPreparationDefinition&,const graph_core::NumericRuntimeLimits&,
+        graph_core::PreparedExecution&) override;
+    Status apply(graph_core::PreparedExecution&&) override;
     Status shutdown() override;
     Status process_numeric_ports(domain::NodeId,const signal_contracts::DataFrameView&,DeliveryStamp,NumericRuntimeCallbacks={}) noexcept;
     Status process_numeric_ports(domain::NodeId,domain::PortId,const signal_contracts::DataFrameView&,DeliveryStamp,NumericRuntimeCallbacks={}) noexcept;
     Status process_numeric_owned_ports(domain::NodeId,const signal_contracts::OwnedDataFrame&,DeliveryStamp,NumericRuntimeCallbacks={},
         std::optional<std::uint64_t> history_ordinal={},std::shared_ptr<const void> retention_owner={},std::optional<std::uint64_t> history_filled_count={}) noexcept;
     Status process_clock(domain::NodeId,const signal_contracts::FrameStamp&,DeliveryStamp,NumericRuntimeCallbacks={}) noexcept;
+    Status commit_ready_tasks(DeliveryStamp,NumericRuntimeCallbacks={}) noexcept;
+    void cancel_ready_tasks() noexcept;
+    graph_core::frames::Status process_frame(domain::NodeId,domain::PortId,const graph_core::frames::View&,
+        graph_core::frames::Delivery,graph_core::frames::Callbacks={}) noexcept override;
+    graph_core::frames::Status process_owned_frame(domain::NodeId,const graph_core::frames::OwnedFrame&,
+        graph_core::frames::Delivery,graph_core::frames::Callbacks={},std::optional<std::uint64_t> history_ordinal={},
+        std::shared_ptr<const void> retention_owner={},std::optional<std::uint64_t> history_filled={}) noexcept override;
+    graph_core::frames::Status process_frame_clock(domain::NodeId,const graph_core::frames::Stamp&,
+        graph_core::frames::Delivery,graph_core::frames::Callbacks={}) noexcept override;
+    graph_core::frames::Status advance_missing_frame(domain::NodeId,const graph_core::frames::Stamp&,
+        graph_core::frames::Delivery,graph_core::frames::Callbacks={}) noexcept override;
+    graph_core::frames::Status commit_frames(graph_core::frames::Delivery,graph_core::frames::Callbacks={}) noexcept override;
+    graph_core::frames::Status history_frame(domain::NodeId,domain::PortId,graph_core::frames::View&,
+        std::uint64_t* filled=nullptr,std::uint64_t* ordinal=nullptr) const noexcept override;
     Status advance_unavailable_source(domain::NodeId,const signal_contracts::FrameStamp&,DeliveryStamp,NumericRuntimeCallbacks={},domain::PortId=0) noexcept;
     std::optional<NodeStats> node_stats(domain::NodeId) const noexcept;
     std::optional<MixerInputStats> mixer_input_stats(domain::NodeId,domain::PortId) const noexcept;
@@ -200,7 +242,7 @@ private:
     std::shared_ptr<const PreparedGraph> plan_;
     std::unique_ptr<RuntimeContext> context_;
     std::weak_ptr<const PreparedGraph> prepared_;
-    const application::RuntimeContext* prepared_context_=nullptr;
+    const graph_core::RuntimeContext* prepared_context_=nullptr;
     const PreparedGraph* prepared_base_plan_=nullptr;
     bool running_=false;
 };

@@ -345,9 +345,10 @@ void reuse_case(aubio_adapted::Config config,bool magnitude,bool descriptor,bool
     }
 }
 void exact_reuse_contracts() {
-    aubio_adapted::Config c;c.method=c.tempo_method=r::OnsetRecipe::SpectralFlux;
+    namespace preset=rhythm_graph_adapters::preset;
+    aubio_adapted::Config c;c.method=c.tempo_method=preset::AubioDescriptor::SpectralFlux;
     reuse_case(c,true,true,true,true,true);
-    c.onset=c.tempo=r::onset_recipe_parameters(c.method);
+    c.onset=c.tempo=preset::aubio_descriptor_recipe(c.method);
     c.tempo->compression+=1;reuse_case(c,false,false,false,true);
     c.tempo=c.onset;c.tempo->threshold+=.01f;reuse_case(c,true,true,false,true);
     c.tempo=c.onset;c.tempo->silence_db+=10;reuse_case(c,true,true,true,false);
@@ -356,8 +357,8 @@ void exact_reuse_contracts() {
     c.tempo=c.onset;c.tempo->whitening=!c.onset->whitening;reuse_case(c,false,false,false,true);
     c.tempo=c.onset;c.tempo->delay_hops+=1;c.tempo->minimum_interval_s*=2;reuse_case(c,true,true,true,true);
     c.tempo=c.onset;c.tempo->whitening_config.frame_period_s+=.5f;reuse_case(c,true,true,true,true);
-    c.method=r::OnsetRecipe::Energy;reuse_case(c,true,false,false,true);
-    c.method=r::OnsetRecipe::OldDefault;c.tempo_method=r::OnsetRecipe::FrequencyContent;reuse_case(c,true,true,true,true);
+    c.method=preset::AubioDescriptor::Energy;reuse_case(c,true,false,false,true);
+    c.method=preset::AubioDescriptor::OldDefault;c.tempo_method=preset::AubioDescriptor::FrequencyContent;reuse_case(c,true,true,true,true);
     c={};reuse_case(c,false,false,false,true);
 }
 void valid_context_geometry(float minimum) {

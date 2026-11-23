@@ -1,3 +1,4 @@
+#include <application/editor_contracts.h>
 #include "node_field_builder.h"
 #include <algorithm>
 #include <limits>
@@ -57,21 +58,27 @@ QString NodeParameterModel::captureSavedFormat() const {
     QString rate="?";
     if(!_node.outputs.empty()){
         const auto contract=_node.outputs[0].contract.view();
-        if(const auto* numeric=std::get_if<signal_contracts::NumericContract>(&contract))rate=QString::number(numeric->clock.sample_rate);
+        if(const auto* numeric=std::get_if<application::editor_numeric::NumericContract>(&contract))rate=QString::number(numeric->clock.sample_rate);
     }
-    return QString::number(domain::data_outputs(_node).size())+" × mono · "+rate+" Hz";
+    return QString::number(application::editor_graph::data_outputs(_node).size())+" × mono · "+rate+" Hz";
+}
+void NodeParameterModel::ensureCaptureChoice(Field& field,QString& error) const {
+    const auto selected=_adapter.value("device_identity").toString();
+    const bool found=std::any_of(field.options.begin(),field.options.end(),[&](const auto& option){return std::get<QString>(option.value)==selected;});
+    if(found)return;
+    field.options.push_back({"Unavailable device: %1",selected,true,{selected}});
+    if(error.isEmpty())error="Selected capture device is unavailable";
 }
 NodeParameterModel::Field NodeParameterModel::captureDeviceField(QString& error) {
     auto field=makeField("Capture device","captureDevice",Editor::Choice);
     field.options.push_back({"Follow system default",QString{},true});
-    const auto choices=_capture_devices?_capture_devices(numeric_editor::capture_source_kind(_node),&error):QJsonArray{};
-    for(const auto& value:choices){
+    const auto kind=numeric_editor::capture_source_kind(_node);
+    const auto choices=_capture_devices && kind>=0?_capture_devices(kind,&error):QJsonArray{};
+    for(const auto& value:choices) {
         const auto device=value.toObject();
         if(!device.value("id").toString().isEmpty())field.options.push_back({device.value("name").toString(),device.value("id").toString(),false});
     }
-    const auto selected=_adapter.value("device_identity").toString();
-    const bool found=std::any_of(field.options.begin(),field.options.end(),[&](const auto& option){return std::get<QString>(option.value)==selected;});
-    if(!found){field.options.push_back({"Unavailable device: %1",selected,true,{selected}});if(error.isEmpty())error="Selected capture device is unavailable";}
+    ensureCaptureChoice(field,error);
     return field;
 }
 void NodeParameterModel::appendCaptureChoice() {

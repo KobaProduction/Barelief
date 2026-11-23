@@ -4,89 +4,90 @@
 #include "example_builder.h"
 #include <stdexcept>
 namespace {
-using namespace domain;using namespace signal_contracts;
+using graph_core::preset_graph::literal;
+using namespace domain;using namespace graph_core::frames;
 OwnedProcessingContract series(examples::Builder& b,const OwnedProcessingContract& source,std::size_t count,DType dtype=DType::Float32) {
-    auto value=std::get<NumericContract>(source.view());
+    auto value=std::get<NumericContract>(describe(source));
     value.dtype=dtype;value.semantic=Semantic::Numeric;value.quantity=Quantity::Unspecified;value.unit=NumericUnit::Values;value.clock={};
     value.representation={};value.representation.alignment=dtype==DType::UInt8?1:alignof(float);
     value.shape={Rank::Vector,{Axis::Declared,Axis::None},{ExtentBounds{0,count},ExtentBounds{1,1}}};value.coordinates={};
     OwnedProcessingContract result;
-    if(own_processing_contract(value,b.limits.frame,b.limits.max_owned_metadata_bytes,result)!=Status::ok)throw std::runtime_error("Reference beat series exceeds profile");
+    if(graph_core::preset_graph::own_contract(value,b.limits,result)!=Status::ok)throw std::runtime_error("Reference beat series exceeds profile");
     return result;
 }
 OwnedProcessingContract scalar(examples::Builder& b,const OwnedProcessingContract& source) {
     const auto owned=series(b,source,1);
-    auto value=std::get<NumericContract>(owned.view());value.shape={};
+    auto value=std::get<NumericContract>(describe(owned));value.shape={};
     OwnedProcessingContract result;
-    if(own_processing_contract(value,b.limits.frame,b.limits.max_owned_metadata_bytes,result)!=Status::ok)throw std::runtime_error("Reference tempo scalar exceeds profile");
+    if(graph_core::preset_graph::own_contract(value,b.limits,result)!=Status::ok)throw std::runtime_error("Reference tempo scalar exceeds profile");
     return result;
 }
 void output(ConfiguredProcessingNode& node,PortId id,OwnedProcessingContract contract){node.outputs.push_back({id,PortDirection::Output,std::move(contract)});}
 void spectral_frames(examples::Builder& b) {
-    b.add(1,"AudioSource",EndpointProcessingParameters{{{"source",NumericLiteral{std::uint64_t{0}}},{"output_count",NumericLiteral{std::uint64_t{1}}}}});
+    b.add(1,"AudioSource",EndpointProcessingParameters{{{"source",literal(std::uint64_t{0})},{"output_count",literal(std::uint64_t{1})}}});
     examples::add_window(b,1,20,22,21,23,2048);
     b.chain(2,"ArrayLength",1);
     std::get<TransformProcessingParameters>(b.node(22).parameters).values.push_back({"periodic",true});
-    b.chain(24,"RealFourier",23,examples::transform({{"fft_size",NumericLiteral{std::uint64_t{2048}}}}));
+    b.chain(24,"RealFourier",23,examples::transform({{"fft_size",literal(std::uint64_t{2048})}}));
     b.connect(21,24,0,window_size_input);
     b.chain(80,"Reroute",1,{},sample_rate_output);
     b.chain(81,"Reroute",80);b.chain(82,"Reroute",81);
     b.chain(84,"Reroute",2);
 }
 void power_mel(examples::Builder& b,std::uint32_t rate) {
-    b.add(25,"AmplitudePhase",examples::transform({{"fft_size",NumericLiteral{std::uint64_t{2048}}},
-        {"sample_rate",NumericLiteral{std::uint64_t(rate)}},{"normalize",false},{"representation",std::string{"power"}},{"real_endpoints",true}}));
+    b.add(25,"AmplitudePhase",examples::transform({{"fft_size",literal(std::uint64_t{2048})},
+        {"sample_rate",literal(std::uint64_t(rate))},{"normalize",false},{"representation",std::string{"power"}},{"real_endpoints",true}}));
     b.connect(24,25,0,0);b.connect(24,25,1,1);b.derive(25);
     b.connect(21,25,0,window_size_input);b.connect(80,25,0,target_sample_rate_input);
     b.connect(22,25,0,window_coefficients_input);
-    b.chain(26,"Mel",25,examples::transform({{"bands",NumericLiteral{std::uint64_t{128}}},{"sample_rate",NumericLiteral{std::uint64_t(rate)}},
-        {"fft_size",NumericLiteral{std::uint64_t{2048}}},{"first_bin",NumericLiteral{std::uint64_t{1}}},{"scale",std::string{"slaney"}},{"norm",std::string{"slaney"}}}));
+    b.chain(26,"Mel",25,examples::transform({{"bands",literal(std::uint64_t{128})},{"sample_rate",literal(std::uint64_t(rate))},
+        {"fft_size",literal(std::uint64_t{2048})},{"first_bin",literal(std::uint64_t{1})},{"scale",std::string{"slaney"}},{"norm",std::string{"slaney"}}}));
     b.connect(21,26,0,window_size_input);b.connect(81,26,0,target_sample_rate_input);
 }
 void onset_history(examples::Builder& b,std::size_t frames) {
-    b.chain(29,"PowerToDb",26,examples::transform({{"reference",NumericLiteral{1.f}},{"top_db_enabled",false}}));
-    b.chain(30,"OnsetStrength",29,examples::transform({{"lag",NumericLiteral{std::uint64_t{1}}},{"max_size",NumericLiteral{std::uint64_t{1}}},
+    b.chain(29,"PowerToDb",26,examples::transform({{"reference",literal(1.f)},{"top_db_enabled",false}}));
+    b.chain(30,"OnsetStrength",29,examples::transform({{"lag",literal(std::uint64_t{1})},{"max_size",literal(std::uint64_t{1})},
         {"center",false},{"detrend",false},{"aggregate",std::string{"none"}}}));
-    b.chain(3,"FeatureAggregate",30,examples::transform({{"method",NumericLiteral{std::uint64_t{2}}}}));
-    b.chain(27,"Window",3,examples::transform({{"size",NumericLiteral{std::uint64_t(frames)}}}));
-    b.chain(31,"FrameStride",27,examples::transform({{"every_n",NumericLiteral{std::uint64_t{20}}}}));
+    b.chain(3,"FeatureAggregate",30,examples::transform({{"method",literal(std::uint64_t{2})}}));
+    b.chain(27,"Window",3,examples::transform({{"size",literal(std::uint64_t(frames))}}));
+    b.chain(31,"FrameStride",27,examples::transform({{"every_n",literal(std::uint64_t{20})}}));
 }
 void rate_connections(examples::Builder& b,NodeId target) {
     b.connect(82,target,0,target_sample_rate_input);b.connect(84,target,0,hop_samples_input);
 }
 void tempo(examples::Builder& b,std::uint32_t rate,std::size_t frames) {
     b.chain(38,"ArrayLength",27);
-    b.chain(32,"WindowFunction",38,examples::transform({{"size",NumericLiteral{std::uint64_t(frames)}},
+    b.chain(32,"WindowFunction",38,examples::transform({{"size",literal(std::uint64_t(frames))},
         {"function",std::string{"hann"}},{"periodic",true}}));
     b.add(33,"ArrayMultiply");b.connect(31,33);b.connect(32,33,processing_output,PortId(BinaryInput::Right));b.derive(33);
-    b.add(36,"DirectCorrelation",examples::transform({{"lags",NumericLiteral{std::uint64_t(frames)}}}));
+    b.add(36,"DirectCorrelation",examples::transform({{"lags",literal(std::uint64_t(frames))}}));
     b.connect(33,36,processing_output,PortId(CorrelationInput::Reference));
     b.connect(33,36,processing_output,PortId(CorrelationInput::Compared));
     b.connect(38,36,processing_output,PortId(CorrelationInput::LagCount));b.derive(36);
-    b.chain(34,"VectorNormalize",36,examples::transform({{"axis",NumericLiteral{std::uint64_t{0}}},
-        {"method",NumericLiteral{std::uint64_t{1}}}}));
-    b.add(35,"TempoEstimate",examples::transform({{"sample_rate",NumericLiteral{std::uint64_t(rate)}},
-        {"hop_samples",NumericLiteral{std::uint64_t{512}}},{"silence_zero",true}}));
+    b.chain(34,"VectorNormalize",36,examples::transform({{"axis",literal(std::uint64_t{0})},
+        {"method",literal(std::uint64_t{1})}}));
+    b.add(35,"TempoEstimate",examples::transform({{"sample_rate",literal(std::uint64_t(rate))},
+        {"hop_samples",literal(std::uint64_t{512})},{"silence_zero",true}}));
     auto& node=b.node(35);node.inputs.clear();node.outputs.clear();
     output(node,0,scalar(b,b.output(34)));b.connect(34,35);rate_connections(b,35);
 }
 void tracker(examples::Builder& b,std::uint32_t rate,std::size_t frames) {
-    b.add(4,"DynamicBeatPath",examples::transform({{"sample_rate",NumericLiteral{std::uint64_t(rate)}},
-        {"hop_samples",NumericLiteral{std::uint64_t{512}}},{"tightness",NumericLiteral{100.}},{"trim",true}}));
+    b.add(4,"DynamicBeatPath",examples::transform({{"sample_rate",literal(std::uint64_t(rate))},
+        {"hop_samples",literal(std::uint64_t{512})},{"tightness",literal(100.)},{"trim",true}}));
     auto& node=b.node(4);node.inputs.clear();node.outputs.clear();
     output(node,0,series(b,b.output(31),frames,DType::UInt8));
     output(node,1,series(b,b.output(31),frames));output(node,2,series(b,b.output(31),frames));output(node,3,series(b,b.output(31),frames,DType::Int32));
     b.connect(31,4);b.connect(35,4,0,1);rate_connections(b,4);
 }
 void onset_history(examples::Builder& b,const examples::BeatStages& stages) {
-    b.chain(stages.db,"PowerToDb",stages.features,examples::transform({{"reference",NumericLiteral{1.f}},
+    b.chain(stages.db,"PowerToDb",stages.features,examples::transform({{"reference",literal(1.f)},
         {"top_db_enabled",false},{"input_representation",std::string{stages.input_representation}}}));
-    b.chain(stages.onset,"OnsetStrength",stages.db,examples::transform({{"lag",NumericLiteral{std::uint64_t{1}}},{"max_size",NumericLiteral{std::uint64_t{1}}},
+    b.chain(stages.onset,"OnsetStrength",stages.db,examples::transform({{"lag",literal(std::uint64_t{1})},{"max_size",literal(std::uint64_t{1})},
         {"center",false},{"detrend",false},{"aggregate",std::string{"none"}},
-        {"n_fft",NumericLiteral{stages.fft_size}},{"hop_length",NumericLiteral{stages.hop_samples}}}));
-    b.chain(stages.aggregate,"FeatureAggregate",stages.onset,examples::transform({{"method",NumericLiteral{std::uint64_t{2}}}}));
-    b.chain(stages.history,"Window",stages.aggregate,examples::transform({{"size",NumericLiteral{stages.frames}}}));
-    b.chain(stages.stride,"FrameStride",stages.history,examples::transform({{"every_n",NumericLiteral{stages.stride_frames}}}));
+        {"n_fft",literal(stages.fft_size)},{"hop_length",literal(stages.hop_samples)}}));
+    b.chain(stages.aggregate,"FeatureAggregate",stages.onset,examples::transform({{"method",literal(std::uint64_t{2})}}));
+    b.chain(stages.history,"Window",stages.aggregate,examples::transform({{"size",literal(stages.frames)}}));
+    b.chain(stages.stride,"FrameStride",stages.history,examples::transform({{"every_n",literal(stages.stride_frames)}}));
 }
 void rate_connections(examples::Builder& b,const examples::BeatStages& stages,NodeId target) {
     b.connect(stages.rate_source,target,stages.rate_port,target_sample_rate_input);
@@ -96,18 +97,18 @@ void tempo(examples::Builder& b,const examples::BeatStages& stages) {
     b.chain(stages.length,"ArrayLength",stages.history);
     const auto matrix=stages.acf+10;
     b.chain(matrix,"TempogramSequence",stages.stride,examples::transform({
-        {"window_length",NumericLiteral{stages.frames}},{"center",false},
-        {"acf_padding",NumericLiteral{std::uint64_t{0}}},{"sample_rate",NumericLiteral{stages.rate}},
-        {"hop_samples",NumericLiteral{stages.hop_samples}}}));
-    b.chain(stages.acf,"MatrixRow",matrix,examples::transform({{"row",NumericLiteral{std::uint64_t{0}}}}));
-    b.add(stages.tempo,"TempoEstimate",examples::transform({{"sample_rate",NumericLiteral{stages.rate}},
-        {"hop_samples",NumericLiteral{stages.hop_samples}},{"silence_zero",true}}));
+        {"window_length",literal(stages.frames)},{"center",false},
+        {"acf_padding",literal(std::uint64_t{0})},{"sample_rate",literal(stages.rate)},
+        {"hop_samples",literal(stages.hop_samples)}}));
+    b.chain(stages.acf,"MatrixRow",matrix,examples::transform({{"row",literal(std::uint64_t{0})}}));
+    b.add(stages.tempo,"TempoEstimate",examples::transform({{"sample_rate",literal(stages.rate)},
+        {"hop_samples",literal(stages.hop_samples)},{"silence_zero",true}}));
     auto& node=b.node(stages.tempo);node.inputs.clear();node.outputs.clear();
     output(node,0,scalar(b,b.output(stages.acf)));b.connect(stages.acf,stages.tempo);rate_connections(b,stages,stages.tempo);
 }
 void tracker(examples::Builder& b,const examples::BeatStages& stages) {
-    b.add(stages.beats,"DynamicBeatPath",examples::transform({{"sample_rate",NumericLiteral{stages.rate}},
-        {"hop_samples",NumericLiteral{stages.hop_samples}},{"tightness",NumericLiteral{100.}},{"trim",true}}));
+    b.add(stages.beats,"DynamicBeatPath",examples::transform({{"sample_rate",literal(stages.rate)},
+        {"hop_samples",literal(stages.hop_samples)},{"tightness",literal(100.)},{"trim",true}}));
     auto& node=b.node(stages.beats);node.inputs.clear();node.outputs.clear();
     output(node,0,series(b,b.output(stages.stride),stages.frames,DType::UInt8));
     output(node,1,series(b,b.output(stages.stride),stages.frames));
@@ -120,7 +121,7 @@ void views(examples::Builder& b) {
     b.chain(13,"ScalarMetricsView",35);b.chain(14,"VectorLineView",4,{},1);
     b.chain(40,"VectorLineView",20);b.chain(44,"VectorLineView",25);b.chain(45,"VectorLineView",26);
     b.chain(47,"VectorLineView",34);b.chain(49,"VectorLineView",22);
-    b.chain(37,"Window",35,examples::transform({{"size",NumericLiteral{std::uint64_t{256}}}}));
+    b.chain(37,"Window",35,examples::transform({{"size",literal(std::uint64_t{256})}}));
     b.chain(48,"VectorLineView",37);
 }
 void replace_source(examples::Builder& b,NodeId target,PortId input,NodeId from) {
@@ -185,13 +186,13 @@ void layout(NumericExampleGraph& graph) {
 }
 }
 void examples::add_power_mel(Builder& b,const PowerMelStages& stages) {
-    b.add(25,"AmplitudePhase",examples::transform({{"fft_size",NumericLiteral{stages.fft_size}},
-        {"sample_rate",NumericLiteral{stages.rate}},{"normalize",false},{"representation",std::string{"power"}},{"real_endpoints",true}}));
+    b.add(25,"AmplitudePhase",examples::transform({{"fft_size",literal(stages.fft_size)},
+        {"sample_rate",literal(stages.rate)},{"normalize",false},{"representation",std::string{"power"}},{"real_endpoints",true}}));
     b.connect(stages.fft,25,0,0);b.connect(stages.fft,25,1,1);b.derive(25);
     b.connect(stages.length,25,0,window_size_input);b.connect(stages.rate_source,25,stages.rate_port,target_sample_rate_input);
     b.connect(stages.coefficients,25,0,window_coefficients_input);
-    b.chain(26,"Mel",25,examples::transform({{"bands",NumericLiteral{std::uint64_t{128}}},{"sample_rate",NumericLiteral{stages.rate}},
-        {"fft_size",NumericLiteral{stages.fft_size}},{"first_bin",NumericLiteral{std::uint64_t{1}}},{"scale",std::string{"slaney"}},{"norm",std::string{"slaney"}}}));
+    b.chain(26,"Mel",25,examples::transform({{"bands",literal(std::uint64_t{128})},{"sample_rate",literal(stages.rate)},
+        {"fft_size",literal(stages.fft_size)},{"first_bin",literal(std::uint64_t{1})},{"scale",std::string{"slaney"}},{"norm",std::string{"slaney"}}}));
     b.connect(stages.length,26,0,window_size_input);b.connect(stages.mel_rate_source,26,stages.rate_port,target_sample_rate_input);
 }
 void examples::add_beat_stages(Builder& b,const BeatStages& stages) {

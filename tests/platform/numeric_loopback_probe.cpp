@@ -1,3 +1,5 @@
+#include "../support/frame_access.h"
+#include <pipeline/graph_editor_access.h>
 #include "../ui/isolated_gui_platform.h"
 #include <QAction>
 #include <QComboBox>
@@ -125,18 +127,18 @@ static void observe_loopback_frame(const auto &delivered, auto &revision, auto &
                                    auto &generator_frames, auto &invalid, auto &nonzero_pcm, auto &nonzero_fft,
                                    auto &nonzero_mel, auto &pcm, auto &fft, auto &mel) {
 
-    if (!delivered.context || !delivered.frame || !delivered.frame.view().stamp.available)
+    if (!delivered.context || !delivered.frame || !pipeline::frame_view(delivered.frame).stamp.available)
         return;
     if (revision && delivered.delivery.graph_revision == revision && delivered.delivery.epoch == epoch &&
-        delivered.context->endpoint.node == 1 && delivered.context->endpoint.direction == domain::PortDirection::Output)
+        delivered.context->endpoint.node == 1 && delivered.context->endpoint.direction == pipeline::PortDirection::Output)
         ++generator_frames;
     if (!revision || delivered.delivery.graph_revision != revision || delivered.delivery.epoch != epoch ||
-        delivered.context->endpoint.direction != domain::PortDirection::Input)
+        delivered.context->endpoint.direction != pipeline::PortDirection::Input)
         return;
     const auto node = delivered.context->endpoint.node;
     if (node != 9 && node != 10 && node != 11)
         return;
-    const auto frame = delivered.frame.view();
+    const auto frame = pipeline::frame_view(delivered.frame);
     const auto *view = std::get_if<signal_contracts::NumericView>(&frame.payload);
     if (!view) {
         invalid = true;
@@ -171,13 +173,13 @@ static void observe_loopback_history(const auto &row, auto &revision, auto &epoc
         return;
     if (row.event != pipeline::NumericHistoryEvent::Row || !row.compact.context ||
         row.compact.context->endpoint.node != 8 ||
-        row.compact.context->endpoint.direction != domain::PortDirection::Input)
+        row.compact.context->endpoint.direction != pipeline::PortDirection::Input)
         return;
     if (!row.compact.frame) {
         invalid = true;
         return;
     }
-    const auto frame = row.compact.frame.view();
+    const auto frame = pipeline::frame_view(row.compact.frame);
     const auto *values = std::get_if<signal_contracts::NumericView>(&frame.payload);
     const auto contract = std::get<signal_contracts::NumericContract>(expected.nodes[5].outputs[0].contract.view());
     if (!frame.stamp.available || !values || !values->contract ||
@@ -297,9 +299,9 @@ static int run_loopback_capture(auto &selector_mode, auto &require_nonzero, auto
     std::printf("capture state=%d error=%s revision=%llu\n", int(status.state), qPrintable(status.error),
                 (unsigned long long)state.graph_revision);
     require(status.state == pipeline::State::Running, "actual capture did not start");
-    domain::NumericProcessingGraph applied;
-    require(bool(desktop::decode_numeric_graph(QJsonDocument(state.graph).toJson(), applied)) &&
-                applied.nodes.front().kind == (selector_mode ? "TestSignal" : "AudioSource"),
+    const auto* applied=pipeline::CoreGraphAccess::definition(state.processing);
+    require(applied && !applied->nodes.empty() &&
+                applied->nodes.front().kind == (selector_mode ? "TestSignal" : "AudioSource"),
             "applied source identity");
     revision = state.graph_revision;
     epoch = state.epoch;

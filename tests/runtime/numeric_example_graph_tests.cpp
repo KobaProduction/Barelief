@@ -1,3 +1,5 @@
+#include <graph_core/data_exchange.h>
+#include "../support/frame_access.h"
 #include "../support/basic_signal_probe.h"
 #include "../support/numeric_transport_fixture.h"
 #include "../support/synthetic_capture.h"
@@ -110,15 +112,15 @@ static void verify_live_reference() {
     verify_reference_structure(graph);
     replies.accepted(apply(graph));
     std::atomic<unsigned> received{0};
-    const auto tap=engine.subscribe_numeric_tap({{graph.graph_id,1,domain::PortDirection::Output,0},
-        {graph.graph_id,3,domain::PortDirection::Output,0},{graph.graph_id,4,domain::PortDirection::Output,0},
-        {graph.graph_id,35,domain::PortDirection::Output,0},{graph.graph_id,30,domain::PortDirection::Output,0}},[&](const auto& delivered){
+    const auto tap=engine.subscribe_numeric_tap({{graph.graph_id,1,pipeline::PortDirection::Output,0},
+        {graph.graph_id,3,pipeline::PortDirection::Output,0},{graph.graph_id,4,pipeline::PortDirection::Output,0},
+        {graph.graph_id,35,pipeline::PortDirection::Output,0},{graph.graph_id,30,pipeline::PortDirection::Output,0}},[&](const auto& delivered){
         if(!delivered.frame || !delivered.context)return;
         const auto& endpoint=delivered.context->endpoint;
-        const auto frame=delivered.frame.view();
+        const auto frame=pipeline::frame_view(delivered.frame);
         const auto* value=std::get_if<NumericView>(&frame.payload);
         if(!frame.stamp.available || !value || !value->actual[0] ||
-            signal_contracts::validate_view(frame,bdsp_protocol::numeric_control::desktop_limits().frame)!=Status::ok)return;
+            signal_contracts::validate_view(frame,graph_core::data_exchange::desktop_limits().frame)!=Status::ok)return;
         if(endpoint.node==1 && value->actual[0]==512)received.fetch_or(1u);
         if(endpoint.node==3 && value->contract->shape.rank==signal_contracts::Rank::Scalar)received.fetch_or(2u);
         if(endpoint.node==4 && endpoint.port==0)received.fetch_or(4u);

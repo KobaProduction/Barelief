@@ -30,7 +30,7 @@ QString signal_file(const QString& directory,const QString& name,float amplitude
     }
     const auto path=directory+"/"+name;QFile file(path);assert(file.open(QIODevice::WriteOnly));assert(file.write(bytes)==bytes.size());return path;
 }
-AnalysisOptions options(){AnalysisOptions o;o.compatibility.sample_rate=48000;o.compatibility.projection={dsp_kernels::SpectrumProjection::PeakAmplitude,true};o.preview_time_bins=16;o.preview_frequency_bins=32;return o;}
+AnalysisOptions options(){AnalysisOptions o;o.compatibility.sample_rate=48000;o.compatibility.projection={application::frequency_analysis::SpectrumProjection::PeakAmplitude,true};o.preview_time_bins=16;o.preview_frequency_bins=32;return o;}
 void large_folder_enumeration(const QString& directory) {
     const auto folder=directory+"/many-tracks";
     assert(QDir().mkpath(folder+"/nested"));
@@ -56,14 +56,14 @@ void retained_quiet_measurements(const QString& path) {
     const auto& other=no_threshold.document.profile.compositions.front();
     assert(other.quiet_frames==t.quiet_frames && other.active_frames==t.active_frames && other.mean_spectrum==t.mean_spectrum && other.peak_spectrum==t.peak_spectrum);
     assert(t.quiet_mean_spectrum==t.mean_spectrum && t.quiet_peak_spectrum==t.peak_spectrum);
-    auto classified=t;assert(dsp_kernels::classify_quiet_frames(classified,-160));assert(classified.quiet_frames==0);
-    assert(dsp_kernels::classify_quiet_frames(classified,-140));assert(classified.quiet_frames==t.active_frames);
+    auto classified=t;assert(application::frequency_analysis::classify_quiet_frames(classified,-160));assert(classified.quiet_frames==0);
+    assert(application::frequency_analysis::classify_quiet_frames(classified,-140));assert(classified.quiet_frames==t.active_frames);
     for(std::size_t k=0;k<t.mean_spectrum.size();++k)assert(std::abs(classified.quiet_mean_spectrum[k]-t.mean_spectrum[k])<1e-12);
     assert(classified.mean_spectrum==t.mean_spectrum && classified.peak_spectrum==t.peak_spectrum);
     o.training.min_gain=std::numeric_limits<double>::quiet_NaN();o.training.max_gain=-1;
     assert(scan_music_files({path},o,stop).success);
 }
-AnalysisResult synthetic_scan_batch(const AnalysisResult& seed,const dsp_kernels::CompositionStatistics& base,
+AnalysisResult synthetic_scan_batch(const AnalysisResult& seed,const application::frequency_analysis::CompositionStatistics& base,
                                      const QStringList& batch,const AnalysisServices::Progress& progress,int& invocations) {
         ++invocations;
         AnalysisResult result;
@@ -271,8 +271,8 @@ void multi_part_archive_scan(const QString& sample_path,const QString& directory
 void silence(const QString& path) {
     const auto o=options();std::atomic_bool stop=false;const auto scan=scan_music_files({path},o,stop);assert(scan.success);
     const auto& t=scan.document.profile.compositions.front();assert(t.active_frames==0 && t.digital_silence_frames==t.frames);
-    dsp_kernels::FrequencyProfile curve;std::string error;
-    assert(!dsp_kernels::build_frequency_curve(o.compatibility,scan.document.profile.compositions,{},curve,error));
+    application::frequency_analysis::FrequencyProfile curve;std::string error;
+    assert(!application::frequency_analysis::build_frequency_curve(o.compatibility,scan.document.profile.compositions,{},curve,error));
     ProfileDocument restored;QString diagnostic;assert(decode_music_scan(encode_music_scan(scan.document),restored,diagnostic));
     assert(restored.profile.compositions.front().digital_silence_frames==t.frames);
 }
@@ -282,7 +282,7 @@ void persistence(const QString& path,const QString& directory) {
     ProfileDocument restored;assert(load_music_scan(directory+"/scan.json",restored,error));
     assert(restored.profile.compositions.front().peak_spectrum==scan.document.profile.compositions.front().peak_spectrum);
     assert(restored.profile.compositions.front().quiet_mean_spectrum==scan.document.profile.compositions.front().quiet_mean_spectrum);
-    std::string diagnostic;assert(dsp_kernels::build_frequency_curve(o.compatibility,restored.profile.compositions,{},restored.profile,diagnostic));
+    std::string diagnostic;assert(application::frequency_analysis::build_frequency_curve(o.compatibility,restored.profile.compositions,{},restored.profile,diagnostic));
     restored.preserved["extension"]=42;assert(save_profile(directory+"/profile.json",restored,error));
     ProfileDocument profile;assert(load_profile(directory+"/profile.json",profile,error));assert(profile.profile.curve && profile.preserved.value("extension").toInt()==42);
     assert(profile.profile.gains==restored.profile.gains && profile.profile.curve->log_amplitude==restored.profile.curve->log_amplitude);
@@ -293,7 +293,7 @@ void persistence(const QString& path,const QString& directory) {
 }
 void malformed(const QString& path) {
     auto o=options();std::atomic_bool stop=false;auto scan=scan_music_files({path},o,stop);assert(scan.success);std::string diagnostic;
-    assert(dsp_kernels::build_frequency_curve(o.compatibility,scan.document.profile.compositions,{},scan.document.profile,diagnostic));
+    assert(application::frequency_analysis::build_frequency_curve(o.compatibility,scan.document.profile.compositions,{},scan.document.profile,diagnostic));
     const auto original=scan.document.profile.gains;auto json=QJsonDocument::fromJson(encode_profile(scan.document)).object();
     auto function=json.value("function").toObject();function["maximum_hz"]=99999;json["function"]=function;QString error;
     assert(!decode_profile(QJsonDocument(json).toJson(),scan.document,error) && scan.document.profile.gains==original);
@@ -305,7 +305,7 @@ void native_and_fir(const QString& directory) {
     const auto native=scan_music_files({path},o,stop);assert(native.success);
     const auto& n=native.document.profile.compositions.front();
     assert(n.source_sample_rate==44100 && n.sample_rate==44100 && n.samples==44100 && n.measured_max_hz==22050);
-    const auto legacy=analyze_music_files({path},o,stop);assert(legacy.success && legacy.document.profile.compatibility.resampler_mode==dsp_kernels::ResamplerMode::Bypass);
+    const auto legacy=analyze_music_files({path},o,stop);assert(legacy.success && legacy.document.profile.compatibility.resampler_mode==application::frequency_analysis::ResamplerMode::Bypass);
     for(std::size_t k=0;k<legacy.document.profile.gains.size();++k)if(k*48000./4096>22050)assert(legacy.document.profile.gains[k]==1);
     o.resample_input=true;const auto filtered=scan_music_files({path},o,stop);assert(filtered.success);
     const auto& f=filtered.document.profile.compositions.front();
@@ -343,15 +343,15 @@ void quiet_bands_roundtrip(const QString& directory) {
     std::atomic_bool stop=false;const auto path=signal_file(directory,"bands.wav",.02f);
     auto scanned=scan_music_files({path},options(),stop);assert(scanned.success);auto& t=scanned.document.profile.compositions.front();
     t.rms_bands.clear();t.active_frames=t.frames=102;t.digital_silence_frames=0;
-    for(unsigned i=0;i<=dsp_kernels::rms_overflow_band;++i){
-        dsp_kernels::CompositionStatistics::RmsBand b;b.index=i;b.frames=1;b.square_sum=std::pow(10.,(-201.+2*i)/10.);
+    for(unsigned i=0;i<=application::frequency_analysis::rms_overflow_band;++i){
+        application::frequency_analysis::CompositionStatistics::RmsBand b;b.index=i;b.frames=1;b.square_sum=std::pow(10.,(-201.+2*i)/10.);
         for(std::size_t k=0;k<t.mean_spectrum.size();++k){b.mean_spectrum.push_back(float(.001*(1+std::sin(double(k+i)))));b.peak_spectrum.push_back(2*b.mean_spectrum.back());}
         t.rms_bands.push_back(std::move(b));
     }
-    assert(dsp_kernels::valid_rms_bands(t));const auto bytes=encode_music_scan(scanned.document);
+    assert(application::frequency_analysis::valid_rms_bands(t));const auto bytes=encode_music_scan(scanned.document);
     ProfileDocument loaded;QString error;assert(QFile::remove(path) && decode_music_scan(bytes,loaded,error));auto& restored=loaded.profile.compositions.front();
     assert(restored.rms_bands[70].mean_spectrum==t.rms_bands[70].mean_spectrum);
-    assert(dsp_kernels::classify_quiet_frames(restored,-80) && restored.quiet_frames==61 && restored.quiet_rms>0);
+    assert(application::frequency_analysis::classify_quiet_frames(restored,-80) && restored.quiet_frames==61 && restored.quiet_rms>0);
     double mean=0;for(unsigned i=0;i<=60;++i)mean+=t.rms_bands[i].mean_spectrum[50];
     assert(std::abs(restored.quiet_mean_spectrum[50]-mean/61)<1e-15 && restored.quiet_peak_spectrum[50]>0);
     assert(bytes.size()<3*1024*1024);std::cout<<"102 occupied RMS groups: "<<bytes.size()<<" bytes per scan track\n";
@@ -476,7 +476,7 @@ static bool verify_real_collection_part(const ProfileDocument& part,std::size_t 
            assert(index==chunks && part.profile.compositions.size()<=4);
            for(const auto& t:part.profile.compositions){
                assert(t.peak_spectrum.size()==bins && t.mean_spectrum.size()==bins);
-               assert(dsp_kernels::valid_rms_bands(t));
+               assert(application::frequency_analysis::valid_rms_bands(t));
                assert(std::all_of(t.peak_spectrum.begin(),t.peak_spectrum.end(),
                    [](double value){return std::isfinite(value)&&value>=0;}));
            }

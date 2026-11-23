@@ -31,6 +31,7 @@ foreach(test IN ITEMS
     music_runtime_tests
     numeric_contract_tests
     numeric_control_codec_tests
+    numeric_control_mapper_tests
     numeric_conversion_tests
     numeric_data_codec_tests
     numeric_frame_gather_tests

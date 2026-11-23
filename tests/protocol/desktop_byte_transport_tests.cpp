@@ -1,4 +1,5 @@
 #include <desktop/qt_byte_transport.h>
+#include <bdsp_protocol/byte_stream.h>
 #include <QCoreApplication>
 #include <QTcpServer>
 #include <QElapsedTimer>
@@ -7,7 +8,7 @@
 #include <iostream>
 #include <algorithm>
 #include <array>
-using signal_contracts::Status;
+using graph_core::frames::Status;
 using namespace desktop;
 static void require(bool value,const char *message){if(!value)throw std::runtime_error(message);}
 template<class F> bool wait(F predicate){QElapsedTimer clock;clock.start();while(!predicate()&&clock.elapsed()<2000){QCoreApplication::processEvents();QThread::msleep(1);}return predicate();}
@@ -26,19 +27,19 @@ protected:
 };
 static void serial_endpoint_cases() {
     QtSerialByteTransport serial;SerialEndpoint endpoint;require(serial.open(endpoint)==Status::invalid_argument,"serial requires explicit port");
-    endpoint.port_name="__invalid_serial_endpoint__";require(serial.open(endpoint)==Status::unavailable&&serial.state()==bdsp_protocol::TransportState::failed,"serial failed open state");serial.close();
+    endpoint.port_name="__invalid_serial_endpoint__";require(serial.open(endpoint)==Status::unavailable&&serial.state()==graph_core::TransportState::Failed,"serial failed open state");serial.close();
 }
 static void tcp_loopback(const QByteArray& payload) {
     QTcpServer server;require(server.listen(QHostAddress::LocalHost,0),"listen");QTcpSocket client;QtTcpByteTransport tcp(client);client.connectToHost(QHostAddress::LocalHost,server.serverPort());
-    require(wait([&]{return server.hasPendingConnections()&&tcp.state()==bdsp_protocol::TransportState::connected;}),"async TCP connect");
+    require(wait([&]{return server.hasPendingConnections()&&tcp.state()==graph_core::TransportState::Connected;}),"async TCP connect");
     auto *peer=server.nextPendingConnection();QtTcpByteTransport peer_transport(*peer);QtPacketChannel tx(client,tcp),rx(*peer,peer_transport);int tcp_count=0;
     QObject::connect(&rx,&QtPacketChannel::packetReceived,[&](quint8 id,QByteArray bytes){require(id==7&&bytes==payload,"TCP packet content");++tcp_count;});
-    require(tx.send_packet(7,payload)==Status::ok&&wait([&]{return tcp_count==1;}),"TCP PacketStream loopback");client.abort();require(wait([&]{return tcp.state()==bdsp_protocol::TransportState::disconnected;}),"TCP disconnect state");
+    require(tx.send_packet(7,payload)==Status::ok&&wait([&]{return tcp_count==1;}),"TCP PacketStream loopback");client.abort();require(wait([&]{return tcp.state()==graph_core::TransportState::Disconnected;}),"TCP disconnect state");
 }
 static void bounded_uart_cases(const QByteArray& payload) {
     FakeUart bounded_uart;QtDeviceByteTransport bounded_io(bounded_uart);QtPacketChannel bounded_channel(bounded_uart,bounded_io,nullptr,16);
     int overflows=0,precise_overflows=0,recovered=0;QObject::connect(&bounded_channel,&QtPacketChannel::protocolError,[&](Status status){if(status==Status::overflow)++overflows;});
-    QObject::connect(&bounded_channel,&QtPacketChannel::parsingError,[&](BDSP::parse_packet_status_t status){if(status==BDSP::EXCEEDING_THE_MAXIMUM_PACKET_SIZE_ERROR)++precise_overflows;});
+    QObject::connect(&bounded_channel,&QtPacketChannel::parsingError,[&](graph_core::PacketError status){if(status==graph_core::PacketError::PacketTooLarge)++precise_overflows;});
     QObject::connect(&bounded_channel,&QtPacketChannel::packetReceived,[&](quint8,QByteArray packet){require(packet=="new","resynchronized packet content");++recovered;});
     std::array<std::uint8_t,700> wire{};auto encoded=bdsp_protocol::encode_packet(7,{reinterpret_cast<const std::uint8_t *>(payload.data()),std::size_t(payload.size())},wire);
     require(bool(encoded),"encode overflow fixture");bounded_uart.inject(QByteArray(reinterpret_cast<const char *>(wire.data()),encoded.written_bytes));

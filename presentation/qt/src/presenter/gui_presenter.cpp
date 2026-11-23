@@ -1,7 +1,9 @@
+#include <application/editor_contracts.h>
+#include <application/editor_session.h>
 #include "core_app/gui_presenter.h"
 #include "core_app/scheme_editor/numeric_editor_model.h"
 #include "core_app/scheme_editor/numeric_node_operations.h"
-#include <desktop/numeric_project_document.h>
+#include <desktop/editor_project_access.h>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <barelief/ui_text.h>
@@ -16,10 +18,7 @@ void append_unique_endpoints(std::vector<pipeline::EndpointIdentity>& destinatio
         if(std::find(destination.begin(),destination.end(),endpoint)==destination.end())destination.push_back(endpoint);
 }
 QString engine_diagnostic_text(const pipeline::EngineDiagnostic& value) {
-    const auto parameter=value.parameter.toUtf8();
-    domain::ProcessingDiagnostic diagnostic{value.error,value.node,value.port,value.edge,value.reason,
-        std::string_view(parameter.constData(),std::size_t(parameter.size()))};
-    return numeric_editor::processing_diagnostic_text(diagnostic);
+    return numeric_editor::processing_diagnostic_text(pipeline::editor_diagnostic(value));
 }
 QString engine_reply_error(const pipeline::EngineReply& reply) {
     return reply.numeric_diagnostic?engine_diagnostic_text(*reply.numeric_diagnostic):reply.error;
@@ -31,6 +30,25 @@ QMap<int,QJsonObject> node_adapter_map(const QJsonArray& nodes) {
         adapters.insert(node.value("id").toInt(),node.value("adapter").toObject());
     }
     return adapters;
+}
+void add_capture_adapters(QJsonObject& document,const QMap<std::int32_t,QString>& devices) {
+    if(devices.isEmpty())return;
+    auto nodes=document.value("nodes").toArray();
+    for(qsizetype i=0;i<nodes.size();++i){
+        auto node=nodes[i].toObject();
+        const auto device=devices.constFind(node.value("id").toInt());
+        if(device==devices.cend())continue;
+        node["adapter"]=QJsonObject{{"device_identity",*device}};nodes[i]=node;
+    }
+    document["nodes"]=nodes;
+}
+QJsonObject project_presentation_graph(const pipeline::EngineSnapshot& snapshot) {
+    QByteArray bytes;
+    const auto graph=pipeline::read_editor_graph(snapshot.processing);
+    if(!graph || !desktop::encode_numeric_graph(*graph,bytes))return {};
+    auto document=QJsonDocument::fromJson(bytes).object();
+    add_capture_adapters(document,snapshot.capture_devices);
+    return document;
 }
 }
 GuiPresenter::GuiPresenter(GuiState& state,std::shared_ptr<pipeline::EngineProvider> provider,
@@ -47,13 +65,9 @@ GuiPresenter::GuiPresenter(GuiState& state,std::shared_ptr<pipeline::EngineProvi
 }
 GuiPresenter::~GuiPresenter()=default;
 void GuiPresenter::set_numeric_preview_cadence_hz(int hz) {
-    const int normalized=std::clamp(hz,1,240);
-    if(_numeric_preview_cadence_hz==normalized)return;
-    _numeric_preview_cadence_hz=normalized;
-    _client->set_numeric_preview_cadence_hz(_numeric_preview_cadence_hz);
+    _numeric_preview_cadence_hz=std::clamp(hz,1,240);
 }
 void GuiPresenter::bind_client() {
-    _client->set_numeric_preview_cadence_hz(_numeric_preview_cadence_hz);
     _accepted_service_epoch.reset();
     _published_component_statuses.clear();
     const auto selected=_device_id;
@@ -76,21 +90,28 @@ void GuiPresenter::accept_graph_reply(const pipeline::EngineReply& reply) {
     }
     auto pending=_pending_graphs.take(reply.request_id);
     set_apply_status(reply.accepted?ui::text("Applied"):ui::text("Not applied: ")+error);
-    if(!reply.accepted)_last_numeric_rejection=reply.numeric_diagnostic;
     if(reply.accepted) {
         accept_applied_graph(reply);
         emit on_config_updated();
-    }
+    } else record_graph_rejection(reply,pending.graph.definition);
     emit graph_apply_finished(pending.logical_id,reply.accepted,error);
     dispatch_queued_graph();
+}
+void GuiPresenter::record_graph_rejection(const pipeline::EngineReply& reply,const pipeline::SessionGraph& definition) {
+    _last_numeric_rejection=reply.numeric_diagnostic;
+    if(!_last_numeric_rejection || !_last_numeric_rejection->edge)return;
+    if(const auto edge=definition.edge(*_last_numeric_rejection->edge))
+        _rejected_connection=ConnectionDiagnostic{{edge->from,edge->to,edge->output_port,edge->input_port,edge->conversion},*_last_numeric_rejection};
 }
 void GuiPresenter::dispatch_queued_graph() {
     if(_queued_graph){auto next=std::move(*_queued_graph);_queued_graph.reset();dispatch_graph(std::move(next));}
 }
 void GuiPresenter::accept_applied_graph(const pipeline::EngineReply& reply) {
-        domain::NumericProcessingGraph applied;
-        if(desktop::decode_numeric_graph(QJsonDocument(reply.snapshot.graph).toJson(QJsonDocument::Compact),applied))
-            _applied_numeric=std::move(applied);
+    if(reply.snapshot.processing)_applied_numeric=pipeline::read_editor_graph(reply.snapshot.processing);
+}
+QJsonObject GuiPresenter::active_graph_document() const {
+    const auto snapshot=_client->snapshot();
+    return snapshot.processing==_active_processing?_active_graph:project_presentation_graph(snapshot);
 }
 void GuiPresenter::bind_numeric_handlers(const QString& selected,quint64 generation) {
     bind_numeric_frame_handler(selected,generation);
@@ -124,7 +145,7 @@ void GuiPresenter::bind_numeric_snapshot_handler(const QString& selected,quint64
             emit numeric_history_snapshot_ready(frame,ordinal,filled_count);
     });
 }
-void GuiPresenter::set_apply_status(QString status){_last_numeric_rejection.reset();_apply_status=std::move(status);emit apply_status_changed(_apply_status);}
+void GuiPresenter::set_apply_status(QString status){_last_numeric_rejection.reset();_rejected_connection.reset();_apply_status=std::move(status);emit apply_status_changed(_apply_status);}
 QString GuiPresenter::visible_saved_warning() const{return _file_protection_warning.isEmpty()?_saved_graph_warning:_file_protection_warning;}
 void GuiPresenter::clear_file_protection_warning() {
     if(_file_protection_warning.isEmpty())return;
@@ -148,21 +169,25 @@ void GuiPresenter::accept_snapshot(const pipeline::EngineSnapshot& snapshot) {
     const bool incarnation_changed=!_accepted_service_epoch || *_accepted_service_epoch!=snapshot.epoch;
     _accepted_service_epoch=snapshot.epoch;
     if(incarnation_changed)emit views_cleared();
-    if(incarnation_changed || snapshot.graph!=_active_graph) {
-        _active_graph=snapshot.graph;
-        domain::NumericProcessingGraph graph;
-        if(!snapshot.graph.isEmpty() && desktop::decode_numeric_graph(QJsonDocument(snapshot.graph).toJson(QJsonDocument::Compact),graph)) {
-            _graph_id=QString::fromStdString(graph.graph_id);_applied_numeric=std::move(graph);
-        } else {
-            _applied_numeric.reset();_graph_id="main";
-        }
-        emit active_graph_changed(snapshot.graph);update_subscription();
-    }
+    if(incarnation_changed || snapshot.processing!=_active_processing)publish_applied_graph(snapshot);
     // Status is control-plane state, not a notification for each data delivery.
     // Refresh diagnostics below independently; a new service incarnation must
     // still publish its initial state even when its values match the old one.
     publish_component_statuses(snapshot,incarnation_changed);
     emit processing_state_changed();
+}
+void GuiPresenter::publish_applied_graph(const pipeline::EngineSnapshot& snapshot) {
+    _active_graph=project_presentation_graph(snapshot);
+    _active_processing=snapshot.processing;
+    if(snapshot.processing) {
+        const auto id=snapshot.processing.id();
+        _graph_id=QString::fromUtf8(id.data(),qsizetype(id.size()));
+        _applied_numeric=pipeline::read_editor_graph(snapshot.processing);
+    } else {
+        _applied_numeric.reset();_graph_id="main";
+    }
+    emit active_graph_changed(_active_graph);
+    update_subscription();
 }
 void GuiPresenter::publish_component_statuses(const pipeline::EngineSnapshot& snapshot,bool incarnation_changed) {
     const auto previous=std::move(_published_component_statuses);
@@ -175,7 +200,7 @@ void GuiPresenter::publish_component_statuses(const pipeline::EngineSnapshot& sn
 }
 quint64 GuiPresenter::dispatch_graph(PendingGraph request) {
     pipeline::EngineCommand command;command.kind=pipeline::EngineCommand::ApplyGraph;
-    command.graph=request.document;command.expected_revision=_client->snapshot().graph_revision;
+    command.processing=request.graph;command.expected_revision=_client->snapshot().graph_revision;
     const auto id=_client->submit(command);
     if(!id){const auto error=QStringLiteral("Desktop command queue exhausted");set_apply_status(ui::text("Not applied: ")+error);emit graph_apply_finished(request.logical_id,false,error);return 0;}
     _pending_graphs[id]=std::move(request);set_apply_status(ui::text("Applying"));return id;
@@ -209,12 +234,15 @@ void GuiPresenter::report_graph_rejection(const QString& error) {
     emit graph_apply_finished(++_logical_request,false,reason);
 }
 quint64 GuiPresenter::apply_pipeline_graph(const QJsonObject&) {
-    domain::NumericProcessingGraph graph;QString error;
+    application::editor_graph::NumericProcessingGraph graph;QString error;
     auto* model=dynamic_cast<NumericEditorGraphModel*>(_state.data_flow_graph.get());
-    if(!model || !model->export_numeric_graph(graph,&error)){report_graph_rejection(error);return 0;}
-    QByteArray bytes;const auto encoded=desktop::encode_numeric_graph(graph,bytes);
-    if(!encoded){report_graph_rejection(encoded.error);return 0;}
-    PendingGraph pending;pending.document=graph_document_with_adapters(QJsonDocument::fromJson(bytes).object());return submit_graph(std::move(pending));
+    if(!model || !model->export_numeric_graph(graph,&error,false)){report_graph_rejection(error);return 0;}
+    QJsonArray nodes;
+    for(const auto& node:graph.nodes)nodes.append(QJsonObject{{"id",node.id},{"kind",QString::fromStdString(node.kind)}});
+    PendingGraph pending;
+    pending.graph.node_adapters=graph_document_with_adapters({{"graph_id",QString::fromStdString(graph.graph_id)},{"nodes",nodes}});
+    pending.graph.definition=pipeline::make_graph_submission(graph).definition;
+    return submit_graph(std::move(pending));
 }
 quint64 GuiPresenter::set_node_parameters(int,const QJsonObject&) {
     // Processing edits belong to registered typed fields in the graph editor.
@@ -262,7 +290,7 @@ void GuiPresenter::select_device(const QString& uuid,const QString& host,quint16
     save_device_document();
     release_selected_client();
     switch_selected_client(uuid,host,port);
-    bind_client();_active_graph={};_applied_numeric.reset();_graph_id="main";emit views_cleared();
+    bind_client();_active_graph={};_active_processing={};_applied_numeric.reset();_graph_id="main";emit views_cleared();
     restore_selected_device_document();
     if(_remote)_client->connect_remote();accept_snapshot(_client->snapshot());
 }

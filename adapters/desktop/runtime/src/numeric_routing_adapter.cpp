@@ -1,3 +1,6 @@
+#include <pipeline/session_frame_access.h>
+#include <graph_core/frame_contract.h>
+#include <pipeline/graph_editor_access.h>
 #include <control/numeric_routing_adapter.h>
 #include <control/numeric_remote_endpoint.h>
 #include <pipeline/numeric_engine.h>
@@ -15,14 +18,14 @@
 #include <climits>
 
 namespace pipeline {
-using namespace signal_contracts;
+namespace frames=graph_core::frames;
 namespace {
 bool integer(const QJsonValue& v,int maximum){return v.isDouble()&&v.toDouble()>=0&&v.toDouble()<=maximum&&v.toDouble()==v.toInt(-1);}
 bool text(const QString& s){return !s.isEmpty()&&s.toUtf8().size()<=256&&!s.contains(QChar(0));}
 bool endpoint(const QJsonObject& o,EndpointIdentity& out){
     const auto graph=o["graph_id"].toString(),direction=o["direction"].toString();
     if(!text(graph)||!integer(o["node_id"],INT_MAX)||!integer(o["port_index"],65535)||(direction!="input"&&direction!="output"))return false;
-    out={graph.toStdString(),o["node_id"].toInt(),direction=="input"?domain::PortDirection::Input:domain::PortDirection::Output,std::uint16_t(o["port_index"].toInt())};return true;
+    out={graph.toStdString(),o["node_id"].toInt(),direction=="input"?pipeline::PortDirection::Input:pipeline::PortDirection::Output,std::uint16_t(o["port_index"].toInt())};return true;
 }
 struct Declaration {domain::NodeId node=-1;QJsonObject adapter;};
 bool adapter_text_valid(const QJsonObject& adapter,QString& error) {
@@ -65,17 +68,11 @@ bool parse(const QJsonArray& array,std::vector<Declaration>& out,QString& error)
 }
 struct NumericRoutingAdapter::Impl {
     struct Peer;
-    struct MarkerStorage {
-        std::array<std::byte,2> payload{};std::vector<std::byte> metadata;
-        std::array<BufferSlot,2> payload_slots{},metadata_slots{};
-        BufferPool payload_pool,metadata_pool;
-        explicit MarkerStorage(std::size_t bytes):metadata(2*bytes),payload_pool(payload,payload_slots,1),metadata_pool(metadata,metadata_slots,bytes){}
-    };
     struct Route {
         Declaration declaration;domain::OwnedProcessingContract contract;EndpointIdentity source;
         std::weak_ptr<Peer> peer;QString peer_key,error;bool unavailable=true,gap=true,ring=false;
         std::uint64_t sequence=0,producer=0,generation=0,accepted=0,rejected=0,ordinal=0;
-        std::shared_ptr<MarkerStorage> markers;
+        std::shared_ptr<graph_core::frames::Pool> markers;
     };
     struct Peer {
         QString key,host,device;quint16 port=0;std::uint64_t incarnation=0;
@@ -94,39 +91,39 @@ struct NumericRoutingAdapter::Impl {
     }
     ~Impl(){shutting_down=true;timer.stop();peers.clear();}
     bool running() const{return state.statuses.value("analyzer").state==State::Running;}
-    FrameStamp unavailable_stamp(const Route& r) const {
-        FrameStamp stamp;
+    graph_core::frames::Stamp unavailable_stamp(const Route& r) const {
+        graph_core::frames::Stamp stamp;
         stamp.available=false;stamp.producer_epoch=r.producer;stamp.generation=r.generation;
         stamp.epoch=state.epoch;stamp.graph_revision=state.graph_revision;
         return stamp;
     }
-    void deliver_unavailable_history(Route& r,const DataFrameView& frame) {
-        const auto limits=engine.capabilities().numeric->runtime.admission.frame;
-        RetentionRequirements required;
-        if(retention_requirements(frame,limits,required)!=Status::ok)return;
-        if(!r.markers)r.markers=std::make_shared<MarkerStorage>(required.metadata_bytes);
-        OwnedDataFrame owned;
-        if(retain_frame(frame,limits,r.markers->payload_pool,r.markers->metadata_pool,owned)==Status::ok)
-            engine.feed_numeric_owned(r.declaration.node,owned,r.ordinal,r.markers);
+    void deliver_unavailable_history(Route& route,const graph_core::frames::View& frame) {
+        const auto limits=frames::frame_limits(engine.capabilities().numeric->runtime.admission);
+        frames::RetentionRequirements required;
+        if(frames::retention_requirements(frame,limits,required)!=frames::Status::ok)return;
+        if(!route.markers)route.markers=std::make_shared<frames::Pool>(2,limits,1,required.metadata_bytes);
+        frames::OwnedFrame owned;
+        if(route.markers->retain(frame,owned)==frames::Status::ok)
+            engine.feed_owned_frame(route.declaration.node,owned,route.ordinal,route.markers);
     }
-    void unavailable(Route& r){
-        if(r.unavailable||!running())return;
-        r.unavailable=true;r.gap=true;
-        auto c=r.contract.view();
-        const auto stamp=unavailable_stamp(r);
-        DataFrameView f;
-        if(auto* n=std::get_if<NumericContract>(&c))f={stamp,NumericView{n}};
-        else f={stamp,StructuredView{&std::get<StructuredContract>(c),{}}};
-        if(r.ring)deliver_unavailable_history(r,f);
-        else engine.feed_numeric(r.declaration.node,f);
+    void unavailable(Route& route) {
+        if(route.unavailable||!running())return;
+        route.unavailable=true;route.gap=true;
+        const auto contract=frames::describe(route.contract);
+        frames::View frame;
+        frame.stamp=unavailable_stamp(route);
+        if(const auto* numeric=std::get_if<frames::NumericContract>(&contract))frame.payload=frames::NumericView{*numeric};
+        else frame.payload=frames::StructuredView{std::get<frames::StructuredContract>(contract),{}};
+        if(route.ring)deliver_unavailable_history(route,frame);
+        else engine.feed_frame(route.declaration.node,frame);
     }
     bool peer_current(const Peer& p) const{return p.epoch&&(!p.incarnation||p.incarnation==p.epoch);}
     bool matches(Route& r,const Peer& p,const DeliveredNumericFrame& f){
         if(!running()||!peer_current(p)||!f.context||f.context->endpoint!=r.source||f.delivery.epoch!=p.epoch||f.delivery.graph_revision!=p.graph_revision)return false;
         const auto* port=remote_numeric::find_port(p.graph,r.source);
-        return port&&same_contract(port->contract.view(),r.contract.view());
+        return port&&frames::same_contract(frames::describe(port->contract),frames::describe(r.contract));
     }
-    static void remember_delivery(Route& route,const FrameStamp& stamp,std::optional<std::uint64_t> ordinal) {
+    static void remember_delivery(Route& route,const graph_core::frames::Stamp& stamp,std::optional<std::uint64_t> ordinal) {
         route.sequence=stamp.sequence;
         route.producer=stamp.producer_epoch;
         route.generation=stamp.generation;
@@ -145,13 +142,13 @@ struct NumericRoutingAdapter::Impl {
             unavailable(route);
             return;
         }
-        if(frame.status!=Status::ok || !frame.frame){unavailable(route);return;}
+        if(frame.status!=SessionStatus::ok || !frame.frame){unavailable(route);return;}
         // Preserve producer stamps and discontinuity through transport outages.
-        if(engine.feed_numeric_owned(route.declaration.node,frame.frame,ordinal,frame.context->retention_owner,filled)!=Status::ok) {
+        if(engine.feed_owned_frame(route.declaration.node,FrameLeaseAccess::lease(frame.frame),ordinal,frame.context->retention_owner,filled)!=graph_core::frames::Status::ok) {
             ++route.rejected;
             return;
         }
-        remember_delivery(route,frame.frame.view().stamp,ordinal);
+        remember_delivery(route,FrameLeaseAccess::lease(frame.frame).view().stamp,ordinal);
     }
     void delivered(const std::shared_ptr<Peer>& p,DeliveredNumericFrame f,std::optional<std::uint64_t> ordinal={},std::optional<std::uint64_t> filled_count={}){
         if(shutting_down)return;
@@ -164,7 +161,7 @@ struct NumericRoutingAdapter::Impl {
     void update_peer_graph(Peer& peer,const EngineSnapshot& snapshot) {
         if(snapshot.epoch==peer.epoch && snapshot.graph_revision==peer.graph_revision)return;
         domain::NumericProcessingGraph candidate;
-        if(!snapshot.graph.isEmpty() && !desktop::decode_numeric_graph(QJsonDocument(snapshot.graph).toJson(QJsonDocument::Compact),candidate))return;
+        if(snapshot.processing)candidate=*CoreGraphAccess::definition(snapshot.processing);
         peer.graph=std::move(candidate);
         peer.epoch=snapshot.epoch;
         peer.graph_revision=snapshot.graph_revision;
@@ -269,13 +266,8 @@ struct NumericRoutingAdapter::Impl {
     };
     bool load_applied_graph(QString* error) {
         if(state.epoch==epoch && state.graph_revision==revision)return true;
-        domain::NumericProcessingGraph next;
-        if(!state.graph.isEmpty() && !desktop::decode_numeric_graph(QJsonDocument(state.graph).toJson(QJsonDocument::Compact),next)) {
-            warning="Invalid applied numeric routing graph";
-            if(error)*error=warning;
-            return false;
-        }
-        graph=std::move(next);
+        graph=state.processing?*CoreGraphAccess::definition(state.processing):domain::NumericProcessingGraph{};
+        if(error)error->clear();
         epoch=state.epoch;
         revision=state.graph_revision;
         return true;
@@ -283,7 +275,7 @@ struct NumericRoutingAdapter::Impl {
     std::shared_ptr<Route> retained_route(const Declaration& declaration,const domain::ProcessingPort& output) {
         const auto previous=routes.find(declaration.node);
         if(previous!=routes.end() && previous->second->declaration.adapter==declaration.adapter
-            && same_contract(previous->second->contract.view(),output.contract.view()))return previous->second;
+            && frames::same_contract(frames::describe(previous->second->contract),frames::describe(output.contract)))return previous->second;
         auto route=std::make_shared<Route>();
         route->declaration=declaration;
         route->contract=output.contract;
@@ -355,9 +347,9 @@ struct NumericRoutingAdapter::Impl {
     bool history_endpoint(const std::shared_ptr<Peer>& peer,const EndpointIdentity& endpoint) const {
         for(const auto& [id,route]:routes) {
             if(route->peer.lock()!=peer || route->source!=endpoint)continue;
-            const auto contract=route->contract.view();
-            const auto* numeric=std::get_if<NumericContract>(&contract);
-            return numeric && numeric->shape.rank==Rank::Matrix;
+            const auto contract=frames::describe(route->contract);
+            const auto* numeric=std::get_if<frames::NumericContract>(&contract);
+            return numeric && numeric->shape.rank==frames::Rank::Matrix;
         }
         return false;
     }

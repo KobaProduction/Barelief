@@ -1,3 +1,5 @@
+#include <pipeline/graph_editor_access.h>
+#include "../support/frame_access.h"
 #include "menu_row_font_fixture.h"
 #include "isolated_gui_platform.h"
 #include <barelief/compact_spectrogram_view.h>
@@ -143,7 +145,7 @@ int load_project(const QString& path) {
     const auto kinds=numeric_editor::catalog();
     for(const auto& kind:kinds)registry->registerModel([kind]{return std::make_unique<AudioNodeModel>(kind);},numeric_editor::category(kind));
     NumericEditorGraphModel model(registry);
-    if(!model.set_numeric_graph(graph,&error,presentation.node_adapters)){
+    if(!model.set_numeric_graph(pipeline::editor_graph(graph),&error,presentation.node_adapters)){
         std::fprintf(stderr,"EDITOR_IMPORT_FAILURE: %s\n",qPrintable(error));return 1;
     }
     std::puts("GUI_PROJECT_LOAD_PASS");return 0;
@@ -268,21 +270,21 @@ int history_edit_probe() {
     auto registry=std::make_shared<QtNodes::NodeDelegateModelRegistry>();
     const auto kinds=numeric_editor::catalog();
     for(const auto& kind:kinds)registry->registerModel([kind]{return std::make_unique<AudioNodeModel>(kind);},numeric_editor::category(kind));
-    NumericEditorGraphModel graph(registry);QUndoStack undo;graph.set_undo_stack(&undo);check(graph.set_numeric_graph(numeric_compact_spectrogram_graph()),"load spectrogram editor");
+    NumericEditorGraphModel graph(registry);QUndoStack undo;graph.set_undo_stack(&undo);check(graph.set_numeric_graph(pipeline::editor_graph(numeric_compact_spectrogram_graph())),"load spectrogram editor");
     auto* model=graph.delegateModel<AudioNodeModel>(11);
     for(const unsigned capacity:{128,512,1024,8193}) {
         const auto accepted=model->parameter_model()->editLiteral("numericCapacity",QString::number(capacity),1);
         const auto& node=*model->numeric_node();
-        const auto actual=std::get<domain::HistoryProcessingParameters>(node.parameters).capacity;
+        const auto actual=std::get<application::editor_graph::HistoryProcessingParameters>(node.parameters).capacity;
         std::printf("HISTORY_EDIT requested=%u accepted=%d actual=%zu error=%s\n",capacity,accepted,actual,qPrintable(model->parameter_model()->editState("numericCapacity").error));
         if(!accepted)return 1;
         const auto* view=graph.delegateModel<AudioNodeModel>(12)->numeric_node();
-        check(std::get<signal_contracts::NumericContract>(view->inputs[0].contract.view()).shape.extents[0].maximum==capacity,"classical view follows history size");
+        check(std::get<application::editor_numeric::NumericContract>(view->inputs[0].contract.view()).shape.extents[0].maximum==capacity,"classical view follows history size");
     }
     check(!model->parameter_model()->field("numericCapacity")->numeric_maximum,"history has no artificial length bound");
     check(!model->parameter_model()->editLiteral("numericCapacity","18446744073709551615",1),"unrepresentable storage size refuses atomically");
-    undo.undo();check(std::get<domain::HistoryProcessingParameters>(model->numeric_node()->parameters).capacity==1024,"history capacity undo");
-    undo.redo();check(std::get<domain::HistoryProcessingParameters>(model->numeric_node()->parameters).capacity==8193,"history capacity redo");
+    undo.undo();check(std::get<application::editor_graph::HistoryProcessingParameters>(model->numeric_node()->parameters).capacity==1024,"history capacity undo");
+    undo.redo();check(std::get<application::editor_graph::HistoryProcessingParameters>(model->numeric_node()->parameters).capacity==8193,"history capacity redo");
     auto* compact=graph.delegateModel<AudioNodeModel>(7);
     check(compact->parameter_model()->editLiteral("numericCapacity","1024",1),"compact history is not limited to its preset's 512 frames");
     return 0;
@@ -354,6 +356,7 @@ struct HistoryBenchStorage {
 };
 struct HistoryBench {
     static constexpr size_t rows=1024,columns=2048;
+    static constexpr signal_contracts::FrameLimits frame_limits{1,rows*columns,rows*columns,65536,256,65536};
     std::array<std::uint32_t,1> channels{0};
     signal_contracts::NumericContract contract;
     std::vector<std::uint8_t> values=std::vector<std::uint8_t>(rows*columns);
@@ -374,8 +377,8 @@ struct HistoryBench {
         contract.coordinates[0]={CoordinateMode::ExplicitFloat64LE,NumericUnit::Seconds,{0,1},{1,1}};
         for(size_t row=0;row<rows;++row) {const auto bits=std::bit_cast<std::uint64_t>(row/60.);for(unsigned b=0;b<8;++b)times[row*8+b]=std::byte(bits>>(8*b));}
         for(size_t index=0;index<values.size();++index)values[index]=std::uint8_t(index%256);
-        context->endpoint={"history-benchmark",12,domain::PortDirection::Input,0};
-        check(domain::own_processing_contract(contract,numeric_editor::limits().frame,65536,context->contract)==Status::ok,"own history benchmark contract");
+        context->endpoint={"history-benchmark",12,pipeline::PortDirection::Input,0};
+        check(pipeline::own_processing_contract(contract,frame_limits,65536,context->contract)==Status::ok,"own history benchmark contract");
         check(adapter.bind(context->endpoint)==Status::ok,"bind history benchmark");
         image_port.set_axis_metadata=[this](const auto& axes){return view.set_axis_metadata(axes);};
         image_port.set_snapshot=[this](auto data,bool age){view.set_snapshot(std::move(data),age);};
@@ -385,8 +388,8 @@ struct HistoryBench {
         using namespace signal_contracts;
         FrameStamp stamp;stamp.producer_epoch=1;stamp.generation=1;stamp.sequence=rows+index;
         NumericView source{&contract,std::as_bytes(std::span(values)),{&plane,1},{rows,columns},{rows,index%rows,{}},{{times,{}}}};
-        pipeline::DeliveredNumericFrame frame{context,{1,1},{},Status::ok};QElapsedTimer timer;timer.start();
-        check(retain_frame({stamp,source},numeric_editor::limits().frame,storage.values,storage.descriptions,frame.frame)==Status::ok,"retain benchmark snapshot");
+        pipeline::DeliveredNumericFrame frame{context,{1,1},{},pipeline::SessionStatus::ok};QElapsedTimer timer;timer.start();
+        check(retain_frame({stamp,source},frame_limits,storage.values,storage.descriptions,frame.frame)==Status::ok,"retain benchmark snapshot");
         elapsed[0]+=timer.nsecsElapsed();timer.restart();
         check(adapter.accept_history_snapshot(frame,stamp.sequence,rows)==Status::ok,"project benchmark snapshot");
         elapsed[1]+=timer.nsecsElapsed();timer.restart();

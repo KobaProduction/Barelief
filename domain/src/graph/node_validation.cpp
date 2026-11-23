@@ -271,42 +271,6 @@ ProcessingDiagnostic validate_numeric_constant(const OperationValidation& contex
     const auto unit=context.kind==NodeKind::Fs?NumericUnit::Hertz:NumericUnit::Values;
     return output->dtype==DType::UInt32 && output->unit==unit?ProcessingDiagnostic{}:context.error(ProcessingError::InvalidContract);
 }
-Rank view_rank(NodeKind kind) noexcept {
-    switch(kind) {
-    case NodeKind::ScalarView:case NodeKind::ScalarMetricsView:case NodeKind::ScalarSignedBarView:return Rank::Scalar;
-    case NodeKind::SpectrogramView:case NodeKind::MatrixImageView:case NodeKind::MatrixSurfaceView:
-    case NodeKind::AudioImageView:case NodeKind::AudioSurfaceView:case NodeKind::CompactSpectrogramView:case NodeKind::ClassicSpectrogramView:return Rank::Matrix;
-    default:return Rank::Vector;
-    }
-}
-bool audio_vector_view(NodeKind kind) noexcept {
-    return kind==NodeKind::AudioLineView || kind==NodeKind::AudioPointView
-        || kind==NodeKind::AudioBarView || kind==NodeKind::AudioPieView;
-}
-bool compact_view_contract(const NumericContract& value) noexcept {
-    return value.dtype==DType::UInt8 && value.semantic==Semantic::History && value.channel_order.size()==1
-        && value.shape.extents[1]==ExtentBounds{96,96};
-}
-ProcessingDiagnostic validate_view_port(const OperationValidation& context,const ProcessingPort& port,NodeKind kind,Rank rank) {
-        const auto data=port.contract.view();const auto* numeric=std::get_if<NumericContract>(&data);
-        if(!numeric)return context.error(ProcessingError::InvalidContract,port.id);
-        const bool scalar_frequency=(kind==NodeKind::FFTView
-            || (audio_vector_view(kind) && port.id==frequency_step_input))
-            && numeric->shape.rank==Rank::Scalar && numeric->channel_order.size()==1;
-        if(numeric->shape.rank!=rank && !scalar_frequency)return context.error(ProcessingError::InvalidContract,port.id);
-        if(rank==Rank::Scalar && numeric->channel_order.size()!=1)return context.error(ProcessingError::InvalidContract,port.id);
-        if(kind==NodeKind::CompactSpectrogramView && !compact_view_contract(*numeric))return context.error(ProcessingError::InvalidContract,port.id);
-    return {};
-}
-ProcessingDiagnostic validate_view_inputs(const OperationValidation& context) {
-    if(!context.kind)return context.error(ProcessingError::UnknownKind);
-    const auto kind=*context.kind;
-    const auto rank=view_rank(kind);
-    for(const auto& port:context.node.inputs) {
-        const auto status=validate_view_port(context,port,kind,rank);if(!status)return status;
-    }
-    return {};
-}
 ProcessingDiagnostic validate_capture_lanes(const OperationValidation& context) {
     for(const auto& port:context.node.outputs) {
         const auto data=port.contract.view();const auto* lane=std::get_if<NumericContract>(&data);
@@ -329,11 +293,13 @@ ProcessingDiagnostic validate_endpoint_contract(const OperationValidation& conte
     if(context.kind==NodeKind::TestSignal && (!context.output || !test_signal_rules(context.configured)))return context.error(ProcessingError::InvalidParameters);
     if(context.kind==NodeKind::WLEDOutput && !wled_contract(context.incoming))return context.error(ProcessingError::InvalidContract);
     if(context.kind==NodeKind::AudioSource){const auto result=validate_capture_lanes(context);if(!result)return result;}
-    if(is_view(*context.kind))return validate_view_inputs(context);
+    if(is_view(*context.kind))return {};
     return validate_declared_source_rate(context);
 }
 ProcessingDiagnostic validate_source(const OperationValidation& context) noexcept {
     if(context.kind==NodeKind::SignalGenerator)return validate_generator(context);
+    if(context.kind==NodeKind::AudioSource && !audio_capture_source_kind(context.configured))
+        return {ProcessingError::InvalidParameters,context.configured.id,0,{},ProcessingReason::None,"source"};
     const auto* parameters=std::get_if<EndpointProcessingParameters>(&context.node.parameters);
     if(!parameters || !context.kind || !parameter_fields_valid(*context.kind,parameters->values,context.limits))return context.error(ProcessingError::InvalidParameters);
     return validate_endpoint_contract(context);

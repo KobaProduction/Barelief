@@ -3,8 +3,10 @@
 [Карта архитектуры](README.md) → embedded и обмен
 
 Устройство исполняет ту же переносимую схему, что и desktop. Компоненты ESP-IDF
-компилируют общие исходники контрактов, domain/application, DSP, runtime и протокола
-с toolchain целевой платформы. Аппаратные задачи, таймер, TCP/UART, NVS и драйвер
+компилируют общие исходники контрактов, domain, DSP, runtime и протокола
+с toolchain целевой платформы. Переносимые профиль, сессия, persistence и
+синтетический источник находятся в `core/embedded_support`. Аппаратные задачи,
+таймер, TCP/UART, NVS и драйвер
 источника принадлежат внешнему слою. [SDK guide](../reference/embedded-sdk.md)
 описывает подключение к собственной прошивке.
 
@@ -152,8 +154,20 @@ Stock entrypoint сначала учитывает фиксированные CO
 с буферами сообщения 8 КиБ и decode arena 16 КиБ по умолчанию,
 затем совместно ограничивает метаданные графа и независимые request/reply DTO
 в replay/scratch snapshots. При N владельцах snapshots их добавочная стоимость
-равна `2*N*M`; ceiling метаданных M выбирается из оставшегося бюджета вместе
-с runtime. Stock composition дополнительно ограничивает owning-метаданные графа
+равна `2*N*M`. До выбора ceiling M композиция подготавливает stock-схему
+с максимально допустимой длиной graph ID, измеряет её admission peak и
+state/buffer/scratch, затем освобождает временные план и context. Для замены
+предпочтительно сохраняется peak плюс две полные суммы state/buffer/scratch:
+работающая схема и snapshot context остаются живы при подготовке кандидата.
+Если оценка учитывает меньший стек, к peak один раз добавляется разница до
+полного стека acquisition. Также резервируются четыре фактических stock DTO
+с максимальным graph ID. Когда замена не помещается, но начальный stock-граф
+с этими DTO допустим, сохраняется резерв начального запуска. Остаток делится
+между CONTROL-копиями. Последующие схемы и замены проходят фактические
+peak-проверки и могут быть атомарно отклонены из-за удерживаемых ресурсов.
+Основная арена
+CONTROL и cold staging получают память с явным выравниванием
+`std::max_align_t` и парным освобождением. Stock composition дополнительно ограничивает owning-метаданные графа
 32 КиБ; это отдельный admission ceiling, не размер borrowed CONTROL decode arena.
 Каждая копия учитывается, окончательная peak-admission проверяет DSP,
 подготовленную и сохранённую рабочую схему. Увеличение общего RAM budget не
@@ -179,9 +193,21 @@ Restore проверяет записи и admission, выбирает посл�
 120 Гц, реальные heap/stack, throughput WiFi/UART, периферию или power-cut
 durability на конкретном устройстве.
 
+На ESP32-D0WD-V3 с CH340 проверен именованный профиль 1,5 Мбит/с, RX FIFO
+threshold 64, RAW 8 кГц/256. Проверены CONTROL Conflict, Prepare/Apply,
+типизированные нули отключённого Converter, Persist и точное восстановление
+отключённой и нормальной схем после hardware reset. Значения нормальной схемы
+совпали с PC на всех 1536 проверенных отсчётах; наблюдаемых wire/Win32 errors
+в этом сценарии не было. Это не доказывает универсальную надёжность UART:
+на этой плате 2 Мбит/с давали повреждения пакетов. Threshold 64 даёт запас RX,
+но не установлен как причина устранения потерь исходящих байтов.
+Текущее состояние и аппаратные доказательства ведутся в
+[issue #43](https://github.com/KobaProduction/Barelief/issues/43);
+воспроизводимые команды и состав пакета — в [SDK guide](../reference/embedded-sdk.md).
+
 ## Связанные документы и исходники
 
 - [Переносимое ядро](portable-core.md), [Qt-слой исполнения](desktop-runtime.md).
 - [Протокол](../reference/protocol.md), [SDK guide](../reference/embedded-sdk.md).
-- [Профиль admission](../../libs/embedded_support/include/embedded_support/profile.h), [DATA session](../../libs/embedded_support/include/embedded_support/session.h).
+- [Профиль admission](../../core/embedded_support/include/embedded_support/profile.h), [DATA session](../../core/embedded_support/include/embedded_support/session.h).
 - [Entrypoint устройства](../../examples/esp32_streamer/main/main.cpp), [платформенные hooks](../../examples/esp32_streamer/main/host_hooks.h).

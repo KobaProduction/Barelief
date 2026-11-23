@@ -1,3 +1,4 @@
+#include <dsp_kernels/array_transform.h>
 #include <dsp_kernels/spectral_weights.h>
 #include "transform_execution.h"
 #include "music_execution.h"
@@ -19,13 +20,6 @@ TransformResult window_coefficients(const PlanNode& node,State& state,const Data
     if(load_element(source,{0,0,0},size)!=Status::ok || size!=output.actual[0])return {delivery.reject(delivery.user,Status::incompatible_contract),true};
     state.numeric_frames[0]={current.stamp,output.view()};return {Status::ok,false};
 }
-Status copy_stride_plane(const NumericView& source,MutableNumericView& destination,std::size_t plane) noexcept {
-    for(std::size_t row=0;row<source.actual[0];++row)for(std::size_t column=0;column<source.actual[1];++column){
-        std::uint64_t bits=0;auto status=load_bits(source,{plane,row,column},source.contract->dtype,bits);if(status!=Status::ok)return status;
-        status=store_bits(destination,{plane,row,column},destination.contract->dtype,bits);if(status!=Status::ok)return status;
-    }
-    return Status::ok;
-}
 Status copy_stride_coordinates(const NumericView& source,NumericBuffer& buffer,MutableNumericView& destination) noexcept {
     for(std::size_t axis=0;axis<2;++axis){
         const auto bytes=source.coordinates.axes[axis];auto& target=buffer.coordinates[axis];
@@ -35,10 +29,8 @@ Status copy_stride_coordinates(const NumericView& source,NumericBuffer& buffer,M
     return Status::ok;
 }
 Status populate_stride(const NumericView& source,NumericBuffer& buffer,MutableNumericView& output) noexcept {
-    for(std::size_t plane=0;plane<source.planes.size();++plane){
-        const auto status=copy_stride_plane(source,output,plane);if(status!=Status::ok)return status;
-    }
-    return copy_stride_coordinates(source,buffer,output);
+    const auto status=dsp_kernels::copy_numeric_array(source,output);
+    return status==Status::ok?copy_stride_coordinates(source,buffer,output):status;
 }
 Status materialize_stride(const PlanNode& node,State& state,const DataFrameView& current,const FrameLimits& limits) noexcept {
     const auto& source=std::get<NumericView>(current.payload);auto output=mutable_output(node,state,0);

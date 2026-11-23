@@ -1,0 +1,8 @@
+include_rules = [
+    '+libs/signal_contracts', '+libs/dsp_kernels', '+libs/bdsp_protocol',
+    '+libs/dataflow_runtime', '+libs/wled_protocol',
+    '+embedded_support', '+dataflow_runtime/runtime.h',
+    '+bdsp_protocol/numeric_control_codec.h', '+bdsp_protocol/stream_codec.h',
+    '+bdsp_protocol/version_admission.h', '+dsp_kernels/dsp.h',
+    '+control/numeric_processing_message_mapper.h', '+control/detail/control_limits.h',
+]

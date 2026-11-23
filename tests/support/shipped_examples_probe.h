@@ -1,4 +1,6 @@
 #pragma once
+#include "frame_access.h"
+#include <pipeline/graph_editor_access.h>
 #include "synthetic_capture.h"
 #include <pipeline/numeric_engine.h>
 #include <desktop/numeric_project_document.h>
@@ -64,7 +66,7 @@ inline void report_numeric_frame(const char* label,const DeliveredNumericFrame& 
  std::fprintf(stderr,"%s status=%u present=%d delivery=%llu/%llu\n",label,unsigned(frame.status),int(bool(frame.frame)),
   (unsigned long long)frame.delivery.epoch,(unsigned long long)frame.delivery.graph_revision);
  if(!frame.frame)return;
- const auto view=frame.frame.view();
+ const auto view=pipeline::frame_view(frame.frame);
  std::fprintf(stderr," stamp available=%d producer=%llu generation=%llu sequence=%llu\n",int(view.stamp.available),
   (unsigned long long)view.stamp.producer_epoch,(unsigned long long)view.stamp.generation,(unsigned long long)view.stamp.sequence);
  if(const auto* numeric=std::get_if<NumericView>(&view.payload);numeric&&numeric->contract)
@@ -83,15 +85,15 @@ struct EvidenceObservation {
  bool matrix(const NumericView& view,std::uint64_t sequence) {
   if(view.actual[0]!=8||view.actual[1]!=7)return false;
   for(std::size_t row=0;row<8;++row)for(std::size_t column=0;column<7;++column)
-   if(load_element(view,{0,row,column},values[row*7+column])!=Status::ok||!std::isfinite(values[row*7+column]))return false;
+   if(load_element(view,{0,row,column},values[row*7+column])!=signal_contracts::Status::ok||!std::isfinite(values[row*7+column]))return false;
   matrix_sequence=sequence;return true;
  }
  bool record(domain::PortId port,const NumericView& view,std::uint64_t sequence) {
   if(port==0)return matrix(view,sequence);
-  if(port==1){count_sequence=sequence;return load_element(view,{},count)==Status::ok&&count<=8;}
-  if(port==2)return load_element(view,{},maturity)==Status::ok&&std::isfinite(maturity)&&maturity>=0&&maturity<=1;
+  if(port==1){count_sequence=sequence;return load_element(view,{},count)==signal_contracts::Status::ok&&count<=8;}
+  if(port==2)return load_element(view,{},maturity)==signal_contracts::Status::ok&&std::isfinite(maturity)&&maturity>=0&&maturity<=1;
   std::uint8_t ambiguous=2;
-  return port==3&&load_element(view,{},ambiguous)==Status::ok&&ambiguous<=1;
+  return port==3&&load_element(view,{},ambiguous)==signal_contracts::Status::ok&&ambiguous<=1;
  }
  bool row(std::size_t index)const {
   const auto* value=values.data()+index*7;
@@ -149,7 +151,7 @@ inline bool inactive_route_endpoint(const domain::NumericProcessingGraph& graph,
 }
 template<class Value> bool zero_element(const NumericView& view,ElementIndex index) {
     Value value{};
-    return load_element(view,index,value)==Status::ok&&value==Value{};
+    return load_element(view,index,value)==signal_contracts::Status::ok&&value==Value{};
 }
 inline bool zero_element(const NumericView& view,ElementIndex index) {
     switch(view.contract->dtype){
@@ -199,9 +201,9 @@ struct Observation {
   const auto contract=port.contract.view();const auto* numeric=std::get_if<NumericContract>(&contract);
   return numeric&&numeric->semantic==Semantic::History;
  }
- bool record_prepared_value(const Key& key,const NumericLiteral& value,Status status,domain::PreparationValueKind kind){
-  if(status==Status::unavailable&&kind==domain::PreparationValueKind::Routed)return false;
-  if(status!=Status::ok){mark_bad(key,"prepared status");return true;}
+ bool record_prepared_value(const Key& key,const NumericLiteral& value,signal_contracts::Status status,domain::PreparationValueKind kind){
+  if(status==signal_contracts::Status::unavailable&&kind==domain::PreparationValueKind::Routed)return false;
+  if(status!=signal_contracts::Status::ok){mark_bad(key,"prepared status");return true;}
   if(!std::visit([](auto scalar){return std::isfinite(double(scalar));},value))mark_bad(key,"prepared nonfinite value");
   prepared.emplace(key,value);return true;
  }
@@ -215,14 +217,14 @@ struct Observation {
   const domain::ResolvedProcessingNode view{configured.id,configured.kind,domain::NodeRole::Sink,domain::ProcessingOperation::Sink,
    configured.inputs,configured.outputs,&configured.parameters,configured.enabled};
   domain::ProcessingParameterView value;
-  if(domain::resolve_processing_parameter(view,key,value)!=Status::ok)return {};
+  if(domain::resolve_processing_parameter(view,key,value)!=signal_contracts::Status::ok)return {};
   if(const auto* literal=std::get_if<NumericLiteral>(&value))return *literal;
   return {};
  }
  bool prepared_default(const domain::ConfiguredProcessingNode& configured,const domain::ProcessingPort& port,const Key& key){
   const auto field=domain::numeric_parameter_key(configured.kind,port.id);if(field.empty())return false;
   const auto value=configured_parameter(configured,field);if(!value){bad=true;return true;}
-  return record_prepared_value(key,*value,Status::ok,domain::PreparationValueKind::FiniteScalar);
+  return record_prepared_value(key,*value,signal_contracts::Status::ok,domain::PreparationValueKind::FiniteScalar);
  }
  bool prepared_port(const domain::ConfiguredProcessingNode& configured,const domain::ProcessingPort& port,domain::PortDirection direction){
   const Key key{configured.id,direction,port.id};
@@ -245,12 +247,12 @@ struct Observation {
  void opened_source(AudioSourceKind kind){std::lock_guard lock(mutex);++opens;++opened[kind];}
  bool matches_port(const EndpointIdentity& endpoint,const NumericView& numeric)const {
   const auto configured=node(endpoint.node);
-  const auto& ports=endpoint.direction==domain::PortDirection::Output?configured->outputs:configured->inputs;
+  const auto& ports=endpoint.direction==pipeline::PortDirection::Output?configured->outputs:configured->inputs;
   const auto port=std::find_if(ports.begin(),ports.end(),[&](const auto& p){return p.id==endpoint.port;});
   return port!=ports.end()&&same_contract(port->contract.view(),*numeric.contract);
  }
  template<class Value> static bool element_energy(const NumericView& numeric,std::size_t plane,std::size_t i,std::size_t column,double& energy){
-  Value x=0;if(load_element(numeric,{plane,i,column},x)!=Status::ok)return false;
+  Value x=0;if(load_element(numeric,{plane,i,column},x)!=signal_contracts::Status::ok)return false;
   if constexpr(std::is_floating_point_v<Value>){if(!std::isfinite(x))return false;energy+=double(x)*x;}
   else energy+=double(x);
   return true;
@@ -273,25 +275,25 @@ struct Observation {
   return true;
  }
  bool read_stage_energy(const EndpointIdentity& endpoint,const NumericView& numeric,double& sum){
-  if(!energy(numeric,sum)){mark_bad({endpoint.node,endpoint.direction,endpoint.port},"element read or finiteness");return false;}
-  if(inactive_route_endpoint(graph,endpoint.node,endpoint.direction,endpoint.port)&&!zero_values(numeric)){mark_bad({endpoint.node,endpoint.direction,endpoint.port},"inactive Switch is not exact typed zero");return false;}
+  if(!energy(numeric,sum)){mark_bad({endpoint.node,domain::PortDirection(endpoint.direction),endpoint.port},"element read or finiteness");return false;}
+  if(inactive_route_endpoint(graph,endpoint.node,domain::PortDirection(endpoint.direction),endpoint.port)&&!zero_values(numeric)){mark_bad({endpoint.node,domain::PortDirection(endpoint.direction),endpoint.port},"inactive Switch is not exact typed zero");return false;}
   return true;
  }
 
  void observe_stage(const DeliveredNumericFrame& delivered,const EndpointIdentity& endpoint,Stage& state){
-  const auto view=delivered.frame.view();const auto* numeric=std::get_if<NumericView>(&view.payload);
-  if(!numeric||!matches_port(endpoint,*numeric)){mark_bad({endpoint.node,endpoint.direction,endpoint.port},"payload or declared contract mismatch");return;}
+  const auto view=pipeline::frame_view(delivered.frame);const auto* numeric=std::get_if<NumericView>(&view.payload);
+  if(!numeric||!matches_port(endpoint,*numeric)){mark_bad({endpoint.node,domain::PortDirection(endpoint.direction),endpoint.port},"payload or declared contract mismatch");return;}
   double sum=0;if(!read_stage_energy(endpoint,*numeric,sum))return;
-  if(endpoint.node==evidence.node&&!evidence.observe(endpoint.port,*numeric,view.stamp.sequence))mark_bad({endpoint.node,endpoint.direction,endpoint.port},"TempoEvidence count/table/maturity");
-  if(state.frames&&view.stamp.sequence<state.last)mark_bad({endpoint.node,endpoint.direction,endpoint.port},"sequence regressed");
+  if(endpoint.node==evidence.node&&!evidence.observe(endpoint.port,*numeric,view.stamp.sequence))mark_bad({endpoint.node,domain::PortDirection(endpoint.direction),endpoint.port},"TempoEvidence count/table/maturity");
+  if(state.frames&&view.stamp.sequence<state.last)mark_bad({endpoint.node,domain::PortDirection(endpoint.direction),endpoint.port},"sequence regressed");
   update_stage(state,view.stamp.sequence,sum);
  }
  void observe(const DeliveredNumericFrame& delivered){
   if(!delivered.context)return;
   const auto& endpoint=delivered.context->endpoint;std::lock_guard lock(mutex);
-  const auto at=stages.find({endpoint.node,endpoint.direction,endpoint.port});if(at==stages.end())return;
-  if(delivered.status==Status::unavailable || (delivered.status==Status::ok&&delivered.frame&&!delivered.frame.view().stamp.available)){++at->second.unavailable;return;}
-  if(!delivered.frame||!delivered.frame.view().stamp.available)return;
+  const auto at=stages.find({endpoint.node,domain::PortDirection(endpoint.direction),endpoint.port});if(at==stages.end())return;
+  if(delivered.status==pipeline::SessionStatus::unavailable || (delivered.status==pipeline::SessionStatus::ok&&delivered.frame&&!pipeline::frame_view(delivered.frame).stamp.available)){++at->second.unavailable;return;}
+  if(!delivered.frame||!pipeline::frame_view(delivered.frame).stamp.available)return;
   observe_stage(delivered,endpoint,at->second);
  }
  void update_stage(Stage& state,std::uint64_t sequence,double energy){
@@ -300,7 +302,7 @@ struct Observation {
  }
  bool history_payload(const DeliveredNumericFrame& frame,History& history){
   if(!frame.frame)return false;
-  const auto view=frame.frame.view();const auto* values=std::get_if<NumericView>(&view.payload);
+  const auto view=pipeline::frame_view(frame.frame);const auto* values=std::get_if<NumericView>(&view.payload);
   if(!values)return false;
   double sum=0;if(!energy(*values,sum))return false;
   history.positive|=sum>1e-12;
@@ -311,9 +313,9 @@ struct Observation {
  }
  void observe_history_row(const DeliveredNumericHistoryRow& row,const EndpointIdentity& endpoint,History& history,std::uint64_t capacity) {
   if(row.capacity!=capacity||row.filled_count!=std::min(row.accepted_row_ordinal,capacity)||row.accepted_row_ordinal<=history.ordinal)
-   mark_bad({endpoint.node,endpoint.direction,endpoint.port},"History capacity/filled/ordinal");
+   mark_bad({endpoint.node,domain::PortDirection(endpoint.direction),endpoint.port},"History capacity/filled/ordinal");
   history.ordinal=row.accepted_row_ordinal;++history.rows;
-  if(!history_payload(row.compact,history))mark_bad({endpoint.node,endpoint.direction,endpoint.port},"History payload read or finiteness");
+  if(!history_payload(row.compact,history))mark_bad({endpoint.node,domain::PortDirection(endpoint.direction),endpoint.port},"History payload read or finiteness");
  }
 
  void observe_history(const DeliveredNumericHistoryRow& row){
@@ -384,8 +386,7 @@ struct Observation {
 inline bool apply(NumericEngine& engine,const domain::NumericProcessingGraph& graph,const char* name){
  bool replied=false,accepted=false;
  engine.set_reply_handler([&](const auto& reply){replied=true;accepted=reply.accepted;if(!accepted)std::fprintf(stderr,"%s command: %s\n",name,qPrintable(reply.error));});
- QByteArray bytes;if(!desktop::encode_numeric_graph(graph,bytes)){engine.set_reply_handler({});return false;}
- EngineCommand command;command.kind=EngineCommand::ApplyGraph;command.graph=QJsonDocument::fromJson(bytes).object();engine.submit(std::move(command));
+ EngineCommand command;command.kind=EngineCommand::ApplyGraph;command.processing=make_graph_submission(graph);engine.submit(std::move(command));
  const bool result=wait([&]{return replied;})&&accepted;
  engine.set_reply_handler({});return result;
 }

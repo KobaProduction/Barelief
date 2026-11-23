@@ -81,23 +81,23 @@ class Processor final : public rt::Processor {
     std::string method_;
     rt::Settings settings_;
     source::FourierService fourier_;
-    const dsp_kernels::ResamplerBackendFactory *resampler_;
+    ResamplerFactory resampler_;
 
   public:
     Processor(std::string method, rt::Settings settings, source::FourierService fourier,
-              const dsp_kernels::ResamplerBackendFactory *resampler)
+              ResamplerFactory resampler)
         : method_(std::move(method)), settings_(std::move(settings)), fourier_(std::move(fourier)),
-          resampler_(resampler) {}
+          resampler_(std::move(resampler)) {}
     std::vector<rt::Output> process(std::span<const rt::NamedValue> values, rt::Event) override {
         try {
             const auto &input = values.front().value;
             if (const auto *data = std::get_if<rt::Float32Tensor>(&input))
-                return detail::real(method_, settings_, fourier_, resampler_, *data);
+                return detail::real(method_, settings_, fourier_, resampler_.get(), *data);
             if (const auto *data = std::get_if<rt::Float64Tensor>(&input))
-                return detail::real(method_, settings_, fourier_, resampler_, *data);
+                return detail::real(method_, settings_, fourier_, resampler_.get(), *data);
             if (const auto *data = std::get_if<rt::Complex32Tensor>(&input))
-                return detail::real(method_, settings_, fourier_, resampler_, *data);
-            return detail::real(method_, settings_, fourier_, resampler_, std::get<rt::Complex64Tensor>(input));
+                return detail::real(method_, settings_, fourier_, resampler_.get(), *data);
+            return detail::real(method_, settings_, fourier_, resampler_.get(), std::get<rt::Complex64Tensor>(input));
         } catch (const source::WindowError &error) {
             throw rt::SourceError(error.source_class(), error.what());
         } catch (const std::invalid_argument &error) {
@@ -110,11 +110,11 @@ class Processor final : public rt::Processor {
 };
 class Factory final : public rt::Factory {
     source::FourierService fourier_;
-    const dsp_kernels::ResamplerBackendFactory *resampler_;
+    ResamplerFactory resampler_;
 
   public:
-    Factory(source::FourierService fourier, const dsp_kernels::ResamplerBackendFactory *resampler)
-        : fourier_(std::move(fourier)), resampler_(resampler) {}
+    Factory(source::FourierService fourier, ResamplerFactory resampler)
+        : fourier_(std::move(fourier)), resampler_(std::move(resampler)) {}
     rt::MethodDescription describe(std::string_view kind) const override {
         return detail::description(kind, {});
     }
@@ -157,14 +157,14 @@ rt::MethodDescription description(std::string_view kind, const rt::Settings &set
 }
 } // namespace detail
 std::shared_ptr<const mir_native_runtime::Factory> make_factory(mir_librosa_ports::FourierService fourier,
-                                                                const dsp_kernels::ResamplerBackendFactory *resampler) {
+                                                                ResamplerFactory resampler) {
     if (!fourier)
         throw std::invalid_argument("Explicit native Fourier service is required");
-    return std::make_shared<Factory>(std::move(fourier), resampler);
+    return std::make_shared<Factory>(std::move(fourier), std::move(resampler));
 }
 std::vector<mir_native_runtime::Registration> registrations(mir_librosa_ports::FourierService fourier,
-                                                            const dsp_kernels::ResamplerBackendFactory *resampler) {
-    const auto factory = make_factory(std::move(fourier), resampler);
+                                                            ResamplerFactory resampler) {
+    const auto factory = make_factory(std::move(fourier), std::move(resampler));
     std::vector<mir_native_runtime::Registration> result;
     for (const auto *method : methods)
         result.push_back({"mir.librosa." + std::string(method), factory});

@@ -1,13 +1,14 @@
+#include <application/editor_contracts.h>
 #include "node_field_builder.h"
 #include <limits>
 namespace {
-using namespace domain;
-using namespace signal_contracts;
+using namespace application::editor_graph;
+using namespace application::editor_numeric;
 struct ConverterPolicy {
     template<class Node> auto& operator()(Node& node) const {return std::get<ConverterProcessingParameters>(node.parameters).policy;}
 };
 }
-bool NodeParameterModel::resetSelectorSettings(domain::ConfiguredProcessingNode& node) const {
+bool NodeParameterModel::resetSelectorSettings(application::editor_graph::ConfiguredProcessingNode& node) const {
     node.inputs=_node.inputs;node.outputs=_node.outputs;
     const auto inputs=data_inputs(node),outputs=data_outputs(node);
     if(inputs.empty() || outputs.empty())return false;
@@ -46,13 +47,13 @@ void NodeParameterModel::appendConverterReplacements() {
 }
 bool NodeParameterModel::resetSettings() {
     auto node=numeric_editor::default_node(QString::fromStdString(_node.kind));node.id=_node.id;node.enabled=_node.enabled;
-    if(const auto kind=domain::node_kind(_node.kind);kind && domain::is_scalar_view(*kind))node.inputs=_node.inputs;
+    if(const auto kind=application::editor_graph::node_kind(_node.kind);kind && application::editor_graph::is_scalar_view(*kind))node.inputs=_node.inputs;
     if(_node.kind=="InputSelector" && !resetSelectorSettings(node))return false;
     return commit(std::move(node));
 }
 void NodeParameterModel::append_conversion_fields() {
     _field_section=Section::Additional;
-    if(std::holds_alternative<domain::ConverterProcessingParameters>(_node.parameters)){
+    if(std::holds_alternative<application::editor_graph::ConverterProcessingParameters>(_node.parameters)){
         appendConverterPolicy();appendConverterScaling();appendConverterReplacements();
     }
     auto reset=makeField("Reset node settings","numericResetSettings",Editor::Action);

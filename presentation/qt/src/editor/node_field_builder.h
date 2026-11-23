@@ -1,4 +1,5 @@
 #pragma once
+#include <application/editor_contracts.h>
 #include <core_app/scheme_editor/node_parameter_model.h>
 #include <core_app/scheme_editor/numeric_node_operations.h>
 #include <barelief/ui_text.h>
@@ -7,13 +8,13 @@ void NodeParameterModel::literal(QString label,QString key,Read read,Write write
     auto f=makeField(label,key,Editor::Literal);
     f.literal_type=fixed_type;
     f.read=[this,read]()->Value{return read(_node);};
-    f.write=[this,write](const Value& v){auto n=_node;write(n,std::get<signal_contracts::NumericLiteral>(v));return commit(std::move(n));};
+    f.write=[this,write](const Value& v){auto n=_node;write(n,std::get<application::editor_numeric::NumericLiteral>(v));return commit(std::move(n));};
     _fields.push_back(std::move(f));
 }
 namespace numeric_editor::detail {
-inline std::vector<NodeParameterModel::Option> selector_options(const domain::ConfiguredProcessingNode& node) {
+inline std::vector<NodeParameterModel::Option> selector_options(const application::editor_graph::ConfiguredProcessingNode& node) {
     std::vector<NodeParameterModel::Option> options;
-    const auto outputs=domain::data_outputs(node).size();
+    const auto outputs=application::editor_graph::data_outputs(node).size();
     if(outputs>1)for(std::size_t stream=0;stream<node.inputs.size()/outputs;++stream)
         options.push_back({"Stream %1",int(stream),true,{QString::number(stream+1)}});
     else for(const auto& port:node.inputs)

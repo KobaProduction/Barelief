@@ -2,6 +2,10 @@
 #include <utility>
 
 namespace mir_graph_adapters {
+std::string_view registration_source_slug(const OperationRegistration& registration) noexcept {
+    const auto* source=mir_reference_ports::source_pin(registration.library);
+    return source?source->slug:std::string_view{};
+}
 namespace {
 using namespace dataflow_runtime;
 using namespace signal_contracts;

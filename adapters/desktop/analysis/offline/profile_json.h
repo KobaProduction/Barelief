@@ -1,5 +1,5 @@
 #pragma once
-#include <dsp_kernels/frequency_profile.h>
+#include <application/frequency_analysis.h>
 #include <QJsonObject>
 #include <QString>
 #include <functional>
@@ -17,7 +17,7 @@ struct SpectrogramPreview {
     std::vector<float> normalized(const std::vector<float>& gains) const;
 };
 struct ProfileDocument {
-    dsp_kernels::FrequencyProfile profile;
+    application::frequency_analysis::FrequencyProfile profile;
     QJsonObject preserved;
     // Optional bounded full-track images, aligned with profile.compositions.
     std::vector<SpectrogramPreview> previews;

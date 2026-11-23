@@ -1,7 +1,22 @@
 include_rules = [
-    '-dataflow_runtime', '-dsp_kernels', '-bdsp_protocol', '-embedded_support',
+    '-dataflow_runtime', '-dsp_kernels', '-signal_contracts', '-bdsp_protocol',
+    '-wled_protocol', '-BDSP', '-graph_core/detail', '-embedded_support',
     '-control', '-desktop', '-pipeline', '-core', '-core_app', '-barelief',
     '-project_storage', '-aggregator', '-analyzer', '-Qt', '-adapters',
     '-presentation', '-apps', '-libs',
     '-driver', '-freertos', '-lwip', '-pulse', '-wrl', '-esp_idf_adapter',
 ]
+specific_include_rules = {
+    r'^session_frame\.cpp$': ['+pipeline/session_frame_access.h'],
+    r'^editor_contracts\.cpp$': ['+pipeline/session_frame_access.h', '+pipeline/graph_value_access.h'],
+    r'^frequency_profile_application\.cpp$': ['+pipeline/graph_value_access.h'],
+    r'^editor_session\.cpp$': ['+pipeline/graph_editor_access.h', '+project_storage/numeric_array_codec.h'],
+    r'^editor_session\.h$': ['+pipeline/engine_port.h'],
+    r'^engine_port\.h$': ['+pipeline/session_graph.h'],
+    r'^frame_access\.h$': ['+pipeline/session_frame_access.h'],
+    r'^graph_editor_access\.h$': ['+pipeline/engine_port.h', '+pipeline/graph_value_access.h'],
+    r'^graph_value_access\.h$': ['+pipeline/session_graph.h'],
+    r'^numeric_delivery\.h$': ['+pipeline/owned_frame.h', '+pipeline/session_frame.h'],
+    r'^numeric_delivery_access\.h$': ['+pipeline/numeric_delivery.h', '+pipeline/frame_access.h'],
+    r'^session_frame_access\.h$': ['+pipeline/numeric_delivery.h'],
+}

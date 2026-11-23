@@ -41,7 +41,7 @@ class AggregatorServer final : public TcpBDSPServer {
     uint32_t _registration_timeout_ms = aggregator_component::REGISTRATION_TIMEOUT_MS;
 
   protected Q_SLOTS:
-    void _on_got_packet(BDSP::packet_context_t &packet_context, TcpBDSPSocket *socket);
+    void _on_got_packet(graph_core::PacketView packet_context, TcpBDSPSocket *socket);
 
     void _on_new_connection(TcpBDSPSocket *socket);
 
@@ -57,11 +57,11 @@ class AggregatorServer final : public TcpBDSPServer {
                                          const component_info_t &new_info);
     void _send_registry_snapshot(TcpBDSPSocket *socket, const QUuid &uuid);
     void _send_registry_entries(QPointer<TcpBDSPSocket>,const QUuid&,const QHash<QUuid,registered_component_t>&);
-    void _dispatch_registered_packet(BDSP::packet_context_t&,TcpBDSPSocket*,PacketType);
-    bool _decode_state_change(BDSP::packet_context_t&,TcpBDSPSocket*,component_update_state_packet_t&);
-    void _receive_capabilities(BDSP::packet_context_t &packet_context, TcpBDSPSocket *socket);
-    void _receive_registration(BDSP::packet_context_t &packet_context, TcpBDSPSocket *socket);
-    void _receive_state_change(BDSP::packet_context_t &packet_context, TcpBDSPSocket *socket);
+    void _dispatch_registered_packet(graph_core::PacketView ,TcpBDSPSocket*,PacketType);
+    bool _decode_state_change(graph_core::PacketView ,TcpBDSPSocket*,component_update_state_packet_t&);
+    void _receive_capabilities(graph_core::PacketView packet_context, TcpBDSPSocket *socket);
+    void _receive_registration(graph_core::PacketView packet_context, TcpBDSPSocket *socket);
+    void _receive_state_change(graph_core::PacketView packet_context, TcpBDSPSocket *socket);
     void _schedule_registration_timeout(TcpBDSPSocket *socket);
     void _expire_disconnected_component(const QUuid &uuid, uint64_t generation);
     bool _register_component(TcpBDSPSocket *socket, const QUuid &uuid, const component_info_t &new_info,

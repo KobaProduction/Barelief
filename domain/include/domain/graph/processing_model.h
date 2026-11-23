@@ -4,6 +4,7 @@
 #include <domain/numeric/values.h>
 #include <signal_contracts/oscillator.h>
 #include <cstddef>
+#include <optional>
 
 namespace domain {
 struct ProcessingAdmissionLimits;
@@ -16,6 +17,7 @@ inline constexpr std::uint32_t min_mixer_fifo_ms=1,max_mixer_fifo_ms=1000;
 inline constexpr PortId processing_input = 0, processing_output = 0,
     history_output = 0, filled_count_output = 1;
 inline constexpr PortId note_first_input=65525, note_first_output=3;
+bool auxiliary_observer_input(std::string_view kind,PortId) noexcept;
 inline constexpr PortId frequency_step_input=65526;
 inline constexpr PortId power_gain_output=65527, power_gain_input=65528;
 inline constexpr PortId coherent_gain_output=65529, coherent_gain_input=65530, input_sample_rate_input=65531, target_sample_rate_input=65532, window_size_input=65533, sample_rate_output=65534;
@@ -72,6 +74,8 @@ struct ConfiguredProcessingNode {
     bool enabled = true;
     NodeId clock_node=-1; // Configuration dependency, never a numeric edge.
 };
+// Stable physical AudioSource selector: an integer literal 0 or 1.
+std::optional<unsigned> audio_capture_source_kind(const ConfiguredProcessingNode&) noexcept;
 enum class ProcessingOperation { Source, Sink, Transform, Converter, Splitter, Switch, Gate, Reduce, History, WLEDEncoder, InputSelector, Extract, Mixer, Clock, ChannelComparison, MatrixTranspose, MatrixWindowFunction, MatrixFFT, MatrixRow, MatrixCenter, MusicTransform, Fourier, ComplexPolar, Metadata, Axis, ArrayFill, ArrayProduct, ArrayConcat, SpectrumPeak, MatrixAutocorrelation, TempoEvidence, NumericExtension };
 constexpr bool numeric_constant_kind(std::string_view kind) noexcept {return kind=="Fs" || kind=="UInt32Constant" || kind=="Number";}
 constexpr bool paired_processing(ProcessingOperation op) noexcept {return op==ProcessingOperation::Fourier || op==ProcessingOperation::ComplexPolar || op==ProcessingOperation::ArrayProduct || op==ProcessingOperation::ArrayConcat || op==ProcessingOperation::TempoEvidence || op==ProcessingOperation::NumericExtension;}

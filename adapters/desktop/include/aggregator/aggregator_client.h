@@ -8,7 +8,6 @@
 #include <QTimer>
 #include "core/runtime_state.h"
 
-#include <BDSP/transceivers.h>
 
 #include "aggregator/abstract/types.h"
 #include "core/network/tcp_packet_socket.h"
@@ -141,20 +140,20 @@ class AggregatorClient final : public QObject {
     void _invalidate_discovery();
     int32_t _reconnect_interval_ms = aggregator_component::CLIENT_RECONNECT_TIMEOUT_MS;
 
-    void _handle_packet(BDSP::packet_context_t &packet_ctx);
+    void _handle_packet(graph_core::PacketView packet_ctx);
     void _bind_socket_signals();
     void _on_connected();
     void _on_disconnected();
     void _on_socket_error();
     void _on_timeout();
-    void _handle_capabilities(BDSP::packet_context_t &packet_ctx);
-    void _handle_error(BDSP::packet_context_t &packet_ctx);
+    void _handle_capabilities(graph_core::PacketView packet_ctx);
+    void _handle_error(graph_core::PacketView packet_ctx);
     void _record_component_state(const QUuid&,ComponentState);
     void _restore_registration_retry_policy();
     void _record_decoded_info(const component_update_full_packet_t&);
     QJsonObject _resolved_engine_metadata(const QUuid&) const;
-    void _handle_state_change(BDSP::packet_context_t &packet_ctx);
-    void _handle_info_update(BDSP::packet_context_t &packet_ctx);
+    void _handle_state_change(graph_core::PacketView packet_ctx);
+    void _handle_info_update(graph_core::PacketView packet_ctx);
     void _record_component_info(const QUuid& uuid,const component_info_t& info);
     void _record_self_registration(const component_info_t& info);
     QString _engine_resolution_error(const QUuid& uuid) const;

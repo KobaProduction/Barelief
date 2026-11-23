@@ -63,7 +63,8 @@ class ResourceAdmission {
         if(!content_storage())return false;
         const bool multi_switch=n.operation==ProcessingOperation::Switch && std::get<RouteProcessingParameters>(*n.parameters).channels_per_stream>1;
         const auto kind=node_kind(n.kind);
-        const bool scalar=(kind && is_scalar_view(*kind)) || multi_switch;
+        const bool auxiliary=std::any_of(n.inputs.begin(),n.inputs.end(),[&](const auto& port){return auxiliary_observer_input(n.kind,port.id);});
+        const bool scalar=(kind && is_scalar_view(*kind)) || multi_switch || auxiliary;
         if((scalar || n.operation==ProcessingOperation::Mixer || n.operation==ProcessingOperation::ChannelComparison || n.operation==ProcessingOperation::Extract) && !numeric_add(out.resources.plan_bytes,sizeof(PlanNode::EndpointPlan)))return false;
         return extraction_storage() && (!scalar || numeric_add(out.resources.plan_bytes,n.inputs.size()*sizeof(PlanNode::ScalarInput)));
     }

@@ -8,7 +8,7 @@
 
 namespace {
 bool available(const pipeline::DeliveredNumericFrame& frame) {
-    return frame.status==signal_contracts::Status::ok && frame.frame && frame.frame.view().stamp.available;
+    return frame.status==pipeline::SessionStatus::ok && frame.frame.stamp().available;
 }
 class PackageVerificationProbe final:public QObject {
     CoreApplication& app_;

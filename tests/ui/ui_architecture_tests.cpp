@@ -148,7 +148,7 @@ void parameters() {
     using Model = NodeParameterModel;
     auto node = numeric_editor::default_node("Converter"); node.id = 77;
     Model model; int commits = 0;
-    model.setEditHandlers([&](const domain::ConfiguredProcessingNode &candidate) {
+    model.setEditHandlers([&](const application::editor_graph::ConfiguredProcessingNode &candidate) {
         ++commits; node = candidate; model.setNode(node, false); return true;
     }, {}, {});
     model.setNode(node, true);
@@ -160,7 +160,7 @@ void parameters() {
           "Contract captions and advanced input editors retain their explicit contract classification");
     const auto *gain = model.field("numericGain"); check(gain && gain->editor == Model::Editor::Literal, "typed gain descriptor");
     check(model.editLiteral("numericGain", "18446744073709551615", 1), "exact UInt64 max accepted");
-    check(std::get<std::uint64_t>(std::get<signal_contracts::NumericLiteral>(model.field("numericGain")->read())) == UINT64_MAX,
+    check(std::get<std::uint64_t>(std::get<application::editor_numeric::NumericLiteral>(model.field("numericGain")->read())) == UINT64_MAX,
           "presentation model retains exact UInt64 without double");
     const auto accepted = commits;
     NodeParameterForm inspector(&model, false); NodeParameterForm second(&model, false);

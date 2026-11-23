@@ -10,16 +10,16 @@
 #include <utility>
 namespace dsp_kernels {
 namespace {
-bool acf_storage(TempogramSequenceConfig config,std::span<const float> coefficients,std::size_t& bytes) noexcept {
+bool acf_storage(TempogramSequenceConfig config,std::span<const float> coefficients,std::size_t& bytes,const FourierBackendFactory* factory) noexcept {
     if(config.method==TempogramMethod::Fourier)return true;
     std::size_t nested=0;
-    return PreparedAutocorrelationTempogram::storage_bytes(config.autocorrelation,coefficients,nested) &&
+    return PreparedAutocorrelationTempogram::storage_bytes(config.autocorrelation,coefficients,nested,factory) &&
         prepared_storage::add_bytes(bytes,nested) && prepared_storage::add_array(bytes,config.autocorrelation.window.length,2*sizeof(float));
 }
-bool fourier_storage(TempogramSequenceConfig config,std::span<const float> coefficients,std::size_t& bytes) noexcept {
+bool fourier_storage(TempogramSequenceConfig config,std::span<const float> coefficients,std::size_t& bytes,const FourierBackendFactory* factory) noexcept {
     if(config.method==TempogramMethod::Autocorrelation)return true;
     const auto window=config.autocorrelation.window;std::size_t nested=0;
-    return PreparedFourierTempogram::storage_bytes(window,coefficients,window.length,false,nested) &&
+    return PreparedFourierTempogram::storage_bytes(window,coefficients,window.length,false,nested,factory) &&
         prepared_storage::add_bytes(bytes,nested) && prepared_storage::add_array(bytes,window.length/2+1,3*sizeof(float));
 }
 bool combination_storage(TempogramSequenceConfig config,std::size_t& bytes) noexcept {
@@ -33,41 +33,41 @@ bool combination_storage(TempogramSequenceConfig config,std::size_t& bytes) noex
         prepared_storage::add_array(bytes,bins,sizeof(float));
 }
 }
-bool PreparedTempogramSequence::storage_bytes(TempogramSequenceConfig config,std::span<const float> coefficients,std::size_t& bytes) noexcept {
+bool PreparedTempogramSequence::storage_bytes(TempogramSequenceConfig config,std::span<const float> coefficients,std::size_t& bytes,const FourierBackendFactory* factory) noexcept {
     if(unsigned(config.method)>unsigned(TempogramMethod::Hybrid) || !std::isfinite(config.frame_rate) || config.frame_rate<=0)return false;
     config.autocorrelation.window.empty_centered_frame=true;std::size_t required=0;
-    if(!acf_storage(config,coefficients,required) || !fourier_storage(config,coefficients,required) || !combination_storage(config,required))return false;
+    if(!acf_storage(config,coefficients,required,factory) || !fourier_storage(config,coefficients,required,factory) || !combination_storage(config,required))return false;
     bytes=required;return true;
 }
-bool PreparedTempogramSequence::prepare(TempogramSequenceConfig c,std::span<const float> coefficients) {
+bool PreparedTempogramSequence::prepare(TempogramSequenceConfig c,std::span<const float> coefficients,const FourierBackendFactory* factory) {
     ready_=false;
-    std::size_t bound=0;if(!storage_bytes(c,coefficients,bound))return false;
+    std::size_t bound=0;if(!storage_bytes(c,coefficients,bound,factory))return false;
     PreparedTempogramSequence next;
-    if(!next.configure(c,coefficients))return false;
+    if(!next.configure(c,coefficients,factory))return false;
     if(next.workspace_bytes()>bound)return false;
     *this=std::move(next);return true;
 }
-bool PreparedTempogramSequence::configure(TempogramSequenceConfig c,std::span<const float> coefficients) {
+bool PreparedTempogramSequence::configure(TempogramSequenceConfig c,std::span<const float> coefficients,const FourierBackendFactory* factory) {
     if(unsigned(c.method)>unsigned(TempogramMethod::Hybrid) || !std::isfinite(c.frame_rate) || c.frame_rate<=0)return false;
     c.autocorrelation.window.empty_centered_frame=true;
     config_=c;
-    if(!prepare_autocorrelation(coefficients) || !prepare_fourier(coefficients))return false;
+    if(!prepare_autocorrelation(coefficients,factory) || !prepare_fourier(coefficients,factory))return false;
     if(c.method!=TempogramMethod::Fourier)config_.autocorrelation=autocorrelation_.config();
     if(c.method==TempogramMethod::Hybrid && !interpolation_.prepare(acf_coordinates_,c.interpolation))return false;
     if(c.method==TempogramMethod::Hybrid && c.autocorrelation.window.precision==NumericalPrecision::DesktopReference && !prepare_reference_hybrid())return false;
     row_.resize(c.method==TempogramMethod::Fourier?fourier_row_.size():coordinates_.size());return true;
 }
-bool PreparedTempogramSequence::prepare_autocorrelation(std::span<const float> coefficients) {
+bool PreparedTempogramSequence::prepare_autocorrelation(std::span<const float> coefficients,const FourierBackendFactory* factory) {
     if(config_.method==TempogramMethod::Fourier)return true;
-    if(!autocorrelation_.prepare(config_.autocorrelation,coefficients))return false;
+    if(!autocorrelation_.prepare(config_.autocorrelation,coefficients,factory))return false;
     const auto count=config_.autocorrelation.window.length;
     acf_row_.resize(count);acf_coordinates_.resize(count);
     return autocorrelation_tempo_frequencies(config_.frame_rate,acf_coordinates_);
 }
-bool PreparedTempogramSequence::prepare_fourier(std::span<const float> coefficients) {
+bool PreparedTempogramSequence::prepare_fourier(std::span<const float> coefficients,const FourierBackendFactory* factory) {
     if(config_.method==TempogramMethod::Autocorrelation){coordinates_=acf_coordinates_;return true;}
     const auto& window=config_.autocorrelation.window;
-    if(!fourier_.prepare(window,coefficients))return false;
+    if(!fourier_.prepare(window,coefficients,0,false,factory))return false;
     fourier_row_.resize(2*fourier_.bins());coordinates_.resize(fourier_.bins());
     return fourier_tempo_frequencies(config_.frame_rate,window.length,coordinates_);
 }
@@ -105,6 +105,9 @@ bool PreparedTempogramSequence::process_frame(std::span<const float> envelope,st
     if(output.data()!=row_.data())std::copy(row_.begin(),row_.end(),output.begin());
     return true;
 }
+bool PreparedTempogramSequence::process_frame(std::span<const float> envelope,std::size_t frame) noexcept {
+    return evaluate(envelope,frame);
+}
 bool PreparedTempogramSequence::process(std::span<const float> envelope,FloatMatrixDestination output) noexcept {
     ready_=false;
     if(row_.empty() || !output.write)return false;
@@ -118,9 +121,8 @@ bool PreparedTempogramSequence::process_channels(std::span<const std::span<const
     ready_=false;
     if(row_.empty() || !output.write)return false;
     for(std::size_t channel=0;channel<channels.size();++channel){
-        if(!frames(channels[channel].size())){ready_=false;return false;}
-        for(std::size_t frame=0;frame<frames(channels[channel].size());++frame)
-            if(!evaluate(channels[channel],frame) || !output.write(output.context,channel,frame,row_)){ready_=false;return false;}
+        FloatMatrixBatchChannel destination{output,channel};
+        if(!process(channels[channel],destination.destination()))return false;
     }
     return true;
 }

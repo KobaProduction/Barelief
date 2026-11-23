@@ -1,8 +1,8 @@
 #pragma once
-#include <signal_contracts/resampling_policy.h>
+#include <application/editor_contracts.h>
 namespace presentation {
-inline const char* resampler_caption(signal_contracts::ResamplerMode mode) {
-    using M=signal_contracts::ResamplerMode;
+inline const char* resampler_caption(application::editor_numeric::ResamplerMode mode) {
+    using M=application::editor_numeric::ResamplerMode;
     switch(mode){
     case M::Bypass:return "Bypass (native sample rate)";
     case M::ExistingFir:return "FIR (full quality)";

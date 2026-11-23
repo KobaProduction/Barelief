@@ -1,22 +1,31 @@
 #include "sdkconfig.h"
 #include "host_hooks.h"
 #include <embedded_support/synthetic_pipeline.h>
-#include <control/numeric_control_session.h>
-#include <control/numeric_processing_message_mapper.h>
+#include <graph_core/control_exchange.h>
+#include <graph_core/frame_exchange.h>
+#include <graph_core/frame_contract.h>
+#include <embedded_support/session.h>
 #include <esp_idf_adapter/byte_transport.h>
 #include <esp_idf_adapter/nvs_persistence.h>
 #include <nvs_flash.h>
 #include <esp_timer.h>
 #include <esp_log.h>
 #include <esp_heap_caps.h>
+#include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <new>
 #include <atomic>
 #include <mutex>
 #include <numeric>
-using signal_contracts::Status;
+#include <utility>
+#if defined(CONFIG_STREAMER_READY_TASK_NODE) && CONFIG_STREAMER_READY_TASK_NODE >= 0
+#include "ready_worker.h"
+#define BARELIEF_STREAMER_READY_WORKER 1
+#endif
+using graph_core::Status;
 extern "C" bool __attribute__((weak)) streamer_host_setup() {
     return true;
 }
@@ -24,15 +33,17 @@ extern "C" int __attribute__((weak)) streamer_host_acquire_socket() {
     return -1;
 }
 extern "C" void __attribute__((weak)) streamer_host_release_socket(int) {}
-extern "C" Status __attribute__((weak)) streamer_host_read_pcm(signal_contracts::DataFrameView *) {
-    return Status::would_block;
+extern "C" graph_core::frames::Status __attribute__((weak)) streamer_host_read_pcm(graph_core::frames::View *) {
+    return graph_core::frames::Status::would_block;
 }
 extern "C" void __attribute__((weak)) streamer_host_report_processing(std::uint64_t, std::uint64_t, std::uint64_t,
                                                                       std::uint64_t) {}
-extern "C" void __attribute__((weak)) streamer_host_report_processing_errors(std::uint64_t, Status) {}
-extern "C" void __attribute__((weak)) streamer_host_report_node_stats(const dataflow_runtime::NodeStats *,
+extern "C" void __attribute__((weak)) streamer_host_report_processing_errors(std::uint64_t, graph_core::frames::Status) {}
+extern "C" void __attribute__((weak)) streamer_host_report_ready_tasks(std::uint64_t,std::uint64_t,
+                                                                      graph_core::frames::Status) {}
+extern "C" void __attribute__((weak)) streamer_host_report_node_stats(const graph_core::frames::NodeStats *,
                                                                       std::size_t) {}
-extern "C" application::ProcessingPersistencePort *__attribute__((weak)) streamer_host_persistence() {
+extern "C" graph_core::ProcessingPersistencePort *__attribute__((weak)) streamer_host_persistence() {
     return nullptr;
 }
 extern "C" Status __attribute__((weak)) streamer_host_restore_processing(domain::NumericProcessingGraph *) {
@@ -42,8 +53,9 @@ extern "C" std::size_t __attribute__((weak)) streamer_host_memory_budget() {
     return heap_caps_get_free_size(MALLOC_CAP_8BIT);
 }
 namespace {
-namespace nd = bdsp_protocol::numeric_data;
-namespace nc = bdsp_protocol::numeric_control;
+namespace nd = graph_core::frame_exchange;
+namespace nc = graph_core::control_exchange;
+namespace frames = graph_core::frames;
 constexpr const char *Tag = "numeric-stream";
 constexpr std::size_t BlockSamples = 256, FrameBytes = 4096;
 // The stock composition admits bounded graph metadata independently of DSP
@@ -53,6 +65,13 @@ constexpr std::size_t GraphMetadataBytes=32*1024;
 // full allocation and rejects kernels whose stack reservation exceeds it.
 // CONTROL uses externally allocated staging rather than large stack arrays.
 constexpr std::size_t AcquisitionStackBytes = 32 * 1024, TaskStackBytes = 16 * 1024;
+#ifdef CONFIG_ESP_MAIN_TASK_STACK_SIZE
+// Bootstrap constructs and validates graphs before the runtime tasks exist.
+// Its nested CONTROL/DATA sizing calls exceed the IDF default main stack.
+constexpr std::size_t MinimumMainStackBytes = 16 * 1024;
+static_assert(CONFIG_ESP_MAIN_TASK_STACK_SIZE >= MinimumMainStackBytes,
+              "CONFIG_ESP_MAIN_TASK_STACK_SIZE must be at least 16384 bytes for stock bootstrap");
+#endif
 #ifdef CONFIG_STREAMER_CONTROL_WIRE_KIB
 constexpr std::size_t ControlWire = CONFIG_STREAMER_CONTROL_WIRE_KIB * 1024;
 #else
@@ -113,23 +132,28 @@ embedded_support::Profile example_profile(std::size_t available_memory) {
 #endif
     return p;
 }
-struct Clock final : application::ControlClock {
+struct Clock final : graph_core::ControlClock {
     std::uint64_t now_ms() const noexcept override {
         return std::uint64_t(esp_timer_get_time() / 1000);
     }
 };
 // Cold codec staging and persistence never overlap. Primary decoded CONTROL
 // views remain separate while the synchronous service performs ExplicitPersist.
+struct AlignedWorkspaceDelete {
+    void operator()(std::max_align_t* memory) const noexcept {
+        ::operator delete(memory,std::align_val_t{alignof(std::max_align_t)});
+    }
+};
 struct ColdWorkspace {
-    std::unique_ptr<std::max_align_t[]> storage;
+    std::unique_ptr<std::max_align_t,AlignedWorkspaceDelete> storage;
     std::size_t bytes = 0;
     bool leased = false;
     Status prepare(std::size_t requested) {
-        const auto words = (requested + sizeof(std::max_align_t) - 1) / sizeof(std::max_align_t);
-        storage.reset(new (std::nothrow) std::max_align_t[words]);
+        storage.reset(static_cast<std::max_align_t*>(
+            ::operator new(requested,std::align_val_t{alignof(std::max_align_t)},std::nothrow)));
         if (!storage)
             return Status::exhausted;
-        bytes = words * sizeof(std::max_align_t);
+        bytes = requested;
         return Status::ok;
     }
     Status acquire(std::size_t requested, std::span<std::byte> &out) noexcept {
@@ -153,7 +177,7 @@ struct Buffers {
     alignas(8) std::array<std::byte, PacketBytes> handshake{}, handshake_scratch{};
     std::array<char, 256> text{};
     std::array<std::uint32_t, 2> channels{};
-    std::array<signal_contracts::PlaneLayout, 2> planes{};
+    std::array<frames::PlaneLayout, 2> planes{};
     nd::Arena arena() {
         return {decoded, text, channels, planes};
     }
@@ -166,20 +190,22 @@ struct Buffers {
 // the bounded queue carries immutable output to the transport consumer.
 struct OutputQueue {
     static constexpr std::size_t Capacity = 2, Slots = Capacity + 1;
-    std::array<std::byte, Slots * FrameBytes> payload{};
-    alignas(std::max_align_t) std::array<std::byte, Slots * 1024> metadata{};
-    std::array<signal_contracts::BufferSlot, Slots> payload_slots{}, metadata_slots{};
-    signal_contracts::BufferPool payload_pool{payload, payload_slots, FrameBytes},
-        metadata_pool{metadata, metadata_slots, 1024};
-    std::array<signal_contracts::OwnedDataFrame, Slots> frames;
-    std::array<dataflow_runtime::DeliveryStamp, Slots> deliveries{};
+    static frames::Limits retention_limits(frames::Limits limits) noexcept {
+        limits.max_payload_bytes=std::min(limits.max_payload_bytes,FrameBytes);
+        limits.max_metadata_bytes=std::min(limits.max_metadata_bytes,std::size_t{1024});
+        return limits;
+    }
+    explicit OutputQueue(frames::Limits limits) : pool(Slots,retention_limits(limits)) {}
+    frames::Pool pool;
+    std::array<frames::OwnedFrame, Slots> retained;
+    std::array<graph_core::frames::Delivery, Slots> deliveries{};
     std::array<domain::NodeId, Slots> nodes{};
     std::array<domain::PortId, Slots> ports{};
     std::atomic_size_t read{0}, write{0};
     bool gap = false; // producer only
     std::atomic_uint64_t dropped{0};
-    void push(signal_contracts::DataFrameView view, const signal_contracts::FrameLimits &limits, domain::NodeId node,
-              domain::PortId port, dataflow_runtime::DeliveryStamp delivery) noexcept {
+    void push(graph_core::frames::View view, domain::NodeId node,
+              domain::PortId port, graph_core::frames::Delivery delivery) noexcept {
         const auto cursor = write.load(std::memory_order_relaxed), next = (cursor + 1) % Slots;
         if (next == read.load(std::memory_order_acquire)) {
             gap = true;
@@ -187,7 +213,7 @@ struct OutputQueue {
             return;
         }
         view.stamp.discontinuity |= gap;
-        if (signal_contracts::retain_frame(view, limits, payload_pool, metadata_pool, frames[cursor]) != Status::ok) {
+        if (pool.retain(view, retained[cursor]) != graph_core::frames::Status::ok) {
             gap = true;
             dropped.fetch_add(1, std::memory_order_relaxed);
             return;
@@ -198,85 +224,101 @@ struct OutputQueue {
         gap = false;
         write.store(next, std::memory_order_release);
     }
-    bool pop(signal_contracts::OwnedDataFrame &out, domain::NodeId &node, domain::PortId &port,
-             dataflow_runtime::DeliveryStamp &delivery) noexcept {
+    bool pop(graph_core::frames::OwnedFrame &out, domain::NodeId &node, domain::PortId &port,
+             graph_core::frames::Delivery &delivery) noexcept {
         const auto cursor = read.load(std::memory_order_relaxed);
         if (cursor == write.load(std::memory_order_acquire))
             return false;
         node = nodes[cursor];
         port = ports[cursor];
         delivery = deliveries[cursor];
-        out = std::move(frames[cursor]);
+        out = std::move(retained[cursor]);
         read.store((cursor + 1) % Slots, std::memory_order_release);
         return true;
     }
 };
-struct Device final : application::NumericGraphPreparationPort {
+struct Device final : graph_core::NumericGraphPreparationPort {
     embedded_support::Profile profile;
     embedded_support::DeviceProfile effective;
+    nd::Limits data_limits;
     explicit Device(std::size_t available_memory = streamer_host_memory_budget())
-        : profile(example_profile(available_memory)), effective(embedded_support::device_profile(profile)) {}
+        : profile(example_profile(available_memory)), effective(embedded_support::device_profile(profile)),
+          data_limits(embedded_support::frame_data_limits(effective)),output_queue(data_limits.frame) {}
     Clock clock;
     Buffers buffers;
     OutputQueue output_queue;
     std::atomic_uint64_t processed_frames{0}, processing_us{0}, maximum_processing_us{0};
     std::atomic_uint64_t processing_errors{0};
-    std::atomic<Status> last_processing_error{Status::ok};
+    std::atomic<frames::Status> last_processing_error{frames::Status::ok};
+    std::atomic_uint64_t dropped_ready_pcm{0},failed_ready_commits{0};
+    std::atomic<frames::Status> last_ready_commit_error{frames::Status::ok};
     std::uint64_t clock_samples = 0, clock_sequence = 0; // acquisition owner only
+    bool clock_discontinuity=false;
+#ifdef BARELIEF_STREAMER_READY_WORKER
+    FreeRtosReadyWorker ready_worker;
+#endif
     std::unique_ptr<dataflow_runtime::GraphExecutor> executor;
     std::mutex processing_mutex;
     std::unique_lock<std::mutex> pending_commit;
+    bool admission_closed=false,retire_applied_output=false;
     std::atomic_uint64_t delivery_revision{0}, delivery_epoch{0}, selected_endpoint{UINT64_MAX};
-    struct Runtime final : application::GraphRuntimePort {
+    struct Runtime final : graph_core::GraphRuntimePort {
         Device &owner;
         explicit Runtime(Device &value) : owner(value) {}
-        Status apply(application::PreparedExecution &&prepared) override {
+        Status apply(graph_core::PreparedExecution &&prepared) override {
             auto lock = owner.pending_commit.owns_lock() ? std::move(owner.pending_commit)
                                                          : std::unique_lock<std::mutex>(owner.processing_mutex);
+            owner.admission_closed=true;
+            owner.drain_ready(lock);
             const auto status = owner.executor->apply(std::move(prepared));
             if (status == Status::ok) {
-                owner.fence();
+                owner.selected_endpoint.store(UINT64_MAX,std::memory_order_release);
+                owner.retire_applied_output=true;
                 owner.pending_commit = std::move(lock);
-            }
+            } else owner.admission_closed=false;
             return status;
         }
         Status shutdown() override {
-            std::lock_guard lock(owner.processing_mutex);
-            return owner.executor->shutdown();
+            std::unique_lock lock(owner.processing_mutex);
+            owner.admission_closed=true;
+            owner.executor->cancel_ready_tasks();
+            owner.drain_ready(lock);
+            const auto status=owner.executor->shutdown();
+            owner.admission_closed=false;
+            return status;
         }
     };
     std::unique_ptr<Runtime> delivery;
-    std::unique_ptr<application::GraphLifecycle> lifecycle;
-    std::unique_ptr<application::GraphLifecycleControlPort> runtime;
-    application::ProcessingCapabilities caps;
-    std::array<application::ControlSessionSlot, 1> slots_{};
-    std::unique_ptr<application::ProcessingControlService> service;
+    std::unique_ptr<graph_core::GraphLifecycle> lifecycle;
+    std::unique_ptr<graph_core::GraphLifecycleControlPort> runtime;
+    graph_core::ProcessingCapabilities caps;
+    std::array<graph_core::ControlSessionSlot, 1> slots_{};
+    std::unique_ptr<graph_core::ProcessingControlService> service;
     static constexpr std::size_t PersistWire = ControlWire, PersistArena = ControlArena;
     struct PersistenceBuffers {
         std::array<std::uint8_t, PersistWire + embedded_support::ProcessingPersistence::record_header_bytes> first{},
             second{};
         std::array<std::uint8_t, PersistWire> scratch{};
         alignas(std::max_align_t) std::array<std::byte, PersistArena> arena{}, staging{};
-        std::array<std::size_t, 2 * bdsp_protocol::numeric_control::device_limits().nodes> workspace{};
+        std::array<std::size_t, 2 * nc::device_limits().nodes> workspace{};
     };
     ColdWorkspace cold;
     nvs_handle_t nvs_handle = 0;
-    nc::CborCodec persistence_codec;
     std::unique_ptr<esp_idf_adapter::NvsProcessingStorage> storage;
-    struct StockPersistence final : application::ProcessingPersistencePort {
+    struct StockPersistence final : graph_core::ProcessingPersistencePort {
         Device &owner;
         explicit StockPersistence(Device &d) : owner(d) {}
-        Status persist_applied(const application::ProcessingDTO &dto, std::uint64_t) override {
+        Status persist_applied(const graph_core::ProcessingDTO &dto, std::uint64_t) override {
             if (!dto.numeric)
                 return Status::invalid_argument;
             return owner.with_persistence([&](auto &persistence) { return persistence.save(*dto.numeric); });
         }
     } persistence_port{*this};
-    application::SessionIdentity local;
+    graph_core::SessionIdentity local;
     std::uint64_t request = 0;
-    application::ControlState state;
+    graph_core::ControlState state;
     nc::Capabilities advertised;
-    std::unique_ptr<control::numeric::ControlSession> control;
+    std::unique_ptr<nc::Session> control;
     embedded_support::SyntheticPipeline source;
     struct Subscription {
         domain::OwnedProcessingContract contract;
@@ -301,8 +343,8 @@ struct Device final : application::NumericGraphPreparationPort {
         limits.parameters = 32;
         return limits;
     }
-    control::numeric::SessionConfig session_config() {
-        control::numeric::SessionConfig config;
+    nc::SessionConfig session_config() {
+        nc::SessionConfig config;
         config.endpoint_authorized = true;
         config.device_identity = "numeric-esp32";
         config.client_identity = 2;
@@ -314,7 +356,7 @@ struct Device final : application::NumericGraphPreparationPort {
         config.read_chunk_bytes = 512;
         config.peer_budget_bytes = std::max<std::size_t>(96 * 1024, 4 * ControlWire);
         config.acquire_staging = [](void *context, std::size_t bytes, std::span<std::byte> &output) noexcept {
-            return static_cast<ColdWorkspace *>(context)->acquire(bytes, output);
+            return frames::Status(static_cast<ColdWorkspace *>(context)->acquire(bytes, output));
         };
         config.release_staging = [](void *context) noexcept { static_cast<ColdWorkspace *>(context)->release(); };
         config.staging_context = &cold;
@@ -322,6 +364,11 @@ struct Device final : application::NumericGraphPreparationPort {
     }
     void configure_runtime() {
         auto &r = effective.runtime;
+#ifdef BARELIEF_STREAMER_READY_WORKER
+        r.ready_task_node=CONFIG_STREAMER_READY_TASK_NODE;
+        r.ready_task_executor=&ready_worker;
+        r.drop_packet_on_ready_task_overload=true;
+#endif
         r.admission.max_text_bytes = 64;
         r.admission.max_owned_metadata_bytes=std::min(r.admission.max_owned_metadata_bytes,graph_metadata_ceiling);
         r.monotonic_nanoseconds = [](void *) noexcept { return std::uint64_t(esp_timer_get_time()) * 1000; };
@@ -330,7 +377,7 @@ struct Device final : application::NumericGraphPreparationPort {
         const auto m = r.resources;
         advertised.maximum = {m.maximum.plan_bytes, m.maximum.payload_bytes, m.maximum.scratch_bytes,
                               m.maximum.stack_bytes, m.max_peak_bytes};
-        caps.numeric = application::NumericProcessingCapabilities{capabilities(), {r.admission, r.resources,{}}};
+        caps.numeric = graph_core::NumericProcessingCapabilities{capabilities(), {r.admission, r.resources,{}}};
     }
     domain::NumericDeviceCapabilities capabilities() const noexcept {
         return {this, query_support, embedded_support::numeric_capabilities(effective).profile};
@@ -343,15 +390,15 @@ struct Device final : application::NumericGraphPreparationPort {
         if (node.kind == "SignalGenerator") {
             if (node.outputs.size() != 1)
                 return false;
-            const auto contract = node.outputs.front().contract.view();
-            const auto *numeric = std::get_if<signal_contracts::NumericContract>(&contract);
+            const auto contract = frames::describe(node.outputs.front().contract);
+            const auto *numeric = std::get_if<frames::NumericContract>(&contract);
             return numeric && numeric->clock.sample_rate == profile.sample_rate &&
                    numeric->shape.extents[0].minimum <= BlockSamples &&
                    numeric->shape.extents[0].maximum >= BlockSamples;
         }
         return node.role != domain::NodeRole::Source ||
                (node.kind == "AudioSource" && node.id == 0 && node.outputs.size() == 1 &&
-                signal_contracts::same_contract(node.outputs.front().contract.view(), source.input_contract()));
+                frames::same_contract(frames::describe(node.outputs.front().contract), source.input_frame_contract()));
     }
     static domain::ProcessingSupport query_support(const void *context, const domain::ResolvedProcessingNode &node,
                                                    const domain::ProcessingResourceProfile &resources) noexcept {
@@ -380,6 +427,8 @@ struct Device final : application::NumericGraphPreparationPort {
         gap = true;
     }
     ~Device() {
+        if(pending_commit.owns_lock())pending_commit.unlock();
+        if(delivery)delivery->shutdown();
         service.reset();
         storage.reset();
         if (nvs_handle)
@@ -403,26 +452,29 @@ struct Device final : application::NumericGraphPreparationPort {
         embedded_support::ProcessingPersistence persistence(
             *storage,
             {buffers->first, buffers->second, buffers->scratch, buffers->arena, buffers->staging, buffers->workspace},
-            persistence_codec, limits, effective.runtime.admission, capabilities());
+            limits, effective.runtime.admission, capabilities());
         return operation(persistence);
     }
-    void publish_state(const application::ControlState &projected) {
+    void publish_state(const graph_core::ControlState &projected) {
         state = projected;
         delivery_revision.store(state.graph_revision, std::memory_order_relaxed);
         delivery_epoch.store(state.epoch, std::memory_order_relaxed);
-        if (pending_commit.owns_lock())
+        if (pending_commit.owns_lock()) {
+            admission_closed=false;
             pending_commit.unlock();
+        }
+        if(std::exchange(retire_applied_output,false))fence();
     }
-    void publish_state(const application::ProcessingReply &reply) {
+    void publish_state(const graph_core::ProcessingReply &reply) {
         publish_state(reply.state);
     }
-    application::ProcessingReply submit(const application::ProcessingCommand &command) {
+    graph_core::ProcessingReply submit(const graph_core::ProcessingCommand &command) {
         // The stock adapter has one wire session. Bootstrap/maintenance borrow
         // its slot only while idle; prepared local ownership spans Prepare/Apply.
         if (!local.session) {
             const auto opened = service->open_session(1);
             if (!opened) {
-                application::ProcessingReply busy;
+                graph_core::ProcessingReply busy;
                 busy.state = state;
                 busy.error = opened.error;
                 busy.status = Status::would_block;
@@ -443,62 +495,37 @@ struct Device final : application::NumericGraphPreparationPort {
         std::lock_guard lock(processing_mutex);
         return executor->snapshot_preparation_base();
     }
-    Status register_candidate(const application::PreparedExecution &prepared,
+    Status register_candidate(const graph_core::PreparedExecution &prepared,
                               const dataflow_runtime::GraphExecutor::PreparationBase &base) {
         std::lock_guard lock(processing_mutex);
         return executor->register_prepared(prepared, base);
     }
-    Status validate_candidate_graph(const domain::NumericProcessingGraph& graph,const application::NumericRuntimeLimits& limits,const domain::NumericDeviceCapabilities& query) const {
-        std::array<std::size_t, 2 * bdsp_protocol::numeric_control::device_limits().nodes> workspace{};
-        domain::ProcessingGraphAdmission checked;
-        const auto result = domain::admit_processing_graph(graph, limits.admission, query, workspace, checked);
-        if (!result)
-            return result.error == domain::ProcessingError::ResourceLimit ||
-                           result.error == domain::ProcessingError::Limit
-                       ? Status::exhausted
-                       : Status::incompatible_contract;
-        return Status::ok;
+    Status prepare_numeric(const domain::NumericProcessingGraph &graph, const graph_core::NumericRuntimeLimits &limits,
+                           graph_core::PreparedExecution &prepared) override {
+        graph_core::ProcessingPreparationDefinition definition;
+        const auto result=graph_core::resolve_processing_graph(graph,limits,definition);
+        return result?prepare_resolved(definition,limits,prepared):result.status;
     }
-    Status prepare_numeric(const domain::NumericProcessingGraph &graph, const application::NumericRuntimeLimits &limits,
-                           application::PreparedExecution &prepared) override {
-        const auto admission = admit_candidate_link(graph);
+    Status prepare_resolved(const graph_core::ProcessingPreparationDefinition& definition,
+                            const graph_core::NumericRuntimeLimits& limits,graph_core::PreparedExecution& prepared) override {
+        const auto admission = admit_candidate_link(definition.configured());
         if (admission != Status::ok)
             return admission;
-        auto query = capabilities();
         const auto base = snapshot_base();
-        const auto charged = charge_retained_plan(base, query);
-        if (charged != Status::ok)
-            return charged;
-        const auto admitted=validate_candidate_graph(graph,limits,query);
-        if(admitted!=Status::ok)return admitted;
-        const auto status = executor->prepare_numeric_detached(graph, limits, base, prepared);
+        const auto status = executor->prepare_resolved_detached(definition, limits, base, prepared);
         if (status != Status::ok)
             return status;
         return register_candidate(prepared, base);
     }
     Status admit_candidate_link(const domain::NumericProcessingGraph &graph) const {
-        const auto packet_capacity = control && control->state() == control::ControlSessionState::Ready
+        const auto packet_capacity = control && control->state() == nc::SessionState::Ready
                                          ? control->packet_payload_capacity()
                                          : profile.packet_payload_capacity;
         const auto admitted = embedded_support::graph_link_admission(profile, graph, packet_capacity);
         if (admitted.status != Status::ok)
             return admitted.status;
-        if (!control::numeric::reply_envelope_fits(graph, control_limits(), advertised))
+        if (!nc::reply_envelope_fits(graph, control_limits(), advertised))
             return Status::exhausted;
-        return Status::ok;
-    }
-    Status charge_retained_plan(const dataflow_runtime::GraphExecutor::PreparationBase &base,
-                                domain::NumericDeviceCapabilities &query) const noexcept {
-        if (!base.plan)
-            return Status::ok;
-        const auto memory = base.plan->memory_requirements();
-        // Same immutable profile shares the silence pool across old/new plans.
-        // Full physical task stack is still charged once by query.
-        const auto retained = memory.state_bytes + memory.buffer_bytes + memory.scratch_bytes -
-                              effective.runtime.admission.frame.max_payload_bytes;
-        if (retained > SIZE_MAX - query.profile.retained_working_bytes)
-            return Status::overflow;
-        query.profile.retained_working_bytes += retained;
         return Status::ok;
     }
     Status prepare() {
@@ -518,7 +545,7 @@ struct Device final : application::NumericGraphPreparationPort {
             return activation;
         return configure_control(config);
     }
-    Status prepare_runtime(control::numeric::SessionConfig &config, std::size_t &cold_bytes) {
+    Status prepare_runtime(nc::SessionConfig &config, std::size_t &cold_bytes) {
         const auto budget = prepare_control_budget(config, cold_bytes);
         if (budget != Status::ok)
             return budget;
@@ -537,17 +564,17 @@ struct Device final : application::NumericGraphPreparationPort {
             return activation;
         return Status::ok;
     }
-    Status configure_control(control::numeric::SessionConfig &config) {
+    Status configure_control(nc::SessionConfig &config) {
         config.codec_limits = control_limits();
-        control = std::make_unique<control::numeric::ControlSession>(config, clock, service.get());
+        control = std::make_unique<nc::Session>(config, clock, service.get());
         control->set_command_commit_handler(
-            [](const application::ProcessingReply &reply, void *c) { static_cast<Device *>(c)->publish_state(reply); },
+            [](const graph_core::ProcessingReply &reply, void *c) { static_cast<Device *>(c)->publish_state(reply); },
             this);
-        control->set_packet_handler([](bdsp_protocol::PacketView p, void *c) { static_cast<Device *>(c)->packet(p); },
+        control->set_packet_handler([](graph_core::PacketView p, void *c) { static_cast<Device *>(c)->packet(p); },
                                     this);
         retire = false;
         discard_data = false;
-        return control->state() == control::ControlSessionState::Failed ? Status::exhausted : Status::ok;
+        return control->state() == nc::SessionState::Failed ? Status::exhausted : Status::ok;
     }
     std::optional<std::size_t> reserve_control_snapshots(std::size_t metadata_limit=SIZE_MAX) {
         caps.control.max_sessions = slots_.size();
@@ -555,7 +582,7 @@ struct Device final : application::NumericGraphPreparationPort {
         caps.control.max_graph_identity_bytes = 64;
         auto& metadata=caps.numeric->runtime.admission.max_owned_metadata_bytes;
         metadata=std::min(metadata,metadata_limit);
-        const auto snapshot_bytes = application::control_snapshot_bytes(caps);
+        const auto snapshot_bytes = graph_core::control_snapshot_bytes(caps);
         if (!snapshot_bytes)
             return {};
         caps.control.max_replay_bytes_per_session = *snapshot_bytes;
@@ -566,7 +593,7 @@ struct Device final : application::NumericGraphPreparationPort {
     std::size_t subscription_storage_bytes() const noexcept {
         // Active and prepared sessions share DATA buffers and immutable contract
         // owners. Their objects and copied graph/stream identities are distinct.
-        const auto identities=caps.control.max_graph_identity_bytes+effective.data.identity_bytes+2;
+        const auto identities=caps.control.max_graph_identity_bytes+data_limits.identity_bytes+2;
         return 2*(sizeof(Subscription)+sizeof(embedded_support::NumericSession)+identities);
     }
     void charge_control_storage(std::size_t persistent_bytes,std::size_t cold_bytes,std::size_t snapshot_bytes) {
@@ -574,22 +601,81 @@ struct Device final : application::NumericGraphPreparationPort {
         // the two max_frame_bytes owners already charged by Profile::admit.
         profile.adapter_bytes = sizeof(Device) - sizeof(slots_) - 2 * FrameBytes +
                                 BlockSamples * profile.channels * sizeof(float) + 8 * 1024 + 4096 + TaskStackBytes +
-                                2 * sizeof(StaticTask_t) + subscription_storage_bytes();
+                                2 * sizeof(StaticTask_t) + subscription_storage_bytes() + output_queue.pool.reserved_bytes();
         profile.control_bytes = persistent_bytes + cold_bytes + (slots_.size() + 1) * snapshot_bytes +
-                                sizeof(application::ProcessingControlService) + sizeof(application::GraphLifecycle) +
-                                sizeof(application::GraphLifecycleControlPort) +
+                                sizeof(graph_core::ProcessingControlService) + sizeof(graph_core::GraphLifecycle) +
+                                sizeof(graph_core::GraphLifecycleControlPort) +
                                 sizeof(dataflow_runtime::GraphExecutor) + sizeof(Runtime) +
                                 sizeof(esp_idf_adapter::NvsProcessingStorage) + 4096;
         effective = embedded_support::device_profile(profile);
+        data_limits = embedded_support::frame_data_limits(effective);
+    }
+    static bool detached_replacement_peak(const dataflow_runtime::PreparedGraph& plan,std::size_t& bytes) {
+        const auto admission=plan.numeric_admission();
+        if(!admission)return false;
+        const auto memory=plan.memory_requirements();
+        if(memory.state_bytes>SIZE_MAX-memory.buffer_bytes)return false;
+        const auto owned=memory.state_bytes+memory.buffer_bytes;
+        if(owned>SIZE_MAX-memory.scratch_bytes)return false;
+        const auto retained=owned+memory.scratch_bytes;
+        if(retained>(SIZE_MAX-admission->peak_bytes)/2)return false;
+        // Both the live context and its detached snapshot remain owned while
+        // the candidate is prepared. Keep both conservative old-plan charges.
+        bytes=admission->peak_bytes+2*retained;
+        return true;
+    }
+    struct StockGraphBudget {
+        std::size_t initial_peak=0,detached_peak=0,metadata_bytes=0;
+    };
+    static bool account_stock_task_stack(const dataflow_runtime::PreparedGraph& plan,StockGraphBudget& budget,std::size_t task_stack_bytes) {
+        const auto admission=plan.numeric_admission();
+        if(!admission)return false;
+        const auto stack=admission->resources.stack_bytes;
+        const auto extra=task_stack_bytes>stack?task_stack_bytes-stack:0;
+        if(budget.initial_peak>SIZE_MAX-extra || budget.detached_peak>SIZE_MAX-extra)return false;
+        budget.initial_peak+=extra;
+        budget.detached_peak+=extra;
+        return true;
+    }
+    bool stock_graph_budget(StockGraphBudget& budget) {
+        auto graph=embedded_support::default_processing_graph(profile,StreamId);
+        graph.graph_id.assign(caps.control.max_graph_identity_bytes,'g');
+        if(domain::processing_graph_owned_bytes(graph,effective.runtime.admission,budget.metadata_bytes)!=Status::ok)return false;
+        std::shared_ptr<const dataflow_runtime::PreparedGraph> plan;
+        std::unique_ptr<dataflow_runtime::RuntimeContext> context;
+        const auto status=dataflow_runtime::PreparedGraph::prepare_numeric(graph,effective.runtime,plan,context);
+        if(status!=Status::ok || !plan)return false;
+        const auto admission=plan->numeric_admission();
+        if(!admission || !detached_replacement_peak(*plan,budget.detached_peak))return false;
+        budget.initial_peak=admission->peak_bytes;
+        return account_stock_task_stack(*plan,budget,profile.task_stack_bytes);
+    }
+
+    bool stock_replacement_peak(std::size_t& bytes) {
+        StockGraphBudget budget;
+        if(!stock_graph_budget(budget))return false;
+        bytes=budget.detached_peak;
+        return true;
+    }
+
+    bool reserve_graph_metadata() {
+        const auto remaining_bytes=effective.runtime.admission.max_owned_metadata_bytes;
+        configure_runtime();
+        StockGraphBudget budget;
+        if(!stock_graph_budget(budget))return false;
+        constexpr auto metadata_owners=2*(std::tuple_size_v<decltype(slots_)>+1);
+        if(budget.metadata_bytes>remaining_bytes/metadata_owners)return false;
+        const auto execution_bytes=remaining_bytes-metadata_owners*budget.metadata_bytes;
+        const auto floor=budget.detached_peak<=execution_bytes?budget.detached_peak:budget.initial_peak;
+        if(floor>execution_bytes)return false;
+        // Keep admitted stock DTOs in every request/reply snapshot. Prefer a
+        // detached replacement reserve; viable initial graphs may use less.
+        graph_metadata_ceiling=std::min(GraphMetadataBytes,(remaining_bytes-floor)/metadata_owners);
+        return graph_metadata_ceiling>=budget.metadata_bytes;
     }
     Status reserve_graph_and_control(std::size_t persistent_bytes,std::size_t cold_bytes,std::size_t fixed_snapshot_bytes) {
         charge_control_storage(persistent_bytes,cold_bytes,fixed_snapshot_bytes);
-        // Each snapshot owns a request and independent reply DTO. Reserve those
-        // copies jointly with one processing DTO, never a whole-RAM ceiling for
-        // every owner. Fixed codec/service/adapter storage was charged first.
-        constexpr auto metadata_owners=2*(std::tuple_size_v<decltype(slots_)>+1)+1;
-        graph_metadata_ceiling=std::min(GraphMetadataBytes,effective.runtime.admission.max_owned_metadata_bytes/metadata_owners);
-        if(!graph_metadata_ceiling)return Status::exhausted;
+        if(!reserve_graph_metadata())return Status::exhausted;
         configure_runtime();
         const auto snapshot_bytes=reserve_control_snapshots();
         if(!snapshot_bytes)return Status::exhausted;
@@ -597,11 +683,11 @@ struct Device final : application::NumericGraphPreparationPort {
         if(embedded_support::admit(profile,std::char_traits<char>::length(StreamId)).status!=Status::ok)return Status::exhausted;
         configure_runtime();return Status::ok;
     }
-    Status prepare_control_budget(control::numeric::SessionConfig &config, std::size_t &cold_bytes) {
+    Status prepare_control_budget(nc::SessionConfig &config, std::size_t &cold_bytes) {
         const auto snapshot_bytes=reserve_control_snapshots(0);
         if(!snapshot_bytes)return Status::exhausted;
         config = session_config();
-        const auto session_bytes = control::numeric::ControlSession::storage_requirements(config);
+        const auto session_bytes = nc::Session::storage_requirements(config);
         if (!session_bytes)
             return Status::exhausted;
         config.storage_budget_bytes = session_bytes->persistent_bytes;
@@ -612,11 +698,11 @@ struct Device final : application::NumericGraphPreparationPort {
         auto &r = effective.runtime;
         executor = std::make_unique<dataflow_runtime::GraphExecutor>(r);
         delivery = std::make_unique<Runtime>(*this);
-        const application::NumericRuntimeLimits limits{r.admission, r.resources,{}};
+        const graph_core::NumericRuntimeLimits limits{r.admission, r.resources,{}};
         const auto query = capabilities();
-        lifecycle = std::make_unique<application::GraphLifecycle>(*this, *delivery, query, limits);
-        runtime = std::make_unique<application::GraphLifecycleControlPort>(*lifecycle);
-        caps.numeric = application::NumericProcessingCapabilities{query, limits};
+        lifecycle = std::make_unique<graph_core::GraphLifecycle>(*this, *delivery, query, limits);
+        runtime = std::make_unique<graph_core::GraphLifecycleControlPort>(*lifecycle);
+        caps.numeric = graph_core::NumericProcessingCapabilities{query, limits};
         if (cold.prepare(cold_bytes) != Status::ok)
             return Status::exhausted;
         if (source.prepare_source(profile, StreamId) != Status::ok)
@@ -624,7 +710,7 @@ struct Device final : application::NumericGraphPreparationPort {
         return Status::ok;
     }
     Status restore_graph(domain::NumericProcessingGraph &restored, Status &restore_status,
-                         application::ProcessingPersistencePort *&host_persistence) {
+                         graph_core::ProcessingPersistencePort *&host_persistence) {
         if (!host_persistence) {
             // Entrypoint owns NVS lifecycle. Never erase or repair a partition.
             if (nvs_flash_init() != ESP_OK || nvs_open("numeric", NVS_READWRITE, &nvs_handle) != ESP_OK)
@@ -640,38 +726,38 @@ struct Device final : application::NumericGraphPreparationPort {
         return Status::ok;
     }
     Status activate_graph(domain::NumericProcessingGraph &restored, Status restore_status,
-                          application::ProcessingPersistencePort *host_persistence) {
+                          graph_core::ProcessingPersistencePort *host_persistence) {
         caps.explicit_persist = true;
-        service = std::make_unique<application::ProcessingControlService>(*runtime, clock, caps, slots_,
+        service = std::make_unique<graph_core::ProcessingControlService>(*runtime, clock, caps, slots_,
                                                                           clock.now_ms() + 1, host_persistence);
-        submit(application::GetState{});
-        application::ProcessingDTO dto;
+        submit(graph_core::GetState{});
+        graph_core::ProcessingDTO dto;
         dto.numeric = restore_status == Status::ok ? std::move(restored)
                                                    : embedded_support::default_processing_graph(profile, StreamId);
-        auto reply = submit(application::PrepareProcessing{&dto});
+        auto reply = submit(graph_core::PrepareProcessing{&dto});
         if (!reply.accepted)
             return reply.status;
-        reply = submit(application::ApplyProcessing{reply.prepared_token, dto.numeric->graph_id});
+        reply = submit(graph_core::ApplyProcessing{reply.prepared_token, dto.numeric->graph_id});
         if (!reply.accepted)
             return reply.status;
         // No speculative Cartesian inventory. Prepare queries actual combinations.
         return Status::ok;
     }
-    bool valid_subscription_message(const nd::Message& selected,const application::SessionIdentity& identity) const {
-        return !(selected.kind != nd::Kind::Unavailable || selected.stamp.available || !selected.envelope.request ||
-            selected.envelope.request > UINT32_MAX || selected.envelope.nonce != control->nonce() ||
-            selected.envelope.session != identity.session || selected.envelope.delivery_epoch != identity.epoch ||
-            selected.envelope.revision != state.graph_revision || selected.envelope.delivery_sequence != 1 ||
-            !selected.envelope.delivery_generation || selected.stamp.generation ||
-            selected.envelope.delivery_generation<selection_generation ||
+    bool valid_subscription_message(const nd::Message& selected,const graph_core::SessionIdentity& identity) const {
+        return !(selected.kind != nd::Kind::Unavailable || selected.frame.stamp.available || !selected.delivery.request ||
+            selected.delivery.request > UINT32_MAX || selected.delivery.nonce != control->nonce() ||
+            selected.delivery.session != identity.session || selected.delivery.delivery_epoch != identity.epoch ||
+            selected.delivery.revision != state.graph_revision || selected.delivery.delivery_sequence != 1 ||
+            !selected.delivery.delivery_generation || selected.frame.stamp.generation ||
+            selected.delivery.delivery_generation<selection_generation ||
             !state.applied_numeric || selected.endpoint.graph != state.applied_numeric->graph_id ||
             selected.endpoint.direction != nd::Direction::Input);
     }
-    void packet(bdsp_protocol::PacketView packet) {
+    void packet(graph_core::PacketView packet) {
         if (packet.id != nd::SubscribeId || packet.payload.size() > FrameBytes || ack_pending || discard_data || pending_subscription)
             return;
         nd::Message selected;
-        if (!nd::decode(std::as_bytes(packet.payload), selected, buffers.arena(), effective.data))
+        if (!nd::decode(std::as_bytes(packet.payload), selected, buffers.arena(), data_limits))
             return;
         const auto identity = control->identity();
         if(!valid_subscription_message(selected,identity))return;
@@ -680,41 +766,41 @@ struct Device final : application::NumericGraphPreparationPort {
             return;
         select_subscription_output(selected,identity);
     }
-    bool select_node_subscription(const domain::ConfiguredProcessingNode& node,const nd::Message& selected,const application::SessionIdentity& identity) {
+    bool select_node_subscription(const domain::ConfiguredProcessingNode& node,const nd::Message& selected,const graph_core::SessionIdentity& identity) {
         for(const auto& port:node.inputs) {
-            if(port.id!=selected.endpoint.port || !signal_contracts::same_contract(port.contract.view(),selected.contract))continue;
+            if(port.id!=selected.endpoint.port || !frames::same_contract(frames::describe(port.contract),selected.contract))continue;
             install_subscription(selected,identity,node,port);return true;
         }
         return false;
     }
-    void select_subscription_output(const nd::Message& selected,const application::SessionIdentity& identity) {
+    void select_subscription_output(const nd::Message& selected,const graph_core::SessionIdentity& identity) {
         for(const auto& node:state.applied_numeric->nodes)
             if(node.id==selected.endpoint.node && node.kind=="NetworkOutput")
                 if(select_node_subscription(node,selected,identity))return;
     }
     bool begin_output_session(Subscription& next) {
         next.data = std::make_unique<embedded_support::NumericSession>(
-            embedded_support::Role::publisher, next.binding, buffers.spans(), effective.data,
+            embedded_support::Role::publisher, next.binding, buffers.spans(), data_limits,
             [](void *c, std::uint8_t id, std::span<const std::uint8_t> bytes) {
-                return static_cast<Device *>(c)->control->send_packet(id, bytes);
+                return Status(static_cast<Device *>(c)->control->send_packet(id, bytes));
             },
             this, control->packet_payload_capacity());
         // begin validates metadata and resets only the candidate's cursors. It
         // does not overwrite the shared encoded frame still owned by old DATA.
         return next.data->begin()==Status::ok;
     }
-    void install_subscription(const nd::Message& selected,const application::SessionIdentity& identity,const domain::ConfiguredProcessingNode& node,const domain::ProcessingPort& port) {
-        if(selected.envelope.delivery_generation==selection_generation) {
+    void install_subscription(const nd::Message& selected,const graph_core::SessionIdentity& identity,const domain::ConfiguredProcessingNode& node,const domain::ProcessingPort& port) {
+        if(selected.delivery.delivery_generation==selection_generation) {
             if(same_subscription(selected))ack_pending=true;
             return;
         }
         auto next=std::make_unique<Subscription>();
         next->contract=port.contract;next->graph=state.applied_numeric->graph_id;
-        next->stream=std::string(selected.stamp.stream_id);next->generation=selected.envelope.delivery_generation;
-        next->binding = {{{std::uint32_t(selected.envelope.request), 1},
+        next->stream=std::string(selected.frame.stamp.stream_id);next->generation=selected.delivery.delivery_generation;
+        next->binding = {{{std::uint32_t(selected.delivery.request), 1},
                     {next->graph, node.id, nd::Direction::Input, port.id},
                     next->stream,
-                    next->contract.view(),
+                    frames::describe(next->contract),
                     {},
                     selected.values},
                    {nd::PayloadVersion, unsigned(nd::Feature::Numeric)},
@@ -729,15 +815,15 @@ struct Device final : application::NumericGraphPreparationPort {
     }
     bool same_subscription(const nd::Message& selected) const {
         const auto& old=binding.binding;
-        return data && old.reference.binding==selected.envelope.request &&
+        return data && old.reference.binding==selected.delivery.request &&
             old.endpoint.graph==selected.endpoint.graph && old.endpoint.node==selected.endpoint.node &&
             old.endpoint.direction==selected.endpoint.direction && old.endpoint.port==selected.endpoint.port &&
-            old.stream==selected.stamp.stream_id && old.values==selected.values &&
-            signal_contracts::same_contract(old.contract,selected.contract);
+            old.stream==selected.frame.stamp.stream_id && old.values==selected.values &&
+            frames::same_contract(old.contract,selected.contract);
     }
     void discard_queued_outputs() {
-        signal_contracts::OwnedDataFrame frame;domain::NodeId node;domain::PortId port;
-        dataflow_runtime::DeliveryStamp delivery;
+        frames::OwnedFrame frame;domain::NodeId node;domain::PortId port;
+        graph_core::frames::Delivery delivery;
         while(output_queue.pop(frame,node,port,delivery)){}
     }
     void advance_subscription() {
@@ -760,9 +846,9 @@ struct Device final : application::NumericGraphPreparationPort {
         ack.kind = nd::Kind::Unavailable;
         ack.endpoint = binding.binding.endpoint;
         ack.contract = binding.binding.contract;
-        ack.stamp.available = false;
-        ack.stamp.stream_id = binding.binding.stream;
-        ack.envelope = {binding.nonce,
+        ack.frame.stamp.available = false;
+        ack.frame.stamp.stream_id = binding.binding.stream;
+        ack.delivery = {binding.nonce,
                         binding.session,
                         1,
                         binding.publisher_epoch,
@@ -775,7 +861,7 @@ struct Device final : application::NumericGraphPreparationPort {
         if (!ack_pending || !data)
             return;
         const auto ack=acknowledgement_message();
-        const auto result = nd::encode(ack, buffers.handshake, buffers.handshake_scratch, effective.data);
+        const auto result = nd::encode(ack, buffers.handshake, buffers.handshake_scratch, data_limits);
         if (!result) {
             fence();
             return;
@@ -785,35 +871,71 @@ struct Device final : application::NumericGraphPreparationPort {
     void send_acknowledgement(std::size_t bytes) {
         const auto sent = control->send_packet(
             nd::AckId, {reinterpret_cast<const std::uint8_t *>(buffers.handshake.data()), bytes});
-        if (sent == Status::ok)
+        if (sent == frames::Status::ok)
             ack_pending = false;
-        else if (sent != Status::would_block)
+        else if (sent != frames::Status::would_block)
             fence();
     }
-    void record_processing_status(Status status) noexcept {
-        if (status == Status::ok)
+    void record_processing_status(frames::Status status) noexcept {
+        if (status == frames::Status::ok)
             processed_frames.fetch_add(1, std::memory_order_relaxed);
         else {
             processing_errors.fetch_add(1, std::memory_order_relaxed);
             last_processing_error.store(status, std::memory_order_relaxed);
         }
     }
-    void process(const signal_contracts::DataFrameView &input) noexcept {
+    void commit_ready_locked() noexcept {
+        const auto* context=executor->context();
+        if(!context)return;
+        const auto before=context->failed_ready_task_commits();
+        executor->commit_frames(frame_delivery(),frame_callbacks());
+        const auto failed=context->failed_ready_task_commits()-before;
+        if(failed) {
+            failed_ready_commits.fetch_add(failed,std::memory_order_relaxed);
+            last_ready_commit_error.store(frames::Status(context->last_ready_task_commit_error()),std::memory_order_relaxed);
+        }
+    }
+    void drain_ready(std::unique_lock<std::mutex>& lock) {
+        auto* context=executor->context();
+        auto* queue=context?context->ready_task_queue():nullptr;
+        while(queue && !queue->empty()) {
+            commit_ready_locked();
+            if(queue->empty())return;
+            lock.unlock();
+            vTaskDelay(1);
+            lock.lock();
+        }
+    }
+    frames::Delivery frame_delivery() const noexcept {
+        return {delivery_revision.load(std::memory_order_relaxed),delivery_epoch.load(std::memory_order_relaxed)};
+    }
+    frames::Callbacks frame_callbacks() noexcept {return {nullptr,enqueue_frame,nullptr,this};}
+    void process(const frames::View &input) noexcept {
         std::lock_guard lock(processing_mutex);
-        if (!executor->running())
+        if (admission_closed || !executor->running())
             return;
         const auto *graph = executor->plan()->numeric_definition();
         if (!graph || std::none_of(graph->nodes.begin(), graph->nodes.end(),
                                    [](const auto &node) { return node.id == 0 && node.kind == "AudioSource"; }))
             return;
         const auto began = esp_timer_get_time();
-        const auto status = executor->process_numeric_ports(
-            0, input,
-            {delivery_revision.load(std::memory_order_relaxed), delivery_epoch.load(std::memory_order_relaxed)},
-            {nullptr, enqueue_output, nullptr, this});
-        record_processing_status(status);
+        process_pcm(input);
         const auto elapsed = std::uint64_t(esp_timer_get_time() - began);
         record_processing_time(elapsed);
+    }
+    void process_pcm(const frames::View& input) noexcept {
+        const auto before=ready_pcm_drops();
+        const auto status=executor->process_frame(0,domain::processing_output,input,frame_delivery(),frame_callbacks());
+        if(!record_ready_pcm_drops(before))record_processing_status(status);
+    }
+    std::uint64_t ready_pcm_drops() const noexcept {
+        const auto* context=executor->context();
+        return context?context->dropped_ready_task_packets():0;
+    }
+    bool record_ready_pcm_drops(std::uint64_t before) noexcept {
+        const auto dropped=ready_pcm_drops()-before;
+        if(dropped)dropped_ready_pcm.fetch_add(dropped,std::memory_order_relaxed);
+        return dropped!=0;
     }
     void record_processing_time(std::uint64_t elapsed) noexcept {
         processing_us.fetch_add(elapsed, std::memory_order_relaxed);
@@ -827,16 +949,18 @@ struct Device final : application::NumericGraphPreparationPort {
         if (!executor->running() || clock_sequence == UINT64_MAX ||
             clock_samples > std::uint64_t(INT64_MAX) - BlockSamples)
             return;
-        const auto event = next_clock_stamp();
-        const dataflow_runtime::DeliveryStamp delivery{event.graph_revision, event.epoch};
-        const dataflow_runtime::NumericRuntimeCallbacks callbacks{nullptr, enqueue_output, nullptr, this};
+        auto event=next_clock_stamp();
+        clock_samples+=BlockSamples;
+        if(admission_closed){clock_discontinuity=true;return;}
+        event.discontinuity=std::exchange(clock_discontinuity,false);
+        const graph_core::frames::Delivery delivery{event.graph_revision, event.epoch};
+        const auto callbacks=frame_callbacks();
         const auto *graph = executor->plan()->numeric_definition();
         if (graph)
             advance_clocks(*graph, missing_input, event, delivery, callbacks);
-        clock_samples += BlockSamples;
     }
-    signal_contracts::FrameStamp next_clock_stamp() noexcept {
-        signal_contracts::FrameStamp event;
+    frames::Stamp next_clock_stamp() noexcept {
+        frames::Stamp event;
         event.sequence = event.source_sequence = ++clock_sequence;
         event.epoch = event.producer_epoch = delivery_epoch.load(std::memory_order_relaxed);
         event.generation = event.epoch;
@@ -847,18 +971,23 @@ struct Device final : application::NumericGraphPreparationPort {
         event.stream_id = "esp32-clock";
         return event;
     }
-    static void enqueue_output(void *context, const dataflow_runtime::NumericPortFrameView &out) noexcept {
-        auto &owner = *static_cast<Device *>(context);
-        if (owner.selected_endpoint.load(std::memory_order_acquire) ==
-            ((std::uint64_t(std::uint32_t(out.identity.node)) << 16) | out.identity.port))
-            owner.output_queue.push(out.frame, owner.effective.data.frame, out.identity.node, out.identity.port,
-                                    out.delivery);
+    static void enqueue_frame(void* context,const frames::PortFrame& out) noexcept {
+        auto& owner=*static_cast<Device*>(context);
+        const auto selected=(std::uint64_t(std::uint32_t(out.node))<<16)|out.port;
+        if(owner.selected_endpoint.load(std::memory_order_acquire)==selected)
+            owner.output_queue.push(out.frame,out.node,out.port,out.delivery);
+    }
+    frames::Status advance_missing_pcm(domain::NodeId node,const frames::Stamp& event,const frames::Delivery& delivery,
+                                       const frames::Callbacks& callbacks) noexcept {
+        const auto before=ready_pcm_drops();
+        const auto status=executor->advance_missing_frame(node,event,delivery,callbacks);
+        return record_ready_pcm_drops(before)?frames::Status::ok:status;
     }
     void advance_clocks(const domain::NumericProcessingGraph &graph, bool missing_input,
-                        const signal_contracts::FrameStamp &event, const dataflow_runtime::DeliveryStamp &delivery,
-                        const dataflow_runtime::NumericRuntimeCallbacks &callbacks) noexcept {
-        auto observe = [&](Status status) {
-            if (status != Status::ok) {
+                        const frames::Stamp &event, const graph_core::frames::Delivery &delivery,
+                        const frames::Callbacks &callbacks) noexcept {
+        auto observe = [&](frames::Status status) {
+            if (status != frames::Status::ok) {
                 processing_errors.fetch_add(1, std::memory_order_relaxed);
                 last_processing_error.store(status, std::memory_order_relaxed);
             }
@@ -866,39 +995,36 @@ struct Device final : application::NumericGraphPreparationPort {
         if (missing_input)
             for (const auto &node : graph.nodes)
                 if (node.kind == "AudioSource" && node.id == 0)
-                    observe(executor->advance_unavailable_source(node.id, event, delivery, callbacks));
+                    observe(advance_missing_pcm(node.id,event,delivery,callbacks));
         for (const auto &node : graph.nodes)
             if (node.kind == "SampleClock")
-                observe(executor->process_clock(node.id, event, delivery, callbacks));
+                observe(executor->process_frame_clock(node.id, event, delivery, callbacks));
     }
     void transmit_outputs() {
         for (std::size_t i = 0; i < OutputQueue::Capacity; ++i) {
-            signal_contracts::OwnedDataFrame retained;
+            frames::OwnedFrame retained;
             domain::NodeId node;
             domain::PortId port;
-            dataflow_runtime::DeliveryStamp delivery;
+            graph_core::frames::Delivery delivery;
             if (!output_queue.pop(retained, node, port, delivery))
                 break;
             transmit_output(retained.view(), node, port, delivery);
         }
     }
-    nd::Message output_message(const signal_contracts::DataFrameView& frame) const {
+    nd::Message output_message(const frames::View& frame) const {
         nd::Message message;
-        message.endpoint = binding.binding.endpoint;
-        message.contract = binding.binding.contract;
-        message.stamp = frame.stamp;
-        message.stamp.stream_id = binding.binding.stream;
-        message.stamp.discontinuity |= gap;
-        message.kind = message.stamp.available ? nd::Kind::Frame : nd::Kind::Unavailable;
-        message.envelope.delivery_generation = message.stamp.generation;
-        if (message.stamp.available)
-            if (const auto *numeric = std::get_if<signal_contracts::NumericView>(&frame.payload))
-                message.numeric = {numeric->storage, numeric->planes,      numeric->actual,
-                                   numeric->ring,    numeric->coordinates, numeric->semantic_silence};
+        message.endpoint=binding.binding.endpoint;
+        message.contract=binding.binding.contract;
+        message.values=binding.binding.values;
+        message.frame=frame;
+        message.frame.stamp.stream_id=binding.binding.stream;
+        message.frame.stamp.discontinuity|=gap;
+        message.kind=frame.stamp.available ? nd::Kind::Frame : nd::Kind::Unavailable;
+        message.delivery.delivery_generation=frame.stamp.generation;
         return message;
     }
-    void transmit_output(const signal_contracts::DataFrameView &frame, domain::NodeId node, domain::PortId port,
-                         const dataflow_runtime::DeliveryStamp &delivery) {
+    void transmit_output(const frames::View& frame,domain::NodeId node,domain::PortId port,
+                         const frames::Delivery& delivery) {
         if (!data || pending_subscription || ack_pending || retire || discard_data || node != binding.binding.endpoint.node ||
             port != binding.binding.endpoint.port || delivery.graph_revision != state.graph_revision ||
             delivery.epoch != state.epoch)
@@ -915,7 +1041,7 @@ struct Device final : application::NumericGraphPreparationPort {
     void report_nodes() {
         // Bounded telemetry snapshot. Host callback runs after serialized access,
         // so diagnostics never call arbitrary firmware code while holding DSP.
-        std::array<dataflow_runtime::NodeStats, 8> stats{};
+        std::array<graph_core::frames::NodeStats, 8> stats{};
         std::size_t count = 0;
         {
             std::lock_guard lock(processing_mutex);
@@ -935,35 +1061,54 @@ struct Device final : application::NumericGraphPreparationPort {
 std::unique_ptr<Device> device;
 StaticTask_t acquisition_control;
 std::unique_ptr<StackType_t[]> acquisition_stack;
+std::atomic_bool acquisition_stopping=false,acquisition_stopped=false;
+void acquire_source(Device& d) {
+#ifdef CONFIG_STREAMER_EXTERNAL_PCM
+    frames::View input;
+    const auto received=streamer_host_read_pcm(&input);
+    if(received==frames::Status::ok)d.process(input);
+    d.tick_clocks(received!=frames::Status::ok);
+#else
+    d.source.tick_frame(
+        [](void* context,const frames::View& source){static_cast<Device*>(context)->process(source);},&d);
+    d.tick_clocks(false);
+#endif
+}
+void advance_acquisition_deadline(const embedded_support::Profile& profile,std::int64_t& next,
+    std::uint64_t& remainder) {
+    // Absolute sample deadlines retain fractional periods across task wakes.
+    next+=BlockSamples*1000000LL/profile.sample_rate;
+    remainder+=BlockSamples*1000000LL%profile.sample_rate;
+    if(remainder>=profile.sample_rate){
+        next+=remainder/profile.sample_rate;
+        remainder%=profile.sample_rate;
+    }
+}
 void acquire(void *) {
     auto &d = *device;
+#ifdef BARELIEF_STREAMER_READY_WORKER
+    d.ready_worker.attach_owner();
+#endif
     auto next = esp_timer_get_time();
     std::uint64_t remainder = 0;
-    for (;;) {
+    while(!acquisition_stopping.load(std::memory_order_acquire)) {
+#ifdef BARELIEF_STREAMER_READY_WORKER
+        {std::lock_guard lock(d.processing_mutex);if(!d.admission_closed)d.commit_ready_locked();}
+#endif
         const auto now = esp_timer_get_time();
         if (now >= next) {
-#ifdef CONFIG_STREAMER_EXTERNAL_PCM
-            signal_contracts::DataFrameView input;
-            const auto received = streamer_host_read_pcm(&input);
-            if (received == Status::ok)
-                d.process(input);
-            d.tick_clocks(received != Status::ok);
-#else
-            d.source.tick_source(
-                [](void *c, const nd::Message &source) { static_cast<Device *>(c)->process(source.frame_view()); }, &d);
-            d.tick_clocks(false);
-#endif
-            // Absolute sample deadlines preserve fractional periods and cannot
-            // accumulate transport/task wake-up drift.
-            next += BlockSamples * 1000000LL / d.profile.sample_rate;
-            remainder += BlockSamples * 1000000LL % d.profile.sample_rate;
-            if (remainder >= d.profile.sample_rate) {
-                next += remainder / d.profile.sample_rate;
-                remainder %= d.profile.sample_rate;
-            }
+            acquire_source(d);
+            advance_acquisition_deadline(d.profile,next,remainder);
         }
+#ifdef BARELIEF_STREAMER_READY_WORKER
+        ulTaskNotifyTake(pdTRUE,1);
+#else
         vTaskDelay(1);
+#endif
     }
+    acquisition_stopped.store(true,std::memory_order_release);
+    // Startup owns the task handle and deletes it after the DSP worker joins.
+    for(;;)vTaskDelay(portMAX_DELAY);
 }
 StaticTask_t task_control;
 std::unique_ptr<StackType_t[]> task_stack;
@@ -1102,9 +1247,26 @@ struct WorkerConnection {
     esp_idf_adapter::TcpTransport tcp{};
     esp_idf_adapter::UartTransport uart{};
     QueueHandle_t events = nullptr;
-    bdsp_protocol::ByteTransport *transport = &tcp;
+    graph_core::ByteTransport *transport = &tcp;
     int descriptor = -1;
     std::uint64_t fence_at = 0, reconnect_at = 0, report_at = 0;
+    bool install_uart_driver() {
+#ifdef CONFIG_STREAMER_UART
+        if(uart_driver_install(UART_NUM_1,8192,0,8,&events,0)!=ESP_OK)return false;
+#ifdef CONFIG_STREAMER_UART_RX_FULL_THRESHOLD
+        constexpr auto threshold=CONFIG_STREAMER_UART_RX_FULL_THRESHOLD;
+#else
+        constexpr auto threshold=120;
+#endif
+        if(uart_set_rx_full_threshold(UART_NUM_1,threshold)==ESP_OK)return true;
+        uart_driver_delete(UART_NUM_1);
+        events=nullptr;
+        return false;
+#else
+        return false;
+#endif
+    }
+
     void initialize_uart() {
 #ifdef CONFIG_STREAMER_UART
         uart_config_t config{};
@@ -1116,8 +1278,7 @@ struct WorkerConnection {
         config.source_clk = UART_SCLK_DEFAULT;
         if (uart_param_config(UART_NUM_1, &config) != ESP_OK ||
             uart_set_pin(UART_NUM_1, CONFIG_STREAMER_UART_TX, CONFIG_STREAMER_UART_RX, UART_PIN_NO_CHANGE,
-                         UART_PIN_NO_CHANGE) != ESP_OK ||
-            uart_driver_install(UART_NUM_1, 8192, 0, 8, &events, 0) != ESP_OK)
+                         UART_PIN_NO_CHANGE) != ESP_OK || !install_uart_driver())
             report_uart_setup_failure();
 #endif
     }
@@ -1136,6 +1297,9 @@ struct WorkerConnection {
                                             d.output_queue.dropped.load(std::memory_order_relaxed));
             streamer_host_report_processing_errors(d.processing_errors.load(std::memory_order_relaxed),
                                                    d.last_processing_error.load(std::memory_order_relaxed));
+            streamer_host_report_ready_tasks(d.dropped_ready_pcm.load(std::memory_order_relaxed),
+                                             d.failed_ready_commits.load(std::memory_order_relaxed),
+                                             d.last_ready_commit_error.load(std::memory_order_relaxed));
             d.report_nodes();
         }
     }
@@ -1143,14 +1307,14 @@ struct WorkerConnection {
         if (!d.discard_data)
             return;
         const auto discarded = d.control->discard_outbound_data();
-        if (discarded == Status::ok)
+        if (discarded == frames::Status::ok)
             d.discard_data = false;
-        else if (discarded != Status::would_block)
+        else if (discarded != frames::Status::would_block)
             d.retire = true;
     }
     bool flush_retiring_reply() {
-        if (!d.retire || transport->state() != bdsp_protocol::TransportState::connected ||
-            d.control->state() == control::ControlSessionState::Failed)
+        if (!d.retire || transport->state() != graph_core::TransportState::Connected ||
+            d.control->state() == nc::SessionState::Failed)
             return true;
         // Finish the accepted CONTROL reply while acquisition/processing continues.
         if (!fence_at)
@@ -1162,8 +1326,8 @@ struct WorkerConnection {
         return false;
     }
     bool disconnected() const noexcept {
-        return transport->state() != bdsp_protocol::TransportState::connected ||
-               d.control->state() == control::ControlSessionState::Failed || d.retire;
+        return transport->state() != graph_core::TransportState::Connected ||
+               d.control->state() == nc::SessionState::Failed || d.retire;
     }
     bool reconnect() {
         d.fence();
@@ -1190,7 +1354,7 @@ struct WorkerConnection {
                 return false;
             }
             reconnect_at = d.clock.now_ms() + 100;
-            if (uart_driver_install(UART_NUM_1, 8192, 0, 8, &events, 0) != ESP_OK) {
+            if (!install_uart_driver()) {
                 vTaskDelay(1);
                 return false;
             }
@@ -1204,7 +1368,7 @@ struct WorkerConnection {
             return false;
         uart_flush_input(UART_NUM_1);
         xQueueReset(events);
-        if (uart.attach(UART_NUM_1, events) != Status::ok) {
+        if (uart.attach(UART_NUM_1, events) != graph_core::frames::Status::ok) {
             vTaskDelay(1);
             return false;
         }
@@ -1224,7 +1388,7 @@ struct WorkerConnection {
             vTaskDelay(1);
             return false;
         }
-        if (tcp.attach(descriptor) != Status::ok) {
+        if (tcp.attach(descriptor) != graph_core::frames::Status::ok) {
             streamer_host_release_socket(descriptor);
             descriptor = -1;
             return false;
@@ -1235,7 +1399,7 @@ struct WorkerConnection {
     void poll_connected() {
         const auto status = d.control->poll(*transport);
         d.publish_state(d.service->observe_state());
-        if (status != Status::ok && status != Status::would_block) {
+        if (status != frames::Status::ok && status != frames::Status::would_block) {
             d.retire = true;
             return;
         }
@@ -1295,7 +1459,23 @@ bool prepare_task_storage() {
     release_task_storage();
     return false;
 }
+void stop_failed_startup(TaskHandle_t producer) {
+    acquisition_stopping.store(true,std::memory_order_release);
+    if(device->delivery)device->delivery->shutdown();
+#ifdef BARELIEF_STREAMER_READY_WORKER
+    // A completion may already have loaded the acquisition task handle.
+    // Keep that task alive until no DSP worker can still notify it.
+    device->ready_worker.stop();
+#endif
+    while(!acquisition_stopped.load(std::memory_order_acquire))vTaskDelay(1);
+    vTaskDelete(producer);
+}
 void start_tasks() {
+#ifdef BARELIEF_STREAMER_READY_WORKER
+    if(!device->ready_worker.start()){
+        report_task_creation_failure();release_task_storage();return;
+    }
+#endif
     const auto producer = xTaskCreateStatic(acquire, "numeric-acquisition", AcquisitionStackBytes, nullptr, 6,
                                             acquisition_stack.get(), &acquisition_control);
     if (!producer) {
@@ -1304,7 +1484,7 @@ void start_tasks() {
         return;
     }
     if (!xTaskCreateStatic(worker, "numeric-device", TaskStackBytes, nullptr, 5, task_stack.get(), &task_control)) {
-        vTaskDelete(producer);
+        stop_failed_startup(producer);
         report_task_creation_failure();
         release_task_storage();
     }

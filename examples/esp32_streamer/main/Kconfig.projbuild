@@ -60,6 +60,10 @@ config STREAMER_CONTROL_ARENA_KIB
 config STREAMER_EXTERNAL_PCM
     bool "Use explicit host I2S/Bluetooth PCM hook instead of synthetic tones"
     default n
+config STREAMER_READY_TASK_NODE
+    int "Asynchronous DSP pilot node ID (-1 disables the worker)"
+    range -1 2147483647
+    default -1
 config STREAMER_UART_TX
     int "UART1 TX pin"
     default 17
@@ -70,6 +74,10 @@ config STREAMER_UART_BAUD
     int "UART 8N1 baud (raw profile needs conservative wire budget)"
     range 115200 4000000
     default 2000000
+config STREAMER_UART_RX_FULL_THRESHOLD
+    int "UART RX FIFO interrupt threshold (bytes)"
+    range 1 127
+    default 120
 config STREAMER_TCP_BUDGET
     int "Explicit TCP bytes per second budget"
     range 1 10000000

@@ -21,7 +21,9 @@ struct NumericDesktopHost::Impl {
  NumericRoutingAdapter* routing=nullptr;std::unique_ptr<AggregatorClient> registry;
  std::unique_ptr<NumericControlServer> server;
  mutable std::mutex mutex;EngineSnapshot cache;QString cached_network_warning;bool pending=false,retired=false,snapshot_dirty=true;
- std::size_t outstanding=0;std::array<quint64,128> submitted{};std::uint64_t data_generation=0;
+ struct SubmittedRequest {quint64 endpoint_id=0,public_id=0;};
+ std::size_t outstanding=0;std::array<SubmittedRequest,128> submitted{};quint64 next_public_id=0;
+ std::uint64_t data_generation=0;
  std::atomic<PortDeliveryMode> delivery_mode{PortDeliveryMode::Unsupported};
  NumericDeliveryMailbox<EngineReply,128> replies;
  // GUI leases cannot exhaust the engine's128-slot arena and starve network
@@ -49,11 +51,19 @@ struct NumericDesktopHost::Impl {
  explicit Impl(NumericDesktopHost& target):owner(target){worker->moveToThread(&thread);QObject::connect(&thread,&QThread::finished,worker,&QObject::deleteLater);thread.start();}
  template<class F> void call(F&& f)const{if(QThread::currentThread()==&thread)f();else QMetaObject::invokeMethod(worker,std::forward<F>(f),Qt::BlockingQueuedConnection);}
  void schedule_locked(){if(pending||retired)return;pending=true;QMetaObject::invokeMethod(&owner,[this]{drain();},Qt::QueuedConnection);}
+ void fence_pending_graph() {
+  ++data_generation;frames.clear();histories.clear();history_snapshots.clear();
+  history_resync=!selected.empty();resync_all=history_resync;resync_endpoints.clear();
+  if(history_resync)schedule_locked();
+ }
  void update_cache_locked(EngineSnapshot value,QString warning){
-  if(value.epoch!=cache.epoch||value.graph_revision!=cache.graph_revision||
-      (value.statuses.value("analyzer").state==State::Stopped&&cache.statuses.value("analyzer").state!=State::Stopped)){
-   ++data_generation;frames.clear();histories.clear();history_snapshots.clear();history_resync=false;
-   resync_all=false;resync_endpoints.clear();
+  const auto analyzer=value.statuses.value("analyzer").state;
+  const bool graph_changed=value.epoch!=cache.epoch||value.graph_revision!=cache.graph_revision;
+  const bool stopped=analyzer==State::Stopped&&cache.statuses.value("analyzer").state!=State::Stopped;
+  if(graph_changed||stopped){
+   ++data_generation;frames.clear();histories.clear();history_snapshots.clear();
+   history_resync=graph_changed&&analyzer!=State::Stopped&&!selected.empty();
+   resync_all=history_resync;resync_endpoints.clear();
    std::fill(preview_service_age.begin(),preview_service_age.end(),0);preview_service_serial=0;
   }cache=std::move(value);cached_network_warning=std::move(warning);snapshot_dirty=true;
  }
@@ -64,9 +74,22 @@ struct NumericDesktopHost::Impl {
  void publish(EngineReply value){auto live=endpoint->snapshot();auto warning=endpoint->network_warning();
   std::lock_guard lock(mutex);update_cache_locked(std::move(live),std::move(warning));
   if(value.request_id==resync_request){resync_request=0;resync_inflight=false;schedule_locked();return;}
-  const auto id=std::find(submitted.begin(),submitted.end(),value.request_id);if(id==submitted.end())return;*id=0;
+  const auto id=std::find_if(submitted.begin(),submitted.end(),[&](const auto& entry){return entry.endpoint_id==value.request_id;});
+  if(id==submitted.end())return;
+  value.request_id=id->public_id;*id={};
   // Every admitted request retains its reserved, correlated completion.
   replies.push(std::move(value));schedule_locked();
+ }
+ void dispatch(quint64 request_id,EngineCommand command) {
+  const auto endpoint_id=endpoint->submit(std::move(command));
+  if(endpoint_id){
+   const auto slot=std::find_if(submitted.begin(),submitted.end(),[](const auto& entry){return !entry.endpoint_id;});
+   *slot={endpoint_id,request_id};
+   return;
+  }
+  std::lock_guard lock(mutex);
+  replies.push({request_id,false,QStringLiteral("Application endpoint rejected dispatch"),cache});
+  schedule_locked();
  }
  std::size_t selected_index(const EndpointIdentity& id) const {
   const auto at=std::lower_bound(selected.begin(),selected.end(),id);
@@ -113,7 +136,7 @@ struct NumericDesktopHost::Impl {
     const auto& selectedEndpoint=query.endpoints[query.next];
     DeliveredNumericFrame full;std::uint64_t ordinal=0,filled_count=0;bool explicit_history=false;
     const auto status=local->query_numeric(selectedEndpoint,full,&ordinal,&filled_count,&explicit_history);
-    if(status!=signal_contracts::Status::ok&&status!=signal_contracts::Status::unavailable)return true;
+    if(status!=SessionStatus::ok&&status!=SessionStatus::unavailable)return true;
     std::lock_guard lock(mutex);
     if(retired||query.generation!=data_generation)return false;
     if(!history_snapshots.push({std::move(full),ordinal,filled_count,explicit_history}))return false;
@@ -164,7 +187,7 @@ struct NumericDesktopHost::Impl {
   return generation==data_generation&&snapshot.frame.delivery.epoch==cache.epoch&&
          snapshot.frame.delivery.graph_revision==cache.graph_revision&&cache.statuses.value("analyzer").state!=State::Stopped;
  }
- bool accept_history_resume_baseline(const HistorySnapshot& snapshot,const signal_contracts::FrameStamp& stamp) {
+ bool accept_history_resume_baseline(const HistorySnapshot& snapshot,const SessionFrameStamp& stamp) {
   auto found=std::find_if(resumed_ordinals.begin(),resumed_ordinals.end(),[&](const auto& item){return item.endpoint==snapshot.frame.context->endpoint;});
   if(found!=resumed_ordinals.end()&&found->producer_epoch==stamp.producer_epoch&&found->generation==stamp.generation&&
      !stamp.discontinuity&&snapshot.ordinal<found->ordinal)return false;
@@ -174,13 +197,12 @@ struct NumericDesktopHost::Impl {
  }
  void restore_history_snapshot(HistorySnapshot snapshot,std::uint64_t generation,const DrainHandlers& handlers) {
   if(!current_history_snapshot(generation,snapshot)||!snapshot.frame.context||!snapshot.frame.frame)return;
-  const auto value=snapshot.frame.frame.view();
-  const auto* numeric=std::get_if<signal_contracts::NumericView>(&value.payload);
-  if(!snapshot.explicit_history && (!numeric || !numeric->ring.capacity)){
+  const auto numeric=snapshot.frame.frame.description();
+  if(!snapshot.explicit_history && (!numeric || !numeric->ring_history)){
    if(handlers.frame&&handlers.frame_version==frame_generation)handlers.frame(std::move(snapshot.frame));
    return;
   }
-  if(!accept_history_resume_baseline(snapshot,value.stamp))return;
+  if(!accept_history_resume_baseline(snapshot,snapshot.frame.frame.stamp()))return;
   if(handlers.history_snapshot&&handlers.history_snapshot_version==history_snapshot_generation)
    handlers.history_snapshot(std::move(snapshot.frame),snapshot.ordinal,snapshot.filled_count);
  }
@@ -190,13 +212,17 @@ struct NumericDesktopHost::Impl {
    // A full recovery covers discarded notices. Selective recovery must keep
    // notices for other endpoints, including their final isolated update.
    if(resync_all)histories.clear();
-   if(local)endpoints=resync_all?selected:std::move(resync_endpoints);
+   if(resync_all&&local)endpoints=selected;
+   else if(!resync_all)endpoints=std::move(resync_endpoints);
    resync_all=false;resync_endpoints.clear();}
  }
  void request_history_resync(bool resume,std::vector<EndpointIdentity> endpoints,std::uint64_t generation) {
   if(resume&&local)query_local_snapshots(std::make_shared<LocalSnapshotQuery>(LocalSnapshotQuery{std::move(endpoints),generation}));
-  else if(resume)call([this]{const auto id=endpoint->submit(EngineCommand{});std::lock_guard lock(mutex);
-   resync_request=id;if(!id)resync_inflight=false;});
+  else if(resume)QMetaObject::invokeMethod(worker,[this,endpoints=std::move(endpoints)]() mutable {
+   EngineCommand command;command.snapshot_endpoints=std::move(endpoints);
+   const auto id=endpoint->submit(std::move(command));std::lock_guard lock(mutex);
+   resync_request=id;if(!id)resync_inflight=false;
+  },Qt::QueuedConnection);
  }
  struct DeliveryBatch {
   std::optional<EngineReply> reply;
@@ -221,7 +247,7 @@ struct NumericDesktopHost::Impl {
  void deliver_history_row(DeliveredNumericHistoryRow history,const DrainHandlers& handlers) {
   auto prior=std::find_if(resumed_ordinals.begin(),resumed_ordinals.end(),[&](const auto& item){return history.compact.context&&item.endpoint==history.compact.context->endpoint;});
   bool changed=history.event!=NumericHistoryEvent::Row;
-  if(prior!=resumed_ordinals.end()&&history.compact.frame){const auto stamp=history.compact.frame.view().stamp;
+  if(prior!=resumed_ordinals.end()&&history.compact.frame){const auto stamp=history.compact.frame.stamp();
    changed|=stamp.producer_epoch!=prior->producer_epoch||stamp.generation!=prior->generation||stamp.discontinuity;}
   if(changed&&prior!=resumed_ordinals.end()){resumed_ordinals.erase(prior);prior=resumed_ordinals.end();}
   if(history.event!=NumericHistoryEvent::Row||prior==resumed_ordinals.end()||history.accepted_row_ordinal>prior->ordinal)
@@ -339,17 +365,30 @@ NumericDesktopHost::NumericDesktopHost(AudioSourceFactory factory,QString host,q
 }
 NumericDesktopHost::~NumericDesktopHost()=default;
 NumericEngine* NumericDesktopHost::local_engine()const{return impl_->local;}
-domain::ProcessingDiagnostic NumericDesktopHost::validate_numeric_node(const domain::ConfiguredProcessingNode& node)const{
- // The host owner retains local until destruction; this pure profile query
- // must not queue behind processing or acquire the execution mutex.
- return impl_->local?impl_->local->validate_numeric_node(node):domain::ProcessingDiagnostic{};
+std::optional<SessionAdmissionLimits> NumericDesktopHost::admission_limits() const {
+ return impl_->local?impl_->local->admission_limits():std::nullopt;
+}
+std::optional<EngineDiagnostic> NumericDesktopHost::check_node(SessionNodeView node) const {
+ return impl_->local?impl_->local->check_node(node):std::nullopt;
+}
+std::vector<AudioCaptureDevice> NumericDesktopHost::capture_devices(int kind,QString* error) const {
+ return impl_->local?impl_->local->capture_devices(kind,error):EnginePort::capture_devices(kind,error);
 }
 
 quint64 NumericDesktopHost::submit(EngineCommand command){
- {std::lock_guard lock(impl_->mutex);if(impl_->outstanding==128||impl_->retired)return 0;++impl_->outstanding;}
- quint64 id=0;impl_->call([&]{id=impl_->endpoint->submit(std::move(command));
-  {std::lock_guard lock(impl_->mutex);if(id)*std::find(impl_->submitted.begin(),impl_->submitted.end(),quint64{0})=id;else --impl_->outstanding;}
-  impl_->publish(impl_->endpoint->snapshot());});return id;
+ std::lock_guard lock(impl_->mutex);
+ if(impl_->outstanding==impl_->submitted.size()||impl_->retired)return 0;
+ const auto id=++impl_->next_public_id;
+ const bool changes_graph=command.kind==EngineCommand::ApplyGraph || command.kind==EngineCommand::ApplyPrepared;
+ ++impl_->outstanding;
+ if(QMetaObject::invokeMethod(impl_->worker,[state=impl_.get(),id,command=std::move(command)]() mutable {
+   state->dispatch(id,std::move(command));
+  },Qt::QueuedConnection)){
+  if(changes_graph)impl_->fence_pending_graph();
+  return id;
+ }
+ --impl_->outstanding;
+ return 0;
 }
 void NumericDesktopHost::set_snapshot_handler(std::function<void(EngineSnapshot)> f){
  ++impl_->snapshot_generation;impl_->snapshot_handler=std::move(f);
@@ -364,12 +403,13 @@ void NumericDesktopHost::request_numeric_snapshot(const EndpointIdentity& endpoi
  std::lock_guard lock(impl_->mutex);
  if(std::find(impl_->selected.begin(),impl_->selected.end(),endpoint)==impl_->selected.end())return;
  impl_->history_resync=true;
- if(!impl_->local){impl_->resync_all=true;impl_->resync_endpoints.clear();}
- else if(!impl_->resync_all && std::find(impl_->resync_endpoints.begin(),impl_->resync_endpoints.end(),endpoint)==impl_->resync_endpoints.end())
+ if(!impl_->resync_all && std::find(impl_->resync_endpoints.begin(),impl_->resync_endpoints.end(),endpoint)==impl_->resync_endpoints.end())
   impl_->resync_endpoints.push_back(endpoint);
  impl_->schedule_locked();
 }
-void NumericDesktopHost::set_numeric_preview_cadence_hz(int hz){impl_->call([this,hz]{impl_->endpoint->set_numeric_preview_cadence_hz(hz);});}
+void NumericDesktopHost::set_numeric_preview_cadence_hz(int hz){
+ impl_->call([this,hz]{if(impl_->local)impl_->local->set_numeric_preview_cadence_hz(hz);});
+}
 EngineSnapshot NumericDesktopHost::snapshot()const{std::lock_guard lock(impl_->mutex);return impl_->cache;}
 bool NumericDesktopHost::configure_network(QJsonObject config,QString* error){
  bool ok=false;QString e;
@@ -399,9 +439,16 @@ void NumericDesktopHost::configure_registry(QHostAddress address,quint16 port,in
 void NumericDesktopHost::disconnect_registry(){impl_->call([&]{if(impl_->registry)impl_->registry->disconnect_from_aggregator_server();});}
 void NumericDesktopHost::set_registry_capabilities(QJsonObject capabilities){impl_->call([&]{if(impl_->registry)impl_->registry->set_capabilities(std::move(capabilities));});}
 void NumericDesktopHost::set_registry_identity(QUuid uuid){impl_->call([&]{if(!impl_->local||uuid.isNull())return;auto old=std::move(impl_->registry);impl_->registry=std::make_unique<AggregatorClient>(AggregatorClientConfig{uuid,ComponentType::core,impl_->server?impl_->server->port():quint16(0)});impl_->routing->set_registry(impl_->registry.get());});}
-signal_contracts::Status NumericDesktopHost::feed_numeric(domain::NodeId node,const signal_contracts::DataFrameView& frame){return impl_->local?impl_->local->feed_numeric(node,frame):signal_contracts::Status::unavailable;}
-signal_contracts::Status NumericDesktopHost::feed_numeric_owned(domain::NodeId node,const signal_contracts::OwnedDataFrame& frame,std::optional<std::uint64_t> ordinal,std::shared_ptr<const void> owner,std::optional<std::uint64_t> filled_count){return impl_->local?impl_->local->feed_numeric_owned(node,frame,ordinal,std::move(owner),filled_count):signal_contracts::Status::unavailable;}
-signal_contracts::Status NumericDesktopHost::query_numeric(const EndpointIdentity& endpoint,DeliveredNumericFrame& frame,std::uint64_t* ordinal,std::uint64_t* filled_count){return impl_->local?impl_->local->query_numeric(endpoint,frame,ordinal,filled_count):signal_contracts::Status::unavailable;}
+graph_core::frames::Status NumericDesktopHost::feed_frame(std::int32_t node,const graph_core::frames::View& frame){
+ return impl_->local?impl_->local->feed_frame(node,frame):graph_core::frames::Status::unavailable;
+}
+graph_core::frames::Status NumericDesktopHost::feed_owned_frame(std::int32_t node,const graph_core::frames::OwnedFrame& frame,
+ std::optional<std::uint64_t> ordinal,std::shared_ptr<const void> owner,std::optional<std::uint64_t> filled_count){
+ return impl_->local?impl_->local->feed_owned_frame(node,frame,ordinal,std::move(owner),filled_count):graph_core::frames::Status::unavailable;
+}
+SessionStatus NumericDesktopHost::query_numeric(const EndpointIdentity& endpoint,DeliveredNumericFrame& frame,std::uint64_t* ordinal,std::uint64_t* filled_count){
+ return impl_->local?impl_->local->query_numeric(endpoint,frame,ordinal,filled_count):SessionStatus::unavailable;
+}
 bool NumericDesktopHost::listen(QHostAddress address,quint16 port,bool mutations){bool ok=false;impl_->call([&]{if(impl_->local){if(!impl_->server)impl_->server=std::make_unique<NumericControlServer>(*impl_->local);ok=impl_->server->listen(address,port,mutations);}});return ok;}
 quint16 NumericDesktopHost::server_port()const{quint16 port=0;impl_->call([&]{if(impl_->server)port=impl_->server->port();});return port;}
 void NumericDesktopHost::close_server(){impl_->call([&]{if(impl_->server)impl_->server->close();});}

@@ -1,3 +1,6 @@
+#include <application/editor_session.h>
+#include "../support/numeric_delivery_access.h"
+#include <pipeline/graph_editor_access.h>
 #include <QApplication>
 #include <QLabel>
 #include <QTimer>
@@ -10,7 +13,7 @@
 #include <core_app/scheme_editor/audio_node_model.h>
 #include <core_app/scheme_editor/numeric_editor_model.h>
 #include <core_app/scheme_editor/node_parameter_model.h>
-#include <desktop/numeric_project_document.h>
+#include <desktop/editor_project_access.h>
 #include <algorithm>
 #include <cstdio>
 #include <stdexcept>
@@ -35,7 +38,7 @@ struct FakePort final:EnginePort {
  void publish(DeliveredNumericFrame value){QTimer::singleShot(0,QCoreApplication::instance(),[this,value]{if(frames)frames(value);});QCoreApplication::processEvents();}
  void publish(DeliveredNumericHistoryRow value){QTimer::singleShot(0,QCoreApplication::instance(),[this,value]{if(histories)histories(value);});QCoreApplication::processEvents();}
  void acknowledge(quint64 id){
-    state.graph=commands.at(id-1).graph;
+    state.processing=commands.at(id-1).processing.definition;
     ++state.graph_revision;
     snapshots(state);
     replies({id,true,{},state});
@@ -63,16 +66,16 @@ static std::shared_ptr<NumericEditorGraphModel> editor_model(GuiState& state) {
     auto model=std::make_shared<NumericEditorGraphModel>(state.delegate_model_registry);
     model->set_admission_limits(numeric_editor::limits());
     state.data_flow_graph=model;
-    require(model->set_numeric_graph(temporal_editor_fragment()),"Temporal editor fragment rejected");
+    require(model->set_numeric_graph(pipeline::editor_graph(temporal_editor_fragment())),"Temporal editor fragment rejected");
     state.file_configs.scene_graph=model->save();
     return model;
 }
 
 static void verify_invalid_row_draft(GuiPresenter& presenter,FakePort& port,SchemeEditorWidget& editor,
                                      NumericEditorGraphModel& model,AudioNodeModel& row) {
-    domain::NumericProcessingGraph executable;
+    application::editor_graph::NumericProcessingGraph executable;
     require(editor.numeric_draft(executable),"Initial row draft cannot execute");
-    const auto active=port.state.graph;
+    const auto active=port.state.processing;
     const auto revision=port.state.graph_revision;
     const auto commands=port.commands.size();
     require(row.parameter_model()->edit("row",NumericLiteral{std::uint64_t{50}}),"Invalid row cannot be kept in draft");
@@ -84,21 +87,23 @@ static void verify_invalid_row_draft(GuiPresenter& presenter,FakePort& port,Sche
     QString error;
     require(!editor.numeric_draft(executable,&error) && !error.isEmpty(),"Invalid row draft can execute");
     require(desktop::encode_numeric_graph(executable,after) && before==after,"Invalid export overwrote the last valid candidate");
-    require(!presenter.apply_pipeline_graph({}) && port.commands.size()==commands &&
-        port.state.graph==active && port.state.graph_revision==revision,"Invalid draft reached the active engine");
+    require(editor_ui_test_fixture::wait_until([&]{return port.commands.size()==commands+1;}),"Invalid draft did not reach the selected engine");
+    port.replies({commands+1,false,QStringLiteral("Row out of range"),port.state,EngineDiagnostic{GraphError::InvalidParameters,19}});
+    require(port.state.processing==active && port.state.graph_revision==revision && !presenter.graph_request_pending(),
+        "Rejected draft altered the working graph");
     require(row.parameter_model()->edit("row",NumericLiteral{std::uint64_t{24}}),"Valid row correction rejected");
-    require(editor_ui_test_fixture::wait_until([&]{return port.commands.size()>commands;}),"Corrected row was not submitted");
-    require(port.commands.size()==commands+1 && port.commands.back().expected_revision==revision,
+    require(editor_ui_test_fixture::wait_until([&]{return port.commands.size()>commands+1;}),"Corrected row was not submitted");
+    require(port.commands.size()==commands+2 && port.commands.back().expected_revision==revision,
         "Corrected row was submitted more than once or against a stale revision");
-    port.acknowledge(commands+1);
+    port.acknowledge(commands+2);
     require(warning->toolTip().isEmpty() && !presenter.graph_request_pending(),"Corrected row left an active warning or request");
 }
 
-static bool final_window(const QJsonObject& document) {
-    domain::NumericProcessingGraph graph;
-    if(!desktop::decode_numeric_graph(QJsonDocument(document).toJson(QJsonDocument::Compact),graph))return false;
-    const auto node=std::ranges::find(graph.nodes,22,&domain::ConfiguredProcessingNode::id);
-    if(node==graph.nodes.end())return false;
+static bool final_window(const SessionGraph& snapshot) {
+    const auto* graph=CoreGraphAccess::definition(snapshot);
+    if(!graph)return false;
+    const auto node=std::ranges::find(graph->nodes,22,&domain::ConfiguredProcessingNode::id);
+    if(node==graph->nodes.end())return false;
     const auto& fields=std::get<domain::TransformProcessingParameters>(node->parameters).values;
     const auto function=std::ranges::find_if(fields,[](const auto& field){return field.key=="function";});
     return function!=fields.end() && std::get_if<std::string>(&function->value) &&
@@ -116,11 +121,11 @@ static void verify_pending_window_edits(GuiPresenter& presenter,FakePort& port,A
     }
     port.acknowledge(commands+1);
     require(editor_ui_test_fixture::wait_until([&]{return port.commands.size()==commands+2;}),"Latest window edit was lost");
-    require(port.commands.back().expected_revision==port.state.graph_revision && final_window(port.commands.back().graph),
+    require(port.commands.back().expected_revision==port.state.graph_revision && final_window(port.commands.back().processing.definition),
         "Latest window was replaced by an intermediate choice or carried a stale revision");
     port.acknowledge(commands+2);
     QCoreApplication::processEvents();
-    require(!presenter.graph_request_pending() && final_window(port.state.graph) && port.commands.size()==commands+2,
+    require(!presenter.graph_request_pending() && final_window(port.state.processing) && port.commands.size()==commands+2,
         "Latest window did not become active exactly once");
 }
 
@@ -139,12 +144,12 @@ static void editor_apply_scenarios() {
     require(row && window,"Temporal row or window editor model missing");
     verify_invalid_row_draft(presenter,port,editor,*model,*row);
     require(window->parameter_model()->setBypassed(false),"Window editor cannot turn off bypass");
-    require(editor_ui_test_fixture::wait_until([&]{return port.commands.size()==3;}),"Window enable was not submitted");
-    port.acknowledge(3);
+    require(editor_ui_test_fixture::wait_until([&]{return port.commands.size()==4;}),"Window enable was not submitted");
+    port.acknowledge(4);
     verify_pending_window_edits(presenter,port,*window);
 }
-static void frame_incarnation(GuiPresenter& presenter,auto& provider,auto& snapshot,const QByteArray& bytes,int& clears,auto& label,const auto& frame,const auto& check) {
- snapshot.graph=QJsonDocument::fromJson(bytes).object();snapshot.graph_revision=1;snapshot.epoch=90;provider->port->publish(snapshot);provider->port->publish(frame(90,90));check(label.text().contains("90"),"initial selected incarnation renders");
+static void frame_incarnation(GuiPresenter& presenter,auto& provider,auto& snapshot,int& clears,auto& label,const auto& frame,const auto& check) {
+ snapshot.graph_revision=1;snapshot.epoch=90;provider->port->publish(snapshot);provider->port->publish(frame(90,90));check(label.text().contains("90"),"initial selected incarnation renders");
  const auto oldClears=clears;snapshot.epoch=10;provider->port->publish(snapshot);provider->port->publish(frame(10,10));
  check(clears>oldClears,"same selected graph lower service incarnation resets presentation");check(label.text().contains("10") && !label.text().contains("90"),"restarted service lower epoch frame renders current value");
  snapshot.epoch=100;provider->port->publish(snapshot);provider->port->publish(frame(100,100));
@@ -167,16 +172,16 @@ static void history_incarnation(auto& app,auto& provider,auto& presenter,auto& s
 int main(int argc,char**argv){
  QApplication app(argc,argv);int failures=0;auto check=[&](bool b,const char* s){std::printf("%s %s\n",b?"PASS":"FAIL",s);failures+=!b;};
  GuiState state;auto provider=std::make_shared<Provider>();GuiPresenter presenter(state,provider);
- domain::NumericProcessingGraph graph;graph.graph_id="main";auto node=numeric_editor::default_node("ScalarView");node.id=12;
- check(numeric_editor::set_dtype(node,domain::PortDirection::Input,0,DType::UInt64),"contract fixture");graph.nodes.push_back(node);
- QByteArray bytes;check(bool(desktop::encode_numeric_graph(graph,bytes)),"canonical same graph fixture");
- auto context=std::make_shared<NumericDeliveryContext>();context->endpoint={"main",12,domain::PortDirection::Input,0};context->contract=node.inputs[0].contract;
+ application::editor_graph::NumericProcessingGraph graph;graph.graph_id="main";auto node=numeric_editor::default_node("ScalarView");node.id=12;
+ check(numeric_editor::set_dtype(node,application::editor_graph::PortDirection::Input,0,application::editor_numeric::DType::UInt64),"contract fixture");graph.nodes.push_back(node);
+ auto context=std::make_shared<NumericDeliveryContext>();context->endpoint={"main",12,pipeline::PortDirection::Input,0};context->contract=node.inputs[0].contract.session_contract();
  presentation::NumericViewAdapter adapter({8,{8,8,4096,{true,64}},{true,128}});adapter.bind(context->endpoint);QLabel label;render_fixture::Target target{nullptr,nullptr,&label,true};
  int clears=0;QObject::connect(&presenter,&GuiPresenter::views_cleared,&app,[&]{++clears;adapter.clear();});
  QObject::connect(&presenter,&GuiPresenter::numeric_frame_ready,&app,[&](const auto& frame){adapter.accept(frame);adapter.render(context->endpoint,0,target);});
  std::array<std::byte,8192> payload{},metadata{};std::array<BufferSlot,16> ps{},ms{};BufferPool p(payload,ps,512),m(metadata,ms,512);std::array<PlaneLayout,1> planes{{{0,{8,8}}}};
- auto frame=[&](std::uint64_t epoch,std::uint64_t value,std::uint64_t revision=1,std::uint64_t sequence=1){auto contract=std::get<NumericContract>(context->contract.view());NumericView v{&contract,std::as_bytes(std::span(&value,1)),planes,{1,1}};FrameStamp stamp;stamp.epoch=epoch;stamp.graph_revision=revision;stamp.producer_epoch=1;stamp.sequence=sequence;DeliveredNumericFrame out;check(retain_numeric_delivery(context,{revision,epoch},{stamp,v},Status::ok,{2,4096,32768,8192,128,4096},p,m,out)==Status::ok,"own frame fixture");return out;};
- EngineSnapshot snapshot;frame_incarnation(presenter,provider,snapshot,bytes,clears,label,frame,check);
+ auto frame=[&](std::uint64_t epoch,std::uint64_t value,std::uint64_t revision=1,std::uint64_t sequence=1){auto contract=std::get<NumericContract>(pipeline::contract_view(context->contract));NumericView v{&contract,std::as_bytes(std::span(&value,1)),planes,{1,1}};FrameStamp stamp;stamp.epoch=epoch;stamp.graph_revision=revision;stamp.producer_epoch=1;stamp.sequence=sequence;DeliveredNumericFrame out;check(retain_numeric_delivery(context,{revision,epoch},{stamp,v},signal_contracts::Status::ok,{2,4096,32768,8192,128,4096},p,m,out)==signal_contracts::Status::ok,"own frame fixture");return out;};
+ EngineSnapshot snapshot;snapshot.processing=make_graph_submission(std::move(graph)).definition;
+ frame_incarnation(presenter,provider,snapshot,clears,label,frame,check);
  history_incarnation(app,provider,presenter,snapshot,context,clears,label,frame,check);
  try {editor_apply_scenarios();}
  catch(const std::exception& error){check(false,error.what());}

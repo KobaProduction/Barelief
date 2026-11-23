@@ -9,12 +9,22 @@ add_library(rhythm_reference_graphs STATIC EXCLUDE_FROM_ALL
     ../default_graphs/src/essentia_graph_parts.cpp)
 set_target_properties(rhythm_reference_graphs PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
 target_link_libraries(rhythm_reference_graphs PUBLIC desktop_numeric_defaults rhythm_graph_adapters)
+target_link_libraries(rhythm_reference_graphs PRIVATE BareliefCore::OfflineAnalysis)
 target_compile_features(rhythm_reference_graphs PUBLIC cxx_std_20)
+if(BARELIEF_RHYTHM_REFERENCE_GUI)
+    add_library(desktop_research_profile STATIC research_profile.cpp research_gui_profile.cpp)
+    target_compile_features(desktop_research_profile PUBLIC cxx_std_20)
+    target_link_libraries(desktop_research_profile PUBLIC rhythm_reference_graphs)
+    if(TARGET mir_reference_prepared_operations)
+        target_link_libraries(desktop_research_profile PUBLIC mir_reference_prepared_operations)
+        target_compile_definitions(desktop_research_profile PRIVATE BARELIEF_MIR_PREPARED_OPERATIONS=1)
+    endif()
+endif()
 add_executable(rhythm_reference_runner EXCLUDE_FROM_ALL main.cpp export_graphs.cpp value_probe.cpp
     fourier_profile.cpp research_profile.cpp offline_run.cpp wave_input.cpp)
 target_sources(rhythm_reference_runner PRIVATE comparison_run.cpp comparison_input.cpp
     comparison_export.cpp comparison_capture.cpp comparison_config.cpp comparison_workers.cpp)
-target_link_libraries(rhythm_reference_runner PRIVATE rhythm_reference_graphs audio_pipeline
+target_link_libraries(rhythm_reference_runner PRIVATE desktop_wire_bridge rhythm_reference_graphs audio_pipeline
     desktop_numeric_remote desktop_resampling desktop_fourier_backend desktop_pffft_backend desktop_analysis graph_document_adapter rhythm_replay_support Qt6::Core Qt6::Network Threads::Threads)
 target_compile_features(rhythm_reference_runner PRIVATE cxx_std_20)
 target_compile_definitions(rhythm_reference_runner PRIVATE BARELIEF_RHYTHM_ADAPTER_VARIANT="integrated")
@@ -93,7 +103,8 @@ if(BUILD_TESTING)
     set_tests_properties(real_fourier_provider_tests PROPERTIES TIMEOUT 60 LABELS "numeric;reference;regression;fft")
     add_executable(research_control_profile_tests EXCLUDE_FROM_ALL ${PROJECT_SOURCE_DIR}/tests/runtime/research_control_profile_tests.cpp research_profile.cpp)
     target_include_directories(research_control_profile_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(research_control_profile_tests PRIVATE desktop_numeric_remote dataflow_runtime rhythm_reference_graphs desktop_resampling desktop_fourier_backend)
+    target_link_libraries(research_control_profile_tests PRIVATE desktop_wire_bridge
+        desktop_numeric_remote dataflow_runtime rhythm_reference_graphs desktop_resampling desktop_fourier_backend)
     add_test(NAME research_control_profile_tests COMMAND research_control_profile_tests)
     set_tests_properties(research_control_profile_tests PROPERTIES TIMEOUT 30 LABELS "numeric;reference;regression")
     add_executable(reference_array_geometry_tests EXCLUDE_FROM_ALL ${PROJECT_SOURCE_DIR}/tests/runtime/reference_array_geometry_tests.cpp)

@@ -1,3 +1,7 @@
+#include <desktop/numeric_project_document.h>
+#include "../support/desktop_frame_fixture.h"
+#include <graph_core/data_exchange.h>
+#include "../support/frame_access.h"
 #include "../support/numeric_transport_fixture.h"
 #include <control/numeric_routing_adapter.h>
 #include <QJsonArray>
@@ -9,12 +13,12 @@
 using namespace transport_fixture;
 static bool independent_history_retained(NumericEngine& target,const EndpointIdentity& independent_endpoint) {
 DeliveredNumericFrame f;std::uint64_t ordinal=0,filled=0;
-        if(target.query_numeric(independent_endpoint,f,&ordinal,&filled)!=Status::ok||!f.frame||ordinal!=2||filled!=2)return false;
-        const auto view=std::get<NumericView>(f.frame.view().payload);std::uint64_t value=0,first=0,padding=1;
+        if(desktop_frame_fixture::query(target,independent_endpoint,f,&ordinal,&filled)!=Status::ok||!f.frame||ordinal!=2||filled!=2)return false;
+        const auto view=std::get<NumericView>(pipeline::frame_view(f.frame).payload);std::uint64_t value=0,first=0,padding=1;
         return view.actual[0]==4&&load_element(view,{0,0,0},padding)==Status::ok&&padding==0&&
             load_element(view,{0,2,0},first)==Status::ok&&first==9007199254740993ULL&&
             load_element(view,{0,3,1},value)==Status::ok&&value==UINT64_MAX-2&&
-            f.frame.view().stamp.producer_epoch==31&&f.frame.view().stamp.generation==9;
+            pipeline::frame_view(f.frame).stamp.producer_epoch==31&&pipeline::frame_view(f.frame).stamp.generation==9;
 }
 static auto pcm_recipient_graph() {
     auto recipient=numeric_default_graph();recipient.graph_id="pcm-gap-target";
@@ -35,13 +39,13 @@ static auto pcm_recipient_graph() {
 return recipient;
 }
 
-static void feed_history_matrix(std::uint64_t ordinal,NumericEngine& source,const NumericContract& h,auto& bytes,const PlaneLayout& plane,const FrameLimits& limits,const auto& arena) {
+static void feed_history_matrix(std::uint64_t ordinal,NumericEngine& source,const NumericContract& h,auto& bytes,const PlaneLayout& plane,const auto& arena) {
 const auto filled=std::min(ordinal,std::uint64_t(4));
         bytes[2*((ordinal-1)%4)]=9007199254740993ULL+ordinal;bytes[2*((ordinal-1)%4)+1]=UINT64_MAX-ordinal;
         FrameStamp stamp;stamp.producer_epoch=source.snapshot().epoch;stamp.generation=1;stamp.sequence=ordinal;stamp.stream_id="history";
         DataFrameView frame{stamp,NumericView{&h,std::as_bytes(std::span(bytes)),std::span(&plane,1),{4,2},{4,std::size_t(ordinal%4),{}}}};
-        OwnedDataFrame owned;require(retain_frame(frame,limits,arena->payload_pool,arena->metadata_pool,owned)==Status::ok,"owned History fixture");
-        require(source.feed_numeric_owned(0,owned,ordinal,arena,filled)==Status::ok,"owned History source ingress");}
+        graph_core::frames::OwnedFrame owned;require(arena->pool.retain(graph_core::frames::detail::own_view(frame),owned)==graph_core::frames::Status::ok,"owned History fixture");
+        require(desktop_frame_fixture::feed_owned(source,0,owned,ordinal,arena,filled)==Status::ok,"owned History source ingress");}
 
 static void feed_pcm_block(NumericEngine& source,const NumericContract& pcm,auto& samples,const auto& planes,std::uint64_t& sequence,std::uint64_t& sent) {
 for(std::size_t i=0;i<256;++i){
@@ -52,12 +56,12 @@ for(std::size_t i=0;i<256;++i){
     }
         FrameStamp stamp;stamp.sequence=stamp.source_sequence=++sequence;stamp.producer_epoch=17;stamp.generation=4;
         stamp.timestamp_ticks=std::int64_t(sent);stamp.stream_id="canonical.audit";sent+=256;
-        require(source.feed_numeric(0,{stamp,NumericView{&pcm,std::as_bytes(std::span(samples)),planes,{256,1}}})==Status::ok,"PCM source ingress");
+        require(desktop_frame_fixture::feed(source,0,{stamp,NumericView{&pcm,std::as_bytes(std::span(samples)),planes,{256,1}}})==Status::ok,"PCM source ingress");
 }
 
 static void compare_retained_history(const DeliveredNumericFrame& warm_history,std::uint64_t warm_ordinal,std::uint64_t warm_filled,const DeliveredNumericFrame& resumed,std::uint64_t resumed_ordinal) {
-    const auto warm_view=std::get<NumericView>(warm_history.frame.view().payload);
-    const auto resumed_view=std::get<NumericView>(resumed.frame.view().payload);
+    const auto warm_view=std::get<NumericView>(pipeline::frame_view(warm_history.frame).payload);
+    const auto resumed_view=std::get<NumericView>(pipeline::frame_view(resumed.frame).payload);
     std::size_t compared=0;
     for(std::uint64_t index=warm_ordinal-warm_filled;index<warm_ordinal;++index){
         if(resumed_ordinal-index>400)continue;
@@ -74,12 +78,12 @@ static void compare_retained_history(const DeliveredNumericFrame& warm_history,s
 
 static bool pcm_producer_frame(const DeliveredNumericFrame& frame) {
     if(frame.status!=Status::ok || !frame.frame)return false;
-    const auto stamp=frame.frame.view().stamp;
+    const auto stamp=pipeline::frame_view(frame.frame).stamp;
     return stamp.available && stamp.producer_epoch==17 && stamp.generation==4 && stamp.source_sequence>0;
 }
 static void report_pcm_binding_failure(const FrameProbe& incoming,std::uint64_t sent_sequence) {
     const auto frame=incoming.latest();
-    const auto stamp=frame.frame?frame.frame.view().stamp:FrameStamp{};
+    const auto stamp=frame.frame?pipeline::frame_view(frame.frame).stamp:FrameStamp{};
     std::fprintf(stderr,
         "PCM route binding failure incoming_count=%zu expected_source_feed=%llu owning=%d status=%u available=%d "
         "producer_epoch=%llu generation=%llu source_sequence=%llu epoch=%llu sequence=%llu "
@@ -96,26 +100,26 @@ static void exercise_pcm_gap(NumericEngine& target,const auto& recipient,FramePr
     if(!bound)report_pcm_binding_failure(incoming,sequence);
     require(bound,"PCM route DATA binding ready");
     for(int i=0;i<4;++i){feed_pcm();require(wait(arrives),"paced PCM route warmup");}
-    const EndpointIdentity history_endpoint{recipient.graph_id,7,domain::PortDirection::Output,0};
+    const EndpointIdentity history_endpoint{recipient.graph_id,7,pipeline::PortDirection::Output,0};
     auto history_rows=[&]{DeliveredNumericFrame f;std::uint64_t filled=0,ordinal=0;
-        require(target.query_numeric(history_endpoint,f,&ordinal,&filled)==Status::ok,"recipient History occupancy query");
-        const auto view=std::get<NumericView>(f.frame.view().payload);
+        require(desktop_frame_fixture::query(target,history_endpoint,f,&ordinal,&filled)==Status::ok,"recipient History occupancy query");
+        const auto view=std::get<NumericView>(pipeline::frame_view(f.frame).payload);
         require(view.actual[0]==400 && filled<=400 && filled<=ordinal,"recipient fixed capacity/real occupancy metadata");
         return filled;};
     require(history_rows()>0,"PCM recipient warm History");
     DeliveredNumericFrame warm_history;std::uint64_t warm_ordinal=0,warm_filled=0;
-    require(target.query_numeric(history_endpoint,warm_history,&warm_ordinal,&warm_filled)==Status::ok,"retain pre-gap History oracle");
+    require(desktop_frame_fixture::query(target,history_endpoint,warm_history,&warm_ordinal,&warm_filled)==Status::ok,"retain pre-gap History oracle");
     // No event pumping: real bounded FIFO overflow rejects the tail.
     for(int i=0;i<200;++i)feed_pcm();
     settle(1500);feed_pcm();require(wait(arrives),"FIFO recovery PCM did not cross actual wire/route");
-    const auto gap=incoming.latest().frame.view().stamp;
+    const auto gap=pipeline::frame_view(incoming.latest().frame).stamp;
     require(gap.discontinuity&&gap.producer_epoch==17&&gap.generation==4&&gap.source_sequence==sequence,"wire/route lost producer identity or delivery gap");
     require(independent_retained(),"PCM gap reset unrelated History branch");
     for(int i=0;i<3;++i){feed_pcm();require(wait(arrives),"fresh PCM after delivery gap");}
     // A delivery gap resets partial DSP windows, while compatible completed
     // History rows remain. Compare retained rows by absolute accepted ordinal.
     DeliveredNumericFrame resumed;std::uint64_t resumed_ordinal=0,resumed_filled=0;
-    require(target.query_numeric(history_endpoint,resumed,&resumed_ordinal,&resumed_filled)==Status::ok,"resumed History query");
+    require(desktop_frame_fixture::query(target,history_endpoint,resumed,&resumed_ordinal,&resumed_filled)==Status::ok,"resumed History query");
     require(resumed_ordinal>warm_ordinal && resumed_filled>=warm_filled,"delivery gap reset compatible completed History");
     compare_retained_history(warm_history,warm_ordinal,warm_filled,resumed,resumed_ordinal);
     require(independent_retained(),"resumed PCM reset unrelated History branch");
@@ -128,7 +132,7 @@ static void pcm_delivery_gap(){
     producer.nodes[0].outputs[0].contract=pcm_owner;producer.nodes[1].inputs[0].contract=pcm_owner;
     auto independent=contract(2);independent.semantic=Semantic::History;independent.history_element=Semantic::Numeric;
     independent.shape={Rank::Matrix,{Axis::Time,Axis::Declared},{ExtentBounds{0,4},ExtentBounds{2,2}}};
-    const auto limits=bdsp_protocol::numeric_control::desktop_limits().frame;
+    const auto limits=graph_core::data_exchange::desktop_limits().frame;
     domain::OwnedProcessingContract independent_owner;
     require(domain::own_processing_contract(independent,limits,16384,independent_owner)==Status::ok,"independent History contract");
     auto branch=graph("unused");branch.nodes[0].id=20;branch.nodes[1].id=21;
@@ -137,16 +141,17 @@ static void pcm_delivery_gap(){
     NumericEngine source,target;Replies sr(source),tr(target);
     sr.accepted(apply(producer));tr.accepted(apply(recipient));
 
-    auto independent_arena=std::make_shared<remote_numeric::Arena>(limits);
+    auto independent_arena=std::make_shared<remote_numeric::Arena>(graph_core::frames::detail::own_limits(limits));
     std::array<std::uint64_t,8> independent_values{9007199254740993ULL,UINT64_MAX-1,9007199254740994ULL,UINT64_MAX-2};
     PlaneLayout independent_plane{0,{16,8}};FrameStamp independent_stamp;
     independent_stamp.producer_epoch=31;independent_stamp.generation=9;independent_stamp.sequence=independent_stamp.source_sequence=2;
     independent_stamp.stream_id="independent";independent_stamp.timestamp_ticks=2;
-    OwnedDataFrame independent_frame;
-    require(retain_frame({independent_stamp,NumericView{&independent,std::as_bytes(std::span(independent_values)),
-        std::span(&independent_plane,1),{4,2},{4,2,{}}}},limits,independent_arena->payload_pool,independent_arena->metadata_pool,independent_frame)==Status::ok,"own independent History");
-    require(target.feed_numeric_owned(20,independent_frame,2,independent_arena,2)==Status::ok,"independent History ingress");
-    const EndpointIdentity independent_endpoint{recipient.graph_id,21,domain::PortDirection::Input,0};
+    graph_core::frames::OwnedFrame independent_frame;
+    const DataFrameView input{independent_stamp,NumericView{&independent,std::as_bytes(std::span(independent_values)),
+        std::span(&independent_plane,1),{4,2},{4,2,{}}}};
+    require(independent_arena->pool.retain(graph_core::frames::detail::own_view(input),independent_frame)==graph_core::frames::Status::ok,"own independent History");
+    require(desktop_frame_fixture::feed_owned(target,20,independent_frame,2,independent_arena,2)==Status::ok,"independent History ingress");
+    const EndpointIdentity independent_endpoint{recipient.graph_id,21,pipeline::PortDirection::Input,0};
     auto independent_retained=[&]{return independent_history_retained(target,independent_endpoint);
     };
     require(independent_retained(),"independent History seed");
@@ -156,25 +161,25 @@ static void pcm_delivery_gap(){
         {"remote_endpoint",QJsonObject{{"graph_id",producer.graph_id.c_str()},{"node_id",1},{"direction","input"},{"port_index",0}}}}}}}}}),"PCM gap route");
     // Clock-generated local zero frames may arrive between remote packets.
     // Retain the latest actual remote DATA frame for its identity/gap assertions.
-    FrameProbe incoming(target,{recipient.graph_id,1,domain::PortDirection::Output,0},pcm_producer_frame);
+    FrameProbe incoming(target,{recipient.graph_id,1,pipeline::PortDirection::Output,0},pcm_producer_frame);
     auto pcm=std::get<NumericContract>(pcm_owner.view());std::array<float,256> samples{};
     std::array<PlaneLayout,1> planes{{{0,{4,0}}}};std::uint64_t sequence=0,sent=0;
     auto feed_pcm=[&]{feed_pcm_block(source,pcm,samples,planes,sequence,sent);
     };
-    auto arrives=[&]{auto f=incoming.latest();return f.frame&&f.frame.view().stamp.source_sequence==sequence;};
+    auto arrives=[&]{auto f=incoming.latest();return f.frame&&pipeline::frame_view(f.frame).stamp.source_sequence==sequence;};
     exercise_pcm_gap(target,recipient,incoming,sequence,feed_pcm,arrives,independent_retained);
 }
 static bool received_history(NumericEngine& target,const domain::NumericProcessingGraph& targetGraph,std::uint64_t expected) {
 DeliveredNumericFrame f;std::uint64_t ordinal=0,filled=0;
-        if(target.query_numeric(sink(targetGraph),f,&ordinal,&filled)!=Status::ok||!f.frame||!f.frame.view().stamp.available||ordinal!=expected)return false;
-        const auto view=std::get<NumericView>(f.frame.view().payload);std::uint64_t newest=0;
+        if(desktop_frame_fixture::query(target,sink(targetGraph),f,&ordinal,&filled)!=Status::ok||!f.frame||!pipeline::frame_view(f.frame).stamp.available||ordinal!=expected)return false;
+        const auto view=std::get<NumericView>(pipeline::frame_view(f.frame).payload);std::uint64_t newest=0;
         require(view.actual[0]==4 && filled==std::min(expected,std::uint64_t(4))&&load_element(view,{0,view.actual[0]-1,0},newest)==Status::ok,"History routed matrix dimensions");
         return newest==9007199254740993ULL+expected;
 }
 static void history_route(){
     auto h=contract(2);h.semantic=Semantic::History;h.history_element=Semantic::Numeric;
     h.shape.rank=Rank::Matrix;h.shape.axes={Axis::Time,Axis::Declared};h.shape.extents={ExtentBounds{0,4},ExtentBounds{2,2}};
-    domain::OwnedProcessingContract owner;const auto limits=bdsp_protocol::numeric_control::desktop_limits().frame;
+    domain::OwnedProcessingContract owner;const auto limits=graph_core::data_exchange::desktop_limits().frame;
     require(domain::own_processing_contract(h,limits,16384,owner)==Status::ok,"History route contract");
     auto sourceGraph=graph("history-source"),targetGraph=graph("history-target");
     for(auto* g:{&sourceGraph,&targetGraph}){g->nodes[0].outputs[0].contract=owner;g->nodes[1].inputs[0].contract=owner;}
@@ -183,17 +188,17 @@ static void history_route(){
     NumericControlServer server(source);require(server.listen(QHostAddress::LocalHost,0,true),"History server");const auto port=server.port();
     NumericRoutingAdapter routing(target);require(routing.configure({{"network",QJsonObject{{"routes",QJsonArray{QJsonObject{{"node_id",0},{"host","127.0.0.1"},{"port",int(port)},
         {"remote_endpoint",QJsonObject{{"graph_id","history-source"},{"node_id",1},{"direction","input"},{"port_index",0}}}}}}}}}),"History route config");
-    auto arena=std::make_shared<remote_numeric::Arena>(limits);std::array<std::uint64_t,8> bytes{};PlaneLayout plane{0,{16,8}};
-    auto feedHistory=[&](std::uint64_t ordinal){feed_history_matrix(ordinal,source,h,bytes,plane,limits,arena);};
+    auto arena=std::make_shared<remote_numeric::Arena>(graph_core::frames::detail::own_limits(limits));std::array<std::uint64_t,8> bytes{};PlaneLayout plane{0,{16,8}};
+    auto feedHistory=[&](std::uint64_t ordinal){feed_history_matrix(ordinal,source,h,bytes,plane,arena);};
     auto received=[&](std::uint64_t expected){return received_history(target,targetGraph,expected);};
     feedHistory(1);require(wait([&]{return received(1);},5000),"cold owned History routing");
     feedHistory(2);require(wait([&]{return received(2);}),"History ordinal advances");
     auto extra=targetGraph.nodes[0];extra.id=2;extra.enabled=false;targetGraph.nodes.push_back(extra);tr.accepted(apply(targetGraph));
     require(received(2),"compatible local Apply erased routed History");feedHistory(3);require(wait([&]{return received(3);}),"History stalls after compatible Apply");
-    server.close();require(wait([&]{DeliveredNumericFrame f;return target.query_numeric(sink(targetGraph),f)==Status::unavailable&&f.frame&&!f.frame.view().stamp.available;}),"History outage unavailable");
+    server.close();require(wait([&]{DeliveredNumericFrame f;return desktop_frame_fixture::query(target,sink(targetGraph),f)==Status::unavailable&&f.frame&&!pipeline::frame_view(f.frame).stamp.available;}),"History outage unavailable");
     require(server.listen(QHostAddress::LocalHost,port,true),"History reconnect listen");
     feedHistory(4);require(wait([&]{return received(4);},5000),"History resume retains previous rows and ordinal");
-    auto final=query(target,sink(targetGraph));auto view=std::get<NumericView>(final.frame.view().payload);std::uint64_t oldest=0;
+    auto final=query(target,sink(targetGraph));auto view=std::get<NumericView>(pipeline::frame_view(final.frame).payload);std::uint64_t oldest=0;
     require(load_element(view,{0,0,0},oldest)==Status::ok&&oldest==9007199254740994ULL,"History outage erased oldest row");
 }
 int main(int argc,char** argv){QCoreApplication app(argc,argv);try{
@@ -215,7 +220,9 @@ int main(int argc,char** argv){QCoreApplication app(argc,argv);try{
     // Compatible replacement remains active and keeps the declared route.
     tr.accepted(apply(tg));require(target.snapshot().statuses.value("analyzer").state==State::Running,"Apply suspended continuous core");
     require(wait([&]{return arrives(UINT64_MAX);}),"replacement route exact uint64");
-    auto metadata=apply(tg).graph;auto nodes=metadata["nodes"].toArray();auto input=nodes[0].toObject();
+    QByteArray encoded;
+    require(bool(desktop::encode_numeric_graph(tg,encoded)),"direct route graph metadata");
+    auto metadata=QJsonDocument::fromJson(encoded).object();auto nodes=metadata["nodes"].toArray();auto input=nodes[0].toObject();
     input["adapter"]=QJsonObject{{"host","127.0.0.1"}};nodes[0]=input;metadata["nodes"]=nodes;
     require(routing.validate_graph_routes(metadata,&error)&&routing.configure_graph_routes(metadata,&error),"partial draft metadata rejected");
     require(wait([&]{return arrives(23);}),"graph metadata overrode explicit routes");

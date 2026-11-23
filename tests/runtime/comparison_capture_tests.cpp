@@ -57,11 +57,12 @@ struct Fixture {
         check(prepared==Status::ok,"prepare existing frontend executor");
         source=std::get<NumericContract>(*plan->port_contract(1,domain::PortDirection::Output,0));
     }
-    void event(ComparisonCapture& capture,domain::NodeId node,std::span<const float> values,FrameStamp s=stamp(),Status status=Status::ok) {
+    void event(ComparisonCapture& capture,domain::NodeId node,std::span<const float> values,FrameStamp s=stamp(),
+        Status status=Status::ok,std::optional<std::size_t> delayed_observation={}) {
         const PlaneLayout plane{0,{sizeof(float),0}};
         NumericView view{&source,std::as_bytes(values),{&plane,1},{values.size(),1}};
         NumericPortFrameView event;event.identity.node=node;event.identity.port=0;event.frame={s,view};event.status=status;
-        capture.observe(event);
+        capture.observe(event,delayed_observation);
     }
     void method(std::string semantic,std::string policy,std::string basis,bool gate=false) {
         full_comparison::Method method;method.family="boundary";method.variant=semantic;
@@ -229,10 +230,47 @@ void compatible_revision_and_nullable_publication() {
     auto generation=at(30,5,9);capture.set_frontier(30.2);capture.begin_frame(generation);capture.finish_frame(generation,1000);
     check(fixture.row(capture,4).value("publication_lineage").isNull(),"new producer cannot expose stale old publication lineage");
 }
+void delayed_tempogram_uses_source_frame_and_commit_frontier() {
+    Fixture fixture;
+    fixture.method("diagnostic","unsupported","diagnostic");
+    fixture.composition.ready_tempogram=1;
+    ComparisonCapture capture(fixture.composition,*fixture.plan,{},8,true);
+    capture.set_frontier(.2);
+    auto startup=stamp();startup.available=false;
+    fixture.event(capture,1,{},startup,Status::unavailable);
+    for(const auto sequence:{1u,2u,3u}){
+        capture.begin_frame(stamp(sequence));
+        capture.finish_frame(stamp(sequence),1);
+    }
+    constexpr std::array<float,1> value{.5f};
+    capture.set_frontier(.4);
+    fixture.event(capture,1,value,stamp(1),Status::ok,0);
+    auto batch=stamp(3);
+    batch.sequence=20;
+    batch.timestamp_ticks=batch.sample_begin=0;
+    fixture.event(capture,1,value,batch,Status::ok,2);
+    const auto first=fixture.row(capture);
+    const auto held=fixture.row(capture,1);
+    const auto third=fixture.row(capture,2);
+    check(first.value("published_this_frame").toBool() && first.value("t_available_s").toDouble()==.4,
+        "late publication belongs to original observation and actual later PCM frontier");
+    check(held.value("status")=="available" && !held.value("published_this_frame").toBool() &&
+        held.value("publication_lineage")==first.value("publication_lineage") && held.value("t_available_s").toDouble()==.4,
+        "off-cadence frames retain previous source publication and cannot become available before it");
+    check(third.value("published_this_frame").toBool() && third.value("publication_lineage")!=first.value("publication_lineage"),
+        "later batch retains its own source identity");
+    const auto publication=third.value("publication_lineage").toObject();
+    check(publication.value("timestamp_ticks").toInteger()==0 && publication.value("publication_sequence").toInteger()==20 &&
+        third.value("observation_lineage").toObject().value("timestamp_ticks").toInteger()==1200,
+        "lagged history time and sequence remain distinct from the triggering analysis frame");
+    check(capture.complete() && capture.telemetry().value("outside_frame_method_deliveries").toInteger()==0,
+        "declared delayed branch does not manufacture frames or lose good results");
+}
 }
 int main(int argc,char** argv) {
     QCoreApplication app(argc,argv);snapshot_revision_and_availability();gate_order_empty_and_errors();raw_confidence_and_no_result();explicit_newest_tempo_row();
     source_generation_origin_and_single_reset();compatible_revision_and_nullable_publication();
     outside_frame_attribution();repeated_backtracks_keep_distinct_event_ids();
+    delayed_tempogram_uses_source_frame_and_commit_frontier();
     std::puts("comparison capture boundary tests passed");return 0;
 }

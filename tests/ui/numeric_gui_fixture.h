@@ -1,3 +1,5 @@
+#include "../support/numeric_delivery_access.h"
+#include "../support/frame_access.h"
 #include "isolated_gui_platform.h"
 #pragma once
 #include "../support/synthetic_capture.h"
@@ -85,8 +87,8 @@ struct BeforeApplicationExit {
 inline void frame(const char* phase,int node,const pipeline::DeliveredNumericFrame& delivery,signal_contracts::Status status,
                   std::uint64_t expected=0,bool expected_known=false) {
     if(!enabled.load(std::memory_order_relaxed))return;
-    const bool present=bool(delivery.frame),available=present&&delivery.frame.view().stamp.available;
-    const auto sequence=present?delivery.frame.view().stamp.sequence:0;
+    const bool present=bool(delivery.frame),available=present&&pipeline::frame_view(delivery.frame).stamp.available;
+    const auto sequence=present?pipeline::frame_view(delivery.frame).stamp.sequence:0;
     std::fprintf(stderr,"APP_FRAME pid=%lld phase=%s node=%d port=0 query_status=%d delivery_status=%d present=%d available=%d sequence=%llu epoch=%llu revision=%llu expected_revision=%llu expected_known=%d\n",
         static_cast<long long>(QCoreApplication::applicationPid()),phase,node,int(status),int(delivery.status),int(present),int(available),
         static_cast<unsigned long long>(sequence),static_cast<unsigned long long>(delivery.delivery.epoch),
@@ -219,8 +221,13 @@ struct App {
         auto* delegate=model?model->delegateModel<AudioNodeModel>(node):nullptr;
         const auto* configured=delegate?delegate->numeric_node():nullptr;
         check(configured,"single-port graph node missing");
-        const auto ports=domain::data_inputs(*configured);
-        check(ports.size()==1 && ports.front().id==port,"requested graph port lacks a dedicated action");
+        const auto ports=application::editor_graph::data_inputs(*configured);
+        const auto viewable=[&](const auto& input) {
+            return !application::editor_graph::auxiliary_observer_input(configured->kind,input.id);
+        };
+        const auto first=std::find_if(ports.begin(),ports.end(),viewable);
+        check(first!=ports.end() && first->id==port && std::count_if(ports.begin(),ports.end(),viewable)==1,
+              "requested graph port lacks a dedicated action");
     }
     QAction* graph_action(QMenu& menu,int node,int placement,std::optional<unsigned> port) const {
         const auto name=port?QStringLiteral("openGraphPort%1").arg(*port):QStringLiteral("openGraphPlacement%1").arg(placement);
@@ -285,9 +292,9 @@ struct Arena {
     signal_contracts::BufferPool p{payload,std::span(payload_slots).first(64),16384},m{metadata,metadata_slots,512};
 };
 inline std::shared_ptr<pipeline::NumericDeliveryContext> context(const domain::NumericProcessingGraph& graph,int node,domain::PortDirection direction,unsigned port=0){
-    auto result=std::make_shared<pipeline::NumericDeliveryContext>();result->endpoint={graph.graph_id,node,direction,std::uint16_t(port)};
+    auto result=std::make_shared<pipeline::NumericDeliveryContext>();result->endpoint={graph.graph_id,node,pipeline::PortDirection(direction),std::uint16_t(port)};
     const auto n=std::find_if(graph.nodes.begin(),graph.nodes.end(),[&](const auto& v){return v.id==node;});check(n!=graph.nodes.end(),"context node");const auto& ports=direction==domain::PortDirection::Input?n->inputs:n->outputs;
-    const auto selected=std::find_if(ports.begin(),ports.end(),[&](const auto& v){return v.id==port;});check(selected!=ports.end(),"context port");result->contract=selected->contract;result->retention_owner=std::make_shared<Arena>();return result;
+    const auto selected=std::find_if(ports.begin(),ports.end(),[&](const auto& v){return v.id==port;});check(selected!=ports.end(),"context port");result->contract=pipeline::own_session_contract(selected->contract);result->retention_owner=std::make_shared<Arena>();return result;
 }
 inline std::vector<std::byte> explicit_fixture_coordinates(const signal_contracts::AxisCoordinates& axis,std::size_t count) {
     if(axis.mode!=signal_contracts::CoordinateMode::ExplicitFloat64LE)return {};
@@ -334,12 +341,12 @@ inline pipeline::DeliveredNumericFrame retain_float_vector(const std::shared_ptr
 }
 inline pipeline::DeliveredNumericFrame floats(const std::shared_ptr<pipeline::NumericDeliveryContext>& ctx,pipeline::DeliveryStamp delivery,std::uint64_t sequence,float value){
     using namespace signal_contracts;
-    const auto contract=std::get<NumericContract>(ctx->contract.view());
+    const auto contract=std::get<NumericContract>(pipeline::contract_view(ctx->contract));
     check(contract.dtype==DType::Float32 && contract.shape.rank==Rank::Vector,"Float32 vector fixture");
     return retain_float_vector(ctx,delivery,contract,fixture_stamp(sequence),value,false);
 }
 inline pipeline::DeliveredNumericFrame scalar(const std::shared_ptr<pipeline::NumericDeliveryContext>& ctx,pipeline::DeliveryStamp delivery,std::uint64_t sequence,std::uint64_t value){
-    using namespace signal_contracts;auto contract=std::get<NumericContract>(ctx->contract.view());check(contract.dtype==DType::UInt64 && contract.shape.rank==Rank::Scalar,"UInt64 scalar fixture");
+    using namespace signal_contracts;auto contract=std::get<NumericContract>(pipeline::contract_view(ctx->contract));check(contract.dtype==DType::UInt64 && contract.shape.rank==Rank::Scalar,"UInt64 scalar fixture");
     const std::array<PlaneLayout,1> planes{{{0,{8,8}}}};NumericView view{&contract,std::as_bytes(std::span(&value,1)),planes,{1,1}};
     FrameStamp stamp;stamp.sequence=sequence;stamp.producer_epoch=711;pipeline::DeliveredNumericFrame result;
     auto arena=std::static_pointer_cast<const Arena>(ctx->retention_owner);auto* writable=const_cast<Arena*>(arena.get());
@@ -364,7 +371,7 @@ inline pipeline::DeliveredNumericHistoryRow history_event(const signal_contracts
 }
 inline pipeline::DeliveredNumericHistoryRow history(const std::shared_ptr<pipeline::NumericDeliveryContext>& ctx,pipeline::DeliveryStamp delivery,std::uint64_t ordinal,float value){
     using namespace signal_contracts;
-    const auto contract=std::get<NumericContract>(ctx->contract.view());
+    const auto contract=std::get<NumericContract>(pipeline::contract_view(ctx->contract));
     check(contract.dtype==DType::Float32 && contract.semantic==Semantic::History,"Float32 History fixture");
     auto result=history_event(contract,ordinal);
     result.compact=retain_float_vector(ctx,delivery,compact_history_contract(contract),history_stamp(ordinal),value,true);
@@ -409,14 +416,14 @@ inline pipeline::DeliveredNumericFrame retain_fixture_matrix(const std::shared_p
     auto arena=std::make_shared<ColdArena>();
     auto retainedContext=std::make_shared<pipeline::NumericDeliveryContext>(*ctx);
     retainedContext->retention_owner=arena;
-    pipeline::DeliveredNumericFrame result{retainedContext,delivery,{},Status::ok};
+    pipeline::DeliveredNumericFrame result{retainedContext,delivery,{},pipeline::SessionStatus::ok};
     check(retain_frame(frame,frame_limits,arena->p,arena->m,result.frame)==Status::ok,"own full matrix snapshot");
     return result;
 }
 inline pipeline::DeliveredNumericFrame full_history(const std::shared_ptr<pipeline::NumericDeliveryContext>& ctx,
     pipeline::DeliveryStamp delivery,std::uint64_t ordinal,float latest) {
     using namespace signal_contracts;
-    const auto contract=std::get<NumericContract>(ctx->contract.view());
+    const auto contract=std::get<NumericContract>(pipeline::contract_view(ctx->contract));
     check(contract.shape.rank==Rank::Matrix && contract.dtype==DType::Float32,"full Float32 matrix fixture");
     const auto capacity=contract.shape.extents[0].maximum,columns=contract.shape.extents[1].minimum;
     const auto data=full_history_values(contract,ordinal,latest);

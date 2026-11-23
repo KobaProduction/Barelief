@@ -16,6 +16,15 @@ public:
     // Invoke every index once, including the caller's index zero, then join.
     virtual bool execute(void*,Task) const noexcept=0;
 };
+// Optional diagnostic observer on the calling thread of one serial batch.
+// Both calls follow real numerical rows. The first is emitted only when
+// additional rows remain, so a composition can coordinate their execution.
+class TempogramBatchObserver {
+public:
+    virtual ~TempogramBatchObserver()=default;
+    virtual void first_row() noexcept=0;
+    virtual void last_row() noexcept=0;
+};
 struct DspOperationFactoryOptions {
     std::shared_ptr<const dataflow_runtime::NumericOperationFactory> fallback;
     std::shared_ptr<const ClassicalModelProvider> models;
@@ -25,4 +34,6 @@ struct DspOperationFactoryOptions {
 // injected optional factory. No graph executor or platform/model I/O lives here.
 std::shared_ptr<const dataflow_runtime::NumericOperationFactory>
 make_dsp_operation_factory(DspOperationFactoryOptions={});
+std::shared_ptr<const dataflow_runtime::NumericOperationFactory> observe_tempogram_batches(
+    std::shared_ptr<const dataflow_runtime::NumericOperationFactory>,domain::NodeId,std::shared_ptr<TempogramBatchObserver>);
 }

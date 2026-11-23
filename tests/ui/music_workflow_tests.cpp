@@ -1,7 +1,7 @@
 #include <offline/curve_analysis.h>
 #include <offline/curve_coefficients.h>
 #include <offline/profile_json.h>
-#include <dsp_kernels/frequency_measurements.h>
+#include <application/frequency_analysis.h>
 #include <core_app/music_analysis_dialog.h>
 #include <barelief/numeric_series_view.h>
 #include <barelief/ui_text.h>
@@ -31,7 +31,7 @@
 #include <QPainterPath>
 
 namespace {
-using namespace dsp_kernels;
+using namespace application::frequency_analysis;
 using namespace desktop_analysis::offline;
 void check(bool condition,const char* message) {if(!condition)throw std::runtime_error(message);}
 std::vector<double> stress_coordinates(unsigned tracks,bool diverse) {
@@ -343,7 +343,7 @@ void localized_result_status(core_app::MusicAnalysisDialog& dialog){
     ui::Language::instance().set("ru");ui::Language::instance().set("en");
     check(dialog.findChild<QLabel*>("musicStatus")->text()==ui::text("Showing completed scan results"),"the current result status changes language along with the workspace");
 }
-void coefficient_header_export(const dsp_kernels::FrequencyProfile& profile){
+void coefficient_header_export(const application::frequency_analysis::FrequencyProfile& profile){
     for(const auto rate:{32768.,48000.})for(const std::size_t fft:{2048,4096}){
         auto frontend=profile.compatibility;frontend.sample_rate=rate;frontend.fft_size=fft;
         std::string header,error;
@@ -353,7 +353,7 @@ void coefficient_header_export(const dsp_kernels::FrequencyProfile& profile){
         check(header.find("1.0f")!=std::string::npos && header.find("sample_rate_hz=")!=std::string::npos,
             "C++ coefficients include valid float literals and declared frequency grid");
     }
-    auto mismatch=profile.compatibility;mismatch.window=dsp_kernels::WindowFunction::Hamming;
+    auto mismatch=profile.compatibility;mismatch.window=application::frequency_analysis::WindowFunction::Hamming;
     std::string header,error;check(!frequency_coefficients_cpp_header(profile,mismatch,header,error),
         "mismatched FFT calibration cannot be exported as if compatible");
 }

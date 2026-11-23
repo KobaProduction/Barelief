@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: MIT
 #include "rhythm_comparison_plot.h"
-#include <pipeline/numeric_projection.h>
 #include <barelief/ui_text.h>
 #include <QPainter>
 #include <QPainterPath>
 #include <algorithm>
+#include <array>
 
 namespace core_app {
 namespace {
-bool read_observer_row(const signal_contracts::DataFrameView& frame,std::span<std::uint8_t> values) {
-    const auto* numeric=std::get_if<signal_contracts::NumericView>(&frame.payload);
-    if(!numeric || numeric->actual[0]*numeric->actual[1]!=values.size())return false;
-    for(std::size_t i=0;i<values.size();++i)
-        if(signal_contracts::load_element(*numeric,{0,i,0},values[i])!=signal_contracts::Status::ok)return false;
+bool read_observer_row(const pipeline::SessionFrame& frame,std::span<std::uint8_t> values) {
+    const auto numeric=frame.description();
+    if(!numeric || numeric->dtype!=pipeline::SessionDType::UInt8 || numeric->extents[0]!=values.size() || numeric->extents[1]!=1)return false;
+    for(std::size_t i=0;i<values.size();++i){
+        const auto value=frame.number(0,i);
+        if(!value)return false;
+        values[i]=std::uint8_t(std::get<std::uint64_t>(*value));
+    }
     return true;
 }
 QPainterPath preview_path(const std::vector<double>& values,const QRect& bounds,bool events) {
@@ -41,19 +44,17 @@ void RhythmComparisonPlot::set_preview(std::vector<double> values,QString label,
 }
 void RhythmComparisonPlot::accept_history(const pipeline::DeliveredNumericHistoryRow& row) {
     if(row.event!=pipeline::NumericHistoryEvent::Row || !row.compact.frame){clear();return;}
-    const auto frame=row.compact.frame.view();
     if(row.capacity!=512)return;
-    if(frame.stamp.discontinuity)reset_history();
+    if(row.compact.frame.stamp().discontinuity)reset_history();
     if(ordinal_ && row.accepted_row_ordinal<=ordinal_)return;
     append_history_row(row);
 }
 void RhythmComparisonPlot::append_history_row(const pipeline::DeliveredNumericHistoryRow& row) {
-    const auto frame=row.compact.frame.view();
     std::array<std::uint8_t,96> values{};
-    if(!read_observer_row(frame,values))return;
-    append_observer(values,row.accepted_row_ordinal);record_receipt(row,frame.stamp);update();
+    if(!read_observer_row(row.compact.frame,values))return;
+    append_observer(values,row.accepted_row_ordinal);record_receipt(row,row.compact.frame.stamp());update();
 }
-void RhythmComparisonPlot::record_receipt(const pipeline::DeliveredNumericHistoryRow& row,signal_contracts::FrameStamp stamp) {
+void RhythmComparisonPlot::record_receipt(const pipeline::DeliveredNumericHistoryRow& row,pipeline::SessionFrameStamp stamp) {
     ++accepted_rows_;receipt_capacity_=row.capacity;stamp.stream_id={};receipt_stamp_=stamp;
 }
 void RhythmComparisonPlot::append_observer(std::span<const std::uint8_t> values,std::uint64_t ordinal) {

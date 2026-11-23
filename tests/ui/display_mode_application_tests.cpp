@@ -1,3 +1,5 @@
+#include "../support/desktop_frame_fixture.h"
+#include "../support/frame_access.h"
 #include "isolated_gui_platform.h"
 #include "numeric_gui_fixture.h"
 #include "../support/test_assertions.h"
@@ -215,11 +217,11 @@ static int inspect_mapping(int& argc,char** argv) {
 }
 
 static int recovered_fft_node(CoreApplication& app,const domain::ConfiguredProcessingNode& expected) {
-            const auto tap=app.pipeline().subscribe_numeric_tap({{"main",expected.id,domain::PortDirection::Output,0}},[](const pipeline::DeliveredNumericFrame&){},{});
+            const auto tap=app.pipeline().subscribe_numeric_tap({{"main",expected.id,pipeline::PortDirection::Output,0}},[](const pipeline::DeliveredNumericFrame&){},{});
             CHECK(tap);
             pipeline::DeliveredNumericFrame fft;
-            CHECK(wait([&]{return app.pipeline().query_numeric({"main",expected.id,domain::PortDirection::Output,0},fft)==signal_contracts::Status::ok&&fft.frame&&fft.frame.view().stamp.available;}));
-            const auto matrix=std::get<signal_contracts::NumericView>(fft.frame.view().payload);
+            CHECK(wait([&]{return desktop_frame_fixture::query(app.pipeline(),{"main",expected.id,pipeline::PortDirection::Output,0},fft)==signal_contracts::Status::ok&&fft.frame&&pipeline::frame_view(fft.frame).stamp.available;}));
+            const auto matrix=std::get<signal_contracts::NumericView>(pipeline::frame_view(fft.frame).payload);
             CHECK(matrix.actual[0]>0&&matrix.actual[1]>0);
             std::printf("Saved example MatrixFFT available: %zu x %zu\n",matrix.actual[0],matrix.actual[1]);
             app.pipeline().unsubscribe_numeric_tap(tap);
@@ -248,7 +250,7 @@ static int validate_recovery(CoreApplication& app,const domain::NumericProcessin
         CHECK(model->numeric_graph().nodes.size()==expected_graph.nodes.size());
         if(const auto result=recovered_node_identities(model,expected_graph))return result;
         pipeline::DeliveredNumericFrame frame;std::uint64_t ordinal=0,filled=0;
-        CHECK(wait([&]{return app.pipeline().query_numeric({"main",7,domain::PortDirection::Output,0},frame,&ordinal,&filled)==signal_contracts::Status::ok&&ordinal>=10;}));
+        CHECK(wait([&]{return desktop_frame_fixture::query(app.pipeline(),{"main",7,pipeline::PortDirection::Output,0},frame,&ordinal,&filled)==signal_contracts::Status::ok&&ordinal>=10;}));
         if(const auto result=recovered_fft_outputs(app,expected_graph))return result;
         std::printf("Recovered user project actual editor/Apply/History: %zu nodes, ordinal %llu, offscreen/synthetic PASS; original untouched\n",model->numeric_graph().nodes.size(),static_cast<unsigned long long>(ordinal));
         return 0;}

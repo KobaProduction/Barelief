@@ -1,9 +1,9 @@
+#include <application/editor_contracts.h>
 #include "core_app/scheme_editor/node_parameter_model.h"
 #include "core_app/scheme_editor/numeric_node_operations.h"
 #include "core_app/scheme_editor/typed_parameter_helper.h"
 #include "numeric_graph_draft.h"
 #include "parameter_field_specs.h"
-#include <domain/graph/node_factory.h>
 #include "barelief/ui_text.h"
 #include <core_app/spectrum_projection_ui.h>
 #include <algorithm>
@@ -13,15 +13,15 @@
 #include <QFileDialog>
 #include <QFile>
 #include <QMessageBox>
-NodeParameterModel::NodeParameterModel(QObject* parent,std::span<const domain::ParameterDescriptor> research_parameters,
+NodeParameterModel::NodeParameterModel(QObject* parent,std::span<const application::editor_graph::ParameterDescriptor> research_parameters,
                                        bool fixed_source_contract)
-    : QObject(parent),_research_parameters(research_parameters),_fixed_source_contract(fixed_source_contract) {}
+    : QObject(parent),_research_parameters(research_parameters.begin(),research_parameters.end()),_fixed_source_contract(fixed_source_contract) {}
 void NodeParameterModel::setBoundParameters(QStringList keys) {
     keys.removeDuplicates();keys.sort();
     if(keys==_bound_parameters)return;
     _bound_parameters=std::move(keys);buildFields();emit structureChanged();
 }
-void NodeParameterModel::setEditHandlers(std::function<bool(const domain::ConfiguredProcessingNode &)> node,
+void NodeParameterModel::setEditHandlers(std::function<bool(const application::editor_graph::ConfiguredProcessingNode &)> node,
                                          std::function<bool(const QJsonObject &)> adapter,
                                          std::function<bool(const QString &, bool)> presentation) {
     _edit_node = std::move(node);
@@ -29,26 +29,26 @@ void NodeParameterModel::setEditHandlers(std::function<bool(const domain::Config
     _edit_presentation = std::move(presentation);
 }
 namespace {
-bool same_parameter_ports(const std::vector<domain::ProcessingPort>& before,const std::vector<domain::ProcessingPort>& after) {
+bool same_parameter_ports(const std::vector<application::editor_graph::ProcessingPort>& before,const std::vector<application::editor_graph::ProcessingPort>& after) {
     if(before.size()!=after.size())return false;
     for(std::size_t i=0;i<before.size();++i){
         if(before[i].id!=after[i].id || !before[i].contract || !after[i].contract)return false;
         const auto previous=before[i].contract.view(),next=after[i].contract.view();
         if(previous.index()!=next.index())return false;
-        const auto* numeric=std::get_if<signal_contracts::NumericContract>(&previous);
-        if(numeric && numeric->shape.rank!=std::get<signal_contracts::NumericContract>(next).shape.rank)return false;
+        const auto* numeric=std::get_if<application::editor_numeric::NumericContract>(&previous);
+        if(numeric && numeric->shape.rank!=std::get<application::editor_numeric::NumericContract>(next).shape.rank)return false;
     }
     return true;
 }
 }
-bool NodeParameterModel::requiresStructure(const domain::ConfiguredProcessingNode& node) const {
+bool NodeParameterModel::requiresStructure(const application::editor_graph::ConfiguredProcessingNode& node) const {
     if(!same_parameter_ports(_node.inputs,node.inputs) || !same_parameter_ports(_node.outputs,node.outputs))return true;
     if(node.kind=="ArrayFill"){
-        std::size_t before=0,after=0;domain::array_generator_values(_node,{},before);domain::array_generator_values(node,{},after);
+        std::size_t before=0,after=0;application::editor_graph::array_generator_values(_node,{},before);application::editor_graph::array_generator_values(node,{},after);
         if(bool(before)!=bool(after))return true;
     }
-    const auto* oldTones=std::get_if<domain::SignalGeneratorProcessingParameters>(&_node.parameters);
-    const auto* newTones=std::get_if<domain::SignalGeneratorProcessingParameters>(&node.parameters);
+    const auto* oldTones=std::get_if<application::editor_graph::SignalGeneratorProcessingParameters>(&_node.parameters);
+    const auto* newTones=std::get_if<application::editor_graph::SignalGeneratorProcessingParameters>(&node.parameters);
     return oldTones && newTones && oldTones->oscillators.size()!=newTones->oscillators.size();
 }
 void NodeParameterModel::copyOscillatorDrafts(std::size_t from,std::size_t to,QMap<QString,EditState>& remapped) const {
@@ -60,7 +60,7 @@ void NodeParameterModel::copyOscillatorDrafts(std::size_t from,std::size_t to,QM
         remapped[QString("oscillator%1").arg(to)+suffix]=it.value();
     }
 }
-bool NodeParameterModel::remapOscillatorDrafts(const domain::SignalGeneratorProcessingParameters& before,const domain::SignalGeneratorProcessingParameters& after) {
+bool NodeParameterModel::remapOscillatorDrafts(const application::editor_graph::SignalGeneratorProcessingParameters& before,const application::editor_graph::SignalGeneratorProcessingParameters& after) {
     auto remapped=_edits;
     clearOscillatorDrafts(remapped);
     bool reordered=copyMappedOscillatorDrafts(before,after,remapped);
@@ -72,8 +72,8 @@ void NodeParameterModel::clearOscillatorDrafts(QMap<QString,EditState>& remapped
     for(auto it=remapped.begin();it!=remapped.end();)
         if(it.key().startsWith("oscillator") && it.key()!="oscillatorCount")it=remapped.erase(it);else ++it;
 }
-bool NodeParameterModel::copyMappedOscillatorDrafts(const domain::SignalGeneratorProcessingParameters& before,
-    const domain::SignalGeneratorProcessingParameters& after,QMap<QString,EditState>& remapped) const {
+bool NodeParameterModel::copyMappedOscillatorDrafts(const application::editor_graph::SignalGeneratorProcessingParameters& before,
+    const application::editor_graph::SignalGeneratorProcessingParameters& after,QMap<QString,EditState>& remapped) const {
     bool reordered=false;
     for(std::size_t i=0;i<before.oscillators.size();++i){
         const auto found=std::find_if(after.oscillators.begin(),after.oscillators.end(),[&](const auto& tone){return tone.id==before.oscillators[i].id;});
@@ -83,10 +83,10 @@ bool NodeParameterModel::copyMappedOscillatorDrafts(const domain::SignalGenerato
     }
     return reordered;
 }
-void NodeParameterModel::setNode(const domain::ConfiguredProcessingNode& node,bool rebuild) {
+void NodeParameterModel::setNode(const application::editor_graph::ConfiguredProcessingNode& node,bool rebuild) {
     const bool first=_fields.empty();rebuild=rebuild || requiresStructure(node);
-    const auto* oldTones=std::get_if<domain::SignalGeneratorProcessingParameters>(&_node.parameters);
-    const auto* newTones=std::get_if<domain::SignalGeneratorProcessingParameters>(&node.parameters);
+    const auto* oldTones=std::get_if<application::editor_graph::SignalGeneratorProcessingParameters>(&_node.parameters);
+    const auto* newTones=std::get_if<application::editor_graph::SignalGeneratorProcessingParameters>(&node.parameters);
     if(_node.id!=node.id)_edits.clear();
     else if(oldTones && newTones)rebuild=remapOscillatorDrafts(*oldTones,*newTones) || rebuild;
     _node=node;buildFields();
@@ -125,11 +125,11 @@ void NodeParameterModel::setDraftInput(const QString &key, const QString &input,
 NodeParameterModel::EditState NodeParameterModel::editState(const QString &key) const {
     return _edits.value(key);
 }
-bool NodeParameterModel::commit(domain::ConfiguredProcessingNode n) {
-    if(!domain::derive_processing_node_contracts(n,_admission_limits?*_admission_limits:numeric_editor::limits()))return false;
+bool NodeParameterModel::commit(application::editor_graph::ConfiguredProcessingNode n) {
+    if(!application::editor_graph::derive_processing_node_contracts(n,_admission_limits?*_admission_limits:numeric_editor::limits()))return false;
     return _edit_node && _edit_node(n);
 }
-void NodeParameterModel::setAdmissionLimits(std::optional<domain::ProcessingAdmissionLimits> limits) {
+void NodeParameterModel::setAdmissionLimits(std::optional<application::editor_graph::ProcessingAdmissionLimits> limits) {
     _admission_limits=std::move(limits);buildFields();emit structureChanged();
 }
 std::optional<std::size_t> NodeParameterModel::profilePortLimit() const {
@@ -144,15 +144,15 @@ void NodeParameterModel::requireProfile() {
 bool NodeParameterModel::supportsBypass() const {
     if(_node.inputs.empty() || _node.outputs.empty())return false;
     // Bypass is an identity operation, not a general-purpose enable/mute switch.
-    const bool identity=_node.inputs.size()==1 && _node.outputs.size()==1 && signal_contracts::same_physical_contract(_node.inputs[0].contract.view(),_node.outputs[0].contract.view());
+    const bool identity=_node.inputs.size()==1 && _node.outputs.size()==1 && application::editor_numeric::same_physical_contract(_node.inputs[0].contract.view(),_node.outputs[0].contract.view());
     if(_node.kind=="Converter")return identity;
-    const auto kind=domain::node_kind(_node.kind);if(!kind)return false;
+    const auto kind=application::editor_graph::node_kind(_node.kind);if(!kind)return false;
     switch(*kind){
-    case domain::NodeKind::PcmResampler:case domain::NodeKind::WindowFunction:case domain::NodeKind::ArrayMultiply:
-    case domain::NodeKind::MatrixWindowFunction:case domain::NodeKind::MatrixCenter:return true;
-    case domain::NodeKind::SpectrumGain:
-    case domain::NodeKind::BarkWeighting:case domain::NodeKind::SpectrumMerge:case domain::NodeKind::FrequencyNormalizer:
-    case domain::NodeKind::ScalarReduce:
+    case application::editor_graph::NodeKind::PcmResampler:case application::editor_graph::NodeKind::WindowFunction:case application::editor_graph::NodeKind::ArrayMultiply:
+    case application::editor_graph::NodeKind::MatrixWindowFunction:case application::editor_graph::NodeKind::MatrixCenter:return true;
+    case application::editor_graph::NodeKind::SpectrumGain:
+    case application::editor_graph::NodeKind::BarkWeighting:case application::editor_graph::NodeKind::SpectrumMerge:case application::editor_graph::NodeKind::FrequencyNormalizer:
+    case application::editor_graph::NodeKind::ScalarReduce:
         return identity;
     default:return false;
     }
@@ -179,8 +179,8 @@ bool write_field(const NodeParameterModel::Field& field,const NodeParameterModel
     catch(const std::invalid_argument&) {return false;}
     catch(const std::bad_variant_access&) {return false;}
 }
-std::optional<signal_contracts::NumericLiteral> literal_type(int type) {
-    using L=signal_contracts::NumericLiteral;
+std::optional<application::editor_numeric::NumericLiteral> literal_type(int type) {
+    using L=application::editor_numeric::NumericLiteral;
     switch(type){
     case 0:return L{std::int64_t{}};
     case 1:return L{std::uint64_t{}};
@@ -189,16 +189,16 @@ std::optional<signal_contracts::NumericLiteral> literal_type(int type) {
     default:return {};
     }
 }
-bool literal_in_bounds(const NodeParameterModel::Field& field,const signal_contracts::NumericLiteral& value) {
+bool literal_in_bounds(const NodeParameterModel::Field& field,const application::editor_numeric::NumericLiteral& value) {
     return std::visit([&](auto number){
         const long double exact=number;
         return (!field.numeric_minimum || exact>=*field.numeric_minimum) && (!field.numeric_maximum || exact<=*field.numeric_maximum);
     },value);
 }
-QStringList literal_error_arguments(const NodeParameterModel::Field& field,const signal_contracts::NumericLiteral& value,int type) {
+QStringList literal_error_arguments(const NodeParameterModel::Field& field,const application::editor_numeric::NumericLiteral& value,int type) {
     const QStringList types{"int64","uint64","float32","float64"};
-    auto low=std::visit([](auto number){using T=decltype(number);return numeric_editor::literal_text(signal_contracts::NumericLiteral{std::numeric_limits<T>::lowest()});},value);
-    auto high=std::visit([](auto number){using T=decltype(number);return numeric_editor::literal_text(signal_contracts::NumericLiteral{std::numeric_limits<T>::max()});},value);
+    auto low=std::visit([](auto number){using T=decltype(number);return numeric_editor::literal_text(application::editor_numeric::NumericLiteral{std::numeric_limits<T>::lowest()});},value);
+    auto high=std::visit([](auto number){using T=decltype(number);return numeric_editor::literal_text(application::editor_numeric::NumericLiteral{std::numeric_limits<T>::max()});},value);
     if(field.numeric_minimum)low=QString::number(*field.numeric_minimum,'g',17);
     if(field.numeric_maximum)high=QString::number(*field.numeric_maximum,'g',17);
     return {types[type],low,high};
@@ -266,7 +266,7 @@ NodeParameterModel::Field NodeParameterModel::makeField(QString label, QString k
         f.section = _field_section;
         f.order = int(_fields.size());
         f.primary=numeric_editor::parameter_is_primary(_kind,f.key);
-        if(_kind=="ArrayFill" && f.key=="value"){std::size_t count=0;if(domain::array_generator_values(_node,{},count)==signal_contracts::Status::ok && count)f.primary=false;}
+        if(_kind=="ArrayFill" && f.key=="value"){std::size_t count=0;if(application::editor_graph::array_generator_values(_node,{},count)==application::editor_numeric::Status::ok && count)f.primary=false;}
         f.hide_inline = _kind == "InputSelector" && (f.key == "numericSelected" || f.key == "numericInputs");
         return f;
     }

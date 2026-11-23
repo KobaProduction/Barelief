@@ -15,10 +15,10 @@ void common_value_policy(const NumericOperationNodeView& node,NumericOperationPo
     for(std::size_t i=0;i<node.outputs.size();++i)
         policy.output_values.push_back(node.kind=="LogCompression" || node.kind=="CurveInterpolation"?ValueDomain::AnyIeee:ValueDomain::FiniteOnly);
 }
-PreparedCommon prepare_common_kernel(const NumericOperationNodeView& node) {
+PreparedCommon prepare_common_kernel(const NumericOperationNodeView& node,const NumericOperationProfile& profile) {
     if(node.kind=="AbsoluteValue")return prepare_absolute_value(node);
     auto axis=prepare_common_axis(node);if(axis)return axis;
-    auto next=prepare_common_values(node);if(!next)next=prepare_common_filters(node);
+    auto next=prepare_common_values(node,profile);if(!next)next=prepare_common_filters(node);
     return next?std::move(next):prepare_common_sequences(node);
 }
 bool common_stream_policy(const NumericOperationNodeView& n,NumericOperationPolicy& policy) {
@@ -55,7 +55,7 @@ Status prepare_common_operation(std::shared_ptr<const NumericOperationDescriptor
     if(!descriptor)return Status::invalid_argument;
     const auto n=definition(descriptor->node);const auto support=assess_common_operation(n,p);
     if(!support.supported)return Status::incompatible_contract;
-    auto next=prepare_common_kernel(n);
+    auto next=prepare_common_kernel(n,p);
     if(!next)return Status::invalid_argument;
     next->bind(std::move(descriptor),p.admission);domain::ProcessingResources actual;
     if(!next->owned_resources(actual) || !within(actual,support.resources))return Status::exhausted;

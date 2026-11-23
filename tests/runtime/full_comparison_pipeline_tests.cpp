@@ -62,12 +62,15 @@ NumericProcessingGraph isolated(NumericProcessingGraph graph,const std::vector<O
     std::erase_if(graph.edges,[&](const auto& edge){return !retained.contains(edge.from) || !retained.contains(edge.to);});
     std::erase_if(graph.configuration_bindings,[&](const auto& binding){return !retained.contains(binding.from) || !retained.contains(binding.to);});return graph;
 }
-std::vector<float> signal(std::uint32_t rate,double duration) {
-    std::vector<float> result(std::size_t(std::ceil(rate*duration)));
+std::vector<float> signal_samples(std::uint32_t rate,std::size_t count) {
+    std::vector<float> result(count);
     for(std::size_t i=0;i<result.size();++i){const auto time=double(i)/rate;double value=0;
         for(unsigned tone=0;tone<8;++tone)value+=std::sin((110.+tone*71.+3.*std::sin(time))*6.283185307179586*time)/(8.*(tone+1));
         result[i]=float(value*(.05+.7*std::exp(-30.*std::fmod(time*(time<4?2.:1.5),1.))));}
     return result;
+}
+std::vector<float> signal(std::uint32_t rate,double duration) {
+    return signal_samples(rate,std::size_t(std::ceil(rate*duration)));
 }
 class Run {
     NumericRuntimeProfile profile_=offline_research_profile({});
@@ -79,7 +82,11 @@ class Run {
     std::uint64_t sequence_=0;
 public:
     std::vector<Observed> observed;
-    Run(const NumericProcessingGraph& definition,std::vector<Observed> outputs,std::size_t packet):packet_(4096),observed(std::move(outputs)) {
+    Run(const NumericProcessingGraph& definition,std::vector<Observed> outputs,std::size_t packet,
+        ReadyTaskExecutor* executor=nullptr,NodeId ready_node=-1):packet_(4096),observed(std::move(outputs)) {
+        profile_.ready_task_node=ready_node;
+        profile_.ready_task_executor=executor;
+        profile_.ready_task_slots=ReadyTaskQueue::maximum_slots;
         check(PreparedGraph::prepare_numeric(definition,profile_,graph_,context_)==Status::ok,"Prepare joint or isolated actual graph");
         source_=std::get<NumericContract>(*graph_->port_contract(1,PortDirection::Output,0));check(packet<=packet_.size(),"Prepared packet bound");
     }
@@ -108,6 +115,11 @@ public:
         check(allocations==before,"Complete graph unavailable-source progression does not allocate");processed_+=count;
     }
     void clear() {graph_->clear_ingress(1,*context_);}
+    void commit_tasks() {
+        const auto before=allocations;
+        check(graph_->commit_ready_tasks(*context_,{1,1},{collect,nullptr,nullptr,&observed})==Status::ok,"Owner commits queued tempogram results");
+        check(allocations==before,"Ready publication and collector over prepared storage are bounded");
+    }
     std::uint64_t available(PortIdentity port) const {
         const auto found=std::find_if(observed.begin(),observed.end(),[&](const auto& value){return value.port==port;});
         check(found!=observed.end(),"Observed boundary port exists");return found->available;
@@ -142,8 +154,41 @@ void catalog(const full_comparison::Composition& c) {
     for(const auto& node:c.graph.graph.nodes)check(ids.insert(node.id).second,"Disjoint stable composed node IDs");
     for(const auto& m:c.methods){check(methods.emplace(m.family,m.variant).second,"Stable unique family/variant identity");
         for(std::size_t i=0;i<names.size();++i)if(m.family==names[i])++counts[i];}
-    check(counts[0]>=6 && counts[1]==10 && counts[2]==10 && counts[3]>=19 && counts[4]>=26,"Complete classical catalog retained");
+    check(counts==std::array<unsigned,5>{6,10,10,19,28},"All 73 classical observations retained");
     check(c.observer.history.node>=0,"Compact observer active and independent");
+}
+struct DeferredTempogram final:ReadyTaskExecutor {
+    std::shared_ptr<ReadyTaskQueue> queue;
+    std::size_t committed=0;
+    void ready(ReadyTaskQueue& available) noexcept override {queue=available.lease();}
+    void completed() noexcept override {}
+    void trace(ReadyTaskEvent event,const ReadyTaskIdentity&) noexcept override {
+        if(event==ReadyTaskEvent::Commit)++committed;
+    }
+};
+void ready_tempogram_equivalence() {
+    constexpr std::size_t packet_samples=4096,packet_count=4;
+    auto composition=full_comparison::make();
+    const auto graph=composition.graph.finish();
+    const auto outputs=endpoints(composition,"librosa");
+    const auto pcm=signal_samples(composition.configuration.source_rate,packet_count*packet_samples);
+    const auto real=librosa_rhythm::endpoints().fourier_real;
+    const PortIdentity fourier{real.node,real.port};
+    Run sequential(graph,outputs,packet_samples);
+    sequential.input(pcm,packet_samples);
+    DeferredTempogram deferred;
+    Run offloaded(graph,outputs,packet_samples,&deferred,composition.ready_tempogram);
+    offloaded.input(pcm,packet_samples);
+    check(deferred.queue && !deferred.queue->empty() && offloaded.available(fourier)==0,"PCM proceeds while workers retain queued snapshots without publishing");
+    while(deferred.queue->run_one()){}
+    check(offloaded.available(fourier)==0,"Worker completion alone publishes no borrowed view");
+    offloaded.commit_tasks();
+    check(deferred.queue->empty() && deferred.committed==2,"EOF drain commits both independent batches on the owner");
+    check(offloaded.available(fourier)>0,"Owner commit publishes the subscribed Fourier-real output");
+    equal(sequential.observed,offloaded.observed,true);
+    const auto frames=offloaded.statistics(composition.analysis_frame.node);
+    const auto fft=offloaded.statistics(composition.frontend.real.node);
+    check(fft.calls==frames.produced,"Ready tempogram shares exactly one PCM FFT per frame");
 }
 void progressed(const std::vector<Observed>& before,const std::vector<Observed>& after) {
     check(before.size()==after.size(),"Apply retains every subscribed public endpoint");
@@ -215,6 +260,7 @@ int main(int argc,char** argv) {
             {composition.frontend.real.node,composition.frontend.real.port},{composition.analysis_frame.node,composition.analysis_frame.port});return 0;
     }
     source_boundaries();
+    ready_tempogram_equivalence();
     const bool quick=argc>1;scenario({},quick?.4:8.4,!quick);
     rhythm_frontend::Profile alternate;alternate.hop_samples=450;alternate.grid_refresh_seconds=.125;scenario(alternate,.4,false);
     alternate.hop_samples=601;alternate.grid_refresh_seconds=.17;scenario(alternate,.4,false);

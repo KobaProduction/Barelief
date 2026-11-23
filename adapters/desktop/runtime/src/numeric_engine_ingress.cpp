@@ -1,4 +1,5 @@
 #include "numeric_engine_ingress.h"
+#include <graph_core/frame_contract.h>
 #include <QMetaObject>
 #include <algorithm>
 #include <cstring>
@@ -12,15 +13,16 @@ SourceIngress::SourceIngress(ExecutionBoundary& boundary,DeliveryHub& hub,AudioS
     clock_timer.setTimerType(Qt::PreciseTimer);
     QObject::connect(&clock_timer,&QTimer::timeout,&owner,[this]{advance_clocks();});clock_timer.start(1);
 }
-Status SourceIngress::process(domain::NodeId node,const DataFrameView& frame,domain::PortId port) {
-    return executor.process_numeric_ports(node,port,frame,{state.graph_revision,state.epoch},delivery.callbacks());
+Status SourceIngress::process(domain::NodeId node,const frames::View& frame,domain::PortId port) {
+    if(execution.admission_closed)return Status::would_block;
+    return Status(executor.process_frame(node,port,frame,{state.graph_revision,state.epoch},delivery.callbacks()));
 }
 void SourceIngress::clear() {working_capture_bytes=0;inputs.clear();clocks.clear();external_inputs.clear();}
 Status SourceIngress::emit_input(CaptureInput& input) {
         core::perf::Scope input_trace(core::perf::Stage::NumericInputProcess);
         if(input.sequence==UINT64_MAX){input.gap=true;input.filled=0;return Status::overflow;}
         const auto stamp=input_stamp(input);
-        NumericView numeric{&input.contract,input.bytes,input.planes,{std::size_t(stamp.sample_count),1}};
+        frames::NumericView numeric{input.contract,input.bytes,frames::PlaneLayouts(input.planes),{std::size_t(stamp.sample_count),1}};
         const auto result=process(input.node,{stamp,numeric},input.port);
         // A descendant can reject its own computation after this PCM packet
         // was accepted and delivered to other branches. Its error is not a
@@ -30,8 +32,8 @@ Status SourceIngress::emit_input(CaptureInput& input) {
         input.filled=0;input.gap=false;
         return result;
     }
-FrameStamp SourceIngress::input_stamp(CaptureInput& input) const {
-    FrameStamp stamp;stamp.sequence=stamp.source_sequence=++input.sequence;stamp.generation=input.generation;
+frames::Stamp SourceIngress::input_stamp(CaptureInput& input) const {
+    frames::Stamp stamp;stamp.sequence=stamp.source_sequence=++input.sequence;stamp.generation=input.generation;
     stamp.epoch=state.epoch;stamp.producer_epoch=input.producer_epoch;stamp.graph_revision=state.graph_revision;
     stamp.timestamp_ticks=input.ticks;stamp.sample_begin=input.ticks;stamp.sample_count=input.filled?input.filled:input.block;
     stamp.has_sample_interval=true;stamp.discontinuity=input.gap;
@@ -42,11 +44,17 @@ void SourceIngress::capture(domain::NodeId node,std::uint64_t fence,const AudioF
         std::lock_guard lock(mutex);
         if(lock_start)core::perf::duration(core::perf::Stage::NumericCaptureLock,core::perf::now()-lock_start);
         core::perf::Scope capture_trace(core::perf::Stage::NumericCaptureWork);
-        const auto token=source_tokens.find(node);
-        if(token==source_tokens.end() || fence!=token->second || !executor.running())return;
+        if(!capture_admitted(node,fence))return;
         const auto resumed_epoch=resumed_capture_epoch(node,frame);
         for(auto& input:inputs)if(input.node==node)process_capture_input(input,node,fence,frame,resumed_epoch);
     }
+bool SourceIngress::capture_admitted(domain::NodeId node,std::uint64_t fence) {
+    const auto token=source_tokens.find(node);
+    if(token==source_tokens.end() || fence!=token->second || !executor.running())return false;
+    if(!execution.admission_closed)return true;
+    for(auto& input:inputs)if(input.node==node){input.filled=0;input.gap=true;}
+    return false;
+}
 std::uint64_t SourceIngress::resumed_capture_epoch(domain::NodeId node,const AudioFrame& frame) {
     for(const auto& input:inputs)if(input.node==node && input.sequence &&
         (input.synthetic || input.generation!=frame.generation))return state.epoch+(++capture_fence);
@@ -101,8 +109,8 @@ void SourceIngress::process_capture_input(CaptureInput& input,domain::NodeId nod
     update_capture_timeline(input,frame,resumed_epoch);
     process_capture_samples(input,frame,capture_gap);
 }
-FrameStamp SourceIngress::capture_packet_stamp(CaptureInput& input,const AudioFrame& frame,std::size_t offset,std::size_t count,bool capture_gap) {
-        FrameStamp packet;packet.sequence=++input.packet_sequence;packet.source_sequence=frame.sequence;
+frames::Stamp SourceIngress::capture_packet_stamp(CaptureInput& input,const AudioFrame& frame,std::size_t offset,std::size_t count,bool capture_gap) {
+        frames::Stamp packet;packet.sequence=++input.packet_sequence;packet.source_sequence=frame.sequence;
         packet.producer_epoch=input.producer_epoch;packet.generation=input.generation;
         packet.timestamp_ticks=packet.sample_begin=std::int64_t(frame.sample_position+offset);
         packet.sample_count=count;packet.has_sample_interval=true;packet.discontinuity=offset==0&&capture_gap;
@@ -121,7 +129,7 @@ void SourceIngress::enqueue_capture_packets(CaptureInput& input,const AudioFrame
         offset+=count;
     }
 }
-void SourceIngress::append_capture_samples(CaptureInput& input,std::size_t written,const FrameStamp& accepted) {
+void SourceIngress::append_capture_samples(CaptureInput& input,std::size_t written,const frames::Stamp& accepted) {
         if(accepted.discontinuity){input.filled=0;input.gap=true;}
         if(!input.filled)input.ticks=accepted.sample_begin;
         std::memcpy(input.bytes.data()+input.filled*sizeof(float),input.packet_scratch.data(),written*sizeof(float));
@@ -130,7 +138,7 @@ void SourceIngress::append_capture_samples(CaptureInput& input,std::size_t writt
 void SourceIngress::drain_capture_packets(CaptureInput& input) {
     auto remaining=input.block-input.filled;
     while(remaining && input.packets.stats().queued_samples){
-        std::size_t written=0;FrameStamp accepted;
+        std::size_t written=0;frames::Stamp accepted;
         const auto popped=input.packets.pop(std::span(input.packet_scratch).first(remaining),written,accepted);
         if(popped!=Status::ok){input.gap=true;input.filled=0;break;}
         remaining-=written;
@@ -140,7 +148,7 @@ void SourceIngress::drain_capture_packets(CaptureInput& input) {
     // another packet before available samples may enter the prepared graph.
     if(input.filled && input.filled>=input.contract.shape.extents[0].minimum)emit_input(input);
 }
-void SourceIngress::note_external(domain::NodeId node,const DataFrameView& frame,Status status) {
+void SourceIngress::note_external(domain::NodeId node,const frames::View& frame,Status status) {
         const auto found=external_inputs.find(node);if(found==external_inputs.end() || (status!=Status::ok && status!=Status::unavailable))return;
         auto& input=found->second;
         if(frame.stamp.available)note_available_external(node,input,frame);
@@ -149,7 +157,7 @@ void SourceIngress::note_external(domain::NodeId node,const DataFrameView& frame
             input.stamp.discontinuity=true;
         }
     }
-bool SourceIngress::adjust_external_interval(ExternalInput& input,const FrameStamp& stamp) {
+bool SourceIngress::adjust_external_interval(ExternalInput& input,const frames::Stamp& stamp) {
     if(!input.block || !stamp.has_sample_interval)return true;
     const auto delta=std::int64_t(stamp.sample_count)-std::int64_t(input.block);
     const auto add=[](std::int64_t& value,std::int64_t change) {
@@ -160,7 +168,7 @@ bool SourceIngress::adjust_external_interval(ExternalInput& input,const FrameSta
     input.stamp.sample_count=input.block;
     return valid;
 }
-void SourceIngress::note_available_external(domain::NodeId node,ExternalInput& input,const DataFrameView& frame) {
+void SourceIngress::note_available_external(domain::NodeId node,ExternalInput& input,const frames::View& frame) {
     input.failed=false;state.statuses.remove(QStringLiteral("input:%1").arg(node));
     input.stamp=frame.stamp;input.stamp.stream_id={};
     if(!adjust_external_interval(input,frame.stamp)) {
@@ -170,7 +178,7 @@ void SourceIngress::note_available_external(domain::NodeId node,ExternalInput& i
 }
 void SourceIngress::advance_clocks() {
         core::perf::Scope clock_tick(core::perf::Stage::NumericClockTick);
-        std::lock_guard lock(mutex);if(!executor.running())return;
+        std::lock_guard lock(mutex);if(execution.admission_closed||!executor.running())return;
         const auto now=steady_ns();
         // Reclaim queued PCM alongside clock work with one block per input.
         // Capture callbacks share this bounded drain after each accepted packet.
@@ -182,8 +190,8 @@ void SourceIngress::advance_clocks() {
 void SourceIngress::advance_sample_clocks(std::uint64_t now) {
     for(auto& [id,clock]:clocks)advance_sample_clock(id,clock,now);
 }
-FrameStamp SourceIngress::clock_frame_stamp(ClockInput& clock) {
-        FrameStamp stamp;stamp.sequence=stamp.source_sequence=++clock.sequence;
+frames::Stamp SourceIngress::clock_frame_stamp(ClockInput& clock) {
+        frames::Stamp stamp;stamp.sequence=stamp.source_sequence=++clock.sequence;
         stamp.producer_epoch=clock.producer_epoch;stamp.epoch=state.epoch;stamp.graph_revision=state.graph_revision;
         stamp.timestamp_ticks=stamp.sample_begin=std::int64_t(clock.next_sample);stamp.sample_count=clock.block;
         stamp.has_sample_interval=true;stamp.discontinuity=clock.next_sample==0;
@@ -194,7 +202,7 @@ bool SourceIngress::emit_clock_frame(domain::NodeId id,ClockInput& clock) {
             clock.failed=true;state.statuses[QStringLiteral("clock:%1").arg(id)]={State::Failed,QStringLiteral("Synchronization timeline exhausted"),state.revision};return false;
         }
         const auto stamp=clock_frame_stamp(clock);
-        const auto result=executor.process_clock(id,stamp,{state.graph_revision,state.epoch},delivery.callbacks());
+        const auto result=Status(executor.process_frame_clock(id,stamp,{state.graph_revision,state.epoch},delivery.callbacks()));
         if(result!=Status::ok) {
             clock.failed=true;state.statuses[QStringLiteral("clock:%1").arg(id)]={State::Failed,failure(result),state.revision};return false;
         }
@@ -231,12 +239,12 @@ static bool advance_stamp_value(std::int64_t& value,long double delta) {
     const auto increment=std::int64_t(delta);
     if(value>INT64_MAX-increment)return false;value+=increment;return true;
 }
-bool SourceIngress::advance_missing_stamp(domain::NodeId node,ExternalInput& input,std::uint64_t ordinal,FrameStamp& stamp) {
+bool SourceIngress::advance_missing_stamp(domain::NodeId node,ExternalInput& input,std::uint64_t ordinal,frames::Stamp& stamp) {
     stamp.sequence+=ordinal;stamp.source_sequence=input.stamp.source_sequence;
     stamp.epoch=state.epoch;stamp.graph_revision=state.graph_revision;
     stamp.discontinuity=ordinal==1;stamp.available=true;
     const auto seconds=static_cast<long double>(ordinal)*input.cadence.numerator/input.cadence.denominator;
-    const auto contract=input.contract.view();const auto& clock=std::get<NumericContract>(contract).clock;
+    const auto contract=frames::describe(input.contract);const auto& clock=std::get<frames::NumericContract>(contract).clock;
     if(!advance_stamp_value(stamp.timestamp_ticks,seconds*clock.tick_seconds.denominator/clock.tick_seconds.numerator) ||
         (stamp.has_sample_interval && (!advance_stamp_value(stamp.sample_begin,seconds*input.rate) ||
         stamp.sample_count>std::uint64_t(INT64_MAX) || stamp.sample_begin>INT64_MAX-std::int64_t(stamp.sample_count)))) {
@@ -250,7 +258,7 @@ bool SourceIngress::emit_missing_frame(domain::NodeId node,ExternalInput& input)
         input.failed=true;state.statuses[QStringLiteral("input:%1").arg(node)]={State::Failed,QStringLiteral("Source clock exhausted"),state.revision};return false;
     }
     if(!advance_missing_stamp(node,input,ordinal,stamp))return false;
-    const auto result=executor.advance_unavailable_source(node,stamp,{state.graph_revision,state.epoch},delivery.callbacks());
+    const auto result=Status(executor.advance_missing_frame(node,stamp,{state.graph_revision,state.epoch},delivery.callbacks()));
     if(result==Status::ok)++input.zero_frames;
     return true;
 }

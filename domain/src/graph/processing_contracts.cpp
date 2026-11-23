@@ -11,8 +11,10 @@
 #include <numeric>
 #include <atomic>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <limits>
+#include <type_traits>
 #include <memory>
 #include <new>
 #include <utility>
@@ -300,12 +302,12 @@ struct RoutingLowering {
         return {};
     }
     ProcessingDiagnostic configuration() const {
-        for(const auto& binding:source.configuration_bindings)for(const auto& alias:aliases)
+        for(const auto& binding:candidate.configuration_bindings)for(const auto& alias:aliases)
             if(binding.from==alias.node || binding.to==alias.node)return {ProcessingError::UnsupportedCombination,alias.node};
         return {};
     }
     ProcessingDiagnostic rewrite() {
-        candidate=source;candidate.edges.clear();
+        candidate=copy_executable_processing_graph(source);candidate.edges.clear();
         const auto valid=rewrite_edges();if(!valid)return valid;
         const auto bindings=configuration();if(!bindings)return bindings;
         std::erase_if(candidate.nodes,[](const auto& node){return node.kind=="Reroute";});return {};
@@ -394,33 +396,54 @@ ProcessingDiagnostic inspect_port_list(const NodeResolution& state,std::span<con
     return {};
 }
 }
-bool external_numeric_extension_kind(std::string_view kind) noexcept {
-    if(!kind.starts_with("mir."))return false;
-    kind.remove_prefix(4);
-    if(kind.find('.')==std::string_view::npos)return false;
+std::optional<unsigned> audio_capture_source_kind(const ConfiguredProcessingNode& node) noexcept {
+    const auto* fields=std::get_if<EndpointProcessingParameters>(&node.parameters);
+    if(!fields)return {};
+    const auto source=std::find_if(fields->values.begin(),fields->values.end(),[](const auto& field){return field.key=="source";});
+    if(source==fields->values.end())return 0u;
+    const auto* literal=std::get_if<NumericLiteral>(&source->value);
+    if(!literal)return {};
+    return std::visit([](auto value)->std::optional<unsigned> {
+        if constexpr(std::is_integral_v<decltype(value)>)if(value==0 || value==1)return static_cast<unsigned>(value);
+        return {};
+    },*literal);
+}
+namespace {
+bool extension_character(char ch) noexcept {
+    return (ch>='a' && ch<='z') || (ch>='0' && ch<='9') || ch=='_';
+}
+bool extension_segments(std::string_view kind) noexcept {
     bool empty=true;
     for(const auto ch:kind){
         if(ch=='.'){
             if(empty)return false;
             empty=true;
         }else{
-            if(!((ch>='a' && ch<='z') || (ch>='0' && ch<='9') || ch=='_'))return false;
+            if(!extension_character(ch))return false;
             empty=false;
         }
     }
     return !empty;
 }
+}
+bool external_numeric_extension_kind(std::string_view kind) noexcept {
+    if(!kind.starts_with("mir."))return false;
+    kind.remove_prefix(4);
+    return kind.find('.')!=std::string_view::npos && extension_segments(kind);
+}
 namespace {
+bool inspect_known_kind(NodeResolution& state) {
+    state.kind=node_kind(state.configured.kind);
+    if(!state.kind)return false;
+    state.role=node_role(*state.kind);
+    state.operation=operation(*state.kind,state.role);
+    return true;
+}
 ProcessingDiagnostic inspect_kind(NodeResolution& state) {
     const auto& node=state.configured;
     if(node.id<0)return state.error(ProcessingError::InvalidNode);
     if(node.kind.empty() || node.kind.size()>state.limits.max_text_bytes)return state.error(ProcessingError::Limit);
-    state.kind=node_kind(node.kind);
-    if(state.kind){
-        state.role=node_role(*state.kind);
-        state.operation=operation(*state.kind,state.role);
-        return {};
-    }
+    if(inspect_known_kind(state))return {};
     if(node.kind=="Converter")return {};
     if(!external_numeric_extension_kind(node.kind))return state.error(ProcessingError::UnknownKind);
     state.operation=ProcessingOperation::NumericExtension;
@@ -488,21 +511,59 @@ ProcessingDiagnostic selector_arity(NodeResolution& state) {
     if(state.operation==ProcessingOperation::InputSelector)state.output_count=state.outputs.size();
     return {};
 }
-ProcessingDiagnostic variable_arity(NodeResolution& state) {
+bool scalar_observer_contract(const ProcessingPort& port) noexcept {
+    const auto contract=port.contract.view();
+    const auto* numeric=std::get_if<NumericContract>(&contract);
+    std::size_t width=0;
+    return numeric && numeric->shape.rank==Rank::Scalar && numeric->channel_order.size()==1 &&
+        numeric->representation.alignment<=alignof(std::max_align_t) &&
+        storage_width(*numeric,width)==Status::ok && width<=8;
+}
+ProcessingDiagnostic scalar_observer_ports(NodeResolution& state) {
+    const auto op=state.operation;
+    if(op!=ProcessingOperation::Sink)return {};
+    const bool scalar=state.kind && is_scalar_view(*state.kind);
+    for(const auto& input:state.inputs) {
+        const bool auxiliary=auxiliary_observer_input(state.configured.kind,input.id);
+        if(!scalar && !auxiliary)continue;
+        if(!scalar_observer_contract(input))
+            return state.error(ProcessingError::IncompatiblePorts,input.id);
+        if(auxiliary)++state.input_count;
+    }
+    return {};
+}
+ProcessingDiagnostic variadic_source_arity(NodeResolution& state) {
     const auto op=state.operation;
     if(op==ProcessingOperation::Mixer || op==ProcessingOperation::ArrayProduct) {
         state.input_count=state.inputs.size();
         if(state.input_count<(op==ProcessingOperation::Mixer?1:2) || state.input_count>max_variadic_inputs)return state.error(ProcessingError::InvalidPort);
     }
     if(state.kind==NodeKind::AudioSource){state.output_count=state.outputs.size();if(!state.output_count)return state.error(ProcessingError::InvalidPort);}
+    return {};
+}
+ProcessingDiagnostic variable_arity(NodeResolution& state) {
+    const auto observers=scalar_observer_ports(state);
+    if(!observers)return observers;
+    const auto variadic=variadic_source_arity(state);
+    if(!variadic)return variadic;
+    const auto op=state.operation;
     if(op==ProcessingOperation::Splitter || op==ProcessingOperation::Switch || op==ProcessingOperation::Gate)return route_arity(state);
     return selector_arity(state);
 }
 bool sparse_input_ports(const NodeResolution& state) {
     return state.operation==ProcessingOperation::NumericExtension || state.operation==ProcessingOperation::InputSelector || state.operation==ProcessingOperation::Mixer || state.operation==ProcessingOperation::ArrayProduct || (state.kind && is_scalar_view(*state.kind));
 }
+ProcessingDiagnostic inspect_dense_inputs(const NodeResolution& state) {
+    if(!sparse_input_ports(state)) {
+        auto count=state.input_count;
+        for(const auto& input:state.inputs)if(auxiliary_observer_input(state.configured.kind,input.id))--count;
+        for(std::size_t i=0;i<count;++i)if(!find_port(state.inputs,PortId(i)))return state.error(ProcessingError::InvalidPort,PortId(i));
+    }
+    return {};
+}
 ProcessingDiagnostic inspect_dense_ports(const NodeResolution& state) {
-    if(!sparse_input_ports(state))for(std::size_t i=0;i<state.input_count;++i)if(!find_port(state.inputs,PortId(i)))return state.error(ProcessingError::InvalidPort,PortId(i));
+    const auto inputs=inspect_dense_inputs(state);
+    if(!inputs)return inputs;
     for(std::size_t i=0;i<state.output_count;++i)if(!find_port(state.outputs,PortId(i)))return state.error(ProcessingError::InvalidPort,PortId(i));
     return {};
 }

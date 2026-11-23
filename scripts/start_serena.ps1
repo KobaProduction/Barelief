@@ -39,12 +39,21 @@ try {
         exit 0
     }
     $serena = (Get-Command serena -ErrorAction Stop).Source
+    $contextPath = Join-Path $projectRoot '.codex/serena-full.yml'
+    $editingModePath = Join-Path $projectRoot '.codex/serena-full-editing.yml'
+    if (-not (Test-Path -LiteralPath $contextPath -PathType Leaf)) {
+        throw "Serena context not found: $contextPath"
+    }
+    if (-not (Test-Path -LiteralPath $editingModePath -PathType Leaf)) {
+        throw "Serena editing mode not found: $editingModePath"
+    }
     $env:PYTHONUTF8 = '1'
     $env:PYTHONIOENCODING = 'utf-8'
     $env:PYTHONUNBUFFERED = '1'
     $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
-    & $serena start-mcp-server --project $projectRoot --context codex `
-        --agent-interface tools --transport streamable-http --host 127.0.0.1 --port 8766 `
+    & $serena start-mcp-server --project $projectRoot --context $contextPath `
+        --add-mode $editingModePath `
+        --language-backend LSP --agent-interface tools --transport streamable-http --host 127.0.0.1 --port 8766 `
         --enable-web-dashboard false --enable-gui-log-window false --open-web-dashboard false
     if ($LASTEXITCODE -ne 0) { throw "Serena exited with code $LASTEXITCODE" }
 }

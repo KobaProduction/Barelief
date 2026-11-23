@@ -36,7 +36,7 @@ inline void verify_generation(PairedFeed& send,AlignedObserved& out){
  for(std::size_t i=0;i<127;++i)check(out.samples[i]==3,"generation excludes every old queued sample");
 }
 inline void impulse_and_generation(){
- auto g=aligned_fixture(2);GraphExecutor e(profile());application::PreparedExecution pending;
+ auto g=aligned_fixture(2);GraphExecutor e(profile());graph_core::PreparedExecution pending;
  prepare(e,g,pending);check(e.apply(std::move(pending))==Status::ok,"impulse aligned Apply");Feed feed(g);AlignedObserved out;PairedFeed send{feed,e,out};
  verify_impulse(send,out);verify_generation(send,out);
  std::puts("aligned impulse/full-vector/delayed lane/source generation/noalloc PASS");
@@ -51,14 +51,14 @@ inline NumericProcessingGraph group_graph(){
  auto g=aligned_fixture(2);auto second=node(g,1);second.id=2;g.nodes.push_back(second);const auto pcm=node(g,1).outputs[0].contract;
  g.nodes.push_back(group_selector(pcm));g.edges={{1,30,0,0},{1,30,1,1},{2,30,0,2},{2,30,1,3},{30,20,0,0},{30,20,1,1}};return g;
 }
-inline void switch_group(NumericProcessingGraph& g,GraphExecutor& e,application::PreparedExecution& pending,PairedFeed& send,AlignedObserved& out){
+inline void switch_group(NumericProcessingGraph& g,GraphExecutor& e,graph_core::PreparedExecution& pending,PairedFeed& send,AlignedObserved& out){
  std::get<TransformProcessingParameters>(node(g,30).parameters).values[0].value=NumericLiteral{std::uint64_t{1}};
  prepare(e,g,pending);check(e.apply(std::move(pending))==Status::ok,"one Apply switches entire group");send.group(2,0,0,6);send.group(2,1,0,8);
  check(out.calls[0]==2&&out.stamp.discontinuity,"group Apply emits new discontinuity");
  for(std::size_t i=0;i<127;++i)check(out.samples[i]==7,"group Apply cannot mix queued old lane with new source");
 }
 inline void group_revision(){
- auto g=group_graph();GraphExecutor e(profile());application::PreparedExecution pending;
+ auto g=group_graph();GraphExecutor e(profile());graph_core::PreparedExecution pending;
  prepare(e,g,pending);check(e.apply(std::move(pending))==Status::ok,"group revision initial Apply");Feed feed(g);AlignedObserved out;PairedFeed send{feed,e,out};
  send.group(1,0,0,2);send.group(1,1,0,4);check(out.calls[0]==1&&out.values[0]==3,"old group matched mean");send.group(1,0,127,100);
  switch_group(g,e,pending,send,out);
@@ -82,7 +82,7 @@ struct DeadlineFeed {NumericContract contract;std::vector<float> samples=std::ve
   const auto before=allocations;check(e.process_numeric_ports(1,lane,{stamp,NumericView{&contract,std::as_bytes(std::span(samples)),std::span(&plane,1),{count,1},{},{}}},{},{deadline_output,nullptr,nullptr,&out})==Status::ok&&allocations==before,"deadline ingress noalloc");
  }
 };
-inline void activate_deadline(GraphExecutor& e,const NumericProcessingGraph& graph){application::PreparedExecution pending;prepare(e,graph,pending);check(e.apply(std::move(pending))==Status::ok,"deadline Apply");}
+inline void activate_deadline(GraphExecutor& e,const NumericProcessingGraph& graph){graph_core::PreparedExecution pending;prepare(e,graph,pending);check(e.apply(std::move(pending))==Status::ok,"deadline Apply");}
 inline void deadline_boundary(const NumericProcessingGraph& g){ GraphExecutor boundary(profile());activate_deadline(boundary,g);DeadlineFeed feed(g);DeadlineObservation out;
  feed.send(boundary,out,0,0,4800,2);feed.send(boundary,out,0,4800,1,2);feed.send(boundary,out,1,0,1,4);
  check(out.samples==1&&boundary.mixer_input_stats(20,0)->underrun_samples==0,"exact100ms boundary still matches");
@@ -143,7 +143,7 @@ inline NumericProcessingGraph physical_graph(std::size_t fs,std::size_t n){ auto
 inline void physical_feed(GraphExecutor& e,Feed& feed,PhysicalObservation& out,std::size_t n,std::size_t fs){ for(std::size_t sent=0;sent<n+fs/30;){const auto count=std::min<std::size_t>(317,n+fs/30-sent);auto frame=feed.frame(count);feed.samples.fill(.25f);const auto before=allocations;
   check(e.process_numeric_ports(1,frame,{},{physical_output,nullptr,nullptr,&out})==Status::ok&&allocations==before,"physical FFT/Mel matrix noalloc");sent+=count;}
 }
-inline void physical_grid_case(std::size_t fs,std::size_t n){auto g=physical_graph(fs,n); GraphExecutor e(profile());application::PreparedExecution pending;prepare(e,g,pending);check(e.apply(std::move(pending))==Status::ok,"physical matrix Apply");Feed feed(g);PhysicalObservation out{fs,n};
+inline void physical_grid_case(std::size_t fs,std::size_t n){auto g=physical_graph(fs,n); GraphExecutor e(profile());graph_core::PreparedExecution pending;prepare(e,g,pending);check(e.apply(std::move(pending))==Status::ok,"physical matrix Apply");Feed feed(g);PhysicalObservation out{fs,n};
  physical_feed(e,feed,out,n,fs); check(out.fft>0&&out.fft==out.mel&&out.full,"physical matrix real FFT and Mel both observed");}
 inline void physical_grid_matrix(){for(std::size_t fs:{44100u,48000u,96000u})for(std::size_t n:{short_fft_size,std::size_t(fft_size)})physical_grid_case(fs,n); std::printf("actual FFT/Mel grids Fs44100/48000/96000 x N%zu/%zu explicit bindings/noalloc PASS\n",short_fft_size,std::size_t(fft_size));
 }
@@ -179,7 +179,7 @@ inline void stereo_feed(GraphExecutor& e,Feed& feed,StereoObservation& out){ std
 }
 inline void stereo_windows_and_mix(){auto g=aligned_fixture(2);
  stereo_branch(g,fft_size,0,20,0);stereo_branch(g,short_fft_size,100,1,0);stereo_branch(g,short_fft_size,400,1,1);
- GraphExecutor e(profile());application::PreparedExecution pending;prepare(e,g,pending);check(e.apply(std::move(pending))==Status::ok,"paired/mixed windows Apply");Feed feed(g);StereoObservation out;
+ GraphExecutor e(profile());graph_core::PreparedExecution pending;prepare(e,g,pending);check(e.apply(std::move(pending))==Status::ok,"paired/mixed windows Apply");Feed feed(g);StereoObservation out;
  stereo_feed(e,feed,out);
  check(out.count[0]>0&&out.count[0]==out.count[1]&&out.mixed>0,"separate and mixed windows emitted");
  for(unsigned i=0;i<out.count[0];++i)check(out.ends[0][i]==out.ends[1][i],"each paired short FFT has identical source window end");

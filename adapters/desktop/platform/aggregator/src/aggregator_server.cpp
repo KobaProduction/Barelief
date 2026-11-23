@@ -223,8 +223,8 @@ void AggregatorServer::_disconnect_socket(TcpBDSPSocket *socket) {
         retiring->deleteLater();
 }
 
-void AggregatorServer::_on_got_packet(BDSP::packet_context_t &packet_context, TcpBDSPSocket *socket) {
-    auto packet_type = static_cast<PacketType>(packet_context.packet_id);
+void AggregatorServer::_on_got_packet(graph_core::PacketView packet_context, TcpBDSPSocket *socket) {
+    auto packet_type = static_cast<PacketType>(packet_context.id);
 
     if (not _get_registration_status(socket) and packet_type not_eq PacketType::component_registration) {
         qCWarning(aggregator_server, "An unregistered socket (%s) tries to work without registration",
@@ -235,7 +235,7 @@ void AggregatorServer::_on_got_packet(BDSP::packet_context_t &packet_context, Tc
 
     _dispatch_registered_packet(packet_context,socket,packet_type);
 }
-void AggregatorServer::_dispatch_registered_packet(BDSP::packet_context_t& packet_context,
+void AggregatorServer::_dispatch_registered_packet(graph_core::PacketView  packet_context,
                                                    TcpBDSPSocket* socket,PacketType packet_type) {
     switch (packet_type) {
     case static_cast<PacketType>(aggregator_capabilities::PacketId):
@@ -252,10 +252,10 @@ void AggregatorServer::_dispatch_registered_packet(BDSP::packet_context_t& packe
     }
 }
 
-void AggregatorServer::_receive_capabilities(BDSP::packet_context_t &packet_context, TcpBDSPSocket *socket) {
+void AggregatorServer::_receive_capabilities(graph_core::PacketView packet_context, TcpBDSPSocket *socket) {
     QJsonObject metadata;
     if (!aggregator_capabilities::decode(
-            QByteArray(reinterpret_cast<const char *>(packet_context.data_ptr), packet_context.size), metadata) ||
+            QByteArray(reinterpret_cast<const char *>(packet_context.payload.data()), qsizetype(packet_context.payload.size())), metadata) ||
         QUuid(metadata["uuid"].toString()) != _sockets_uuid_map.value(socket).value()) {
         _reject(socket, "Invalid capabilities identity/version");
         return;
@@ -281,8 +281,8 @@ void AggregatorServer::_receive_capabilities(BDSP::packet_context_t &packet_cont
                reinterpret_cast<uint8_t *>(data.data()), data.size());
 }
 
-void AggregatorServer::_receive_registration(BDSP::packet_context_t &packet_context, TcpBDSPSocket *socket) {
-    if (packet_context.size not_eq sizeof(registration_request_packet_t)) {
+void AggregatorServer::_receive_registration(graph_core::PacketView packet_context, TcpBDSPSocket *socket) {
+    if (qsizetype(packet_context.payload.size()) not_eq sizeof(registration_request_packet_t)) {
         qCWarning(aggregator_server, "Registration packet size incorrect from %s",
                   qPrintable(convert_qt_socket_to_string_ip_port(socket)));
         _reject(socket, "Invalid packet size");
@@ -290,7 +290,7 @@ void AggregatorServer::_receive_registration(BDSP::packet_context_t &packet_cont
     }
     registration_request_packet_t decoded{};
     if (!aggregator_wire::decode(
-            QByteArray(reinterpret_cast<const char *>(packet_context.data_ptr), packet_context.size), decoded)) {
+            QByteArray(reinterpret_cast<const char *>(packet_context.payload.data()), qsizetype(packet_context.payload.size())), decoded)) {
         _reject(socket, "Invalid registration");
         return;
     }
@@ -304,7 +304,7 @@ void AggregatorServer::_receive_registration(BDSP::packet_context_t &packet_cont
         _reject(socket, "Registration rejected: invalid identity, type or session");
 }
 
-void AggregatorServer::_receive_state_change(BDSP::packet_context_t &packet_context, TcpBDSPSocket *socket) {
+void AggregatorServer::_receive_state_change(graph_core::PacketView packet_context, TcpBDSPSocket *socket) {
     component_update_state_packet_t decoded{};
     if(!_decode_state_change(packet_context,socket,decoded))return;
     const auto [uuid_raw, new_state] = decoded;
@@ -320,16 +320,16 @@ void AggregatorServer::_receive_state_change(BDSP::packet_context_t &packet_cont
     }
     _update_component_state_with_broadcast(uuid, new_state);
 }
-bool AggregatorServer::_decode_state_change(BDSP::packet_context_t& packet_context,TcpBDSPSocket* socket,
+bool AggregatorServer::_decode_state_change(graph_core::PacketView  packet_context,TcpBDSPSocket* socket,
                                             component_update_state_packet_t& decoded) {
-    if (packet_context.size not_eq sizeof(component_update_state_packet_t)) {
+    if (qsizetype(packet_context.payload.size()) not_eq sizeof(component_update_state_packet_t)) {
         qCWarning(aggregator_server, "Component state change packet size incorrect from %s",
                   qPrintable(convert_qt_socket_to_string_ip_port(socket)));
         _reject(socket, "Invalid packet size");
         return false;
     }
     if (!aggregator_wire::decode(
-            QByteArray(reinterpret_cast<const char *>(packet_context.data_ptr), packet_context.size), decoded)) {
+            QByteArray(reinterpret_cast<const char *>(packet_context.payload.data()), qsizetype(packet_context.payload.size())), decoded)) {
         _reject(socket, "Invalid state");
         return false;
     }

@@ -6,7 +6,6 @@
 #include <cmath>
 #include <limits>
 namespace project_storage {
-using signal_contracts::Status;
 namespace {
 constexpr std::string_view encoding="f32le-base64:";
 constexpr std::string_view alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -39,15 +38,15 @@ struct FloatDecoder {
         return true;
     }
 };
-Status decode_base64(std::string_view text,std::vector<float>& out) {
-    if(text.size()%4 || text.size()>4*((domain::max_numeric_array_values*4+2)/3))return Status::invalid_argument;
+NumericArrayStatus decode_base64(std::string_view text,std::vector<float>& out) {
+    if(text.size()%4 || text.size()>4*((domain::max_numeric_array_values*4+2)/3))return NumericArrayStatus::invalid_argument;
     FloatDecoder decoder;decoder.values.reserve((text.size()/4*3)/sizeof(float));
     for(std::size_t i=0;i<text.size();i+=4) {
         Group group;
-        if(!decode_group(text.substr(i,4),i+4==text.size(),group) || !decoder.group(group))return Status::invalid_argument;
+        if(!decode_group(text.substr(i,4),i+4==text.size(),group) || !decoder.group(group))return NumericArrayStatus::invalid_argument;
     }
-    if(decoder.bytes)return Status::invalid_argument;
-    out=std::move(decoder.values);return Status::ok;
+    if(decoder.bytes)return NumericArrayStatus::invalid_argument;
+    out=std::move(decoder.values);return NumericArrayStatus::ok;
 }
 bool append_csv_value(std::string_view item,std::vector<float>& values) {
     const auto first=item.find_first_not_of(" \t\r\n"),last=item.find_last_not_of(" \t\r\n");
@@ -57,15 +56,15 @@ bool append_csv_value(std::string_view item,std::vector<float>& values) {
     if(parsed.ec!=std::errc{} || parsed.ptr!=item.data()+item.size() || !std::isfinite(value) || values.size()>=domain::max_numeric_array_values)return false;
     values.push_back(value);return true;
 }
-Status parse_csv(std::string_view text,std::vector<float>& values) {
+NumericArrayStatus parse_csv(std::string_view text,std::vector<float>& values) {
     while(!text.empty()) {
         const auto comma=text.find(',');
-        if(!append_csv_value(text.substr(0,comma),values))return Status::invalid_argument;
-        if(comma==text.npos)return Status::ok;
+        if(!append_csv_value(text.substr(0,comma),values))return NumericArrayStatus::invalid_argument;
+        if(comma==text.npos)return NumericArrayStatus::ok;
         text.remove_prefix(comma+1);
-        if(text.empty())return Status::invalid_argument;
+        if(text.empty())return NumericArrayStatus::invalid_argument;
     }
-    return Status::ok;
+    return NumericArrayStatus::ok;
 }
 std::uint32_t encoded_group(std::span<const float> values,std::size_t index) {
     const auto byte=[&](std::size_t i){return (std::bit_cast<std::uint32_t>(values[i/4])>>(8*(i%4)))&255;};
@@ -85,10 +84,10 @@ std::string encode_array_generator_values(std::span<const float> values) {
     for(std::size_t i=0;i<values.size()*4;i+=3)append_encoded(result,encoded_group(values,i),values.size()*4-i);
     return result;
 }
-Status parse_numeric_array(std::string_view text,domain::NumericArray& out) {
+NumericArrayStatus parse_numeric_array(std::string_view text,domain::NumericArray& out) {
     domain::NumericArray candidate;
     const auto status=text.starts_with(encoding)?decode_base64(text.substr(encoding.size()),candidate.values):parse_csv(text,candidate.values);
-    if(status!=Status::ok)return status;
-    out=std::move(candidate);return Status::ok;
+    if(status!=NumericArrayStatus::ok)return status;
+    out=std::move(candidate);return NumericArrayStatus::ok;
 }
 }

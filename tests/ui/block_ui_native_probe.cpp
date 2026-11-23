@@ -79,7 +79,7 @@ static void collect_kind(auto& kind,auto& language,auto& theme,NumericEditorGrap
                 bounded();const auto id=graph.addNode(kind);auto* node=graph.delegateModel<AudioNodeModel>(id);
                 auto dto=*node->numeric_node();
                 if(QString(kind)=="InputSelector"){numeric_editor::set_selector_channels(dto,2);numeric_editor::set_input_count(dto,3);node->set_numeric_node(dto);node->select_input(1);}
-                if(QString(kind)=="Switch"){numeric_editor::set_route_channels(dto,2);numeric_editor::set_output_count(dto,3);std::get<domain::RouteProcessingParameters>(dto.parameters).selected=1;node->set_numeric_node(dto);}
+                if(QString(kind)=="Switch"){numeric_editor::set_route_channels(dto,2);numeric_editor::set_output_count(dto,3);std::get<application::editor_graph::RouteProcessingParameters>(dto.parameters).selected=1;node->set_numeric_node(dto);}
                 const auto longName=QString::fromUtf8("Длинное имя блока: независимые каналы и явный маршрут обработки");
                 node->set_presentation(QJsonObject{{"display_name",longName},{"stream_names",QJsonArray{"Generator",QString::fromUtf8("Выбранный поток: очень длинное пользовательское название"),"Microphone"}}});
                 node->set_capture_device_provider([](int,QString*){return QJsonArray{QJsonObject{{"id","fixture-device"},{"name","Owned fixture device (not hardware)"},{"native_sample_rate",48000},{"native_channels",2}}};});

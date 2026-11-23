@@ -1,4 +1,5 @@
 #include "rhythm_pattern_data.h"
+#include <graph_core/offline_analysis.h>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -10,7 +11,7 @@
 
 namespace desktop_analysis::offline {
 namespace {
-using namespace dsp_kernels;
+namespace core = graph_core::offline_analysis;
 struct Budget {RhythmPatternDataLimits limits;std::size_t values=0,gmms=0;};
 bool fail(RhythmPatternDataDiagnostic& error,RhythmPatternDataError reason,const char* field) {
     error={reason,QString::fromLatin1(field)};return false;
@@ -69,8 +70,9 @@ bool mixture(const QJsonObject& object,GaussianMixtureData& output,Budget& budge
         return fail(error,RhythmPatternDataError::Format,"gmm.shape");
     if(!values(object,"weights",data.weights,budget) || !values(object,"means",data.means,budget) ||
        !values(object,"covariances",data.covariances,budget))return fail(error,RhythmPatternDataError::Format,"gmm.values");
-    PreparedGaussianMixture admitted;
-    if(!admitted.prepare(data.parameters()))return fail(error,RhythmPatternDataError::Model,"gmm");
+    const core::GaussianMixtureData candidate{data.features,data.components,
+        static_cast<core::GaussianCovariance>(data.covariance),data.weights,data.means,data.covariances};
+    if(!core::admissible_gaussian_mixture(candidate))return fail(error,RhythmPatternDataError::Model,"gmm");
     ++budget.gmms;output=std::move(data);return true;
 }
 bool pattern_shape(const QJsonObject& object,const RhythmPatternDataDocument& output,QString& id,std::size_t& beats,RhythmPatternDataDiagnostic& error) {

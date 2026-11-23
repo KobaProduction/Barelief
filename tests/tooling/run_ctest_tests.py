@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 from types import SimpleNamespace
 
 import yaml
@@ -16,22 +16,24 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class CTestGateTests(unittest.TestCase):
-    def prepared_build(self, root, executable=None):
+    def prepared_build(self, root, cmake, ctest):
         build = root / "cmake-build-release"
         build.mkdir()
         (build / "CTestTestfile.cmake").touch()
-        line = f"CMAKE_CTEST_COMMAND:INTERNAL={executable}\n" if executable else ""
-        (build / "CMakeCache.txt").write_text(line, encoding="utf-8")
+        entries = f"CMAKE_COMMAND:INTERNAL={cmake}\nCMAKE_CTEST_COMMAND:INTERNAL={ctest}\n"
+        (build / "CMakeCache.txt").write_text(entries, encoding="utf-8")
 
-    def test_configured_ctest_with_spaces_precedes_path(self):
+    def test_configured_tools_with_spaces_precede_path(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            executable = root / "CMake tools" / "ctest.exe"
-            executable.parent.mkdir()
-            executable.touch()
-            self.prepared_build(root, executable)
+            directory = root / "CMake tools"
+            directory.mkdir()
+            cmake, ctest = directory / "cmake.exe", directory / "ctest.exe"
+            cmake.touch()
+            ctest.touch()
+            self.prepared_build(root, cmake, ctest)
             with patch("run_ctest.shutil.which") as lookup:
-                self.assertEqual(run_ctest.ctest_executable(root), str(executable))
+                self.assertEqual(run_ctest.release_tools(root), (str(cmake), str(ctest)))
                 lookup.assert_not_called()
 
     def test_missing_build_cannot_report_a_successful_push(self):
@@ -39,27 +41,41 @@ class CTestGateTests(unittest.TestCase):
             self.assertEqual(run_ctest.main(Path(directory)), 1)
             execute.assert_not_called()
 
-    def test_stale_ctest_location_falls_back_to_path(self):
+    def test_stale_tool_locations_fall_back_to_path(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            self.prepared_build(root, root / "removed" / "ctest")
-            with patch("run_ctest.shutil.which", return_value="installed-ctest"):
-                self.assertEqual(run_ctest.ctest_executable(root), "installed-ctest")
+            self.prepared_build(root, root / "removed" / "cmake", root / "removed" / "ctest")
+            with patch("run_ctest.shutil.which", side_effect=["installed-cmake", "installed-ctest"]):
+                self.assertEqual(run_ctest.release_tools(root), ("installed-cmake", "installed-ctest"))
+
+    def test_build_failure_stops_the_gate_before_testing(self):
+        with patch("run_ctest.release_tools", return_value=("cmake", "ctest")), \
+                patch("run_ctest.subprocess.run", return_value=SimpleNamespace(returncode=1)) as execute:
+            self.assertEqual(run_ctest.main(ROOT), 1)
+            execute.assert_called_once_with(
+                ["cmake", "--build", "--preset", "release", "--target", "barelief-quick-tests",
+                 "--parallel", "4"], cwd=ROOT)
 
     def test_test_failure_is_returned_to_the_hook(self):
-        with patch("run_ctest.ctest_executable", return_value="ctest"), \
-                patch("run_ctest.subprocess.run", return_value=SimpleNamespace(returncode=8)) as execute:
+        results = [SimpleNamespace(returncode=0), SimpleNamespace(returncode=8)]
+        with patch("run_ctest.release_tools", return_value=("cmake", "ctest")), \
+                patch("run_ctest.subprocess.run", side_effect=results) as execute:
             self.assertEqual(run_ctest.main(ROOT), 8)
-            execute.assert_called_once_with(
-                ["ctest", "--preset", "local-push", "--no-tests=error"], cwd=ROOT)
+            self.assertEqual(execute.call_args_list, [
+                call(["cmake", "--build", "--preset", "release", "--target", "barelief-quick-tests",
+                      "--parallel", "4"], cwd=ROOT),
+                call(["ctest", "--preset", "local-push", "--no-tests=error"], cwd=ROOT),
+            ])
 
     def test_push_and_release_presets_have_separate_selection(self):
         presets = {preset["name"]: preset for preset in json.loads((ROOT / "CMakePresets.json").read_text())["testPresets"]}
         self.assertEqual(presets["local-push"]["inherits"], "release")
         self.assertEqual(presets["release"]["inherits"], "quick-tests")
-        self.assertEqual(presets["quick-tests"]["filter"]["include"]["label"], "quick")
-        self.assertEqual(set(presets["quick-tests"]["filter"]["exclude"]["label"].split("|")),
-                         {"integration", "audit", "native", "long"})
+        self.assertEqual(presets["quick-tests"]["filter"], {"include": {"label": "^quick$"}})
+        self.assertEqual(presets["unit-tests"]["filter"], {"include": {"label": "^unit$"}})
+        self.assertEqual(presets["release-smoke"]["filter"], {"include": {"label": "^smoke$"}})
+        self.assertEqual(presets["release-ui"]["filter"]["include"]["label"], "^ui$")
+        self.assertEqual(presets["parallel-tests"]["execution"]["noTestsAction"], "error")
         self.assertEqual(presets["release-validation"]["inherits"], "release-all")
         for name in ("release-validation", "release-all", "parallel-tests"):
             self.assertNotIn("filter", presets[name])

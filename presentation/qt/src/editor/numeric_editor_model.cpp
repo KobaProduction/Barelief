@@ -1,9 +1,10 @@
+#include <application/editor_contracts.h>
+#include <application/editor_session.h>
 #include "core_app/scheme_editor/numeric_editor_model.h"
 #include "core_app/scheme_editor/audio_node_model.h"
 #include "core_app/scheme_editor/node_parameter_model.h"
 #include "barelief/ui_text.h"
-#include <desktop/numeric_project_document.h>
-#include <desktop/numeric_source_format.h>
+#include <desktop/editor_project_access.h>
 #include <QJsonDocument>
 #include <QtNodes/internal/ConnectionIdUtils.hpp>
 #include <QJsonArray>
@@ -16,13 +17,12 @@
 #include <tuple>
 #include <type_traits>
 #include "numeric_graph_draft.h"
-#include <domain/graph/node_factory.h>
 #include <QScopedValueRollback>
 namespace {
-std::optional<signal_contracts::ClockContract> synchronization_clock(const domain::ConfiguredProcessingNode& node) {
-    if(const auto* clock=std::get_if<domain::SampleClockProcessingParameters>(&node.parameters))return signal_contracts::ClockContract{clock->domain,{1,clock->sample_rate},clock->sample_rate};
+std::optional<application::editor_numeric::ClockContract> synchronization_clock(const application::editor_graph::ConfiguredProcessingNode& node) {
+    if(const auto* clock=std::get_if<application::editor_graph::SampleClockProcessingParameters>(&node.parameters))return application::editor_numeric::ClockContract{clock->domain,{1,clock->sample_rate},clock->sample_rate};
     if(node.kind=="SignalGenerator" && node.clock_node<0 && !node.outputs.empty()){
-        const auto data=node.outputs.front().contract.view();if(const auto* numeric=std::get_if<signal_contracts::NumericContract>(&data))return numeric->clock;
+        const auto data=node.outputs.front().contract.view();if(const auto* numeric=std::get_if<application::editor_numeric::NumericContract>(&data))return numeric->clock;
     }return {};
 }
 }
@@ -81,53 +81,57 @@ void NumericEditorGraphModel::refresh_bound_parameters(QtNodes::NodeId id) {
     auto* model=delegateModel<AudioNodeModel>(id);if(!model || !model->numeric_node())return;
     QStringList keys;
     for(const auto edge:allConnectionIds(id))if(edge.inNodeId==id && edge.inPortIndex<model->nPorts(QtNodes::PortType::In)){
-        const auto key=domain::numeric_parameter_key(model->numeric_node()->kind,model->port_id(QtNodes::PortType::In,edge.inPortIndex));
+        const auto key=application::editor_graph::numeric_parameter_key(model->numeric_node()->kind,model->port_id(QtNodes::PortType::In,edge.inPortIndex));
         if(!key.empty())keys.append(QString::fromUtf8(key.data(),int(key.size())));
     }
     model->parameter_model()->setBoundParameters(std::move(keys));
 }
 bool NumericEditorGraphModel::has_numeric_nodes() const {return true;}
-void NumericEditorGraphModel::set_admission_limits(std::optional<domain::ProcessingAdmissionLimits> limits) {
+void NumericEditorGraphModel::set_admission_limits(std::optional<application::editor_graph::ProcessingAdmissionLimits> limits) {
     _admission_limits=std::move(limits);
     for(const auto id:allNodeIds())if(auto* node=delegateModel<AudioNodeModel>(id))node->set_admission_limits(_admission_limits);
 }
-domain::ProcessingAdmissionLimits NumericEditorGraphModel::processing_limits() const {
+application::editor_graph::ProcessingAdmissionLimits NumericEditorGraphModel::processing_limits() const {
     return _admission_limits.value_or(numeric_editor::limits());
 }
-QString NumericEditorGraphModel::node_error(const domain::ConfiguredProcessingNode& node) const {
-    domain::ResolvedProcessingNode resolved;
-    const auto diagnostic=domain::resolve_processing_node(node,processing_limits(),resolved);
+QString NumericEditorGraphModel::node_error(const application::editor_graph::ConfiguredProcessingNode& node) const {
+    application::editor_graph::ResolvedProcessingNode resolved;
+    const auto diagnostic=application::editor_graph::resolve_processing_node(node,processing_limits(),resolved);
     if(!diagnostic)return numeric_editor::processing_diagnostic_text(diagnostic);
-    if(_node_validator){const auto support=_node_validator(node);if(!support)return numeric_editor::processing_diagnostic_text(support);}
+    if(_node_validator){
+        const auto support=_node_validator(node);
+        if(support&&support->error!=pipeline::GraphError::None)
+            return numeric_editor::processing_diagnostic_text(pipeline::editor_diagnostic(*support));
+    }
     return {};
 }
-std::optional<domain::ConfigurationBinding> NumericEditorGraphModel::configuration_binding(QtNodes::ConnectionId edge) const {
+std::optional<application::editor_graph::ConfigurationBinding> NumericEditorGraphModel::configuration_binding(QtNodes::ConnectionId edge) const {
     auto* self=const_cast<NumericEditorGraphModel*>(this);auto* a=self->delegateModel<AudioNodeModel>(edge.outNodeId);auto* b=self->delegateModel<AudioNodeModel>(edge.inNodeId);
     if(!a || !b)return {};
     const auto out=a->configuration_role(QtNodes::PortType::Out,edge.outPortIndex),in=b->configuration_role(QtNodes::PortType::In,edge.inPortIndex);
-    if(!out || !in)return {};return domain::ConfigurationBinding{domain::NodeId(edge.outNodeId),domain::NodeId(edge.inNodeId),*out,*in};
+    if(!out || !in)return {};return application::editor_graph::ConfigurationBinding{application::editor_graph::NodeId(edge.outNodeId),application::editor_graph::NodeId(edge.inNodeId),*out,*in};
 }
-QtNodes::ConnectionId NumericEditorGraphModel::configuration_connection(const domain::ConfigurationBinding& b) const {
+QtNodes::ConnectionId NumericEditorGraphModel::configuration_connection(const application::editor_graph::ConfigurationBinding& b) const {
     auto* self=const_cast<NumericEditorGraphModel*>(this);auto* a=self->delegateModel<AudioNodeModel>(QtNodes::NodeId(b.from));auto* z=self->delegateModel<AudioNodeModel>(QtNodes::NodeId(b.to));
     return {QtNodes::NodeId(b.from),a?a->configuration_port(QtNodes::PortType::Out,b.output):QtNodes::InvalidPortIndex,QtNodes::NodeId(b.to),z?z->configuration_port(QtNodes::PortType::In,b.input):QtNodes::InvalidPortIndex};
 }
-bool NumericEditorGraphModel::bind_configuration_clock(const domain::ConfiguredProcessingNode& from,
-    domain::ConfiguredProcessingNode& to,const domain::ConfigurationBinding& binding,
-    domain::NumericProcessingGraph& graph) const {
+bool NumericEditorGraphModel::bind_configuration_clock(const application::editor_graph::ConfiguredProcessingNode& from,
+    application::editor_graph::ConfiguredProcessingNode& to,const application::editor_graph::ConfigurationBinding& binding,
+    application::editor_graph::NumericProcessingGraph& graph) const {
     const auto clock=synchronization_clock(from);if(!clock)return false;
     if(!numeric_editor::bind_target_clock(to,*clock))return false;
     to.clock_node=from.id;graph.configuration_bindings.push_back(binding);
     return propagate_clock(graph,to.id);
 }
-bool NumericEditorGraphModel::adapt_configuration(QtNodes::ConnectionId edge,domain::NumericProcessingGraph& graph) const {
+bool NumericEditorGraphModel::adapt_configuration(QtNodes::ConnectionId edge,application::editor_graph::NumericProcessingGraph& graph) const {
     const auto binding=configuration_binding(edge);if(!binding || binding->output!=binding->input)return false;
     auto from=std::find_if(graph.nodes.begin(),graph.nodes.end(),[&](const auto& n){return n.id==binding->from;});auto to=std::find_if(graph.nodes.begin(),graph.nodes.end(),[&](const auto& n){return n.id==binding->to;});
     if(from==graph.nodes.end() || to==graph.nodes.end())return false;
-    if(binding->input==domain::ConfigurationRole::SampleClock && (to->kind=="SignalGenerator" || to->kind=="Mixer" || to->kind=="PcmResampler")){
+    if(binding->input==application::editor_graph::ConfigurationRole::SampleClock && (to->kind=="SignalGenerator" || to->kind=="Mixer" || to->kind=="PcmResampler")){
         if(!bind_configuration_clock(*from,*to,*binding,graph))return false;
     } else graph.configuration_bindings.push_back(*binding);
-    domain::NumericProcessingGraph resolved;
-    return bool(domain::resolve_configuration_bindings(graph,processing_limits(),resolved));
+    application::editor_graph::NumericProcessingGraph resolved;
+    return bool(application::editor_graph::resolve_configuration_bindings(graph,processing_limits(),resolved));
 }
 bool NumericEditorGraphModel::connection_endpoints_available(QtNodes::ConnectionId edge) const {
     if(!nodeExists(edge.outNodeId) || !nodeExists(edge.inNodeId) || edge.outNodeId==edge.inNodeId)return false;
@@ -158,24 +162,24 @@ public:
     GraphParameterEdit(QString title,std::function<void(bool)> apply):apply_(std::move(apply)){setText(title);}
     void redo()override{apply_(true);}void undo()override{apply_(false);}
 };
-bool same_clock_ports(const domain::ConfiguredProcessingNode& a,const domain::ConfiguredProcessingNode& b){
+bool same_clock_ports(const application::editor_graph::ConfiguredProcessingNode& a,const application::editor_graph::ConfiguredProcessingNode& b){
     for(auto pair:{std::pair{&a.inputs,&b.inputs},std::pair{&a.outputs,&b.outputs}}){
         if(pair.first->size()!=pair.second->size())return false;
-        for(std::size_t i=0;i<pair.first->size();++i)if((*pair.first)[i].id!=(*pair.second)[i].id || (*pair.first)[i].direction!=(*pair.second)[i].direction || !signal_contracts::same_contract((*pair.first)[i].contract.view(),(*pair.second)[i].contract.view()))return false;
+        for(std::size_t i=0;i<pair.first->size();++i)if((*pair.first)[i].id!=(*pair.second)[i].id || (*pair.first)[i].direction!=(*pair.second)[i].direction || !application::editor_numeric::same_contract((*pair.first)[i].contract.view(),(*pair.second)[i].contract.view()))return false;
     }
     return true;
 }
-bool interactive_selection(const domain::ConfiguredProcessingNode& before,const domain::ConfiguredProcessingNode& after){
+bool interactive_selection(const application::editor_graph::ConfiguredProcessingNode& before,const application::editor_graph::ConfiguredProcessingNode& after){
     return (after.kind=="WindowFunction" || after.kind=="MatrixCenter" || after.kind=="MatrixWindowFunction" || after.kind=="MatrixRow") &&
         before.clock_node==after.clock_node && same_clock_ports(before,after);
 }
-bool append_changed_node_state(const domain::NumericProcessingGraph& original,
-    const domain::NumericProcessingGraph& graph,QJsonArray& before,QJsonArray& after,
+bool append_changed_node_state(const application::editor_graph::NumericProcessingGraph& original,
+    const application::editor_graph::NumericProcessingGraph& graph,QJsonArray& before,QJsonArray& after,
     QJsonArray& before_clocks,QJsonArray& after_clocks){
     for(std::size_t i=0;i<graph.nodes.size();++i){
         const auto& old_node=original.nodes[i];const auto& new_node=graph.nodes[i];
         if(same_clock_ports(old_node,new_node) && old_node.clock_node==new_node.clock_node &&
-           domain::same_processing_parameters(old_node.parameters,new_node.parameters))continue;
+           application::editor_graph::same_processing_parameters(old_node.parameters,new_node.parameters))continue;
         QByteArray old_bytes,new_bytes;
         if(!desktop::encode_numeric_node(old_node,old_bytes) || !desktop::encode_numeric_node(new_node,new_bytes))return false;
         before.append(QString::fromUtf8(old_bytes));after.append(QString::fromUtf8(new_bytes));
@@ -186,7 +190,7 @@ bool append_changed_node_state(const domain::NumericProcessingGraph& original,
 enum class UndoRestore { Applied, DeleteConnection, InvalidState };
 UndoRestore decode_undo_node(const QJsonArray& before,const QJsonArray& after,
     const QJsonArray& before_clocks,const QJsonArray& after_clocks,int index,bool binding,
-    domain::ConfiguredProcessingNode& old_node,domain::ConfiguredProcessingNode& new_node){
+    application::editor_graph::ConfiguredProcessingNode& old_node,application::editor_graph::ConfiguredProcessingNode& new_node){
     if(!desktop::decode_numeric_node(before[index].toString().toUtf8(),old_node) ||
        !desktop::decode_numeric_node(after[index].toString().toUtf8(),new_node) ||
        old_node.id!=new_node.id)return UndoRestore::DeleteConnection;
@@ -197,21 +201,21 @@ UndoRestore decode_undo_node(const QJsonArray& before,const QJsonArray& after,
     new_node.clock_node=after_clocks[index].toString().toLongLong(&new_ok);
     return old_ok && new_ok?UndoRestore::Applied:UndoRestore::InvalidState;
 }
-void rollback_undo_node(domain::ConfiguredProcessingNode& node,
-    const domain::ConfiguredProcessingNode& before,const domain::ConfiguredProcessingNode& after,
+void rollback_undo_node(application::editor_graph::ConfiguredProcessingNode& node,
+    const application::editor_graph::ConfiguredProcessingNode& before,const application::editor_graph::ConfiguredProcessingNode& after,
     bool binding,bool parameter){
     // Keep later edits; roll back only contracts and settings still matching this connection.
     node.inputs=before.inputs;node.outputs=before.outputs;
     if(binding){
         if(node.clock_node==after.clock_node)node.clock_node=before.clock_node;
-        if(domain::same_processing_parameters(node.parameters,after.parameters))node.parameters=before.parameters;
-    }else if(parameter && domain::same_processing_parameters(node.parameters,after.parameters))node.parameters=before.parameters;
+        if(application::editor_graph::same_processing_parameters(node.parameters,after.parameters))node.parameters=before.parameters;
+    }else if(parameter && application::editor_graph::same_processing_parameters(node.parameters,after.parameters))node.parameters=before.parameters;
 }
-UndoRestore restore_undo_nodes(domain::NumericProcessingGraph& graph,const QJsonArray& before,
+UndoRestore restore_undo_nodes(application::editor_graph::NumericProcessingGraph& graph,const QJsonArray& before,
     const QJsonArray& after,const QJsonArray& before_clocks,const QJsonArray& after_clocks,
     bool binding,bool parameter){
     for(int index=0;index<after.size();++index){
-        domain::ConfiguredProcessingNode old_node,new_node;
+        application::editor_graph::ConfiguredProcessingNode old_node,new_node;
         const auto status=decode_undo_node(before,after,before_clocks,after_clocks,index,binding,old_node,new_node);
         if(status!=UndoRestore::Applied)return status;
         for(auto& node:graph.nodes)if(node.id==new_node.id && same_clock_ports(node,new_node))
@@ -227,7 +231,7 @@ std::pair<AudioNodeModel*,AudioNodeModel*> NumericEditorGraphModel::connection_m
     auto* self=const_cast<NumericEditorGraphModel*>(this);
     return {self->delegateModel<AudioNodeModel>(edge.outNodeId),self->delegateModel<AudioNodeModel>(edge.inNodeId)};
 }
-std::pair<const domain::ProcessingPort*,const domain::ProcessingPort*>
+std::pair<const application::editor_graph::ProcessingPort*,const application::editor_graph::ProcessingPort*>
 NumericEditorGraphModel::data_connection_ports(QtNodes::ConnectionId edge) const {
     const auto [source,target]=connection_models(edge);
     if(!source || !target || !source->numeric_node() || !target->numeric_node())return {nullptr,nullptr};
@@ -240,10 +244,11 @@ QString NumericEditorGraphModel::connection_status(QtNodes::ConnectionId edge) c
     if(configuration_binding(edge))return ui::text(connection_visual_state(edge)==3?"Invalid configuration connection":"Configuration dependency");
     const auto [output,input]=data_connection_ports(edge);
     if(!output || !input)return ui::text("Unavailable");
-    if(domain::processing_ports_compatible(*output,*input))return ui::text("Exact connection");
-    if(!domain::processing_ports_dtype_convertible(*output,*input))return ui::text("Incompatible connection");
-    const auto from=std::get<signal_contracts::NumericContract>(output->contract.view()).dtype,to=std::get<signal_contracts::NumericContract>(input->contract.view()).dtype;
-    return ui::text(domain::dtype_conversion_is_exact(from,to)?"Exact dtype widening":"Potential loss: range / rounding / precision")+"\n"+ui::text("Nonfinite values are rejected");
+    if(connection_visual_state(edge)==3)return ui::text("Incompatible connection");
+    if(application::editor_graph::processing_ports_compatible(*output,*input))return ui::text("Exact connection");
+    if(!application::editor_graph::processing_ports_dtype_convertible(*output,*input))return ui::text("Incompatible connection");
+    const auto from=std::get<application::editor_numeric::NumericContract>(output->contract.view()).dtype,to=std::get<application::editor_numeric::NumericContract>(input->contract.view()).dtype;
+    return ui::text(application::editor_graph::dtype_conversion_is_exact(from,to)?"Exact dtype widening":"Potential loss: range / rounding / precision")+"\n"+ui::text("Nonfinite values are rejected");
 }
 bool NumericEditorGraphModel::edit_connection_policy(QtNodes::ConnectionId edge,std::uint8_t value) {
     if(value>3 || configuration_binding(edge) || !connectionExists(edge) || connection_policy(edge)==value)return false;
@@ -253,14 +258,27 @@ bool NumericEditorGraphModel::edit_connection_policy(QtNodes::ConnectionId edge,
     if(_undo)_undo->push(new Edit([apply,before,value](bool forward){apply(forward?value:before);}));else apply(value);
     return true;
 }
+namespace {
+QString node_port_failure(AudioNodeModel* node,QtNodes::PortType type,QtNodes::PortIndex index) {
+    if(!node)return {};
+    const auto direction=type==QtNodes::PortType::Out?application::editor_graph::PortDirection::Output:
+        application::editor_graph::PortDirection::Input;
+    return node->diagnostic_failure(direction,node->port_id(type,index));
+}
+}
 QString NumericEditorGraphModel::connection_failure(QtNodes::ConnectionId edge) const {
+    if(_session_connection_error && _session_connection_error->first==canonical_edge(edge))
+        return numeric_editor::processing_diagnostic_text(pipeline::editor_diagnostic(_session_connection_error->second));
     if(const auto binding=configuration_binding(edge))return binding->output==binding->input?QString{}:ui::text("Invalid configuration connection");
-    auto* self=const_cast<NumericEditorGraphModel*>(this);auto* a=self->delegateModel<AudioNodeModel>(edge.outNodeId);auto* b=self->delegateModel<AudioNodeModel>(edge.inNodeId);
-    if(a){const auto error=a->diagnostic_failure(domain::PortDirection::Output,a->port_id(QtNodes::PortType::Out,edge.outPortIndex));if(!error.isEmpty())return error;}
-    if(b){const auto error=b->diagnostic_failure(domain::PortDirection::Input,b->port_id(QtNodes::PortType::In,edge.inPortIndex));if(!error.isEmpty())return error;}
+    const auto [source,target]=connection_models(edge);
+    const auto source_error=node_port_failure(source,QtNodes::PortType::Out,edge.outPortIndex);
+    if(!source_error.isEmpty())return source_error;
+    const auto target_error=node_port_failure(target,QtNodes::PortType::In,edge.inPortIndex);
+    if(!target_error.isEmpty())return target_error;
     return connection_visual_state(edge)==3?ui::text("Incompatible connection: check dtype, shape, layout, clock and coordinates"):QString{};
 }
 int NumericEditorGraphModel::connection_visual_state(QtNodes::ConnectionId edge) const {
+    if(_session_connection_error && _session_connection_error->first==canonical_edge(edge))return 3;
     const auto key=edge_key(edge);
     const auto cached=_connection_visual_states.find(key);
     if(cached!=_connection_visual_states.end())return cached->second;
@@ -269,25 +287,38 @@ int NumericEditorGraphModel::connection_visual_state(QtNodes::ConnectionId edge)
     if(connectionExists(edge))_connection_visual_states.emplace(key,state);
     return state;
 }
+void NumericEditorGraphModel::set_session_connection_error(
+    std::optional<std::pair<application::editor_graph::Edge,pipeline::EngineDiagnostic>> error) {
+    if(!error&&!_session_connection_error)return;
+    _session_connection_error=std::move(error);
+    emit connection_diagnostics_changed();
+}
+namespace {
+int converted_connection_state(const AudioNodeModel& source,const AudioNodeModel& target,
+    const application::editor_graph::ProcessingPort& output,const application::editor_graph::ProcessingPort& input) {
+    if(!source.diagnostic_failure(application::editor_graph::PortDirection::Output,output.id).isEmpty() ||
+       !target.diagnostic_failure(application::editor_graph::PortDirection::Input,input.id).isEmpty())return 3;
+    if(!application::editor_graph::processing_ports_dtype_convertible(output,input))return 3;
+    return application::editor_graph::dtype_conversion_is_exact(
+        std::get<application::editor_numeric::NumericContract>(output.contract.view()).dtype,
+        std::get<application::editor_numeric::NumericContract>(input.contract.view()).dtype)?1:2;
+}
+}
 int NumericEditorGraphModel::compute_connection_visual_state(QtNodes::ConnectionId edge) const {
     if(const auto binding=configuration_binding(edge))return binding->output==binding->input?0:3;
     const auto [source,target]=connection_models(edge);
     const auto [output,input]=data_connection_ports(edge);
     if(!source || !target || !output || !input)return 3;
-    // Runtime failures belong to the port/node diagnostics, not to the
-    // physical connection contract: an exact data link must stay visible.
-    if(domain::processing_ports_compatible(*output,*input))return 0;
-    if(!source->diagnostic_failure(domain::PortDirection::Output,output->id).isEmpty() ||
-       !target->diagnostic_failure(domain::PortDirection::Input,input->id).isEmpty())return 3;
-    if(!domain::processing_ports_dtype_convertible(*output,*input))return 3;
-    return domain::dtype_conversion_is_exact(std::get<signal_contracts::NumericContract>(output->contract.view()).dtype,
-        std::get<signal_contracts::NumericContract>(input->contract.view()).dtype)?1:2;
+    if(!numeric_editor::view_connection_accepts(target->numeric_node()->kind,input->id,output->contract.view()))return 3;
+    // Runtime failures do not hide an exact physical data link.
+    if(application::editor_graph::processing_ports_compatible(*output,*input))return 0;
+    return converted_connection_state(*source,*target,*output,*input);
 }
 QString NumericEditorGraphModel::connection_effects(QtNodes::ConnectionId edge) const {
     auto* self=const_cast<NumericEditorGraphModel*>(this);auto* a=self->delegateModel<AudioNodeModel>(edge.outNodeId);auto* b=self->delegateModel<AudioNodeModel>(edge.inNodeId);
     if(!a || !b || !a->numeric_node() || !b->numeric_node() || edge.outPortIndex>=a->numeric_node()->outputs.size() || edge.inPortIndex>=b->numeric_node()->inputs.size())return {};
     const auto out=a->numeric_node()->outputs[edge.outPortIndex].contract.view(),in=b->numeric_node()->inputs[edge.inPortIndex].contract.view();
-    const auto* x=std::get_if<signal_contracts::NumericContract>(&out);const auto* y=std::get_if<signal_contracts::NumericContract>(&in);
+    const auto* x=std::get_if<application::editor_numeric::NumericContract>(&out);const auto* y=std::get_if<application::editor_numeric::NumericContract>(&in);
     return x && y?numeric_editor::conversion_effects(x->dtype,y->dtype):QString{};
 }
 void NumericEditorGraphModel::add_adapted_connection(QtNodes::ConnectionId edge) {
@@ -315,7 +346,7 @@ void NumericEditorGraphModel::clear_removed_clock_binding(QtNodes::ConnectionId 
         if(node.kind=="SignalGenerator" || node.kind=="Mixer" || node.kind=="PcmResampler"){
             const auto graph=numeric_graph();
             for(const auto& remaining:graph.configuration_bindings)
-                if(remaining.to==node.id && remaining.input==domain::ConfigurationRole::SampleClock)node.clock_node=remaining.from;
+                if(remaining.to==node.id && remaining.input==application::editor_graph::ConfigurationRole::SampleClock)node.clock_node=remaining.from;
         }
         target->set_numeric_node(node);
     }
@@ -353,7 +384,7 @@ void NumericEditorGraphModel::loadConnection(const QJsonObject& value){
 }
 bool NumericEditorGraphModel::is_parameter_connection(QtNodes::ConnectionId edge) {
     const auto* target=delegateModel<AudioNodeModel>(edge.inNodeId);
-    return target && target->numeric_node() && !domain::numeric_parameter_key(target->numeric_node()->kind,target->port_id(QtNodes::PortType::In,edge.inPortIndex)).empty();
+    return target && target->numeric_node() && !application::editor_graph::numeric_parameter_key(target->numeric_node()->kind,target->port_id(QtNodes::PortType::In,edge.inPortIndex)).empty();
 }
 bool NumericEditorGraphModel::undoConnection(QtNodes::ConnectionId edge,const QJsonObject& state){
     if(!connectionExists(edge))return false;
@@ -368,7 +399,7 @@ bool NumericEditorGraphModel::undoConnection(QtNodes::ConnectionId edge,const QJ
     if(restored==UndoRestore::InvalidState)return false;
     replace_clock_graph(graph);return true;
 }
-domain::NumericProcessingGraph NumericEditorGraphModel::graph_without_undo_edge(QtNodes::ConnectionId edge) const {
+application::editor_graph::NumericProcessingGraph NumericEditorGraphModel::graph_without_undo_edge(QtNodes::ConnectionId edge) const {
     auto graph=numeric_graph();
     if(const auto binding=configuration_binding(edge)){
         std::erase_if(graph.configuration_bindings,[&](const auto& value){return value==*binding;});
@@ -384,7 +415,7 @@ void NumericEditorGraphModel::set_capture_device_provider(std::function<QJsonArr
     QString error;if(!synchronize_native_sources(&error))emit edit_rejected(error);
 }
 bool NumericEditorGraphModel::edit_scalar_topology(QtNodes::NodeId id,
-    const domain::ConfiguredProcessingNode& value,const QJsonObject& presentation){
+    const application::editor_graph::ConfiguredProcessingNode& value,const QJsonObject& presentation){
     if(!AudioNodeModel::valid_presentation(presentation))return false;
     if(_undo)_undo->beginMacro(ui::text("Edit metric inputs"));
     const bool accepted=edit_node(id,value);
@@ -402,11 +433,11 @@ void NumericEditorGraphModel::bind_node_handlers(QtNodes::NodeId id,AudioNodeMod
 void NumericEditorGraphModel::bind_node(QtNodes::NodeId id) {
     if(auto* node=delegateModel<AudioNodeModel>(id)){
         connect(node,&AudioNodeModel::diagnostics_changed,this,&NumericEditorGraphModel::connection_diagnostics_changed,Qt::UniqueConnection);
-        if(const auto* current=node->numeric_node()){auto copy=*current;copy.id=domain::NodeId(id);node->set_numeric_node(copy);}
+        if(const auto* current=node->numeric_node()){auto copy=*current;copy.id=application::editor_graph::NodeId(id);node->set_numeric_node(copy);}
         bind_node_handlers(id,*node);
     }
 }
-void NumericEditorGraphModel::reveal_connected_dc(const domain::NumericProcessingGraph& graph) {
+void NumericEditorGraphModel::reveal_connected_dc(const application::editor_graph::NumericProcessingGraph& graph) {
     for(const auto& edge:graph.edges)if(edge.output_port==2 || edge.output_port==3)
         if(nodeExists(QtNodes::NodeId(edge.from)))if(auto* node=delegateModel<AudioNodeModel>(QtNodes::NodeId(edge.from));node && (node->name()=="AmplitudePhase"))node->set_dc_connections_visible(true);
 }
@@ -425,14 +456,14 @@ void NumericEditorGraphModel::loadNode(const QJsonObject& json) {
     bind_node(QtNodes::NodeId(json.value("id").toInteger()));
 }
 namespace {
-void use_unambiguous_mixer_clock(const domain::NumericProcessingGraph& graph,domain::ConfiguredProcessingNode& configured){
-    const domain::ConfiguredProcessingNode* clock=nullptr;
+void use_unambiguous_mixer_clock(const application::editor_graph::NumericProcessingGraph& graph,application::editor_graph::ConfiguredProcessingNode& configured){
+    const application::editor_graph::ConfiguredProcessingNode* clock=nullptr;
     for(const auto& node:graph.nodes)if(node.kind=="SampleClock"){
         if(clock)return;
         clock=&node;
     }
     if(!clock)return;
-    const auto* parameters=std::get_if<domain::SampleClockProcessingParameters>(&clock->parameters);
+    const auto* parameters=std::get_if<application::editor_graph::SampleClockProcessingParameters>(&clock->parameters);
     if(parameters && numeric_editor::clock_node(configured,{parameters->domain,{1,parameters->sample_rate},parameters->sample_rate}))
         configured.clock_node=clock->id;
 }
@@ -450,7 +481,7 @@ void NumericEditorGraphModel::apply_creation_defaults(QtNodes::NodeId id,const Q
     model->set_numeric_node(configured);
     bind_node(id);
     if(configured.clock_node>=0)
-        DataFlowGraphModel::addConnection(configuration_connection({configured.clock_node,domain::NodeId(id)}));
+        DataFlowGraphModel::addConnection(configuration_connection({configured.clock_node,application::editor_graph::NodeId(id)}));
 }
 QtNodes::NodeId NumericEditorGraphModel::addNode(QString kind) {
     if(requires_configured_snapshot(kind))return QtNodes::InvalidNodeId;
@@ -461,77 +492,85 @@ QtNodes::NodeId NumericEditorGraphModel::addNode(QString kind) {
     return id;
 }
 namespace {
-const domain::ProcessingPort* graph_port(const domain::NumericProcessingGraph& graph,domain::NodeId id,domain::PortDirection direction,domain::PortId port){
+const application::editor_graph::ProcessingPort* graph_port(const application::editor_graph::NumericProcessingGraph& graph,application::editor_graph::NodeId id,application::editor_graph::PortDirection direction,application::editor_graph::PortId port){
     const auto node=std::find_if(graph.nodes.begin(),graph.nodes.end(),[&](const auto& value){return value.id==id;});
     if(node==graph.nodes.end())return nullptr;
-    const auto& ports=direction==domain::PortDirection::Input?node->inputs:node->outputs;
+    const auto& ports=direction==application::editor_graph::PortDirection::Input?node->inputs:node->outputs;
     const auto found=std::find_if(ports.begin(),ports.end(),[&](const auto& value){return value.id==port;});
     return found==ports.end()?nullptr:&*found;
 }
-bool graph_port_changed(const domain::NumericProcessingGraph& before,const domain::NumericProcessingGraph& after,domain::NodeId id,domain::PortDirection direction,domain::PortId port){
+bool graph_port_changed(const application::editor_graph::NumericProcessingGraph& before,const application::editor_graph::NumericProcessingGraph& after,application::editor_graph::NodeId id,application::editor_graph::PortDirection direction,application::editor_graph::PortId port){
     const auto* a=graph_port(before,id,direction,port);const auto* b=graph_port(after,id,direction,port);
-    return !a || !b || !signal_contracts::same_contract(a->contract.view(),b->contract.view());
+    return !a || !b || !application::editor_numeric::same_contract(a->contract.view(),b->contract.view());
 }
-bool graph_port_order_changed(const domain::NumericProcessingGraph& before,const domain::NumericProcessingGraph& after,domain::NodeId id,domain::PortDirection direction) {
+bool graph_port_order_changed(const application::editor_graph::NumericProcessingGraph& before,const application::editor_graph::NumericProcessingGraph& after,application::editor_graph::NodeId id,application::editor_graph::PortDirection direction) {
     const auto previous=std::find_if(before.nodes.begin(),before.nodes.end(),[id](const auto& node){return node.id==id;});
     const auto next=std::find_if(after.nodes.begin(),after.nodes.end(),[id](const auto& node){return node.id==id;});
     if(previous==before.nodes.end() || next==after.nodes.end())return true;
-    const auto& left=direction==domain::PortDirection::Input?previous->inputs:previous->outputs;
-    const auto& right=direction==domain::PortDirection::Input?next->inputs:next->outputs;
+    const auto& left=direction==application::editor_graph::PortDirection::Input?previous->inputs:previous->outputs;
+    const auto& right=direction==application::editor_graph::PortDirection::Input?next->inputs:next->outputs;
     return left.size()!=right.size() || !std::equal(left.begin(),left.end(),right.begin(),[](const auto& a,const auto& b){return a.id==b.id;});
 }
-bool retained_graph_edge(const domain::NumericProcessingGraph& graph,const domain::Edge& edge){
+bool retained_graph_edge(const application::editor_graph::NumericProcessingGraph& graph,const application::editor_graph::Edge& edge){
     return std::any_of(graph.edges.begin(),graph.edges.end(),[&](const auto& value){return value.from==edge.from && value.to==edge.to && value.input_port==edge.input_port && value.output_port==edge.output_port;});
 }
-bool same_configured_node(const domain::ConfiguredProcessingNode* before,const domain::ConfiguredProcessingNode& after){
-    return before && before->enabled==after.enabled && before->clock_node==after.clock_node && domain::same_processing_parameters(before->parameters,after.parameters) && same_clock_ports(*before,after);
+bool same_configured_node(const application::editor_graph::ConfiguredProcessingNode* before,const application::editor_graph::ConfiguredProcessingNode& after){
+    return before && before->enabled==after.enabled && before->clock_node==after.clock_node && application::editor_graph::same_processing_parameters(before->parameters,after.parameters) && same_clock_ports(*before,after);
 }
 }
-void NumericEditorGraphModel::remove_changed_connections(const domain::NumericProcessingGraph& before,const domain::NumericProcessingGraph& after){
+void NumericEditorGraphModel::remove_changed_connections(const application::editor_graph::NumericProcessingGraph& before,const application::editor_graph::NumericProcessingGraph& after){
     std::vector<QtNodes::ConnectionId> removed;
     for(const auto& edge:before.edges){
-        if(!retained_graph_edge(after,edge) || graph_port_changed(before,after,edge.from,domain::PortDirection::Output,edge.output_port) || graph_port_changed(before,after,edge.to,domain::PortDirection::Input,edge.input_port) ||
-           graph_port_order_changed(before,after,edge.from,domain::PortDirection::Output) || graph_port_order_changed(before,after,edge.to,domain::PortDirection::Input))removed.push_back(connection_id(edge));
+        if(!retained_graph_edge(after,edge) || graph_port_changed(before,after,edge.from,application::editor_graph::PortDirection::Output,edge.output_port) || graph_port_changed(before,after,edge.to,application::editor_graph::PortDirection::Input,edge.input_port) ||
+           graph_port_order_changed(before,after,edge.from,application::editor_graph::PortDirection::Output) || graph_port_order_changed(before,after,edge.to,application::editor_graph::PortDirection::Input))removed.push_back(connection_id(edge));
     }
     for(const auto& binding:before.configuration_bindings)
-        if(graph_port_order_changed(before,after,binding.from,domain::PortDirection::Output) || graph_port_order_changed(before,after,binding.to,domain::PortDirection::Input))removed.push_back(configuration_connection(binding));
+        if(!application::editor_graph::presentation_configuration_binding(before,binding) &&
+           (graph_port_order_changed(before,after,binding.from,application::editor_graph::PortDirection::Output) || graph_port_order_changed(before,after,binding.to,application::editor_graph::PortDirection::Input)))removed.push_back(configuration_connection(binding));
     for(const auto& edge:removed){_edge_policies.erase(edge_key(edge));DataFlowGraphModel::deleteConnection(edge);}
 }
-void NumericEditorGraphModel::update_graph_nodes(const domain::NumericProcessingGraph& graph){
+void NumericEditorGraphModel::update_graph_nodes(const application::editor_graph::NumericProcessingGraph& graph){
     for(const auto& value:graph.nodes)if(auto* model=delegateModel<AudioNodeModel>(QtNodes::NodeId(value.id)))
         if(!same_configured_node(model->numeric_node(),value))model->set_numeric_node(value);
 }
-void NumericEditorGraphModel::restore_data_connections(const domain::NumericProcessingGraph& graph){
+void NumericEditorGraphModel::restore_data_connections(const application::editor_graph::NumericProcessingGraph& graph){
     reveal_connected_dc(graph);
     for(const auto& edge:graph.edges){const auto qt=connection_id(edge);_edge_policies[edge_key(qt)]=edge.conversion;if(!connectionExists(qt))DataFlowGraphModel::addConnection(qt);}
     for(const auto id:allNodeIds())refresh_connected_dc(id);
 }
-void NumericEditorGraphModel::restore_configuration_connections(const domain::NumericProcessingGraph& before,const domain::NumericProcessingGraph& graph){
-    for(const auto& binding:before.configuration_bindings)if(std::find(graph.configuration_bindings.begin(),graph.configuration_bindings.end(),binding)==graph.configuration_bindings.end())DataFlowGraphModel::deleteConnection(configuration_connection(binding));
-    for(const auto& binding:graph.configuration_bindings){const auto edge=configuration_connection(binding);if(!connectionExists(edge))DataFlowGraphModel::addConnection(edge);}
+void NumericEditorGraphModel::restore_configuration_connections(const application::editor_graph::NumericProcessingGraph& before,const application::editor_graph::NumericProcessingGraph& graph){
+    for(const auto& binding:before.configuration_bindings)
+        if(!application::editor_graph::presentation_configuration_binding(before,binding) &&
+           std::find(graph.configuration_bindings.begin(),graph.configuration_bindings.end(),binding)==graph.configuration_bindings.end())
+            DataFlowGraphModel::deleteConnection(configuration_connection(binding));
+    for(const auto& binding:graph.configuration_bindings) {
+        if(application::editor_graph::presentation_configuration_binding(graph,binding))continue;
+        const auto edge=configuration_connection(binding);if(!connectionExists(edge))DataFlowGraphModel::addConnection(edge);
+    }
 }
-void NumericEditorGraphModel::restore_graph_connections(const domain::NumericProcessingGraph& before,const domain::NumericProcessingGraph& graph){
+void NumericEditorGraphModel::restore_graph_connections(const application::editor_graph::NumericProcessingGraph& before,const application::editor_graph::NumericProcessingGraph& graph){
     restore_data_connections(graph);restore_configuration_connections(before,graph);
 }
-void NumericEditorGraphModel::replace_clock_graph(const domain::NumericProcessingGraph& graph){
+void NumericEditorGraphModel::replace_clock_graph(const application::editor_graph::NumericProcessingGraph& graph){
     {
         QScopedValueRollback<bool> transaction(_atomic_edit_in_progress,true);
         QScopedValueRollback<bool> adaptation(_allow_connection_clock_adaptation,false);
         const auto before=numeric_graph();remove_changed_connections(before,graph);update_graph_nodes(graph);restore_graph_connections(before,graph);
+        retain_view_configuration(graph);
     }
     emit connection_diagnostics_changed();emit atomic_edit_finished();
 }
-bool NumericEditorGraphModel::edit_execution_interval(signal_contracts::Ratio value) {
-    if(!domain::valid_execution_interval(value))return false;
+bool NumericEditorGraphModel::edit_execution_interval(application::editor_numeric::Ratio value) {
+    if(!application::editor_graph::valid_execution_interval(value))return false;
     const auto common=std::gcd(std::uint64_t(value.numerator),value.denominator);value={value.numerator/std::int64_t(common),value.denominator/common};
     if(value==_execution_interval)return true;const auto before=_execution_interval;
-    auto apply=[this](signal_contracts::Ratio interval){_execution_interval=interval;emit persistence_topology_changed();emit atomic_edit_finished();};
+    auto apply=[this](application::editor_numeric::Ratio interval){_execution_interval=interval;emit persistence_topology_changed();emit atomic_edit_finished();};
     if(!_undo){apply(value);return true;}
     _undo->push(new GraphParameterEdit(ui::text("Analysis rate, Hz"),[apply,before,value](bool forward){apply(forward?value:before);}));return true;
 }
 namespace {
-bool apply_node_changes(domain::NumericProcessingGraph& graph,
-    const std::vector<domain::ConfiguredProcessingNode>& changes){
+bool apply_node_changes(application::editor_graph::NumericProcessingGraph& graph,
+    const std::vector<application::editor_graph::ConfiguredProcessingNode>& changes){
     for(const auto& changed:changes){
         auto node=std::find_if(graph.nodes.begin(),graph.nodes.end(),[&](const auto& candidate){return candidate.id==changed.id && candidate.kind==changed.kind;});
         if(node==graph.nodes.end())return false;
@@ -540,28 +579,28 @@ bool apply_node_changes(domain::NumericProcessingGraph& graph,
     return true;
 }
 }
-bool NumericEditorGraphModel::edit_nodes(const std::vector<domain::ConfiguredProcessingNode>& changes,QString* error){
+bool NumericEditorGraphModel::edit_nodes(const std::vector<application::editor_graph::ConfiguredProcessingNode>& changes,QString* error){
     const auto before=numeric_graph();auto candidate=before;
     if(!apply_node_changes(candidate,changes)){if(error)*error=ui::text("The coefficient route is no longer available");return false;}
     if(!evaluate_node_changes(candidate,error))return false;
     commit_graph_edit(before,candidate,ui::text("Apply frequency profile"));return true;
 }
-bool NumericEditorGraphModel::evaluate_node_changes(domain::NumericProcessingGraph& candidate,QString* error){
-    domain::NumericProcessingGraph evaluated,executable;auto diagnostic=domain::resolve_numeric_parameter_bindings(candidate,processing_limits(),evaluated,executable);
+bool NumericEditorGraphModel::evaluate_node_changes(application::editor_graph::NumericProcessingGraph& candidate,QString* error){
+    application::editor_graph::NumericProcessingGraph evaluated,executable;auto diagnostic=application::editor_graph::resolve_numeric_parameter_bindings(candidate,processing_limits(),evaluated,executable);
     if(!diagnostic){if(error)*error=ui::text("Unsupported node settings");return false;}
     if(!draft_preflight(evaluated,error))return false;
     candidate=std::move(evaluated);return true;
 }
 namespace {
-void bind_changed_clock(domain::NumericProcessingGraph& graph,const domain::ConfiguredProcessingNode& changed,domain::NodeId prior_clock){
+void bind_changed_clock(application::editor_graph::NumericProcessingGraph& graph,const application::editor_graph::ConfiguredProcessingNode& changed,application::editor_graph::NodeId prior_clock){
     if(changed.clock_node==prior_clock)return;
-    std::erase_if(graph.configuration_bindings,[&](const auto& binding){return binding.to==changed.id && binding.input==domain::ConfigurationRole::SampleClock;});
+    std::erase_if(graph.configuration_bindings,[&](const auto& binding){return binding.to==changed.id && binding.input==application::editor_graph::ConfigurationRole::SampleClock;});
     if(changed.clock_node>=0)graph.configuration_bindings.push_back({changed.clock_node,changed.id});
 }
-bool bind_clock_consumers(domain::NumericProcessingGraph& graph,const domain::ConfiguredProcessingNode& changed,
-    const signal_contracts::ClockContract& clock,std::vector<domain::NodeId>& consumers){
+bool bind_clock_consumers(application::editor_graph::NumericProcessingGraph& graph,const application::editor_graph::ConfiguredProcessingNode& changed,
+    const application::editor_numeric::ClockContract& clock,std::vector<application::editor_graph::NodeId>& consumers){
     for(const auto& binding:graph.configuration_bindings){
-        if(binding.from!=changed.id || binding.input!=domain::ConfigurationRole::SampleClock)continue;
+        if(binding.from!=changed.id || binding.input!=application::editor_graph::ConfigurationRole::SampleClock)continue;
         auto target=std::find_if(graph.nodes.begin(),graph.nodes.end(),[&](const auto& node){return node.id==binding.to;});
         if(target==graph.nodes.end())return false;
         if(target->kind=="SignalGenerator" || target->kind=="Mixer" || target->kind=="PcmResampler"){
@@ -571,39 +610,39 @@ bool bind_clock_consumers(domain::NumericProcessingGraph& graph,const domain::Co
     }
     return true;
 }
-bool resolve_clock_consumers(domain::NumericProcessingGraph& graph,std::span<const domain::NodeId> consumers,const domain::ProcessingAdmissionLimits& limits){
-    for(const auto id:consumers){domain::NumericProcessingGraph evaluated,executable;
-        if(!domain::resolve_numeric_parameter_bindings(graph,limits,evaluated,executable,id))return false;
+bool resolve_clock_consumers(application::editor_graph::NumericProcessingGraph& graph,std::span<const application::editor_graph::NodeId> consumers,const application::editor_graph::ProcessingAdmissionLimits& limits){
+    for(const auto id:consumers){application::editor_graph::NumericProcessingGraph evaluated,executable;
+        if(!application::editor_graph::resolve_numeric_parameter_bindings(graph,limits,evaluated,executable,id))return false;
         graph=std::move(evaluated);}
     return true;
 }
-bool update_sample_clock_consumers(domain::NumericProcessingGraph& graph,const domain::ConfiguredProcessingNode& changed,const domain::ProcessingAdmissionLimits& limits){
+bool update_sample_clock_consumers(application::editor_graph::NumericProcessingGraph& graph,const application::editor_graph::ConfiguredProcessingNode& changed,const application::editor_graph::ProcessingAdmissionLimits& limits){
     if(changed.kind!="SampleClock")return true;
     const auto clock=synchronization_clock(changed);if(!clock)return false;
-    std::vector<domain::NodeId> consumers;
+    std::vector<application::editor_graph::NodeId> consumers;
     return bind_clock_consumers(graph,changed,*clock,consumers) &&
-        resolve_clock_consumers(graph,std::span<const domain::NodeId>(consumers),limits);
+        resolve_clock_consumers(graph,std::span<const application::editor_graph::NodeId>(consumers),limits);
 }
-bool resolve_edited_configuration(domain::NumericProcessingGraph& graph,const domain::ProcessingAdmissionLimits& limits){
-    domain::NumericProcessingGraph configured;
-    const bool valid_configuration=bool(domain::resolve_configuration_bindings(graph,limits,configured));
+bool resolve_edited_configuration(application::editor_graph::NumericProcessingGraph& graph,const application::editor_graph::ProcessingAdmissionLimits& limits){
+    application::editor_graph::NumericProcessingGraph configured;
+    const bool valid_configuration=bool(application::editor_graph::resolve_configuration_bindings(graph,limits,configured));
     if(valid_configuration)graph=std::move(configured);
     return valid_configuration;
 }
-bool resolve_edited_parameters(domain::NumericProcessingGraph& graph,domain::NodeId id,bool resized,const domain::ProcessingAdmissionLimits& limits){
-    domain::NumericProcessingGraph evaluated,executable;
-    bool valid_parameters=bool(domain::resolve_numeric_parameter_bindings(graph,limits,evaluated,executable,id));
-    if(!valid_parameters && resized)valid_parameters=bool(domain::derive_numeric_draft_contracts(graph,limits,evaluated,id));
+bool resolve_edited_parameters(application::editor_graph::NumericProcessingGraph& graph,application::editor_graph::NodeId id,bool resized,const application::editor_graph::ProcessingAdmissionLimits& limits){
+    application::editor_graph::NumericProcessingGraph evaluated,executable;
+    bool valid_parameters=bool(application::editor_graph::resolve_numeric_parameter_bindings(graph,limits,evaluated,executable,id));
+    if(!valid_parameters && resized)valid_parameters=bool(application::editor_graph::derive_numeric_draft_contracts(graph,limits,evaluated,id));
     if(valid_parameters)graph=std::move(evaluated);
     return valid_parameters;
 }
-bool port_geometry_changed(const domain::ProcessingPort& before,const domain::ProcessingPort& after) {
+bool port_geometry_changed(const application::editor_graph::ProcessingPort& before,const application::editor_graph::ProcessingPort& after) {
     const auto old_data=before.contract.view(),new_data=after.contract.view();
-    const auto* old=std::get_if<signal_contracts::NumericContract>(&old_data);
-    const auto* next=std::get_if<signal_contracts::NumericContract>(&new_data);
+    const auto* old=std::get_if<application::editor_numeric::NumericContract>(&old_data);
+    const auto* next=std::get_if<application::editor_numeric::NumericContract>(&new_data);
     return old && next && (old->dtype!=next->dtype || old->shape!=next->shape);
 }
-bool port_geometries_changed(const std::vector<domain::ProcessingPort>& before,const std::vector<domain::ProcessingPort>& after) {
+bool port_geometries_changed(const std::vector<application::editor_graph::ProcessingPort>& before,const std::vector<application::editor_graph::ProcessingPort>& after) {
     if(before.size()!=after.size())return true;
     for(const auto& port:before) {
         const auto next=std::find_if(after.begin(),after.end(),[&](const auto& value){return value.id==port.id;});
@@ -611,12 +650,12 @@ bool port_geometries_changed(const std::vector<domain::ProcessingPort>& before,c
     }
     return false;
 }
-bool node_geometry_changed(const domain::NumericProcessingGraph& graph,const domain::ConfiguredProcessingNode& changed) {
+bool node_geometry_changed(const application::editor_graph::NumericProcessingGraph& graph,const application::editor_graph::ConfiguredProcessingNode& changed) {
     const auto before=std::find_if(graph.nodes.begin(),graph.nodes.end(),[&](const auto& node){return node.id==changed.id;});
     return before==graph.nodes.end() || port_geometries_changed(before->inputs,changed.inputs) || port_geometries_changed(before->outputs,changed.outputs);
 }
-bool prepare_parameter_edit(domain::NumericProcessingGraph& graph,domain::ConfiguredProcessingNode changed,domain::NodeId prior_clock,const domain::ProcessingAdmissionLimits& limits){
-    if(!domain::derive_processing_node_contracts(changed,limits))return false;
+bool prepare_parameter_edit(application::editor_graph::NumericProcessingGraph& graph,application::editor_graph::ConfiguredProcessingNode changed,application::editor_graph::NodeId prior_clock,const application::editor_graph::ProcessingAdmissionLimits& limits){
+    if(!application::editor_graph::derive_processing_node_contracts(changed,limits))return false;
     const bool resized=node_geometry_changed(graph,changed);
     for(auto& node:graph.nodes)if(node.id==changed.id)node=changed;
     bind_changed_clock(graph,changed,prior_clock);
@@ -630,14 +669,14 @@ bool prepare_parameter_edit(domain::NumericProcessingGraph& graph,domain::Config
     return true;
 }
 }
-bool NumericEditorGraphModel::draft_preflight(const domain::NumericProcessingGraph& graph,QString* error) {
+bool NumericEditorGraphModel::draft_preflight(const application::editor_graph::NumericProcessingGraph& graph,QString* error) {
     NumericEditorGraphModel preflight(dataModelRegistry());preflight.set_node_validator(_node_validator);preflight.set_admission_limits(_admission_limits);
-    domain::NumericProcessingGraph prepared;
+    application::editor_graph::NumericProcessingGraph prepared;
     if(!preflight.prepare_numeric_import(graph,{},prepared,error))return false;
     return preflight.load_draft_candidate(prepared,{},error);
 }
 namespace {
-bool same_parameter_edit_graph(const domain::NumericProcessingGraph& before,const domain::NumericProcessingGraph& after){
+bool same_parameter_edit_graph(const application::editor_graph::NumericProcessingGraph& before,const application::editor_graph::NumericProcessingGraph& after){
     if(before.graph_id!=after.graph_id || before.versions.graph!=after.versions.graph ||
        before.versions.processing!=after.versions.processing || before.execution_interval!=after.execution_interval ||
        before.edges!=after.edges || before.configuration_bindings!=after.configuration_bindings ||
@@ -650,39 +689,39 @@ bool same_parameter_edit_graph(const domain::NumericProcessingGraph& before,cons
     return true;
 }
 }
-void NumericEditorGraphModel::commit_graph_edit(const domain::NumericProcessingGraph& before,const domain::NumericProcessingGraph& after,const QString& title){
+void NumericEditorGraphModel::commit_graph_edit(const application::editor_graph::NumericProcessingGraph& before,const application::editor_graph::NumericProcessingGraph& after,const QString& title){
     const auto apply=[this,before,after](bool forward){replace_clock_graph(forward?after:before);emit immediate_apply_requested();};
     if(_undo)_undo->push(new GraphParameterEdit(title,apply));else apply(true);
 }
 namespace {
-bool removed_port(const std::vector<domain::ProcessingPort>& ports,domain::PortId id){
+bool removed_port(const std::vector<application::editor_graph::ProcessingPort>& ports,application::editor_graph::PortId id){
     return std::none_of(ports.begin(),ports.end(),[&](const auto& port){return port.id==id;});
 }
-void remove_invalid_node_edges(domain::NumericProcessingGraph& graph,const domain::ConfiguredProcessingNode& changed){
-    std::erase_if(graph.edges,[&](const domain::Edge& edge){
+void remove_invalid_node_edges(application::editor_graph::NumericProcessingGraph& graph,const application::editor_graph::ConfiguredProcessingNode& changed){
+    std::erase_if(graph.edges,[&](const application::editor_graph::Edge& edge){
         if(edge.from==changed.id && removed_port(changed.outputs,edge.output_port))return true;
         return edge.to==changed.id && removed_port(changed.inputs,edge.input_port);
     });
 }
 }
-bool NumericEditorGraphModel::validate_generator_edit(const domain::ConfiguredProcessingNode& changed) {
+bool NumericEditorGraphModel::validate_generator_edit(const application::editor_graph::ConfiguredProcessingNode& changed) {
     if(changed.kind=="SignalGenerator"){
-        domain::ResolvedProcessingNode resolved;
-        if(!domain::resolve_processing_node(changed,processing_limits(),resolved)){
+        application::editor_graph::ResolvedProcessingNode resolved;
+        if(!application::editor_graph::resolve_processing_node(changed,processing_limits(),resolved)){
             emit edit_rejected(ui::text("Unsupported node settings"));return false;
         }
     }
     return true;
 }
-bool NumericEditorGraphModel::commit_parameter_edit(const domain::NumericProcessingGraph& original,const domain::NumericProcessingGraph& candidate) {
+bool NumericEditorGraphModel::commit_parameter_edit(const application::editor_graph::NumericProcessingGraph& original,const application::editor_graph::NumericProcessingGraph& candidate) {
     if(!draft_preflight(candidate)){emit edit_rejected(ui::text("Draft contains a missing endpoint"));return false;}
     if(same_parameter_edit_graph(original,candidate))return true;
     commit_graph_edit(original,candidate,ui::text("Edit parameters"));return true;
 }
-bool NumericEditorGraphModel::edit_node(QtNodes::NodeId id,const domain::ConfiguredProcessingNode& value){
+bool NumericEditorGraphModel::edit_node(QtNodes::NodeId id,const application::editor_graph::ConfiguredProcessingNode& value){
     if(!valid_node_edit_source(id,value))return false;
     const auto* model=delegateModel<AudioNodeModel>(id);
-    const auto original=numeric_graph();auto candidate=original;auto changed=value;changed.id=domain::NodeId(id);
+    const auto original=numeric_graph();auto candidate=original;auto changed=value;changed.id=application::editor_graph::NodeId(id);
     if(!validate_generator_edit(changed))return false;
     remove_invalid_node_edges(candidate,changed);
     if(!prepare_parameter_edit(candidate,std::move(changed),model->numeric_node()->clock_node,processing_limits())){
@@ -690,7 +729,7 @@ bool NumericEditorGraphModel::edit_node(QtNodes::NodeId id,const domain::Configu
     }
     return commit_parameter_edit(original,candidate);
 }
-bool NumericEditorGraphModel::valid_node_edit_source(QtNodes::NodeId id,const domain::ConfiguredProcessingNode& value){
+bool NumericEditorGraphModel::valid_node_edit_source(QtNodes::NodeId id,const application::editor_graph::ConfiguredProcessingNode& value){
     const auto* model=delegateModel<AudioNodeModel>(id);
     if(!model || !model->numeric_node() || value.kind!=model->numeric_node()->kind)return false;
     if(value.kind!="AudioSource" || model->adapter().value("device_identity").toString().isEmpty())return true;
@@ -707,10 +746,10 @@ bool NumericEditorGraphModel::edit_presentation(QtNodes::NodeId id,const QJsonOb
         [apply,before,value](bool forward){apply(forward?value:before);}));return true;
 }
 bool NumericEditorGraphModel::resolve_adapter_graph(QtNodes::NodeId id,const QJsonObject& adapter,
-    domain::NumericProcessingGraph& graph){
+    application::editor_graph::NumericProcessingGraph& graph){
     if(!_capture_device_provider)return true;
     QString diagnostic;
-    if(resolve_native_source(graph,domain::NodeId(id),adapter,&diagnostic))return true;
+    if(resolve_native_source(graph,application::editor_graph::NodeId(id),adapter,&diagnostic))return true;
     emit edit_rejected(diagnostic);return false;
 }
 bool NumericEditorGraphModel::edit_adapter(QtNodes::NodeId id,const QJsonObject& value) {
@@ -727,12 +766,14 @@ QString NumericEditorGraphModel::capture_adapter_error(const AudioNodeModel& nod
     const auto selected=checked.value("device_identity").toString();
     if(selected.isEmpty() || selected==node.adapter().value("device_identity").toString())return {};
     QString error;
-    const auto choices=_capture_device_provider?_capture_device_provider(numeric_editor::capture_source_kind(*node.numeric_node()),&error):QJsonArray{};
+    const auto kind=numeric_editor::capture_source_kind(*node.numeric_node());
+    if(kind<0)return ui::text("Unsupported node settings");
+    const auto choices=_capture_device_provider?_capture_device_provider(kind,&error):QJsonArray{};
     const bool known=std::any_of(choices.begin(),choices.end(),[&](const auto& choice){return choice.toObject().value("id").toString()==selected;});
     return known?QString{}:error.isEmpty()?ui::text("Selected capture device is unavailable"):error;
 }
 void NumericEditorGraphModel::commit_adapter_edit(QtNodes::NodeId id,const QJsonObject& before,const QJsonObject& after,
-    const domain::NumericProcessingGraph& oldGraph,const domain::NumericProcessingGraph& newGraph){
+    const application::editor_graph::NumericProcessingGraph& oldGraph,const application::editor_graph::NumericProcessingGraph& newGraph){
     auto apply=[this,id,before,after,oldGraph,newGraph](bool forward){
         if(auto* model=delegateModel<AudioNodeModel>(id))model->set_adapter(forward?after:before);
         replace_clock_graph(forward?newGraph:oldGraph);
@@ -740,9 +781,9 @@ void NumericEditorGraphModel::commit_adapter_edit(QtNodes::NodeId id,const QJson
     if(_undo)_undo->push(new GraphParameterEdit(ui::text("Edit source settings"),apply));else apply(true);
 }
 
-bool NumericEditorGraphModel::adapt_connection_clock(QtNodes::ConnectionId edge,domain::NumericProcessingGraph& graph) const {
+bool NumericEditorGraphModel::adapt_connection_clock(QtNodes::ConnectionId edge,application::editor_graph::NumericProcessingGraph& graph) const {
     return numeric_editor::adapt_connection_clock(canonical_edge(edge),graph,[this](const auto& n){return node_error(n).isEmpty();});
 }
-bool NumericEditorGraphModel::propagate_clock(domain::NumericProcessingGraph& graph,domain::NodeId root) const {
+bool NumericEditorGraphModel::propagate_clock(application::editor_graph::NumericProcessingGraph& graph,application::editor_graph::NodeId root) const {
     return numeric_editor::propagate_clock(graph,root,[this](const auto& n){return node_error(n).isEmpty();});
 }

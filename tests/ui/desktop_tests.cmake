@@ -1,6 +1,8 @@
 add_executable(numeric_presentation_tests ui/numeric_presentation_tests.cpp)
-target_include_directories(numeric_presentation_tests PRIVATE ${CMAKE_SOURCE_DIR}/presentation/ports/include)
-target_link_libraries(numeric_presentation_tests PRIVATE graph_domain signal_contracts)
+target_include_directories(numeric_presentation_tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/application/include
+    ${CMAKE_SOURCE_DIR}/presentation/qt/include)
+target_link_libraries(numeric_presentation_tests PRIVATE BareliefApplication::Session)
 set_target_properties(numeric_presentation_tests PROPERTIES AUTOMOC OFF CXX_STANDARD 20)
 add_test(NAME numeric_presentation_tests COMMAND numeric_presentation_tests)
 if(BUILD_GUI)

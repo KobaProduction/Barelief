@@ -3,7 +3,7 @@
 #include <cmath>
 
 namespace desktop_analysis::offline {
-using namespace dsp_kernels;
+using namespace application::frequency_analysis;
 namespace {
 CompositionStatistics spectral_track(const CompositionStatistics& t) {
     CompositionStatistics value;value.frames=t.frames;value.active_frames=t.active_frames;value.rms=t.rms;

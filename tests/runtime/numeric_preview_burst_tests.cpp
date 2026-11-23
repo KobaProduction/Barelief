@@ -1,3 +1,4 @@
+#include "../support/frame_access.h"
 #include "../support/numeric_transport_fixture.h"
 #include <QCoreApplication>
 #include <vector>
@@ -11,7 +12,7 @@ static void wide_cohort(NumericEngine& engine,Replies& replies,std::vector<Sampl
   auto prototype=graph();
   for(int i=0;i<65;++i){auto input=prototype.nodes[0],output=prototype.nodes[1];
    input.id=2*i;output.id=2*i+1;wide.nodes.push_back(input);wide.nodes.push_back(output);
-   wide.edges.push_back({input.id,output.id,0,0});endpoints.push_back({wide.graph_id,output.id,domain::PortDirection::Input,0});}
+   wide.edges.push_back({input.id,output.id,0,0});endpoints.push_back({wide.graph_id,output.id,pipeline::PortDirection::Input,0});}
   replies.accepted(apply(wide));require(engine.subscribe_numeric_frames(endpoints),"subscribe wide cohort");settle();seen.clear();
   for(int i=0;i<65;++i){feed(engine,1,1,301,2*i);feed(engine,1,2,302,2*i);}
   require(wait([&]{return seen.size()>=65;}),"wide cohort starved endpoints");
@@ -51,11 +52,11 @@ int main(int argc,char** argv){
  QCoreApplication app(argc,argv);
  try {
   NumericEngine engine;const auto g=graph();Replies replies(engine);replies.accepted(apply(g));
-  const EndpointIdentity source{g.graph_id,0,domain::PortDirection::Output,0};
+  const EndpointIdentity source{g.graph_id,0,pipeline::PortDirection::Output,0};
   require(engine.subscribe_numeric_frames({source,sink(g)}),"subscribe burst endpoints");
   engine.set_numeric_preview_cadence_hz(240);settle();
   std::vector<Sample> seen;
-  engine.set_numeric_frame_handler([&](const auto& f){if(f.frame && f.frame.view().stamp.available){const auto v=value(f);if(v>=100)seen.push_back({f.context->endpoint,v});}});
+  engine.set_numeric_frame_handler([&](const auto& f){if(f.frame && pipeline::frame_view(f.frame).stamp.available){const auto v=value(f);if(v>=100)seen.push_back({f.context->endpoint,v});}});
   // Two processing results in one callback must be offered on separate GUI
   // deadlines, rather than coalesced before the first owner event runs.
   feed(engine,1,1,101);feed(engine,1,2,102);

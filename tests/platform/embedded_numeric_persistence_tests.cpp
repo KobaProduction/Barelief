@@ -1,5 +1,6 @@
 #include <embedded_support/persistence.h>
-#include <application/graph_lifecycle.h>
+#include <graph_core/data_exchange.h>
+#include <graph_core/graph_lifecycle.h>
 #include <embedded_support/profile.h>
 #include <embedded_support/synthetic_pipeline.h>
 #include <array>
@@ -12,7 +13,7 @@
 using namespace signal_contracts;
 using namespace domain;
 namespace es=embedded_support;
-namespace nc=bdsp_protocol::numeric_control;
+namespace nc=graph_core::control_exchange;
 namespace {
 int failures=0,checks=0;
 void expect(bool valid,int line,const char* expression) {
@@ -146,14 +147,14 @@ void future_save_is_atomic(Storage& storage,es::ProcessingPersistence& saved,
     storage.read_failure=Status::disconnected;
     CHECK(saved.save(good)==Status::disconnected && storage.writes==writes);
 }
-void persistence(const nc::Codec& codec) {
+void persistence(nc::CodecId codec) {
     Storage storage;Buffers buffers;es::Profile profile;auto device=es::device_profile(profile);auto& runtime=device.runtime;
-    es::ProcessingPersistence saved(storage,buffers.view(),codec,es::numeric_control_limits(profile),runtime.admission,es::numeric_capabilities(device));
+    es::ProcessingPersistence saved(storage,buffers.view(),es::numeric_control_limits(profile),runtime.admission,es::numeric_capabilities(device),codec);
     auto out=graph("unchanged");CHECK(saved.restore(out)==Status::unavailable);CHECK(out.graph_id=="unchanged" && storage.writes==0);
     auto g=graph("last-good");auto first_save=saved.save(g);if(first_save!=Status::ok)std::printf("first save status %d\n",int(first_save));CHECK(first_save==Status::ok);if(first_save!=Status::ok)return;CHECK(storage.writes==1);
     if(first_save==Status::ok)record_editions(storage);
     // Fresh instance simulates reboot: no process-local active-slot state.
-    es::ProcessingPersistence reboot(storage,buffers.view(),codec,es::numeric_control_limits(profile),runtime.admission,es::numeric_capabilities(device));
+    es::ProcessingPersistence reboot(storage,buffers.view(),es::numeric_control_limits(profile),runtime.admission,es::numeric_capabilities(device),codec);
     const auto restored=reboot.restore(out);CHECK(restored==Status::ok);if(restored!=Status::ok)return;CHECK(out.graph_id=="last-good");
     CHECK(same_contract(out.nodes[0].outputs[0].contract.view(),g.nodes[0].outputs[0].contract.view()));
     CHECK(out.nodes[0].outputs[0].contract.view().index()==0);CHECK(storage.writes==1);
@@ -198,7 +199,7 @@ void unsupported_fft_profile(const es::Profile& profile) {
     const auto status=es::default_processing_graph(profile,"device-fft",output);
     CHECK(status!=Status::ok);
     CHECK(es::default_processing_graph(profile,"device-fft",output)==status);
-    CHECK(application::same_numeric_processing_graph(output,before));
+    CHECK(graph_core::same_numeric_processing_graph(output,before));
     CHECK(!output.nodes.empty() && !output.nodes[0].outputs.empty() &&
         same_contract(output.nodes[0].outputs[0].contract.view(),before.nodes[0].outputs[0].contract.view()));
 }
@@ -262,15 +263,15 @@ void explicit_graph_capacity() {
     CHECK(!admit_processing_graph(graph,device.runtime.admission,es::numeric_capabilities(device),workspace,result));
     CHECK(result.node_count==accepted.node_count && result.peak_bytes==accepted.peak_bytes);
 }
-void native_dsp_case(const nc::Codec& codec,std::uint32_t fft) {
+void native_dsp_case(nc::CodecId codec,std::uint32_t fft) {
     Storage storage;Buffers buffers;
     es::Profile profile;profile.spectral=true;profile.fft_size=fft;
     profile.memory_bytes=2*1024*1024;profile.task_stack_bytes=1024*1024;
     auto device=es::device_profile(profile);
     auto& runtime=device.runtime;
     auto dto=fft_graph(fft);
-    es::ProcessingPersistence store(storage,buffers.view(),codec,es::numeric_control_limits(profile),
-        runtime.admission,es::numeric_capabilities(device));
+    es::ProcessingPersistence store(storage,buffers.view(),es::numeric_control_limits(profile),
+        runtime.admission,es::numeric_capabilities(device),codec);
     const auto status=store.save(dto);
     if(status!=Status::ok)std::printf("native FFT%u save status%d\n",fft,int(status));
     CHECK(status==Status::ok);
@@ -278,7 +279,7 @@ void native_dsp_case(const nc::Codec& codec,std::uint32_t fft) {
     const auto restored_status=store.restore(restored);
     if(restored_status!=Status::ok)
         std::printf("native FFT%u restore status%d codec%d bytes%zu\n",
-                    fft,int(restored_status),int(codec.id()),storage.slots[0].size());
+                    fft,int(restored_status),int(codec),storage.slots[0].size());
     CHECK(restored_status==Status::ok);
     if(restored.nodes.empty())return;
     CHECK(restored.nodes.size()==dto.nodes.size());
@@ -289,7 +290,7 @@ void native_dsp_case(const nc::Codec& codec,std::uint32_t fft) {
     CHECK(dataflow_runtime::PreparedGraph::prepare_numeric(restored,runtime,prepared,context)==Status::ok);
     CHECK(storage.writes==1);
 }
-void native_dsp_persistence(const nc::Codec& codec) {
+void native_dsp_persistence(nc::CodecId codec) {
     for(auto fft:{512u,2048u,4096u})
         if(fft<=dsp_kernels::max_fft_samples)native_dsp_case(codec,fft);
 }
@@ -297,7 +298,7 @@ NumericProcessingGraph retag_spectrum(const NumericProcessingGraph& raw) {
     auto retagged_raw=raw;
     for(auto& n:retagged_raw.nodes)for(auto* ports:{&n.inputs,&n.outputs})for(auto& port:*ports){
         auto c=std::get<NumericContract>(port.contract.view());c.semantic=Semantic::SpectrumMagnitude;c.history_element=Semantic::Scalar;
-        OwnedProcessingContract owned;CHECK(own_processing_contract(c,bdsp_protocol::numeric_control::desktop_limits().frame,16384,owned)==Status::ok);port.contract=std::move(owned);
+        OwnedProcessingContract owned;CHECK(own_processing_contract(c,graph_core::data_exchange::desktop_limits().frame,16384,owned)==Status::ok);port.contract=std::move(owned);
     }
     return retagged_raw;
 }
@@ -353,57 +354,57 @@ void graph_bandwidth() {
     spectral_bandwidth(profile);
     sink_bandwidth(profile,raw);
 }
-struct Clock final:application::ControlClock {std::uint64_t now_ms() const noexcept override{return 10;}};
-void control_explicit_persist(application::ProcessingControlService& service,
-    application::SessionIdentity identity,Storage& storage,
+struct Clock final:graph_core::ControlClock {std::uint64_t now_ms() const noexcept override{return 10;}};
+void control_explicit_persist(graph_core::ProcessingControlService& service,
+    graph_core::SessionIdentity identity,Storage& storage,
     es::ProcessingPersistence& saved,dataflow_runtime::GraphExecutor& executor,
-    const application::ProcessingReply& applied) {
+    const graph_core::ProcessingReply& applied) {
     const auto revision=applied.state.revision;
     const auto graph_revision=applied.state.graph_revision;
-    const auto state=service.submit(identity,{5,revision},application::GetState{});
+    const auto state=service.submit(identity,{5,revision},graph_core::GetState{});
     CHECK(state.accepted && state.state.applied_numeric && storage.writes==0);
-    const auto persist=service.submit(identity,{6,revision},application::ExplicitPersist{graph_revision});
+    const auto persist=service.submit(identity,{6,revision},graph_core::ExplicitPersist{graph_revision});
     CHECK(persist.accepted && storage.writes==1 && persist.state.persisted_graph_revision==graph_revision);
-    const auto replay=service.submit(identity,{6,revision},application::ExplicitPersist{graph_revision});
+    const auto replay=service.submit(identity,{6,revision},graph_core::ExplicitPersist{graph_revision});
     CHECK(replay.accepted && storage.writes==1);
     auto out=graph("empty");
     CHECK(saved.restore(out)==Status::ok && out.graph_id=="working" && storage.writes==1);
     storage.interrupt=true;
-    const auto failure=service.submit(identity,{7,persist.state.revision},application::ExplicitPersist{graph_revision});
+    const auto failure=service.submit(identity,{7,persist.state.revision},graph_core::ExplicitPersist{graph_revision});
     CHECK(!failure.accepted && executor.running() && failure.state.graph_revision==graph_revision);
     CHECK(saved.restore(out)==Status::ok && out.graph_id=="working");
 }
-void control_commands(application::ProcessingControlService& service,Storage& storage,
+void control_commands(graph_core::ProcessingControlService& service,Storage& storage,
     es::ProcessingPersistence& saved,dataflow_runtime::GraphExecutor& executor) {
     const auto session=service.open_session(42);
     CHECK(session);
     if(!session)return;
-    application::ProcessingDTO dto;
+    graph_core::ProcessingDTO dto;
     dto.numeric=graph("working");
-    const auto prepared=service.submit(session.identity,{1,0},application::PrepareProcessing{&dto});
+    const auto prepared=service.submit(session.identity,{1,0},graph_core::PrepareProcessing{&dto});
     CHECK(prepared.accepted && prepared.prepared_token && storage.writes==0);
     if(!prepared.accepted)return;
     auto bad=dto;bad.numeric->versions.processing=99;
-    const auto rejected=service.submit(session.identity,{2,0},application::PrepareProcessing{&bad});
+    const auto rejected=service.submit(session.identity,{2,0},graph_core::PrepareProcessing{&bad});
     CHECK(!rejected.accepted && rejected.state.own_prepared_token==prepared.prepared_token && storage.writes==0);
-    const auto wrong=service.submit(session.identity,{3,0},application::ApplyProcessing{prepared.prepared_token+1,"working"});
+    const auto wrong=service.submit(session.identity,{3,0},graph_core::ApplyProcessing{prepared.prepared_token+1,"working"});
     CHECK(!wrong.accepted && wrong.state.own_prepared_token==prepared.prepared_token);
-    const auto applied=service.submit(session.identity,{4,0},application::ApplyProcessing{prepared.prepared_token,"working"});
+    const auto applied=service.submit(session.identity,{4,0},graph_core::ApplyProcessing{prepared.prepared_token,"working"});
     CHECK(applied.accepted && executor.running() && storage.writes==0);
     if(applied.accepted)control_explicit_persist(service,session.identity,storage,saved,executor,applied);
 }
 void control_persistence() {
     Storage storage;Buffers buffers;es::Profile p;auto profile=es::device_profile(p);auto& runtime=profile.runtime;auto device=es::numeric_capabilities(profile);
-    nc::CborCodec codec;es::ProcessingPersistence saved(storage,buffers.view(),codec,es::numeric_control_limits(p),runtime.admission,device);
+    es::ProcessingPersistence saved(storage,buffers.view(),es::numeric_control_limits(p),runtime.admission,device);
     es::AppliedProcessingPersistence persistence(saved);dataflow_runtime::GraphExecutor executor(runtime);
-    application::NumericRuntimeLimits limits{runtime.admission,runtime.resources};
-    application::GraphLifecycle lifecycle(executor,executor,device,limits);application::GraphLifecycleControlPort port(lifecycle);
-    Clock clock;application::ProcessingCapabilities caps;caps.control.max_sessions=1;
-    caps.explicit_persist=true;caps.numeric=application::NumericProcessingCapabilities{device,limits};
-    std::array<application::ControlSessionSlot,1> slots;
-    application::ProcessingControlService service(port,clock,caps,slots,123,&persistence);
+    graph_core::NumericRuntimeLimits limits{runtime.admission,runtime.resources};
+    graph_core::GraphLifecycle lifecycle(executor,executor,device,limits);graph_core::GraphLifecycleControlPort port(lifecycle);
+    Clock clock;graph_core::ProcessingCapabilities caps;caps.control.max_sessions=1;
+    caps.explicit_persist=true;caps.numeric=graph_core::NumericProcessingCapabilities{device,limits};
+    std::array<graph_core::ControlSessionSlot,1> slots;
+    graph_core::ProcessingControlService service(port,clock,caps,slots,123,&persistence);
     control_commands(service,storage,saved,executor);
 }
 }
-int main(){nc::CborCodec c;nc::ProtobufCodec p;profile_tests();explicit_graph_capacity();graph_bandwidth();persistence(c);persistence(p);control_persistence();native_dsp_persistence(c);native_dsp_persistence(p);
+int main(){constexpr auto c=nc::CodecId::Cbor,p=nc::CodecId::Protobuf;profile_tests();explicit_graph_capacity();graph_bandwidth();persistence(c);persistence(p);control_persistence();native_dsp_persistence(c);native_dsp_persistence(p);
     std::printf("embedded numeric/persistence: %d checks, %d failures\n",checks,failures);return failures?1:0;}

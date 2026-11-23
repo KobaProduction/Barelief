@@ -6,6 +6,7 @@ cmake-*-*
 /dist/
 /packages/
 /linux-configure.log
+/linux-dependencies.log
 /linux-build.log
 /linux-package.log
 /linux-test.log

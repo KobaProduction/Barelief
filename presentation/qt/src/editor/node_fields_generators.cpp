@@ -1,12 +1,12 @@
+#include <application/editor_contracts.h>
 #include "node_field_builder.h"
-#include <signal_contracts/oscillator.h>
 #include <array>
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
 namespace {
-using namespace domain;using namespace signal_contracts;
+using namespace application::editor_graph;using namespace application::editor_numeric;
 template<class Node> auto& oscillators(Node& node) {return std::get<SignalGeneratorProcessingParameters>(node.parameters).oscillators;}
 struct OscillatorProperty {const char* key;const char* label;double OscillatorParameters::* value;};
 constexpr std::array<OscillatorProperty,5> properties{{
@@ -32,12 +32,12 @@ OscillatorParameters bank_tone(int bank,int index) {
 }
 }
 void NodeParameterModel::appendSampleClockFields() {
-    const auto bounds=domain::processing_parameter_numeric_bounds(_node,"sample_rate");
+    const auto bounds=application::editor_graph::processing_parameter_numeric_bounds(_node,"sample_rate");
     if(bounds)integer("Sample rate, Hz","clockSampleRate",int(bounds->minimum),int(bounds->maximum),
-        [](const auto& node){return std::get<domain::SampleClockProcessingParameters>(node.parameters).sample_rate;},
-        [](auto& node,int value){std::get<domain::SampleClockProcessingParameters>(node.parameters).sample_rate=std::uint32_t(value);});
-    text("Clock domain","clockDomain",[](const auto& node){return QString::fromStdString(std::get<domain::SampleClockProcessingParameters>(node.parameters).domain);},
-        [](auto& node,const QString& value){std::get<domain::SampleClockProcessingParameters>(node.parameters).domain=value.toStdString();});
+        [](const auto& node){return std::get<application::editor_graph::SampleClockProcessingParameters>(node.parameters).sample_rate;},
+        [](auto& node,int value){std::get<application::editor_graph::SampleClockProcessingParameters>(node.parameters).sample_rate=std::uint32_t(value);});
+    text("Clock domain","clockDomain",[](const auto& node){return QString::fromStdString(std::get<application::editor_graph::SampleClockProcessingParameters>(node.parameters).domain);},
+        [](auto& node,const QString& value){std::get<application::editor_graph::SampleClockProcessingParameters>(node.parameters).domain=value.toStdString();});
 }
 bool NodeParameterModel::applyOscillatorBank(int bank) {
     auto node=_node;auto& tones=oscillators(node);tones.clear();const int count=bank==0?1:8;
@@ -51,16 +51,16 @@ void NodeParameterModel::appendOscillatorBankActions() {
     }
 }
 bool NodeParameterModel::addOscillator() {
-    auto node=_node;auto& tones=oscillators(node);if(tones.size()>=signal_contracts::max_oscillators)return false;
+    auto node=_node;auto& tones=oscillators(node);if(tones.size()>=application::editor_numeric::max_oscillators)return false;
     OscillatorParameters added;
     for(const auto& tone:tones){if(tone.id==UINT64_MAX)return false;added.id=std::max(added.id,tone.id+1);}
     tones.push_back(added);return commit(std::move(node));
 }
 void NodeParameterModel::appendOscillatorCount() {
-    integer("Oscillator count","oscillatorCount",1,int(signal_contracts::max_oscillators),[](const auto& node){return oscillators(node).size();},
+    integer("Oscillator count","oscillatorCount",1,int(application::editor_numeric::max_oscillators),[](const auto& node){return oscillators(node).size();},
         [](auto& node,int count){resize_oscillators(node,count);});
     auto add=makeField("Add oscillator","addOscillator",Editor::Action);
-    add.available=[this]{return oscillators(_node).size()<signal_contracts::max_oscillators;};
+    add.available=[this]{return oscillators(_node).size()<application::editor_numeric::max_oscillators;};
     add.write=[this](const Value&){return addOscillator();};_fields.push_back(std::move(add));
 }
 bool NodeParameterModel::removeOscillator(std::size_t index) {
@@ -98,8 +98,8 @@ void NodeParameterModel::append_generators_fields() {
     if(_node.kind=="SignalGenerator" || _node.kind=="Mixer" || _node.kind=="PcmResampler")
         integer(_node.kind=="PcmResampler"?"Synchronization source (-1: inherited)":"Synchronization source (-1: internal)","sampleClockNode",-1,std::numeric_limits<int>::max(),
             [](const auto& node){return node.clock_node;},[](auto& node,int id){node.clock_node=id;});
-    if(std::holds_alternative<domain::SampleClockProcessingParameters>(_node.parameters))appendSampleClockFields();
-    if(!std::holds_alternative<domain::SignalGeneratorProcessingParameters>(_node.parameters))return;
+    if(std::holds_alternative<application::editor_graph::SampleClockProcessingParameters>(_node.parameters))appendSampleClockFields();
+    if(!std::holds_alternative<application::editor_graph::SignalGeneratorProcessingParameters>(_node.parameters))return;
     appendOscillatorBankActions();appendOscillatorCount();
     const auto count=oscillators(_node).size();for(std::size_t i=0;i<count;++i)appendOscillatorFields(i);
 }

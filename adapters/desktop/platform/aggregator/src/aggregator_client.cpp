@@ -129,8 +129,8 @@ void AggregatorClient::_start_reconnecting() {
     _reconnect_timer.start(std::min<int64_t>(30000, int64_t(_reconnect_interval_ms) * multiplier));
 }
 
-void AggregatorClient::_handle_packet(BDSP::packet_context_t &packet_context) {
-    const auto packet_type = static_cast<PacketType>(packet_context.packet_id);
+void AggregatorClient::_handle_packet(graph_core::PacketView packet_context) {
+    const auto packet_type = static_cast<PacketType>(packet_context.id);
     switch (packet_type) {
     case static_cast<PacketType>(aggregator_capabilities::PacketId):_handle_capabilities(packet_context);break;
     case PacketType::error:_handle_error(packet_context);break;
@@ -142,10 +142,10 @@ void AggregatorClient::_handle_packet(BDSP::packet_context_t &packet_context) {
     }
 }
 
-void AggregatorClient::_handle_capabilities(BDSP::packet_context_t &packet_context) {
+void AggregatorClient::_handle_capabilities(graph_core::PacketView packet_context) {
     QJsonObject metadata;
     if (!aggregator_capabilities::decode(
-            QByteArray(reinterpret_cast<const char *>(packet_context.data_ptr), packet_context.size), metadata))
+            QByteArray(reinterpret_cast<const char *>(packet_context.payload.data()), qsizetype(packet_context.payload.size())), metadata))
         return;
     const QUuid uuid(metadata["uuid"].toString());
     metadata["registry_available"] = true;
@@ -160,9 +160,9 @@ void AggregatorClient::_handle_capabilities(BDSP::packet_context_t &packet_conte
     emit capabilities_changed(uuid, metadata);
 }
 
-void AggregatorClient::_handle_error(BDSP::packet_context_t &packet_context) {
-    const auto message = QString::fromUtf8(reinterpret_cast<const char *>(packet_context.data_ptr),
-                                           static_cast<qsizetype>(packet_context.size));
+void AggregatorClient::_handle_error(graph_core::PacketView packet_context) {
+    const auto message = QString::fromUtf8(reinterpret_cast<const char *>(packet_context.payload.data()),
+                                           static_cast<qsizetype>(qsizetype(packet_context.payload.size())));
     _enabled = false;
     _reconnect_timer.stop();
     _timeout_timer.stop();
@@ -170,14 +170,14 @@ void AggregatorClient::_handle_error(BDSP::packet_context_t &packet_context) {
     _set_status(core::RuntimeState::Failed, message);
 }
 
-void AggregatorClient::_handle_state_change(BDSP::packet_context_t &packet_context) {
-    if (packet_context.size not_eq sizeof(component_update_state_packet_t)) {
+void AggregatorClient::_handle_state_change(graph_core::PacketView packet_context) {
+    if (qsizetype(packet_context.payload.size()) not_eq sizeof(component_update_state_packet_t)) {
         qCWarning(aggregator_client, "Component state change packet size incorrect.");
         return;
     }
     component_update_state_packet_t decoded{};
     if (!aggregator_wire::decode(
-            QByteArray(reinterpret_cast<const char *>(packet_context.data_ptr), packet_context.size), decoded))
+            QByteArray(reinterpret_cast<const char *>(packet_context.payload.data()), qsizetype(packet_context.payload.size())), decoded))
         return;
     const auto [uuid_bytes, new_state] = decoded;
     const auto uuid = QUuid::fromBytes(&uuid_bytes);
@@ -234,14 +234,14 @@ void AggregatorClient::_record_self_registration(const component_info_t &info) {
                             aggregator_capabilities::encode(_own_capabilities));
 }
 
-void AggregatorClient::_handle_info_update(BDSP::packet_context_t &packet_context) {
-    if (packet_context.size not_eq sizeof(component_update_full_packet_t)) {
+void AggregatorClient::_handle_info_update(graph_core::PacketView packet_context) {
+    if (qsizetype(packet_context.payload.size()) not_eq sizeof(component_update_full_packet_t)) {
         qCWarning(aggregator_client, "Component info packet size incorrect.");
         return;
     }
     component_update_full_packet_t decoded{};
     if (!aggregator_wire::decode(
-            QByteArray(reinterpret_cast<const char *>(packet_context.data_ptr), packet_context.size), decoded))
+            QByteArray(reinterpret_cast<const char *>(packet_context.payload.data()), qsizetype(packet_context.payload.size())), decoded))
         return;
     _record_decoded_info(decoded);
 }

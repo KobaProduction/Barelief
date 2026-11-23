@@ -1,2 +1,2 @@
 # NumericEngine composes the portable numerical operation factory at preparation.
-include_rules = ['+dsp_graph_adapters']
+include_rules = ['+dsp_graph_adapters', '-dsp_kernels', '-signal_contracts', '-bdsp_protocol', '-wled_protocol', '-BDSP', '-graph_core/detail']

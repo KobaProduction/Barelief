@@ -12,7 +12,7 @@
 #include <QSaveFile>
 #include <algorithm>
 #include <cmath>
-#include <dsp_kernels/frequency_measurements.h>
+#include <application/frequency_analysis.h>
 
 namespace desktop_analysis::offline {
 namespace {
@@ -50,7 +50,7 @@ bool complete_scan_counts(const ProfileDocument& input,MusicScanCollectionInfo& 
 
 ProfileDocument measurement_document(const ProfileDocument& input) {
     auto result=input;auto& p=result.profile;p.curve.reset();
-    p.training.gain_mode=dsp_kernels::ProfileGainMode::MeanEqualization;p.training.min_gain=1;p.training.max_gain=1;
+    p.training.gain_mode=application::frequency_analysis::ProfileGainMode::MeanEqualization;p.training.min_gain=1;p.training.max_gain=1;
     p.gains.assign(p.compatibility.fft_size/2+1,1);p.mean_spectrum.assign(p.gains.size(),0);
     p.peak_spectrum.clear();p.frequency_presence.clear();return result;
 }
@@ -84,7 +84,7 @@ bool restore_codec_fields(QJsonObject& object,QString& error) {
     const auto scanner=object.value("scanner").toObject();
     if(scanner.value("silence_policy").toString()!="exclude_exact_zero_only"){error="Unsupported scan silence policy";return false;}
     ProfileDocument defaults;defaults.profile.compatibility.fft_size=std::size_t(object.value("metadata").toObject().value("fft_size").toInt());
-    if(defaults.profile.compatibility.fft_size<512 || defaults.profile.compatibility.fft_size>dsp_kernels::max_fft_samples){error="Invalid scan FFT size";return false;}
+    if(defaults.profile.compatibility.fft_size<512 || defaults.profile.compatibility.fft_size>application::frequency_analysis::max_fft_samples){error="Invalid scan FFT size";return false;}
     const auto placeholder=QJsonDocument::fromJson(encode_profile(measurement_document(defaults))).object();
     if(!restore_codec_grid(object,placeholder,error))return false;
     restore_codec_payload(object,placeholder,scanner);
@@ -94,7 +94,7 @@ bool complete_measurements(const ProfileDocument& document) {
     const auto bins=document.profile.compatibility.fft_size/2+1;
     return !document.profile.compositions.empty() && std::ranges::all_of(document.profile.compositions,[bins](const auto& t){
         return t.mean_spectrum.size()==bins && t.peak_spectrum.size()==bins &&
-            ((t.rms_statistics_version==1 && dsp_kernels::valid_rms_bands(t)) ||
+            ((t.rms_statistics_version==1 && application::frequency_analysis::valid_rms_bands(t)) ||
              (t.quiet_mean_spectrum.size()==bins && t.quiet_peak_spectrum.size()==bins));
     });
 }
@@ -412,7 +412,7 @@ struct StreamedScanSummary {
         output.profile.training=part.profile.training;
         initialized=true;return true;
     }
-    void accumulate_bin(const dsp_kernels::CompositionStatistics& t,std::size_t a,std::size_t b,double weight,std::size_t k) {
+    void accumulate_bin(const application::frequency_analysis::CompositionStatistics& t,std::size_t a,std::size_t b,double weight,std::size_t k) {
         const auto interpolate=[&](const std::vector<double>& values){
             return values[a]*(1-weight)+values[b]*weight;
         };
@@ -422,7 +422,7 @@ struct StreamedScanSummary {
             presence_sum[k]+=interpolate(t.frequency_presence);
         ++contributors[k];
     }
-    void add_bin(const dsp_kernels::CompositionStatistics& t,std::size_t n,double rate,double max_hz,std::size_t k) {
+    void add_bin(const application::frequency_analysis::CompositionStatistics& t,std::size_t n,double rate,double max_hz,std::size_t k) {
         const double hz=target_fs*double(k)/double(target_fft);
         if(hz>max_hz)return;
         const auto source_bin=hz*double(n)/rate;
@@ -431,7 +431,7 @@ struct StreamedScanSummary {
         const auto weight=source_bin-double(a);
         accumulate_bin(t,a,b,weight,k);
     }
-    bool add_track(const dsp_kernels::CompositionStatistics& t,std::size_t n,double fallback_rate,QString& error) {
+    bool add_track(const application::frequency_analysis::CompositionStatistics& t,std::size_t n,double fallback_rate,QString& error) {
         if(t.peak_spectrum.size()!=bins || t.mean_spectrum.size()!=bins){
             error="Incomplete component spectrum";return false;
         }
@@ -449,7 +449,7 @@ struct StreamedScanSummary {
             if(!add_track(t,n,part.profile.compatibility.sample_rate,error))return false;
         return true;
     }
-    void publish_bin(dsp_kernels::FrequencyProfile& p,std::size_t k) const {
+    void publish_bin(application::frequency_analysis::FrequencyProfile& p,std::size_t k) const {
         if(!contributors[k])return;
         p.mean_spectrum[k]=double(temporal_sum[k]/contributors[k]);
         p.peak_spectrum[k]=double(peak_sum[k]/contributors[k]);
@@ -489,7 +489,7 @@ struct StreamedScanSummary {
 };
 
 void add_spectrum_bin(MusicScanSummaryAccumulator& sum,
-                      const dsp_kernels::CompositionStatistics& track,
+                      const application::frequency_analysis::CompositionStatistics& track,
                       double rate,double max_hz,std::size_t k) {
     constexpr double analysis_rate=48000.;
     const auto fft=sum.fft_size;
@@ -507,7 +507,7 @@ void add_spectrum_bin(MusicScanSummaryAccumulator& sum,
     ++sum.contributors[k];
 }
 bool add_spectrum_track(MusicScanSummaryAccumulator& sum,
-                        const dsp_kernels::CompositionStatistics& track,
+                        const application::frequency_analysis::CompositionStatistics& track,
                         double fallback_rate,QString& error) {
     const auto bins=sum.fft_size/2+1;
     if(track.peak_spectrum.size()!=bins || track.mean_spectrum.size()!=bins){

@@ -1,4 +1,7 @@
 #pragma once
+#include "desktop_frame_fixture.h"
+#include "frame_access.h"
+#include <pipeline/graph_editor_access.h>
 #include <pipeline/numeric_engine.h>
 #include <control/numeric_control_server.h>
 #include <control/numeric_remote_endpoint.h>
@@ -32,19 +35,21 @@ inline NumericContract contract(std::size_t elements=1){
     c.representation.encoding=StorageEncoding::Native;c.representation.alignment=8;
     c.clock.domain="transport.fixture";return c;
 }
+inline FrameLimits sdk_frame_limits() noexcept {
+    return graph_core::frames::detail::wire_limits(remote_numeric::nd::desktop_limits().frame);
+}
 inline domain::NumericProcessingGraph graph(std::string id="transport",std::size_t elements=1){
     domain::OwnedProcessingContract owner;
-    require(domain::own_processing_contract(contract(elements),bdsp_protocol::numeric_control::desktop_limits().frame,16384,owner)==Status::ok,"own fixture contract");
+    require(domain::own_processing_contract(contract(elements),sdk_frame_limits(),16384,owner)==Status::ok,"own fixture contract");
     domain::ConfiguredProcessingNode input;input.id=0;input.kind="NetworkInput";
     input.outputs.push_back({0,domain::PortDirection::Output,owner});
     domain::ConfiguredProcessingNode output;output.id=1;output.kind="NetworkOutput";
     output.inputs.push_back({0,domain::PortDirection::Input,owner});
     domain::NumericProcessingGraph g;g.graph_id=std::move(id);g.nodes={input,output};g.edges={{0,1,0,0}};return g;
 }
-inline EndpointIdentity sink(const domain::NumericProcessingGraph& g){return {g.graph_id,1,domain::PortDirection::Input,0};}
+inline EndpointIdentity sink(const domain::NumericProcessingGraph& g){return {g.graph_id,1,pipeline::PortDirection::Input,0};}
 inline EngineCommand apply(const domain::NumericProcessingGraph& graph){
-    QByteArray bytes;require(bool(desktop::encode_numeric_graph(graph,bytes)),"canonical graph encoding");
-    EngineCommand command;command.kind=EngineCommand::ApplyGraph;command.graph=QJsonDocument::fromJson(bytes).object();return command;
+    EngineCommand command;command.kind=EngineCommand::ApplyGraph;command.processing=make_graph_submission(graph);return command;
 }
 struct Replies {
     EnginePort& port;std::map<quint64,EngineReply> values;
@@ -70,15 +75,18 @@ template<class Engine> inline void feed(Engine& engine,std::size_t elements,std:
     PlaneLayout plane{0,{8,0}};
     const auto stamp=feed_stamp(engine.snapshot(),sequence);
     DataFrameView frame{stamp,NumericView{&c,std::as_bytes(std::span(values)),std::span(&plane,1),{elements,1}}};
-    const auto status=engine.feed_numeric(node,frame);
+    const auto status=desktop_frame_fixture::feed(engine,node,frame);
     if(status!=Status::ok)std::fprintf(stderr,"canonical ingress node=%d sequence=%llu status=%d\n",node,(unsigned long long)sequence,int(status));
     require(status==Status::ok,"canonical ingress feed");
 }
 
 inline std::uint64_t value(const DeliveredNumericFrame& frame,std::size_t index=0){
-    require(frame.frame&&frame.status==Status::ok&&frame.frame.view().stamp.available,"available numeric delivery");
-    const auto view=std::get<NumericView>(frame.frame.view().payload);std::uint64_t result=0;
-    require(view.contract->dtype==DType::UInt64&&load_element(view,{0,index,0},result)==Status::ok,"exact uint64 delivery");return result;
+    require(frame.frame&&frame.status==Status::ok&&frame.frame.stamp().available,"available numeric delivery");
+    const auto view=std::get<NumericView>(pipeline::frame_view(frame.frame).payload);
+    require(view.contract->dtype==DType::UInt64,"transport must preserve UInt64 storage");
+    const auto result=frame.frame.number(0,index);
+    require(result && std::holds_alternative<std::uint64_t>(*result),"exact uint64 delivery");
+    return std::get<std::uint64_t>(*result);
 }
 // Scalar/vector observation follows the owning event API. query_numeric is
 // specifically a cold History snapshot API, not a scalar latest-value cache.
@@ -95,8 +103,8 @@ struct FrameProbe {
     ~FrameProbe(){engine.unsubscribe_numeric_tap(token);}
     DeliveredNumericFrame latest()const{std::lock_guard lock(shared->mutex);return shared->frame;}
     std::size_t count()const{std::lock_guard lock(shared->mutex);return shared->count;}
-    bool available()const{auto f=latest();return f.status==Status::ok&&f.frame&&f.frame.view().stamp.available;}
-    bool equals(std::uint64_t expected)const{auto f=latest();return f.status==Status::ok&&f.frame&&f.frame.view().stamp.available&&value(f)==expected;}
+    bool available()const{auto f=latest();return f.status==Status::ok&&f.frame&&f.frame.stamp().available;}
+    bool equals(std::uint64_t expected)const{auto f=latest();return f.status==Status::ok&&f.frame&&f.frame.stamp().available&&value(f)==expected;}
 };
-template<class Engine> inline DeliveredNumericFrame query(Engine& engine,const EndpointIdentity& endpoint){DeliveredNumericFrame result;require(engine.query_numeric(endpoint,result)==Status::ok,"cold numeric query");return result;}
+template<class Engine> inline DeliveredNumericFrame query(Engine& engine,const EndpointIdentity& endpoint){DeliveredNumericFrame result;require(desktop_frame_fixture::query(engine,endpoint,result)==Status::ok,"cold numeric query");return result;}
 }

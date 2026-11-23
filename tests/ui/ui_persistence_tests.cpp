@@ -1,3 +1,5 @@
+#include <pipeline/graph_editor_access.h>
+#include <desktop/numeric_project_document.h>
 #include "numeric_gui_fixture.h"
 #include "menu_row_font_fixture.h"
 #include <core_app/settings_widget.h>
@@ -173,7 +175,7 @@ QJsonObject read_preferences(const desktop::NumericProjectDocument &document, co
 void edit_unsaved_draft(gui_fixture::App &fixture, const domain::NumericProcessingGraph &saved) {
     auto changed = saved;
     changed.nodes.back().enabled = !changed.nodes.back().enabled;
-    check(fixture.editor->load_numeric_draft(changed), "unsaved valid draft edit");
+    check(fixture.editor->load_numeric_draft(pipeline::editor_graph(changed)), "unsaved valid draft edit");
     emit fixture.editor->numeric_draft_changed();
     check(fixture.application->_ctx.editor_draft_modified, "draft remains dirty before UI preferences edit");
     check(status_is(fixture, MainWindow::ConfigurationSaveState::Unsaved), "draft edit shows unsaved configuration");

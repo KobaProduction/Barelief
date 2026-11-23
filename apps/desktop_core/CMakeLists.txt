@@ -1,3 +1,4 @@
 add_executable(pipeline_cli main.cpp)
-target_link_libraries(pipeline_cli PRIVATE audio_pipeline desktop_numeric_defaults desktop_numeric_remote desktop_numeric_routing)
+target_link_libraries(pipeline_cli PRIVATE application_core_bridge audio_pipeline desktop_numeric_defaults
+    desktop_numeric_remote desktop_numeric_routing)
 deploy_desktop_runtime(pipeline_cli)

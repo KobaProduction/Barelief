@@ -2,6 +2,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace dataflow_runtime::detail {
 using namespace signal_contracts;
@@ -42,7 +43,8 @@ Status NumericOperationBindingAccess::apply_extent(const NumericOperationOrigin&
     if(!count || !stamp.has_sample_interval){
         stamp.has_sample_interval=false;stamp.sample_begin=0;stamp.sample_count=0;return Status::ok;
     }
-    if(count>INT64_MAX || stamp.sample_count>INT64_MAX || stamp.sample_begin>INT64_MAX-std::int64_t(stamp.sample_count))return Status::overflow;
+    if(!std::in_range<std::int64_t>(count) || !std::in_range<std::int64_t>(stamp.sample_count) ||
+       stamp.sample_begin>INT64_MAX-std::int64_t(stamp.sample_count))return Status::overflow;
     const auto stop=stamp.sample_begin+std::int64_t(stamp.sample_count);
     if(stop<INT64_MIN+std::int64_t(count))return Status::overflow;
     stamp.sample_begin=stop-std::int64_t(count);stamp.sample_count=count;return Status::ok;
@@ -110,6 +112,25 @@ double first_explicit_second(const NumericView& view) noexcept {
     for(unsigned byte=0;byte<8;++byte)bits|=std::uint64_t(std::to_integer<unsigned>(bytes[byte]))<<(byte*8);
     return std::bit_cast<double>(bits);
 }
+double snapshot_clock_seconds(const DataFrameView& frame,const ClockContract& clock) noexcept {
+    if(clock.tick_seconds.denominator && clock.tick_seconds.numerator)
+        return double(frame.stamp.timestamp_ticks)*double(clock.tick_seconds.numerator)/double(clock.tick_seconds.denominator);
+    if(frame.stamp.has_sample_interval && clock.sample_rate)
+        return double(frame.stamp.sample_begin)/clock.sample_rate;
+    return std::numeric_limits<double>::quiet_NaN();
+}
+Status write_snapshot_start(NumericOperationOutput& out,const NumericOperationInput& in,
+    const DataFrameView& frame,double rate) noexcept {
+    const auto* view=std::get_if<NumericView>(&frame.payload);
+    if(!view)return Status::incompatible_contract;
+    const auto explicit_start=first_explicit_second(*view);
+    const auto newest=snapshot_clock_seconds(frame,view->contract->clock);
+    const auto frames=in.value.actual[0];
+    const auto value=std::isfinite(explicit_start)?explicit_start:newest-double(frames?frames-1:0)/rate;
+    if(!std::isfinite(value))return Status::incompatible_contract;
+    out.value.actual={1,1};
+    return store_element(out.value,{0,0,0},value);
+}
 }
 Status NumericOperationBindingAccess::snapshot_start(NumericOperationOutput& out,const NumericOperationInput& in,double rate) noexcept {
     const auto& writer=out.coordinates;
@@ -121,17 +142,7 @@ Status NumericOperationBindingAccess::snapshot_start(NumericOperationOutput& out
        call->outputs[writer.output_].contract->unit!=NumericUnit::Seconds || !std::isfinite(rate) || rate<=0)return Status::invalid_argument;
     for(std::size_t i=0;i<call->input_buffers.size();++i){
         if(&in!=&call->input_buffers[i] || in.port!=0 || i>=call->inputs.size() || in.status!=Status::ok)continue;
-        const auto* view=std::get_if<NumericView>(&call->inputs[i].payload);if(!view)return Status::incompatible_contract;
-        const auto explicit_start=first_explicit_second(*view);
-        const auto clock=view->contract->clock;
-        const auto newest=clock.tick_seconds.denominator && clock.tick_seconds.numerator?
-            double(call->inputs[i].stamp.timestamp_ticks)*double(clock.tick_seconds.numerator)/double(clock.tick_seconds.denominator):
-            (call->inputs[i].stamp.has_sample_interval && clock.sample_rate?
-                double(call->inputs[i].stamp.sample_begin)/clock.sample_rate:std::numeric_limits<double>::quiet_NaN());
-        const auto frames=in.value.actual[0];
-        const auto value=std::isfinite(explicit_start)?explicit_start:newest-double(frames?frames-1:0)/rate;
-        if(!std::isfinite(value))return Status::incompatible_contract;
-        out.value.actual={1,1};return store_element(out.value,{0,0,0},value);
+        return write_snapshot_start(out,in,call->inputs[i],rate);
     }
     return Status::incompatible_contract;
 }

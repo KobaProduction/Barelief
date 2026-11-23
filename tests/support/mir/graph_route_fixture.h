@@ -211,7 +211,7 @@ inline void run(const native::Registry& catalogue,std::string_view kind,const Nu
     auto target=dynamics?compressor:node(session.description(),p,geometry);
     annotate_ports(target,session.description(),clock,p.admission.frame);
     GraphExecutor graph(p);
-    application::PreparedExecution prepared;
+    graph_core::PreparedExecution prepared;
     check(graph.prepare_numeric(definition(target,clock.tick_seconds),{p.admission,p.resources},prepared)==Status::ok,"prepare graph route");
     check(graph.apply(std::move(prepared))==Status::ok,"activate graph route");
     session_packets(graph,target,session,clock,dynamics?16:geometry.hop,allocations);

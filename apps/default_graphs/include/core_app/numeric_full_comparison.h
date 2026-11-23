@@ -37,6 +37,8 @@ struct Composition {
     Config configuration;
     // Complete framed PCM publication; timing closes after all sibling routes.
     rhythm_frontend::Port analysis_frame;
+    // The independent Librosa Fourier tempogram is the ready-task pilot.
+    domain::NodeId ready_tempogram=-1;
 };
 // All catalog members always execute. Display/export filters are observers.
 // Stable disjoint ranges: prefix10000, observer11000, librosa12000,

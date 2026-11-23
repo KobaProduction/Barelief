@@ -33,7 +33,7 @@ struct RhythmComparisonMethod {
     bool tempo_supported=false;
 };
 struct RhythmComparisonWindow {
-    signal_contracts::FrameStamp stamp;
+    pipeline::SessionFrameStamp stamp;
     pipeline::DeliveryStamp delivery;
     double origin_seconds=0,frame_grid_end_seconds=0,processed_until_seconds=0;
     std::size_t frames=0;
@@ -47,19 +47,19 @@ struct RhythmComparisonCatalog {
 struct RhythmComparisonValue {
     QString status="Waiting for output",text,details;
     std::vector<double> preview;
-    signal_contracts::FrameStamp stamp;
+    pipeline::SessionFrameStamp stamp;
     pipeline::DeliveryStamp delivery;
     qint64 received_ms=-1;
     std::optional<RhythmComparisonWindow> window;
 };
-bool same_rhythm_publication(const signal_contracts::FrameStamp&,const signal_contracts::FrameStamp&) noexcept;
+bool same_rhythm_publication(const pipeline::SessionFrameStamp&,const pipeline::SessionFrameStamp&) noexcept;
 class RhythmComparisonSourceFence {
 public:
     enum class Event {Accept,Reset,Stale};
-    Event observe(const signal_contracts::FrameStamp&);
+    Event observe(const pipeline::SessionFrameStamp&);
     void clear() noexcept;
 private:
-    std::optional<signal_contracts::FrameStamp> latest_,discontinuity_;
+    std::optional<pipeline::SessionFrameStamp> latest_,discontinuity_;
 };
 // Coalesced preview may miss a pair; unmatched updates never replace a valid window.
 class RhythmComparisonSnapshotPairing {

@@ -1,0 +1,6 @@
+include_rules = [
+    '-graph_core', '-domain', '-signal_contracts', '-bdsp_protocol',
+    '-dsp_kernels', '-dataflow_runtime', '-wled_protocol', '-project_storage',
+    '-pipeline/graph_editor_access.h', '-pipeline/graph_value_access.h',
+    '-pipeline/session_frame_access.h', '-application/frequency_analysis_core.h',
+]

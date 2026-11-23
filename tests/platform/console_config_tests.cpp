@@ -81,7 +81,7 @@ static desktop::NumericProjectDocument console_project(const domain::NumericProc
         require(bool(desktop::create_numeric_project(graph, presentation, source)), "canonical project");
         // Unknown source sections are admitted by document reading, not by the
         // registered application-settings writer. Keep this read-only oracle.
-        const auto source_bytes = source.source.bytes();
+        const auto source_bytes = source.source_bytes();
         auto fixture = QJsonDocument::fromJson(QByteArray(source_bytes.data(), source_bytes.size())).object();
         fixture["aggregator"] = QJsonObject{{"enabled", true}, {"port", int(probe.serverPort())}};
         require(bool(desktop::read_numeric_project(QJsonDocument(fixture).toJson(QJsonDocument::Compact), source)),

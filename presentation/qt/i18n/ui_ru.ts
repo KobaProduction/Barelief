@@ -996,6 +996,10 @@ The second column adds an alternative key for the same action.</source>
       <translation>Черновик не применён: </translation>
     </message>
     <message>
+      <source>The connected device checks graph compatibility when you apply it.</source>
+      <translation>Подключённое устройство проверяет совместимость схемы при применении.</translation>
+    </message>
+    <message>
       <source>Enable Analyzer</source>
       <translation>Включить анализатор</translation>
     </message>

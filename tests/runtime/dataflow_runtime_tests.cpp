@@ -41,7 +41,7 @@ static NumericProcessingGraph dual_window_graph(){auto graph=single_window_graph
  graph.edges.insert(graph.edges.end(),{{1,22,0,0},{22,23,0,0},{23,24,0,0},{23,24,1,1}});return graph;
 }
 static void independent_windows(){auto g=dual_window_graph();
- GraphExecutor e(profile());application::PreparedExecution pending;prepare(e,g,pending);check(e.apply(std::move(pending))==Status::ok,"apply dual windows");Feed feed(g);Spectra result;
+ GraphExecutor e(profile());graph_core::PreparedExecution pending;prepare(e,g,pending);check(e.apply(std::move(pending))==Status::ok,"apply dual windows");Feed feed(g);Spectra result;
  for(int i=0;i<32;++i)feed.process(e,256,{spectrum,nullptr,nullptr,&result});
  for(std::size_t i=0;i<2;++i)check(result.count[i]==32&&result.end[i]==7936&&result.peak[i]==(i==0?dual_long_fft_size:dual_long_fft_size/4)/16-1,"independent mono window schedule/timestamp");
  std::printf("independent windows%zu/%zu mono 512Hz peaks and original packet timestamps PASS\n",dual_long_fft_size,dual_long_fft_size/4);}
@@ -63,20 +63,20 @@ static void current_session_history(const RetainedHistory& before,const GraphExe
  check(after.sequence==before.sequence+appended,"source boundary preserves History sequence");
  if(appended==1)check(after.discontinuity,"first row marks source discontinuity");
 }
-static void pending_apply_reads_latest(GraphExecutor& e,Feed& feed,const NumericProcessingGraph& graph,application::PreparedExecution& pending){
+static void pending_apply_reads_latest(GraphExecutor& e,Feed& feed,const NumericProcessingGraph& graph,graph_core::PreparedExecution& pending){
  auto changed=graph;node(changed,9).enabled=false;prepare(e,changed,pending);
  for(int i=0;i<8;++i)feed.process(e,256);
  const auto before=retained_history(e);check(e.apply(std::move(pending))==Status::ok,"compatible pending Apply");const auto after=retained_history(e);
  check(after.filled==before.filled&&after.bits==before.bits&&after.times==before.times&&after.sequence==before.sequence&&after.ordinal==before.ordinal,"compatible Apply preserves latest exact rows, times, sequence and ordinal");
 }
-static void shutdown_fences_pending(GraphExecutor& e,Feed& feed,const NumericProcessingGraph& graph,application::PreparedExecution& pending){
+static void shutdown_fences_pending(GraphExecutor& e,Feed& feed,const NumericProcessingGraph& graph,graph_core::PreparedExecution& pending){
  prepare(e,graph,pending);check(e.shutdown()==Status::ok,"shutdown pending");
  check(e.apply(std::move(pending))==Status::invalid_argument&&!e.running(),"shutdown fences pending Apply");
  check(restart(e,graph)==Status::ok,"re-admit after shutdown");
  for(int i=0;i<4;++i)feed.process(e,256);
  check(rows(e)==4,"shutdown resurrected old History");
 }
-static void foreign_apply_and_epoch(GraphExecutor& e,Feed& feed,const NumericProcessingGraph& graph,application::PreparedExecution& pending){
+static void foreign_apply_and_epoch(GraphExecutor& e,Feed& feed,const NumericProcessingGraph& graph,graph_core::PreparedExecution& pending){
  prepare(e,graph,pending);GraphExecutor foreign(profile());
  check(foreign.apply(std::move(pending))==Status::invalid_argument&&bool(pending),"foreign executor consumes bundle");
  check(e.apply(std::move(pending))==Status::ok,"owner Apply after foreign reject");
@@ -85,7 +85,7 @@ static void foreign_apply_and_epoch(GraphExecutor& e,Feed& feed,const NumericPro
  for(int i=0;i<4;++i)feed.process(e,256);
  current_session_history(before_epoch,e,7,4);
 }
-static void latest_state_at_apply(){auto g=oracle_graph();GraphExecutor e(profile());application::PreparedExecution pending;
+static void latest_state_at_apply(){auto g=oracle_graph();GraphExecutor e(profile());graph_core::PreparedExecution pending;
  prepare(e,g,pending);check(e.apply(std::move(pending))==Status::ok,"initial apply");Feed feed(g);
  for(int i=0;i<32;++i)feed.process(e,256);
  pending_apply_reads_latest(e,feed,g,pending);shutdown_fences_pending(e,feed,g,pending);
@@ -120,7 +120,7 @@ static void check_newest_history_bits(const GraphExecutor& executor,const std::a
 }
 struct SelectiveResetFixture {
  NumericProcessingGraph base=oracle_graph(),graph=dual_branch_graph(base);
- GraphExecutor executor{profile()};application::PreparedExecution pending;
+ GraphExecutor executor{profile()};graph_core::PreparedExecution pending;
  Feed left{base},right{base};
  void process_right(){auto frame=right.frame(256);const auto before=allocations;
   check(executor.process_numeric_ports(21,frame,{}, {})==Status::ok&&allocations==before,"right branch process/noalloc");}
@@ -153,7 +153,7 @@ static NumericProcessingGraph marker_graph(){auto graph=oracle_graph();auto inpu
 struct SourceFenceFixture {
  NumericProcessingGraph graph=marker_graph();GraphExecutor executor{profile()};Feed feed{graph};
  std::array<std::byte,50*8> frequencies=mel_coordinates();
- SourceFenceFixture(){application::PreparedExecution pending;prepare(executor,graph,pending);
+ SourceFenceFixture(){graph_core::PreparedExecution pending;prepare(executor,graph,pending);
   check(executor.apply(std::move(pending))==Status::ok,"marker Apply");}
  Status send(std::uint64_t epoch,std::uint64_t generation,std::uint64_t sequence,bool discontinuity=false,bool available=true){
   auto frame=feed.frame(50);auto& numeric=std::get<NumericView>(frame.payload);
@@ -189,7 +189,7 @@ static void source_fences(){SourceFenceFixture fixture;
 // Retained ring and restart predicates from the old mixed runtime_tests fixture.
 // Capacity edits preserve newest real rows and extend only the older typed-zero tail.
 struct RingCapacityFixture {
- NumericProcessingGraph graph=oracle_graph();GraphExecutor executor{profile()};application::PreparedExecution pending;
+ NumericProcessingGraph graph=oracle_graph();GraphExecutor executor{profile()};graph_core::PreparedExecution pending;
  NumericContract contract;std::array<float,50> values{};PlaneLayout plane{0,{4,0}};
  std::uint64_t sequence=0,expected_ordinal=0;
  std::array<std::byte,50*8> frequency_bytes=mel_coordinates();
@@ -283,7 +283,7 @@ static void restart_dsp_cycle(GraphExecutor& executor,const NumericProcessingGra
  for(int i=0;i<4;++i)feed.process(executor,256);
  check(rows(executor)==4,"DSP restart retained old History/cadence");check_restarted_mel(executor);}
 static void repeated_dsp_restart(){auto graph=oracle_graph();GraphExecutor executor(profile());
- application::PreparedExecution pending;prepare(executor,graph,pending);
+ graph_core::PreparedExecution pending;prepare(executor,graph,pending);
  check(executor.apply(std::move(pending))==Status::ok,"DSP restart Apply");Feed feed(graph);
  for(int cycle=0;cycle<10;++cycle)restart_dsp_cycle(executor,graph,feed);
  std::puts("actual 8-tone Window/FFT/Mel/History repeated re-admission/Stop10 cycles, fresh positive finite output PASS");}
@@ -343,7 +343,7 @@ static void selector_output(void* user,const NumericPortFrameView& frame){
 // The fixture keeps the prepared graph and both ingress clocks across selector edits.
 struct InputSelectorFixture {
  NumericProcessingGraph g=oracle_graph();OwnedProcessingContract pcm=node(g,1).outputs[0].contract;
- GraphExecutor e{profile()};application::PreparedExecution pending;Feed generator{g},capture{g};
+ GraphExecutor e{profile()};graph_core::PreparedExecution pending;Feed generator{g},capture{g};
  SelectorObservation o;std::size_t retained=0;std::vector<std::uint64_t> bits;
  InputSelectorFixture(){auto physical=node(g,1);physical.id=13;physical.kind="AudioSource";
   physical.parameters=EndpointProcessingParameters{};g.nodes.push_back(std::move(physical));
@@ -502,7 +502,7 @@ static NumericProcessingGraph grouped_selector_graph(NumericProcessingGraph& bas
 }
 struct GroupSelectorFixture {
  NumericProcessingGraph base=oracle_graph();NumericProcessingGraph g;GraphExecutor e{profile()};
- application::PreparedExecution pending;std::array<Feed,4> feeds;GroupObservation o;
+ graph_core::PreparedExecution pending;std::array<Feed,4> feeds;GroupObservation o;
  GroupSelectorFixture():g(make_graph()),feeds{Feed(g),Feed(g),Feed(g),Feed(g)}{apply("group initial Apply");}
  NumericProcessingGraph make_graph(){geometry(base,48000,fft_size,317);return grouped_selector_graph(base);}
  void apply(const char* reason){prepare(e,g,pending);check(e.apply(std::move(pending))==Status::ok,reason);}
@@ -596,7 +596,7 @@ struct AlignedRunner {
  NumericRuntimeProfile p=aligned_profile();NumericProcessingGraph graph=aligned_fixture(10);
  GraphExecutor executor{p};Feed feed{graph};AlignedObserved out;
  AlignedRunner(){activate(executor,graph);}
- void activate(GraphExecutor& target,const NumericProcessingGraph& fixture){application::PreparedExecution pending;
+ void activate(GraphExecutor& target,const NumericProcessingGraph& fixture){graph_core::PreparedExecution pending;
   const auto status=target.prepare_numeric(fixture,{p.admission,p.resources},pending);
   if(status!=Status::ok){std::fprintf(stderr,"aligned prepare status=%d nodes=%zu ports=%zu payload_budget=%zu peak_budget=%zu\n",int(status),fixture.nodes.size(),fixture.nodes.front().outputs.size(),p.resources.maximum.payload_bytes,p.resources.max_peak_bytes);
    std::vector<std::size_t> workspace(fixture.nodes.size()*2);ProcessingGraphAdmission admission;

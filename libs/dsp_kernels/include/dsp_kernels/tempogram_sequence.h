@@ -26,8 +26,9 @@ struct TempogramFrameView {
 // Processing uses shared prepared window/FFT/ACF/interpolation operations.
 class PreparedTempogramSequence {
 public:
-    bool prepare(TempogramSequenceConfig={},std::span<const float> coefficients={});
-    static bool storage_bytes(TempogramSequenceConfig,std::span<const float> coefficients,std::size_t& bytes) noexcept;
+    bool prepare(TempogramSequenceConfig={},std::span<const float> coefficients={},const FourierBackendFactory* =nullptr);
+    static bool storage_bytes(TempogramSequenceConfig,std::span<const float> coefficients,std::size_t& bytes,
+                              const FourierBackendFactory* =nullptr) noexcept;
     std::size_t frames(std::size_t input_frames) const noexcept;
     static bool frame_count(TempogramSequenceConfig,std::size_t input_frames,std::size_t&) noexcept;
     std::size_t columns() const noexcept {return row_.size();}
@@ -39,6 +40,7 @@ public:
     // this view synchronously. Complex rows have two values per BPM coordinate.
     TempogramFrameView view() const noexcept;
     std::size_t workspace_bytes() const noexcept;
+    bool process_frame(std::span<const float>,std::size_t) noexcept;
     bool process_frame(std::span<const float>,std::size_t,std::span<float>) noexcept;
     bool process(std::span<const float>,FloatMatrixDestination) noexcept;
     bool process_channels(std::span<const std::span<const float>>,FloatMatrixBatchDestination) noexcept;
@@ -46,10 +48,10 @@ private:
     bool prepare_reference_hybrid();
     bool combine_reference_hybrid() noexcept;
     bool interpolate_reference(double,double&) const noexcept;
-    bool configure(TempogramSequenceConfig,std::span<const float>);
+    bool configure(TempogramSequenceConfig,std::span<const float>,const FourierBackendFactory*);
     bool evaluate(std::span<const float>,std::size_t) noexcept;
-    bool prepare_autocorrelation(std::span<const float>);
-    bool prepare_fourier(std::span<const float>);
+    bool prepare_autocorrelation(std::span<const float>,const FourierBackendFactory*);
+    bool prepare_fourier(std::span<const float>,const FourierBackendFactory*);
     bool combine() noexcept;
     TempogramSequenceConfig config_;
     PreparedFourierTempogram fourier_;

@@ -39,7 +39,7 @@ bool common_output(const dataflow_runtime::NumericOperationNodeView&,domain::Por
 bool common_values(const NumericOperationInput&,std::span<float>,std::span<const float>&) noexcept;
 PreparedCommon prepare_absolute_value(const dataflow_runtime::NumericOperationNodeView&);
 domain::ProcessingSupport assess_absolute_value(const dataflow_runtime::NumericOperationNodeView&,const dataflow_runtime::NumericOperationProfile&) noexcept;
-PreparedCommon prepare_common_values(const dataflow_runtime::NumericOperationNodeView&);
+PreparedCommon prepare_common_values(const dataflow_runtime::NumericOperationNodeView&,const dataflow_runtime::NumericOperationProfile&);
 bool temporal_frame_sequence_rows(const dataflow_runtime::NumericOperationNodeView&,std::size_t,std::size_t&) noexcept;
 PreparedCommon prepare_temporal_frame_sequence(const dataflow_runtime::NumericOperationNodeView&);
 domain::ProcessingSupport assess_temporal_frame_sequence(const dataflow_runtime::NumericOperationNodeView&,const dataflow_runtime::NumericOperationProfile&) noexcept;

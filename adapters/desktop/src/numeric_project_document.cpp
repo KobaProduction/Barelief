@@ -1,7 +1,10 @@
+#include <desktop/editor_project_access.h>
+#include <pipeline/graph_value_access.h>
 #include <core/diagnostic_saves.h>
 #include <desktop/numeric_project_document.h>
 #include <desktop/numeric_frame_budget.h>
 #include <domain/graph/admission.h>
+#include <graph_core/processing_values.h>
 #include <project_storage/numeric_array_codec.h>
 #include <QCoreApplication>
 #include <QFile>
@@ -42,12 +45,13 @@ public:
     }
 };
 using namespace domain;
-using namespace signal_contracts;
+using namespace graph_core::frames;
+using namespace graph_core::processing_values;
 using namespace project_storage;
 using Source=OwnedProjectSource;
 using Handle=NodeHandle;
 using NodeKind=project_storage::NodeKind;
-constexpr FrameLimits frame_limits{64,NumericFrameBudget::elements,NumericFrameBudget::payload_bytes,NumericFrameBudget::metadata_bytes,1024,NumericFrameBudget::coordinate_bytes};
+constexpr Limits document_frame_limits{64,NumericFrameBudget::elements,NumericFrameBudget::payload_bytes,NumericFrameBudget::metadata_bytes,1024,NumericFrameBudget::coordinate_bytes};
 std::string_view view(QByteArrayView b) { return {b.data(),static_cast<std::size_t>(b.size())}; }
 QByteArray bytes(std::string_view s) { return QByteArray(s.data(),static_cast<qsizetype>(s.size())); }
 QString text(std::string_view s) { return QString::fromUtf8(s.data(),static_cast<qsizetype>(s.size())); }
@@ -148,8 +152,8 @@ template<class T> QJsonValue encode(Mapper& m,const T& value) {
     else return encode_object(m,value);
 }
 template<> QJsonValue encode(Mapper&,const std::uint32_t& v) { return QJsonValue(static_cast<qint64>(v)); }
-template<> QJsonValue encode(Mapper& m,const NumericLiteral& value) {
-    if(validate_literal(value)!=Status::ok){m.fail("Invalid numeric literal");return {};}
+template<> QJsonValue encode(Mapper& m,const Number& value) {
+    if(value.valueless_by_exception()){m.fail("Invalid numeric literal");return {};}
     return std::visit([&](const auto& v)->QJsonValue {
         using T=std::decay_t<decltype(v)>;
         if constexpr(std::is_integral_v<T>)return encode(m,v);
@@ -165,7 +169,7 @@ bool canonical_decimal(std::string_view payload) {
     if(payload.front()=='-')return payload.size()>1 && payload[1]!='0';
     return true;
 }
-template<class T> void decimal_literal(Mapper& m,std::string_view payload,NumericLiteral& out) {
+template<class T> void decimal_literal(Mapper& m,std::string_view payload,Number& out) {
     T value=0;
     const auto end=payload.data()+payload.size();
     const auto parsed=std::from_chars(payload.data(),end,value);
@@ -173,7 +177,7 @@ template<class T> void decimal_literal(Mapper& m,std::string_view payload,Numeri
         m.fail(std::is_signed_v<T>?"Int64 range/grammar":"UInt64 range/grammar");
     else out=value;
 }
-void integer_literal(Mapper& m,std::string_view dtype,std::string_view payload,NumericLiteral& out) {
+void integer_literal(Mapper& m,std::string_view dtype,std::string_view payload,Number& out) {
     if(!canonical_decimal(payload)){m.fail("Noncanonical decimal");return;}
     if(dtype=="int64")decimal_literal<std::int64_t>(m,payload,out);
     else decimal_literal<std::uint64_t>(m,payload,out);
@@ -188,7 +192,7 @@ std::uint64_t hexadecimal_literal(Mapper& m,std::string_view payload) {
     }
     return value;
 }
-void floating_literal(Mapper& m,std::string_view dtype,std::string_view payload,NumericLiteral& out) {
+void floating_literal(Mapper& m,std::string_view dtype,std::string_view payload,Number& out) {
     const auto width=dtype=="float32"?8u:dtype=="float64"?16u:0u;
     if(!width || payload.size()!=width){m.fail("Float literal tag/width");return;}
     const auto bits=hexadecimal_literal(m,payload);
@@ -203,7 +207,7 @@ bool validate_literal_object(Mapper& m,Handle h) {
     if(!diagnostic){*m.result=source_error(diagnostic,m.path);return false;}
     return true;
 }
-void literal(Mapper& parent,Handle h,NumericLiteral& out) {
+void literal(Mapper& parent,Handle h,Number& out) {
     Mapper m{parent.source,h,{},parent.result,parent.path,parent.kind};
     if(!validate_literal_object(m,h))return;
     std::string dtype;
@@ -236,14 +240,14 @@ template<class T> void decode_enum(Mapper& m,Handle h,T& value) {
     m.fail("Unknown enum identifier");
 }
 template<class T> void decode_finite_float(Mapper& m,Handle h,T& value) {
-    NumericLiteral n;
+    Number n;
     literal(m,h,n);
     if(!*m.result)return;
     if(const auto* p=std::get_if<T>(&n);p && std::isfinite(*p))value=*p;
     else m.fail("Finite floating point width/tag mismatch");
 }
 template<class T> void decode_tagged_integer(Mapper& m,Handle h,T& value) {
-    NumericLiteral n;
+    Number n;
     literal(m,h,n);
     if(!*m.result)return;
     if(const auto* p=std::get_if<T>(&n))value=*p;
@@ -274,7 +278,7 @@ template<class T> void decode(Mapper& m,Handle h,T& value) {
     else if constexpr(std::is_integral_v<T>)decode_integer(m,h,value);
     else decode_object(m,h,value);
 }
-template<> void decode(Mapper& m,Handle h,NumericLiteral& value) { literal(m,h,value); }
+template<> void decode(Mapper& m,Handle h,Number& value) { literal(m,h,value); }
 template<class T> void decode(Mapper& m,Handle h,std::vector<T>& value) {
     auto v=node(*m.source,h);if(v.kind!=NodeKind::Array){m.fail("Expected array");return;}
     std::vector<T> candidate;
@@ -325,9 +329,9 @@ void encode_contract_fields(Mapper& m,DataContract& data) {
 template<> QJsonValue encode(Mapper& parent,const OwnedProcessingContract& owned) {
     Mapper m{nullptr,{}, {},parent.result,parent.path,parent.kind};
     if(!owned){m.fail("Missing owned contract");return {};}
-    auto data=owned.view();std::string type=std::holds_alternative<NumericContract>(data)?"numeric":"structured";m.field("type",type);
+    auto data=describe(owned);std::string type=std::holds_alternative<NumericContract>(data)?"numeric":"structured";m.field("type",type);
     encode_contract_fields(m,data);
-    if(validate_contract(data,frame_limits)!=Status::ok)m.fail("Invalid contract");return m.output;
+    if(validate_contract(data,document_frame_limits)!=Status::ok)m.fail("Invalid contract");return m.output;
 }
 struct ContractReadFields {
     std::vector<std::uint32_t> channels;
@@ -353,9 +357,9 @@ template<> void decode(Mapper& parent,Handle h,OwnedProcessingContract& owned) {
     m.field("type",type);
     ContractReadFields fields;
     const auto data=fields.read(m,type);
-    if(*m.result && own_processing_contract(data,frame_limits,16777216,owned)!=Status::ok)m.fail("Invalid/bounded contract");
+    if(*m.result && own_contract(data,document_frame_limits,16777216,owned)!=Status::ok)m.fail("Invalid/bounded contract");
 }
-void map(Mapper& m,signal_contracts::OscillatorParameters& v) {FIELD(id);FIELD(enabled);FIELD(frequency_hz);FIELD(amplitude);FIELD(phase_radians);FIELD(attack_seconds);FIELD(release_seconds);}
+void map(Mapper& m,OscillatorParameters& v) {FIELD(id);FIELD(enabled);FIELD(frequency_hz);FIELD(amplitude);FIELD(phase_radians);FIELD(attack_seconds);FIELD(release_seconds);}
 void map(Mapper& m,MixerInputWeight& v) {FIELD(port);FIELD(weight);}
 void map(Mapper& m,ProcessingPort& v) {FIELD(id);FIELD(contract);} // Direction comes from the containing field.
 template<> QJsonValue encode(Mapper& m,const NumericArray& value) {
@@ -368,7 +372,7 @@ void decode_numeric_array(Mapper& m,Handle h,ProcessingParameterValue& value) {
     std::string payload;child.field("values",payload);
     if(!*m.result)return;
     NumericArray candidate;
-    if(parse_numeric_array(payload,candidate)!=Status::ok){m.fail("Invalid numeric array payload");return;}
+    if(parse_numeric_array(payload,candidate)!=NumericArrayStatus::ok){m.fail("Invalid numeric array payload");return;}
     value=std::move(candidate);
 }
 bool is_numeric_array(Mapper& m,Handle h) {
@@ -381,7 +385,7 @@ template<> void decode(Mapper& m,Handle h,ProcessingParameterValue& v) {
     if(k==NodeKind::Boolean){bool x=false;decode(m,h,x);v=x;}
     else if(k==NodeKind::String){std::string x;decode(m,h,x);v=std::move(x);}
     else if(k==NodeKind::Object && is_numeric_array(m,h))decode_numeric_array(m,h,v);
-    else {NumericLiteral x;decode(m,h,x);v=x;}
+    else {Number x;decode(m,h,x);v=x;}
 }
 bool read_parameter_array_payload(Mapper& m,ProcessingParameter& v) {
     const auto kind=domain::node_kind(m.kind);
@@ -393,7 +397,7 @@ bool read_parameter_array_payload(Mapper& m,ProcessingParameter& v) {
     if(!*m.result)return true;
     NumericArray decoded;
     if(!std::string_view(payload).starts_with("f32le-base64:")
-        || parse_numeric_array(payload,decoded)!=Status::ok) {m.fail("Invalid numeric array payload");return true;}
+        || parse_numeric_array(payload,decoded)!=NumericArrayStatus::ok) {m.fail("Invalid numeric array payload");return true;}
     v.value=std::move(decoded);
     return true;
 }
@@ -448,7 +452,11 @@ void parameter_values(Mapper& m,std::vector<ProcessingParameter>& values) {
 }
 void parameter_fields(Mapper& m,EndpointProcessingParameters& value) {parameter_values(m,value.values);}
 void parameter_fields(Mapper& m,TransformProcessingParameters& value) {parameter_values(m,value.values);}
-void parameter_fields(Mapper& m,ConverterProcessingParameters& value) {m.field("policy",value.policy);}
+void parameter_fields(Mapper& m,ConverterProcessingParameters& value) {
+    auto policy=converter_policy(value);
+    m.field("policy",policy);
+    if(m.reading() && *m.result)set_converter_policy(value,policy);
+}
 void parameter_fields(Mapper& m,RouteProcessingParameters& value) {
     m.field("outputs",value.outputs);
     m.field("selected",value.selected);
@@ -460,16 +468,20 @@ void parameter_fields(Mapper& m,ReduceProcessingParameters& value) {
     m.field("channels",value.channels);
     m.field("rows",value.rows);
     m.field("selected_channels",value.selected_channels);
-    m.field("precision_loss",value.precision_loss);
-    m.field("rounding",value.rounding);
+    auto policy=reduction_policy(value);
+    m.field("precision_loss",policy.precision_loss);
+    m.field("rounding",policy.rounding);
+    if(m.reading() && *m.result)set_reduction_policy(value,policy);
 }
 void parameter_fields(Mapper& m,HistoryProcessingParameters& value) {
     m.field("capacity",value.capacity);
     m.field("filled_only",value.filled_only);
 }
 void parameter_fields(Mapper& m,SignalGeneratorProcessingParameters& value) {
-    m.field("oscillators",value.oscillators);
-    if(value.oscillators.empty() || value.oscillators.size()>signal_contracts::max_oscillators)m.fail("Oscillator count");
+    auto values=oscillators(value);
+    m.field("oscillators",values);
+    if(values.empty() || values.size()>oscillator_capacity())m.fail("Oscillator count");
+    if(m.reading() && *m.result)set_oscillators(value,values);
 }
 void parameter_fields(Mapper& m,SampleClockProcessingParameters& value) {
     m.field("sample_rate",value.sample_rate);
@@ -550,6 +562,16 @@ void map(Mapper& m,Edge& v) {m.field("out_id",v.from);m.field("out_index",v.outp
     if(v.conversion>3)m.fail("Invalid edge conversion policy");
 }
 void map(Mapper& m,ConfigurationBinding& v) {m.field("from",v.from);m.field("to",v.to);m.field("output",v.output);m.field("input",v.input);}
+QString configuration_binding_id(const ConfigurationBinding& binding) {
+    return QString::number(binding.from)+":"+QString::number(binding.to)+":"+
+        QString::number(static_cast<unsigned>(binding.output))+":"+QString::number(static_cast<unsigned>(binding.input));
+}
+bool register_configuration_binding(const ConfigurationBinding& binding,QSet<QString>& identities) {
+    const auto identity=configuration_binding_id(binding);
+    if(identities.contains(identity))return false;
+    identities.insert(identity);
+    return true;
+}
 void validate_graph_node_ids(Mapper& m,const NumericProcessingGraph& graph) {
     QSet<int> ids;
     for(const auto& node:graph.nodes) {
@@ -569,13 +591,23 @@ void validate_graph_edge_ids(Mapper& m,const NumericProcessingGraph& graph) {
         identities.insert(key);
     }
 }
+void validate_configuration_binding_ids(Mapper& m,const NumericProcessingGraph& graph) {
+    QSet<QString> identities;
+    for(const auto& binding:graph.configuration_bindings) {
+        if(register_configuration_binding(binding,identities))continue;
+        m.fail("Duplicate configuration binding identity",".configuration_bindings");
+        return;
+    }
+}
 void graph_execution_interval(Mapper& m,NumericProcessingGraph& graph) {
+    auto interval=execution_interval(graph);
     if(!m.reading() || member(*m.source,m.handle,"execution_interval").source)
-        m.field("execution_interval",graph.execution_interval);
-    if(!domain::valid_execution_interval(graph.execution_interval)) {
+        m.field("execution_interval",interval);
+    if(!valid_execution_interval(interval)) {
         m.path+=".execution_interval";
         m.fail("Invalid execution interval");
     }
+    if(m.reading() && *m.result)set_execution_interval(graph,interval);
 }
 void graph_header(Mapper& m,NumericProcessingGraph& graph) {
     m.field("version",graph.versions.graph);
@@ -592,6 +624,7 @@ void map(Mapper& m,NumericProcessingGraph& v) {
     if(v.nodes.size()>4096 || v.edges.size()>65536 || v.graph_id.empty()){m.fail("Graph bounds/identity");return;}
     validate_graph_node_ids(m,v);
     validate_graph_edge_ids(m,v);
+    if(*m.result)validate_configuration_binding_ids(m,v);
 }
 #undef FIELD
 template<class T> NumericDocumentResult write_snapshot(const T& v,QByteArray& out) {
@@ -812,13 +845,30 @@ class NodePresentationReader {
         auto result=read_names();if(result)result=inline_keys();
         if(result)result=port_order("input_port_order");if(result)result=port_order("output_port_order");return result;
     }
+    NumericDocumentResult axis_option(const char* key,double maximum,bool integral) {
+        const auto handle=member(source,root,key);
+        if(!handle.source)return {};
+        const auto token=node(source,handle);
+        bool parsed=false;
+        const auto value=text(token.raw).toDouble(&parsed);
+        if(token.kind!=NodeKind::Number || !parsed || !std::isfinite(value) || value<0 ||
+            value>maximum || (integral && std::floor(value)!=value))return failure("Invalid view axis option",key);
+        candidate[key]=value;
+        return {};
+    }
+    NumericDocumentResult axis_options() {
+        auto result=axis_option("first_midi",127,true);
+        if(result)result=axis_option("bin_hz",UINT32_MAX,false);
+        return result?axis_option("first_bin",UINT32_MAX,true):result;
+    }
 public:
     NodePresentationReader(const Source& input,Handle handle):source(input),root(handle){}
     NumericDocumentResult read(QJsonObject* out) {
-        auto result=object_keys(source,root,{"inline_parameters","input_port_order","output_port_order","port_labels","display_name","display_name_key","scalar_inputs","stream_names","show_dc_outputs"},"node.presentation");
+        auto result=object_keys(source,root,{"inline_parameters","input_port_order","output_port_order","port_labels","display_name","display_name_key","scalar_inputs","stream_names","show_dc_outputs","first_midi","bin_hz","first_bin"},"node.presentation");
         if(result)result=labels();
         if(result)result=boolean(member(source,root,"show_dc_outputs"),"show_dc_outputs","Expected DC visibility boolean","node.presentation.show_dc_outputs");
         if(result)result=read_lists();
+        if(result)result=axis_options();
         if(result && out)*out=std::move(candidate);return result;
     }
 };
@@ -869,7 +919,7 @@ bool parameter_value_matches_kind(const ProcessingParameterValue& value,Paramete
     switch(kind) {
     case ParameterValueKind::Boolean:return std::holds_alternative<bool>(value);
     case ParameterValueKind::Integer:case ParameterValueKind::Number:
-        return std::holds_alternative<NumericLiteral>(value);
+        return std::holds_alternative<Number>(value);
     case ParameterValueKind::String:case ParameterValueKind::WindowFunction:
         return std::holds_alternative<std::string>(value);
     case ParameterValueKind::NumericArray:return std::holds_alternative<NumericArray>(value);
@@ -1148,6 +1198,14 @@ QString connection_identity(const Source& source,Handle handle) {
         return scalar("outNodeId")+":"+scalar("outPortIndex")+":"+scalar("inNodeId")+":"+scalar("inPortIndex");
     return scalar("out_id")+":"+scalar("out_index")+":"+scalar("in_id")+":"+scalar("in_index");
 }
+QString configuration_binding_identity(const Source& source,Handle handle) {
+    const auto endpoint=[&](std::string_view key) {
+        std::int64_t id=0;
+        return read_int64(source,member(source,handle,key),id)?QString::number(qlonglong(id)):QString{};
+    };
+    return endpoint("from")+":"+endpoint("to")+":"+scalar_identity(source,handle,"output")+":"+
+        scalar_identity(source,handle,"input");
+}
 struct IdentityField {std::string_view array,key,prefix;};
 constexpr IdentityField identity_fields[]{
     {"values","key",{}},{"weights","port",{}},{"inputs","id",{}},{"outputs","id",{}},
@@ -1155,6 +1213,7 @@ constexpr IdentityField identity_fields[]{
 QString identity(const Source& source,Handle handle,std::string_view array) {
     if(array=="nodes")return node_identity(source,handle);
     if(array=="connections")return connection_identity(source,handle);
+    if(array=="configuration_bindings")return configuration_binding_identity(source,handle);
     if(array=="oscillators") {
         const auto id=member(source,handle,"id");
         return text(node(source,member(source,id,"decimal")).decoded);
@@ -1301,8 +1360,8 @@ class ObjectMerge {
     }
 };
 bool identified_array(std::string_view context) {
-    constexpr std::array<std::string_view,10> contexts{"nodes","values","inputs","outputs","connections",
-        "pipeline_presets","presets","settings_ids","oscillators","weights"};
+    constexpr std::array<std::string_view,11> contexts{"nodes","values","inputs","outputs","connections",
+        "pipeline_presets","presets","settings_ids","oscillators","weights","configuration_bindings"};
     return std::find(contexts.begin(),contexts.end(),context)!=contexts.end();
 }
 class ArrayMerge {
@@ -1408,23 +1467,39 @@ NumericDocumentResult decode_numeric_editor_graph(QByteArrayView input,NumericPr
     if(first.source && !member(source,first,"kind").source && member(source,first,"internal-data").source)return check_visual_graph(source,graph,&out);
     return read_snapshot(input,out);
 }
+NumericProjectDocument::NumericProjectDocument()=default;
+NumericProjectDocument::NumericProjectDocument(NumericProjectDocument&&) noexcept=default;
+NumericProjectDocument& NumericProjectDocument::operator=(NumericProjectDocument&&) noexcept=default;
+NumericProjectDocument::~NumericProjectDocument()=default;
+std::string_view NumericProjectDocument::source_bytes() const noexcept {
+    return source_?source_->bytes():std::string_view{};
+}
+project_storage::OwnedProjectSource& NumericProjectSourceAccess::source(NumericProjectDocument& document) {
+    if(!document.source_)document.source_=std::make_unique<project_storage::OwnedProjectSource>();
+    return *document.source_;
+}
+const project_storage::OwnedProjectSource& NumericProjectSourceAccess::source(const NumericProjectDocument& document) noexcept {
+    static const project_storage::OwnedProjectSource empty;
+    return document.source_?*document.source_:empty;
+}
+
 NumericDocumentResult read_numeric_project(QByteArrayView input,NumericProjectDocument& out) {
-    NumericProjectDocument candidate;auto d=parse_project_source(view(input),candidate.source);if(!d)return source_error(d);
-    std::uint32_t schema=0;auto r=check_project(candidate.source,schema);if(!r)return r;out=std::move(candidate);return {};
+    NumericProjectDocument candidate;auto d=parse_project_source(view(input),NumericProjectSourceAccess::source(candidate));if(!d)return source_error(d);
+    std::uint32_t schema=0;auto r=check_project(NumericProjectSourceAccess::source(candidate),schema);if(!r)return r;out=std::move(candidate);return {};
 }
 NumericDocumentResult clone_numeric_project(const NumericProjectDocument& source,NumericProjectDocument& out) {
-    NumericProjectDocument candidate;auto r=read_numeric_project(bytes(source.source.bytes()),candidate);if(!r)return r;
+    NumericProjectDocument candidate;auto r=read_numeric_project(bytes(NumericProjectSourceAccess::source(source).bytes()),candidate);if(!r)return r;
     candidate.active_path=source.active_path;candidate.disk_baseline=source.disk_baseline;out=std::move(candidate);return {};
 }
 NumericDocumentResult read_numeric_draft(const NumericProjectDocument& source,NumericProcessingGraph& out) {
-    std::uint32_t schema=0;auto r=check_project(source.source,schema);if(!r)return r;
-    auto graph=member(source.source,source.source.root(),"scene_graph");if(!graph.source)return failure("No numeric draft","scene_graph");
-    return decode_numeric_graph(bytes(node(source.source,graph).raw),out);
+    std::uint32_t schema=0;auto r=check_project(NumericProjectSourceAccess::source(source),schema);if(!r)return r;
+    auto graph=member(NumericProjectSourceAccess::source(source),NumericProjectSourceAccess::source(source).root(),"scene_graph");if(!graph.source)return failure("No numeric draft","scene_graph");
+    return decode_numeric_graph(bytes(node(NumericProjectSourceAccess::source(source),graph).raw),out);
 }
 NumericDocumentResult read_numeric_applied(const NumericProjectDocument& source,std::optional<NumericProcessingGraph>& out) {
-    std::uint32_t schema=0;auto result=check_project(source.source,schema);if(!result)return result;
-    const auto graph=member(source.source,source.source.root(),"pipeline_graph");if(!graph.source){out.reset();return {};}
-    NumericProcessingGraph candidate;result=decode_numeric_graph(bytes(node(source.source,graph).raw),candidate);if(result)out=std::move(candidate);return result;
+    std::uint32_t schema=0;auto result=check_project(NumericProjectSourceAccess::source(source),schema);if(!result)return result;
+    const auto graph=member(NumericProjectSourceAccess::source(source),NumericProjectSourceAccess::source(source).root(),"pipeline_graph");if(!graph.source){out.reset();return {};}
+    NumericProcessingGraph candidate;result=decode_numeric_graph(bytes(node(NumericProjectSourceAccess::source(source),graph).raw),candidate);if(result)out=std::move(candidate);return result;
 }
 namespace {
 class GraphReplacement {
@@ -1440,36 +1515,36 @@ class GraphReplacement {
         // validates only graph and processing semantics.
         auto result=encode_numeric_graph(graph,snapshot);
         std::uint32_t schema=0;
-        if(result)result=check_project(source.source,schema);
+        if(result)result=check_project(NumericProjectSourceAccess::source(source),schema);
         if(!result)return result;
         const auto diagnostic=parse_project_source(view(snapshot),fresh);
         return diagnostic?NumericDocumentResult{}:source_error(diagnostic);
     }
     NumericDocumentResult replacement_bytes() {
-        root=source.source.root();
-        old=member(source.source,root,section);
+        root=NumericProjectSourceAccess::source(source).root();
+        old=member(NumericProjectSourceAccess::source(source),root,section);
         replacement=snapshot;
         if(!old.source)return {};
-        const auto id=member(source.source,old,"graph_id");
-        if(id.source && node(source.source,id).decoded!=graph.graph_id)
+        const auto id=member(NumericProjectSourceAccess::source(source),old,"graph_id");
+        if(id.source && node(NumericProjectSourceAccess::source(source),id).decoded!=graph.graph_id)
             return failure("Graph identity changed; explicit new project required",text(section)+".graph_id");
         NumericDocumentResult result;
-        replacement=merge(source.source,old,fresh,fresh.root(),"graph",result);
+        replacement=merge(NumericProjectSourceAccess::source(source),old,fresh,fresh.root(),"graph",result);
         return result;
     }
     DocumentEdit edit() {
-        if(old.source)return {EditKind::Replace,old,{}, {},node(source.source,old).raw,view(replacement)};
+        if(old.source)return {EditKind::Replace,old,{}, {},node(NumericProjectSourceAccess::source(source),old).raw,view(replacement)};
         auto quoted=QJsonDocument(QJsonArray{text(section)}).toJson(QJsonDocument::Compact);
         quoted=quoted.mid(1,quoted.size()-2);
         insertion=quoted+":"+replacement;
-        return {EditKind::Insert,{},root,{},node(source.source,root).raw,view(insertion)};
+        return {EditKind::Insert,{},root,{},node(NumericProjectSourceAccess::source(source),root).raw,view(insertion)};
     }
     NumericDocumentResult publish(NumericProjectDocument& out) {
         const auto change=edit();
-        const auto diagnostic=stage_project_edits(source.source,std::span(&change,1),candidate.source);
+        const auto diagnostic=stage_project_edits(NumericProjectSourceAccess::source(source),std::span(&change,1),NumericProjectSourceAccess::source(candidate));
         if(!diagnostic)return source_error(diagnostic,text(section));
         std::uint32_t schema=0;
-        const auto result=check_project(candidate.source,schema);
+        const auto result=check_project(NumericProjectSourceAccess::source(candidate),schema);
         if(!result)return result;
         candidate.active_path=source.active_path;
         candidate.disk_baseline=source.disk_baseline;
@@ -1531,6 +1606,38 @@ NumericDocumentResult read_presentation_fields(const Source& source,Handle objec
     }
     return {};
 }
+bool retired_view_axis(std::string_view kind,std::string_view key) {
+    if(kind=="PianoView")return key=="first_midi";
+    if(kind!="FFTView" && kind!="AudioLineView" && kind!="AudioPointView" &&
+        kind!="AudioBarView" && kind!="AudioPieView")return false;
+    return key=="bin_hz" || key=="first_bin";
+}
+void read_retired_axis(const Source& source,Handle value,std::string_view kind,QJsonObject& out) {
+    NumericDocumentResult result;
+    Mapper mapper{&source,value,{},&result,"node.parameters.values",std::string(kind)};
+    std::string key;
+    mapper.field("key",key);
+    if(!result || !retired_view_axis(kind,key))return;
+    ProcessingParameter parameter;
+    decode(mapper,value,parameter);
+    const auto* literal=std::get_if<Number>(&parameter.value);
+    if(!result || !literal)return;
+    const auto number=std::visit([](auto item){return double(item);},*literal);
+    const auto maximum=key=="first_midi"?127.:double(UINT32_MAX);
+    if(std::isfinite(number) && number>=0 && number<=maximum && (key=="bin_hz" || std::floor(number)==number))
+        out[text(key)]=number;
+}
+QJsonObject retired_view_axes(const Source& source,Handle owner) {
+    const auto type=member(source,owner,"kind");
+    const auto parameters=member(source,owner,"parameters");
+    if(!type.source || !parameters.source)return {};
+    const auto values=member(source,parameters,"values");
+    if(!values.source || node(source,values).kind!=NodeKind::Array)return {};
+    QJsonObject out;
+    for(auto value=node(source,values).first_child;value.source;value=node(source,value).next_sibling)
+        read_retired_axis(source,value,node(source,type).decoded,out);
+    return out;
+}
 class DraftPresentationReader {
     const Source& source;
     NumericDraftPresentation candidate;
@@ -1544,10 +1651,12 @@ class DraftPresentationReader {
     }
     NumericDocumentResult presentation(Handle owner,const QString& key) {
         const auto handle=member(source,owner,"presentation");
-        if(!handle.source)return {};
+        auto merged=retired_view_axes(source,owner);
         QJsonObject known;
-        const auto result=check_node_presentation(source,handle,&known);
-        if(result)candidate.node_presentations[key]=known;
+        const auto result=handle.source?check_node_presentation(source,handle,&known):NumericDocumentResult{};
+        if(!result)return result;
+        for(auto it=known.constBegin();it!=known.constEnd();++it)merged[it.key()]=it.value();
+        if(handle.source || !merged.isEmpty())candidate.node_presentations[key]=merged;
         return result;
     }
     NumericDocumentResult adapter(Handle owner,const QString& key) {
@@ -1594,14 +1703,18 @@ public:
     }
 };
 }
+QJsonObject read_legacy_view_axes(QByteArrayView snapshot) {
+    Source source;
+    return parse_project_source(view(snapshot),source)?retired_view_axes(source,source.root()):QJsonObject{};
+}
 NumericDocumentResult read_numeric_presentation(const NumericProjectDocument& source,NumericDraftPresentation& out) {
-    return DraftPresentationReader(source.source).read(out);
+    return DraftPresentationReader(NumericProjectSourceAccess::source(source)).read(out);
 }
 NumericDocumentResult read_project_graph_edition(const NumericProjectDocument& source,std::uint32_t& out) {
-    std::uint32_t schema=0;auto result=check_project(source.source,schema);if(!result)return result;
-    auto graph=member(source.source,source.source.root(),"scene_graph");
+    std::uint32_t schema=0;auto result=check_project(NumericProjectSourceAccess::source(source),schema);if(!result)return result;
+    auto graph=member(NumericProjectSourceAccess::source(source),NumericProjectSourceAccess::source(source).root(),"scene_graph");
     if(!graph.source)return failure("Scene graph missing");
-    std::uint32_t version=1;result=edition(source.source,graph,"version",version,"scene_graph",true);if(result)out=version;return result;
+    std::uint32_t version=1;result=edition(NumericProjectSourceAccess::source(source),graph,"version",version,"scene_graph",true);if(result)out=version;return result;
 }
 // This is a read-only UI projection. Unsupported numeric lexemes are omitted,
 // and their exact source remains owned by the document, never by QJsonValue.
@@ -1625,7 +1738,7 @@ QJsonValue settings_object(const Source& source,Handle handle,bool& complete,boo
 bool partial_settings_array(std::string_view key,bool preset_context) {
     if(key=="pipeline_presets")return true;
     if(!preset_context)return false;
-    constexpr std::string_view partial[]{"nodes","connections","values","inputs","outputs"};
+    constexpr std::string_view partial[]{"nodes","connections","values","inputs","outputs","configuration_bindings"};
     return std::find(std::begin(partial),std::end(partial),key)!=std::end(partial);
 }
 QJsonValue settings_array(const Source& source,Handle handle,bool& complete,bool preset_context) {
@@ -1672,15 +1785,23 @@ class VisualGraphReader {
     bool materialize;
     NumericProcessingGraph candidate;
     QSet<qint64> node_ids;
+    QSet<qint64> view_ids;
     QSet<QString> edge_ids;
+    QSet<QString> configuration_ids;
+    NumericDocumentResult read_interval(Handle interval) {
+        if(!interval.source)return {};
+        NumericDocumentResult result;Mapper mapper{&source,graph,{},&result,"preset.execution_interval",{}};
+        auto value=execution_interval(candidate);
+        decode(mapper,interval,value);if(!result)return result;
+        if(!valid_execution_interval(value))return failure("Invalid execution interval");
+        set_execution_interval(candidate,value);
+        return {};
+    }
     NumericDocumentResult header() {
         const auto id=node(source,member(source,graph,"graph_id"));
         if(id.kind!=NodeKind::String || id.decoded.empty() || id.decoded.size()>1024)return failure("Invalid preset graph identity");
         candidate.graph_id.assign(id.decoded);
-        const auto interval=member(source,graph,"execution_interval");if(!interval.source)return {};
-        NumericDocumentResult result;Mapper mapper{&source,graph,{},&result,"preset.execution_interval",{}};
-        decode(mapper,interval,candidate.execution_interval);if(!result)return result;
-        return domain::valid_execution_interval(candidate.execution_interval)?NumericDocumentResult{}:failure("Invalid execution interval");
+        return read_interval(member(source,graph,"execution_interval"));
     }
     NumericDocumentResult node_extensions(Handle internal) const {
         auto result=object_keys(source,internal,{"model-name","numeric_processing","presentation","adapter"},"preset.node.internal-data");if(!result)return result;
@@ -1696,13 +1817,23 @@ class VisualGraphReader {
         if(decoded.id!=id || node(source,member(source,internal,"model-name")).decoded!=decoded.kind)return failure("Preset typed/visual node identity mismatch");
         return {};
     }
+    bool valid_node_id(Handle handle,std::int64_t& id) const {
+        return read_int64(source,member(source,handle,"id"),id) && id>=0 &&
+            id<=std::numeric_limits<domain::NodeId>::max() && !node_ids.contains(id);
+    }
+    void remember_node(ConfiguredProcessingNode&& decoded) {
+        if(presentation_configuration_binding(decoded.kind,ConfigurationRole::SampleClock))view_ids.insert(decoded.id);
+        if(materialize)candidate.nodes.push_back(std::move(decoded));
+    }
     NumericDocumentResult read_node(Handle handle) {
         auto result=object_keys(source,handle,{"id","internal-data","position"},"preset.node");if(!result)return result;
-        std::int64_t id=-1;const auto diagnostic=read_int64(source,member(source,handle,"id"),id);
-        if(!diagnostic || id<0 || id>std::numeric_limits<domain::NodeId>::max() || node_ids.contains(id))return failure("Invalid/ambiguous preset node ID");
+        std::int64_t id=-1;
+        if(!valid_node_id(handle,id))return failure("Invalid/ambiguous preset node ID");
         node_ids.insert(id);ConfiguredProcessingNode decoded;
         result=typed_node(member(source,handle,"internal-data"),id,decoded);
-        if(result && materialize)candidate.nodes.push_back(std::move(decoded));return result;
+        if(!result)return result;
+        remember_node(std::move(decoded));
+        return {};
     }
     NumericDocumentResult nodes(Handle array) {
         std::size_t count=0;
@@ -1741,24 +1872,38 @@ class VisualGraphReader {
         if(!read_uint64(source,policy,value) || value>3)return failure("Invalid edge conversion policy");
         edge.conversion=std::uint8_t(value);return {};
     }
-    NumericDocumentResult append_configuration(Handle configuration,const Edge& edge,bool endpoints) {
+    NumericDocumentResult append_binding(const ConfigurationBinding& binding) {
+        if(!register_configuration_binding(binding,configuration_ids))
+            return failure("Duplicate configuration binding identity","preset.configuration_bindings");
+        if(materialize)candidate.configuration_bindings.push_back(binding);
+        return {};
+    }
+    NumericDocumentResult append_configuration(Handle configuration,const Edge& edge) {
         std::uint64_t role=0;
-        if(!read_uint64(source,configuration,role) || role>1 || !endpoints)return failure("Invalid configuration connection");
-        candidate.configuration_bindings.push_back({edge.from,edge.to,ConfigurationRole(role),ConfigurationRole(role)});return {};
+        if(!read_uint64(source,configuration,role) || role>1)return failure("Invalid configuration connection");
+        const ConfigurationBinding binding{edge.from,edge.to,ConfigurationRole(role),ConfigurationRole(role)};
+        const bool endpoints=node_ids.contains(binding.from) && node_ids.contains(binding.to);
+        if(!endpoints && !view_ids.contains(binding.to))return failure("Invalid configuration connection");
+        return append_binding(binding);
     }
     NumericDocumentResult append_edge(Handle handle) {
         Edge edge;const auto result=decode_edge(handle,edge);if(!result)return result;
         const auto from=std::find_if(candidate.nodes.begin(),candidate.nodes.end(),[&](const auto& n){return n.id==edge.from;});
         const auto to=std::find_if(candidate.nodes.begin(),candidate.nodes.end(),[&](const auto& n){return n.id==edge.to;});
-        const auto configuration=member(source,handle,"configuration");
-        if(configuration.source)return append_configuration(configuration,edge,from!=candidate.nodes.end() && to!=candidate.nodes.end());
         if(from==candidate.nodes.end() || to==candidate.nodes.end() || edge.output_port>=from->outputs.size() || edge.input_port>=to->inputs.size())return failure("Invalid visual port index");
         edge.output_port=from->outputs[edge.output_port].id;edge.input_port=to->inputs[edge.input_port].id;candidate.edges.push_back(edge);return {};
     }
     NumericDocumentResult edge(Handle handle) {
         const auto result=edge_fields(handle);if(!result)return result;
         const auto key=identity(source,handle,"connections");if(edge_ids.contains(key))return failure("Duplicate preset edge identity");
-        edge_ids.insert(key);return materialize?append_edge(handle):NumericDocumentResult{};
+        edge_ids.insert(key);
+        const auto configuration=member(source,handle,"configuration");
+        if(configuration.source) {
+            Edge edge;
+            const auto decoded=decode_edge(handle,edge);
+            return decoded?append_configuration(configuration,edge):decoded;
+        }
+        return materialize?append_edge(handle):NumericDocumentResult{};
     }
     NumericDocumentResult edges(Handle array) {
         std::size_t count=0;
@@ -1768,6 +1913,25 @@ class VisualGraphReader {
         }
         return {};
     }
+    NumericDocumentResult append_view_bindings(const std::vector<ConfigurationBinding>& bindings) {
+        for(const auto& binding:bindings) {
+            if(!view_ids.contains(binding.to))return failure("Invalid view configuration connection","preset.configuration_bindings");
+            const auto appended=append_binding(binding);
+            if(!appended)return appended;
+        }
+        return {};
+    }
+    NumericDocumentResult view_configuration() {
+        Handle list;
+        const auto found=find_unique_member(source,graph,"configuration_bindings",list);
+        if(found.code==Error::MissingMember)return {};
+        if(!found)return source_error(found,"preset.configuration_bindings");
+        std::vector<ConfigurationBinding> bindings;
+        NumericDocumentResult result;
+        Mapper mapper{&source,list,{},&result,"preset.configuration_bindings",{}};
+        decode(mapper,list,bindings);
+        return result?append_view_bindings(bindings):result;
+    }
 public:
     VisualGraphReader(const Source& input,Handle handle,bool output):source(input),graph(handle),materialize(output){}
     NumericDocumentResult read(NumericProcessingGraph* output) {
@@ -1775,6 +1939,7 @@ public:
         const auto node_array=member(source,graph,"nodes"),edge_array=member(source,graph,"connections");
         if(node(source,node_array).kind!=NodeKind::Array || node(source,edge_array).kind!=NodeKind::Array)return failure("Preset graph arrays missing");
         result=nodes(node_array);if(result)result=edges(edge_array);
+        if(result)result=view_configuration();
         if(result && output)*output=std::move(candidate);return result;
     }
 };
@@ -1812,11 +1977,11 @@ void project_settings_field(const Source& source,Handle owner,std::string_view k
 }
 NumericDocumentResult read_numeric_application_settings(const NumericProjectDocument& source,QJsonObject& out) {
     std::uint32_t schema=0;
-    auto result=check_project(source.source,schema);
+    auto result=check_project(NumericProjectSourceAccess::source(source),schema);
     if(!result)return result;
     QJsonObject candidate;
     for(auto key:{"core","ui","wled_ar_server"}) {
-        result=application_settings_section(source.source,key,candidate);
+        result=application_settings_section(NumericProjectSourceAccess::source(source),key,candidate);
         if(!result)return result;
     }
     out=std::move(candidate);
@@ -1929,7 +2094,7 @@ NumericDocumentResult project_network_candidate(const Source& source,Handle netw
 }
 }
 NumericDocumentResult read_numeric_network_settings(const NumericProjectDocument& document,std::size_t maximum_routes,QJsonObject& out) {
-    const auto& source=document.source;std::uint32_t schema=0;
+    const auto& source=NumericProjectSourceAccess::source(document);std::uint32_t schema=0;
     auto result=check_project(source,schema);if(!result)return result;
     Handle network;const auto found=find_unique_member(source,source.root(),"network",network);
     if(!found && found.code!=Error::MissingMember)return source_error(found,"network");
@@ -1948,7 +2113,7 @@ class PresentationEditBatch {
     std::size_t limit;
 public:
     NumericDocumentResult result;
-    const Source& source() const {return document.source;}
+    const Source& source() const {return NumericProjectSourceAccess::source(document);}
     PresentationEditBatch(const NumericProjectDocument& input,std::size_t maximum):document(input),limit(maximum) {
         payloads.reserve(maximum);edits.reserve(maximum);
     }
@@ -1981,8 +2146,8 @@ public:
     }
     NumericDocumentResult commit(NumericProjectDocument& out) {
         NumericProjectDocument candidate;
-        if(!diagnostic(stage_project_edits(source(),edits,candidate.source)))return result;
-        std::uint32_t schema=0;result=check_project(candidate.source,schema);if(!result)return result;
+        if(!diagnostic(stage_project_edits(source(),edits,NumericProjectSourceAccess::source(candidate))))return result;
+        std::uint32_t schema=0;result=check_project(NumericProjectSourceAccess::source(candidate),schema);if(!result)return result;
         candidate.active_path=document.active_path;candidate.disk_baseline=document.disk_baseline;
         out=std::move(candidate);return {};
     }
@@ -2056,7 +2221,7 @@ NumericDocumentResult validate_position_update(const QJsonObject& update) {
     return {};
 }
 NumericDocumentResult validate_presentation_update(const QJsonObject& update) {
-    constexpr std::array<std::string_view,9> fields{"inline_parameters","display_name","display_name_key","scalar_inputs","stream_names","show_dc_outputs","input_port_order","output_port_order","port_labels"};
+    constexpr std::array<std::string_view,12> fields{"inline_parameters","display_name","display_name_key","scalar_inputs","stream_names","show_dc_outputs","input_port_order","output_port_order","port_labels","first_midi","bin_hz","first_bin"};
     for(auto field=update.begin();field!=update.end();++field){
         const auto name=field.key().toStdString();if(std::find(fields.begin(),fields.end(),name)==fields.end())return failure("Unregistered node presentation field",field.key());
     }
@@ -2150,14 +2315,14 @@ public:
 }
 NumericDocumentResult stage_numeric_nodes(const NumericProjectDocument& source,std::span<const ConfiguredProcessingNode> nodes,NumericProjectDocument& out) {
     if(nodes.size()>8192)return failure("Node update limit");
-    std::uint32_t schema=0;auto result=check_project(source.source,schema);if(!result)return result;
+    std::uint32_t schema=0;auto result=check_project(NumericProjectSourceAccess::source(source),schema);if(!result)return result;
     if(nodes.empty() && &source==&out)return {};
     return NodeSettingsDelta(source,nodes.size()).stage(nodes,out);
 }
 namespace {
 NumericDocumentResult stage_applied_presentation(const NumericProjectDocument& source,const NumericDraftPresentation& presentation,NumericProjectDocument& out) {
     NumericProjectDocument candidate;
-    const auto result=stage_project_graph(source,*presentation.applied_graph,"pipeline_graph",candidate);
+    const auto result=stage_project_graph(source,pipeline::core_editor_graph(*presentation.applied_graph),"pipeline_graph",candidate);
     if(!result)return result;
     auto remaining=presentation;
     remaining.applied_graph.reset();
@@ -2216,7 +2381,7 @@ NumericDocumentResult inspect_numeric_save_destination(const QString& path,Numer
 namespace {
 NumericDocumentResult validate_save_source(const NumericProjectDocument& source) {
     std::uint32_t schema=0;
-    const auto result=check_project(source.source,schema);
+    const auto result=check_project(NumericProjectSourceAccess::source(source),schema);
     if(!result)return result;
     return schema==4?NumericDocumentResult{}:unsupported_document_version(schema);
 }
@@ -2266,7 +2431,7 @@ class NumericSaveTransaction {
         QSaveFile file(resolved);
         file.setDirectWriteFallback(false);
         if(!file.open(QIODevice::WriteOnly))return failure(file.errorString(),resolved);
-        const auto candidate=bytes(source.source.bytes());
+        const auto candidate=bytes(NumericProjectSourceAccess::source(source).bytes());
         if(file.write(candidate)!=candidate.size())return failure(file.errorString(),resolved);
         // Best-effort change check, not cross-process CAS. No silent reload/reapply.
         if(!destination_unchanged())return failure("SourceChanged during save",resolved);
@@ -2294,3 +2459,81 @@ NumericDocumentResult save_numeric_project(NumericProjectDocument& source,const 
     return NumericSaveTransaction(source,path,consent).save();
 }
 } // namespace desktop
+
+namespace desktop {
+QJsonArray encode_view_configuration(std::span<const editing::ConfigurationBinding> bindings) {
+    QJsonArray result;
+    NumericDocumentResult status;
+    Mapper mapper{nullptr,{}, {},&status,"configuration_bindings",{}};
+    for(const auto& item:bindings) {
+        const ConfigurationBinding binding{item.from,item.to,ConfigurationRole(item.output),ConfigurationRole(item.input)};
+        result.append(encode(mapper,binding));
+        if(!status)return {};
+    }
+    return result;
+}
+NumericDocumentResult encode_numeric_node(const editing::ConfiguredProcessingNode& node,QByteArray& bytes) {
+    return encode_numeric_node(pipeline::core_editor_node(node),bytes);
+}
+NumericDocumentResult decode_numeric_node(QByteArrayView bytes,editing::ConfiguredProcessingNode& out) {
+    domain::ConfiguredProcessingNode node;
+    const auto result=decode_numeric_node(bytes,node);
+    if (result) out=pipeline::editor_node(node);
+    return result;
+}
+NumericDocumentResult encode_numeric_graph(const editing::NumericProcessingGraph& graph,QByteArray& bytes) {
+    return encode_numeric_graph(pipeline::core_editor_graph(graph),bytes);
+}
+NumericDocumentResult decode_numeric_graph(QByteArrayView bytes,editing::NumericProcessingGraph& out) {
+    domain::NumericProcessingGraph graph;
+    const auto result=decode_numeric_graph(bytes,graph);
+    if (result) out=pipeline::editor_graph(graph);
+    return result;
+}
+NumericDocumentResult decode_numeric_editor_graph(QByteArrayView bytes,editing::NumericProcessingGraph& out) {
+    domain::NumericProcessingGraph graph;
+    const auto result=decode_numeric_editor_graph(bytes,graph);
+    if (result) out=pipeline::editor_graph(graph);
+    return result;
+}
+NumericDocumentResult read_numeric_draft(const NumericProjectDocument& document,editing::NumericProcessingGraph& out) {
+    domain::NumericProcessingGraph graph;
+    const auto result=read_numeric_draft(document,graph);
+    if (result) out=pipeline::editor_graph(graph);
+    return result;
+}
+NumericDocumentResult read_numeric_applied(const NumericProjectDocument& document,
+    std::optional<editing::NumericProcessingGraph>& out) {
+    std::optional<domain::NumericProcessingGraph> graph;
+    const auto result=read_numeric_applied(document,graph);
+    if (result) out=graph?std::optional{pipeline::editor_graph(*graph)}:std::nullopt;
+    return result;
+}
+NumericDocumentResult load_numeric_project(const QString& path,NumericProjectDocument& document,
+    editing::NumericProcessingGraph& out) {
+    domain::NumericProcessingGraph graph;
+    const auto result=load_numeric_project(path,document,graph);
+    if (result) out=pipeline::editor_graph(graph);
+    return result;
+}
+NumericDocumentResult stage_numeric_draft(const NumericProjectDocument& previous,
+    const editing::NumericProcessingGraph& graph,NumericProjectDocument& out) {
+    return stage_numeric_draft(previous,pipeline::core_editor_graph(graph),out);
+}
+NumericDocumentResult stage_numeric_nodes(const NumericProjectDocument& previous,
+    std::span<const editing::ConfiguredProcessingNode> nodes,NumericProjectDocument& out) {
+    std::vector<domain::ConfiguredProcessingNode> result;
+    result.reserve(nodes.size());
+    for (const auto& node:nodes) result.push_back(pipeline::core_editor_node(node));
+    return stage_numeric_nodes(previous,result,out);
+}
+NumericDocumentResult create_numeric_project(const editing::NumericProcessingGraph& graph,
+    const NumericDraftPresentation& presentation,NumericProjectDocument& out) {
+    return create_numeric_project(pipeline::core_editor_graph(graph),presentation,out);
+}
+NumericDocumentResult create_numeric_startup_project(const editing::NumericProcessingGraph& graph,
+    NumericProjectDocument& out) {
+    return create_numeric_startup_project(pipeline::core_editor_graph(graph),out);
+}
+
+}

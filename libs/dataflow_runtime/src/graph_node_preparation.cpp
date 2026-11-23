@@ -289,13 +289,27 @@ Status NumericPreparation::bind_input_endpoint(PlanNode::ScalarInput& input,Node
     }
     return Status::ok;
 }
+namespace {
+bool has_auxiliary_observer(const ResolvedProcessingNode& node) noexcept {
+    return std::any_of(node.inputs.begin(),node.inputs.end(),[&](const auto& port) {
+        return auxiliary_observer_input(node.kind,port.id);
+    });
+}
+}
 Status NumericPreparation::prepare_input_endpoints(NodeFrame& frame){
     const auto& cn=frame.cn;auto& n=frame.n;
-    if(!is_scalar_view(n.node.kind)&&!paired_processing(n.operation)&&n.operation!=ProcessingOperation::WLEDEncoder&&
+    const bool auxiliary=has_auxiliary_observer(frame.resolved);
+    if(!auxiliary&&!is_scalar_view(n.node.kind)&&!paired_processing(n.operation)&&n.operation!=ProcessingOperation::WLEDEncoder&&
        n.operation!=ProcessingOperation::Mixer&&n.operation!=ProcessingOperation::ChannelComparison&&
        !(n.operation==ProcessingOperation::Switch&&std::get<RouteProcessingParameters>(cn.parameters).channels_per_stream>1))return Status::ok;
+    return bind_input_endpoints(frame,auxiliary);
+}
+Status NumericPreparation::bind_input_endpoints(NodeFrame& frame,bool auxiliary){
+    const auto& cn=frame.cn;
+    auto& n=frame.n;
     n.endpoint_plan=std::make_unique<PlanNode::EndpointPlan>();n.endpoint_plan->inputs.reserve(cn.inputs.size());
     for(const auto& port:cn.inputs){
+        if(auxiliary && !auxiliary_observer_input(cn.kind,port.id))continue;
         PlanNode::ScalarInput input;input.contract=port.contract.view();input.port=port.id;
         const auto status=bind_input_endpoint(input,cn.id);if(status!=Status::ok)return status;
         n.endpoint_plan->inputs.push_back(std::move(input));
@@ -393,7 +407,8 @@ Status NumericPreparation::prepare_ordinary_parent(NodeFrame& frame){
     const auto& cn=frame.cn;auto& n=frame.n;
     for(const auto& edge:g.edges)if(!n.scalar_view() && !paired_processing(n.operation) && n.operation!=ProcessingOperation::Mixer && n.operation!=ProcessingOperation::ChannelComparison && !(n.operation==ProcessingOperation::Switch&&n.endpoint_plan) && edge.to==cn.id &&
         (n.operation!=ProcessingOperation::InputSelector || edge.input_port==std::size_t(n.selected_input)*cn.outputs.size()) &&
-        (n.operation!=ProcessingOperation::WLEDEncoder || edge.input_port==0)){
+        (n.operation!=ProcessingOperation::WLEDEncoder || edge.input_port==0) &&
+        !auxiliary_observer_input(cn.kind,edge.input_port)){
         n.parent=index(plan->impl_->nodes,edge.from);n.parent_port=edge.output_port;
         if(n.parent==absent)return Status::invalid_argument;
         n.clock=plan->impl_->nodes[n.parent].clock;

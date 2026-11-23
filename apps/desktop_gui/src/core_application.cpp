@@ -1,6 +1,7 @@
+#include <application/editor_contracts.h>
 #include <core_app/core_application.h>
 #include <core_app/main_window.h>
-#include <desktop/numeric_project_document.h>
+#include <desktop/editor_project_access.h>
 #include <QThread>
 #include <QScreen>
 #include <utility>
@@ -118,7 +119,7 @@ void CoreApplication::open_configuration(const QString& path) {
     QTimer::singleShot(0,this,[this]{_main_window->close();QCoreApplication::quit();});
 }
 bool CoreApplication::_configuration_readable(const QString& path) {
-    QString error;ConfigManager manager(path);desktop::NumericProjectDocument source;domain::NumericProcessingGraph draft;
+    QString error;ConfigManager manager(path);desktop::NumericProjectDocument source;application::editor_graph::NumericProcessingGraph draft;
     if(manager.loadNumeric(source,draft,&error))return true;
     _main_window->statusBar()->showMessage(ui::text("Could not open settings: %1\n%2").arg(path,error),10000);return false;
 }

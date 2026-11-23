@@ -1,12 +1,10 @@
 #include "pipeline/test_signal.h"
-#include <array>
-#include <dsp_kernels/oscillator_bank.h>
+#include <graph_core/test_signal_generator.h>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <mutex>
-#include <numbers>
 #include <stdexcept>
 #include <limits>
 #include <thread>
@@ -44,12 +42,9 @@ bool finite_test_signal_fields(const QJsonObject& json,const QJsonObject& defaul
     }
     return true;
 }
-bool valid_test_signal_range(const TestSignalSettings& result) {
-    return result.minimum_hz>=10 && result.maximum_hz>result.minimum_hz
-        && result.amplitude>=0 && result.amplitude<=1
-        && result.period_seconds>=0.1 && result.period_seconds<=3600
-        && result.sweep_depth>=0 && result.sweep_depth<=0.95
-        && result.maximum_hz*(1+result.sweep_depth)<result.sample_rate/2.0;
+graph_core::TestSignalSweep sweep(const TestSignalSettings& settings) noexcept {
+    return {unsigned(settings.tones),std::uint32_t(settings.sample_rate),settings.minimum_hz,
+        settings.maximum_hz,settings.amplitude,settings.period_seconds,settings.sweep_depth};
 }
 }
 static void read_test_signal_shape(const QJsonObject& json,TestSignalSettings& result) {
@@ -70,7 +65,7 @@ bool TestSignalSettings::parse(const QJsonObject &json, TestSignalSettings &sett
     }
     result.tones = int(tones); result.sample_rate = int(rate);
     read_test_signal_shape(json,result);
-    if (!valid_test_signal_range(result)) {
+    if (!graph_core::valid_test_signal_sweep(sweep(result))) {
         error = "Invalid TestSignal range, amplitude or sweep (frequencies must stay below Nyquist)"; return false;
     }
     settings = result; error.clear(); return true;
@@ -140,15 +135,13 @@ class TestSignalSource final : public IAudioSource {
     std::atomic<bool> _running{false};
     std::jthread _worker;
     struct ProducerState {
-        std::array<dsp_kernels::OscillatorParameters,10> tones{};
-        dsp_kernels::OscillatorBank bank;
+        graph_core::TestSignalGenerator generator;
         TestSignalSettings settings;
         std::chrono::steady_clock::time_point origin,deadline;
         std::int64_t origin_ns=0;
         std::size_t block=0;
         std::uint64_t offset=0,sequence=0;
         AudioFrame frame;
-        bool prepared=false;
 
         explicit ProducerState(TestSignalSettings initial):settings(initial),origin(std::chrono::steady_clock::now()),deadline(origin) {
             origin_ns=std::chrono::duration_cast<std::chrono::nanoseconds>(origin.time_since_epoch()).count();
@@ -165,17 +158,6 @@ class TestSignalSource final : public IAudioSource {
         }
     };
 
-    void refresh_tones(ProducerState& state) {
-        const auto& settings=state.settings;
-        for(int tone=0;tone<settings.tones;++tone) {
-            const auto carrier=settings.minimum_hz*std::pow(settings.maximum_hz/settings.minimum_hz,double(tone)/(settings.tones-1));
-            const auto cycle=2*std::numbers::pi*(tone+1)/settings.period_seconds;
-            const auto time=double(state.offset)/settings.sample_rate;
-            state.tones[tone]={std::uint64_t(tone+1),true,carrier*(1+settings.sweep_depth*std::sin(cycle*time)),
-                settings.amplitude/settings.tones*(0.65+0.35*std::sin(cycle*time+tone)),0,0,0};
-        }
-    }
-
     static void stamp_frame(ProducerState& state) {
         auto& frame=state.frame;
         frame.sample_rate=state.settings.sample_rate;
@@ -186,13 +168,11 @@ class TestSignalSource final : public IAudioSource {
     }
     void produce_frame(ProducerState& state) {
         {std::lock_guard lock(_settings_mutex);state.settings=_settings;}
-        refresh_tones(state);
-        const auto parameters=std::span(state.tones).first(state.settings.tones);
-        if(!(state.prepared?state.bank.update(parameters):state.bank.prepare(parameters,state.settings.sample_rate)))
-            throw std::runtime_error("TestSignal oscillator admission failed");
-        state.prepared=true;
         stamp_frame(state);
-        if(!state.bank.render(state.frame.samples))throw std::runtime_error("TestSignal produced nonfinite data");
+        const auto status=state.generator.render(sweep(state.settings),state.frame.samples);
+        if(status==graph_core::frames::Status::invalid_argument)
+            throw std::runtime_error("TestSignal oscillator admission failed");
+        if(status!=graph_core::frames::Status::ok)throw std::runtime_error("TestSignal produced nonfinite data");
         if(state.offset>std::numeric_limits<std::uint64_t>::max()-state.block)
             throw std::overflow_error("TestSignal sample counter exhausted");
         state.offset+=state.block;

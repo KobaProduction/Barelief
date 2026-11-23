@@ -6,8 +6,9 @@
 #include <utility>
 
 namespace {
+using graph_core::preset_graph::literal;
 using namespace domain;
-using signal_contracts::NumericLiteral;
+
 void add_replay_pcm_fifo(examples::Builder& b) {
     using namespace rhythm_replay_graph;
     MixerProcessingParameters mix;mix.weights={{0,1.0}};
@@ -29,25 +30,25 @@ void append_replay_cadence(examples::Builder& b) {
 }
 void append_periodic_spectrum(examples::Builder& b,bool complete_frames=false) {
     b.chain(1313,"PcmResampler",200,examples::transform({{"mode",std::string{"speex"}},
-        {"output_rate",NumericLiteral{std::uint64_t{44100}}}}));
+        {"output_rate",literal(std::uint64_t{44100})}}));
     b.connect(200,1313,1,input_sample_rate_input);
     if(complete_frames)
-        b.chain(1314,"FrameBuffer",1313,examples::transform({{"size",NumericLiteral{std::uint64_t{2048}}},
-            {"hop_samples",NumericLiteral{std::uint64_t{512}}}}));
-    else b.chain(1314,"Window",1313,examples::transform({{"size",NumericLiteral{std::uint64_t{2048}}}}));
+        b.chain(1314,"FrameBuffer",1313,examples::transform({{"size",literal(std::uint64_t{2048})},
+            {"hop_samples",literal(std::uint64_t{512})}}));
+    else b.chain(1314,"Window",1313,examples::transform({{"size",literal(std::uint64_t{2048})}}));
     b.chain(1315,"ArrayLength",1314);
-    b.chain(1310,"WindowFunction",1315,examples::transform({{"size",NumericLiteral{std::uint64_t{2048}}},
+    b.chain(1310,"WindowFunction",1315,examples::transform({{"size",literal(std::uint64_t{2048})},
         {"function",std::string{"hann"}},{"periodic",true}}));
     b.add(1311,"ArrayMultiply");b.connect(1314,1311);b.connect(1310,1311,0,1);b.derive(1311);
-    b.chain(1312,"RFFT",1311,examples::transform({{"fft_size",NumericLiteral{std::uint64_t{2048}}},
-        {"sample_rate",NumericLiteral{std::uint64_t{44100}}}}));
+    b.chain(1312,"RFFT",1311,examples::transform({{"fft_size",literal(std::uint64_t{2048})},
+        {"sample_rate",literal(std::uint64_t{44100})}}));
     b.connect(1313,1312,sample_rate_output,target_sample_rate_input);
 }
 void append_analyzer(examples::Builder& builder) {
     builder.chain(1102,"RhythmAnalyzer",7,examples::transform({
-        {"feature_bins",NumericLiteral{std::uint64_t{96}}},
-        {"feature_rate_fps",NumericLiteral{std::uint64_t{60}}},
-        {"sample_rate",NumericLiteral{std::uint64_t{32768}}}}));
+        {"feature_bins",literal(std::uint64_t{96})},
+        {"feature_rate_fps",literal(std::uint64_t{60})},
+        {"sample_rate",literal(std::uint64_t{32768})}}));
     builder.connect(332,1102,sample_rate_output,target_sample_rate_input);
 }
 void append_rhythm_views(examples::Builder& builder) {
@@ -59,48 +60,47 @@ void append_rhythm_views(examples::Builder& builder) {
     builder.chain(1106,"VectorLineView",1105);
 }
 void append_correction_view(examples::Builder& builder) {
-    builder.chain(1110,"AudioLineView",1005,examples::transform({
-        {"first_bin",NumericLiteral{std::uint64_t{1}}}}));
+    builder.chain(1110,"AudioLineView",1005);
     builder.connect(1003,1110,0,frequency_step_input);
 }
 void append_activity_history(examples::Builder& builder,NodeId first,std::uint64_t size) {
     builder.chain(first,"Spectrogram",1102,HistoryProcessingParameters{std::size_t(size)},7);
     builder.chain(first+1,"MatrixTranspose",first);
-    builder.chain(first+2,"MatrixCenter",first+1,examples::transform({{"method",NumericLiteral{std::uint64_t{0}}}}));
+    builder.chain(first+2,"MatrixCenter",first+1,examples::transform({{"method",literal(std::uint64_t{0})}}));
 }
 void append_fourier_periodicity(examples::Builder& builder,NodeId first,std::uint64_t size,bool view) {
     builder.chain(first+3,"MatrixWindowFunction",first+2,examples::transform({{"function",std::string{"hann"}}}));
     builder.node(first+3).enabled=true;
-    builder.chain(first+4,"MatrixFFT",first+3,examples::transform({{"fft_size",NumericLiteral{size}},
-        {"sample_rate",NumericLiteral{std::uint64_t{60}}}}));
-    builder.add(first+50,"ComplexPolar",examples::transform({{"fft_size",NumericLiteral{size}},
-        {"first_bin",NumericLiteral{std::uint64_t{0}}}}));
+    builder.chain(first+4,"MatrixFFT",first+3,examples::transform({{"fft_size",literal(size)},
+        {"sample_rate",literal(std::uint64_t{60})}}));
+    builder.add(first+50,"ComplexPolar",examples::transform({{"fft_size",literal(size)},
+        {"first_bin",literal(std::uint64_t{0})}}));
     builder.connect(first+4,first+50,0,0);builder.connect(first+4,first+50,1,1);builder.derive(first+50);
-    builder.chain(first+5,"MatrixRow",first+50,examples::transform({{"row",NumericLiteral{std::uint64_t{0}}}}));
+    builder.chain(first+5,"MatrixRow",first+50,examples::transform({{"row",literal(std::uint64_t{0})}}));
     if(view)builder.chain(first+6,"VectorLineView",first+5);
 }
 void append_autocorrelation_periodicity(examples::Builder& builder,NodeId first,bool view) {
     builder.chain(first+7,"MatrixAutocorrelation",first+2,examples::transform({
-        {"max_lag",NumericLiteral{std::uint64_t{120}}},{"frame_rate_fps",NumericLiteral{std::uint64_t{60}}}}));
-    builder.chain(first+8,"MatrixRow",first+7,examples::transform({{"row",NumericLiteral{std::uint64_t{0}}}}));
+        {"max_lag",literal(std::uint64_t{120})},{"frame_rate_fps",literal(std::uint64_t{60})}}));
+    builder.chain(first+8,"MatrixRow",first+7,examples::transform({{"row",literal(std::uint64_t{0})}}));
     if(view)builder.chain(first+9,"VectorLineView",first+8);
 }
 void append_log_mel(examples::Builder& b) {
     b.chain(1300,"SpectrumProjection",1312,examples::transform({{"representation",std::string{"power"}},
-        {"normalize",false},{"fft_size",NumericLiteral{std::uint64_t{2048}}},
-        {"sample_rate",NumericLiteral{std::uint64_t{44100}}}}));
-    b.chain(1301,"Mel",1300,examples::transform({{"bands",NumericLiteral{std::uint64_t{128}}},
-        {"sample_rate",NumericLiteral{std::uint64_t{44100}}},{"bin_hz",NumericLiteral{44100./2048}},
-        {"first_bin",NumericLiteral{std::uint64_t{0}}},{"scale",std::string{"slaney"}},{"norm",std::string{"slaney"}}}));
+        {"normalize",false},{"fft_size",literal(std::uint64_t{2048})},
+        {"sample_rate",literal(std::uint64_t{44100})}}));
+    b.chain(1301,"Mel",1300,examples::transform({{"bands",literal(std::uint64_t{128})},
+        {"sample_rate",literal(std::uint64_t{44100})},{"bin_hz",literal(44100./2048)},
+        {"first_bin",literal(std::uint64_t{0})},{"scale",std::string{"slaney"}},{"norm",std::string{"slaney"}}}));
     b.chain(1302,"Spectrogram",1301,HistoryProcessingParameters{512,true});
     b.chain(1303,"PowerToDb",1302);
 }
 void append_onset_strength(examples::Builder& b,bool maximum_filter) {
     auto parameters=examples::transform({{"center",false},
-        {"n_fft",NumericLiteral{std::uint64_t{2048}}},{"hop_length",NumericLiteral{std::uint64_t{512}}}});
+        {"n_fft",literal(std::uint64_t{2048})},{"hop_length",literal(std::uint64_t{512})}});
     if(maximum_filter){
-        parameters.values.push_back({"lag",NumericLiteral{std::uint64_t{2}}});
-        parameters.values.push_back({"max_size",NumericLiteral{std::uint64_t{3}}});
+        parameters.values.push_back({"lag",literal(std::uint64_t{2})});
+        parameters.values.push_back({"max_size",literal(std::uint64_t{3})});
     }
     const NodeId first=maximum_filter?1360:1304;
     b.chain(first,"OnsetStrength",1303,std::move(parameters));
@@ -127,7 +127,7 @@ void append_tempogram(examples::Builder& builder,NodeId first,std::uint64_t size
     append_autocorrelation_periodicity(builder,first,true);
 }
 void append_tempo_evidence(examples::Builder& builder) {
-    builder.add(1220,"TempoEvidence",examples::transform({{"frame_rate_fps",NumericLiteral{std::uint64_t{60}}}}));
+    builder.add(1220,"TempoEvidence",examples::transform({{"frame_rate_fps",literal(std::uint64_t{60})}}));
     builder.connect(1205,1220,0,0);builder.connect(1215,1220,0,1);
     builder.connect(1208,1220,0,2);builder.connect(1218,1220,0,3);
     builder.connect(1200,1220,1,4);builder.connect(1210,1220,1,5);

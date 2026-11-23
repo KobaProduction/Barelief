@@ -38,15 +38,7 @@ class ResamplerExecution {
         return Status::ok;
     }
     Status anchor() noexcept {
-        if(resampler.anchored())return Status::ok;
-        std::int64_t converted=0;
-        if(!convert_rate_ticks(current.stamp.timestamp_ticks,source.contract->clock.sample_rate,output.contract->clock.sample_rate,converted))return Status::overflow;
-        const auto in_rate=source.contract->clock.sample_rate,out_rate=output.contract->clock.sample_rate;
-        auto remainder=current.stamp.timestamp_ticks%std::int64_t(in_rate);if(remainder<0)remainder+=in_rate;
-        const auto residue=std::uint32_t(std::uint64_t(remainder)*out_rate%in_rate);
-        if(residue && converted==INT64_MAX)return Status::overflow;
-        if(residue)++converted;
-        return resampler.start_at(converted,residue?in_rate-residue:0)?Status::ok:Status::invalid_argument;
+        return resampler.anchored()?Status::ok:resampler.start_at_input_tick(current.stamp.timestamp_ticks);
     }
     Status process_input() noexcept {
         ordinal=resampler.produced();

@@ -25,6 +25,21 @@ RuntimeContext &RuntimeContext::operator=(const RuntimeContext &c) {
 }
 RuntimeContext::RuntimeContext(RuntimeContext &&) noexcept = default;
 RuntimeContext &RuntimeContext::operator=(RuntimeContext &&) noexcept = default;
+ReadyTaskQueue* RuntimeContext::ready_task_queue() noexcept {
+    return impl_ && impl_->ready?impl_->ready->queue.get():nullptr;
+}
+std::uint64_t RuntimeContext::dropped_ready_task_packets() const noexcept {
+    return impl_ && impl_->ready?impl_->ready->dropped_packets:0;
+}
+std::uint64_t RuntimeContext::failed_ready_task_commits() const noexcept {
+    return impl_ && impl_->ready?impl_->ready->failed_commits:0;
+}
+Status RuntimeContext::last_ready_task_commit_error() const noexcept {
+    return impl_ && impl_->ready?impl_->ready->last_commit_error:Status::ok;
+}
+void PreparedGraph::cancel_ready_tasks(RuntimeContext& context) const noexcept {
+    if(context.impl_ && context.impl_->plan==this && context.impl_->ready)++context.impl_->ready->generation;
+}
 namespace {
 void clear_ingress_state(const PlanNode& node,State& state) noexcept {
     const auto stamp=empty_history_stamp(state.numeric_stamp);
@@ -140,6 +155,7 @@ Status PreparedGraph::history(NodeId id,std::uint16_t port,const RuntimeContext&
 std::vector<NodeId> PreparedGraph::clear_ingress(NodeId id,RuntimeContext& context) const {
     std::vector<NodeId> changed;if(!context.impl_ || context.impl_->plan!=this)return changed;
     const auto root=index(impl_->nodes,id);if(root==absent || impl_->nodes[root].operation!=ProcessingOperation::Source)return changed;
+    if(context.impl_->ready && context.impl_->ready->source==root)cancel_ready_tasks(context);
     for(std::size_t i=0;i<impl_->nodes.size();++i)if(impl_->nodes[i].clock==root || history_descendant(impl_->nodes,i,root)){
         clear_ingress_state(impl_->nodes[i],context.impl_->states[i]);
         changed.push_back(impl_->nodes[i].node.id);
@@ -159,6 +175,8 @@ bool PreparedGraph::marker_current(NodeId id,const FrameStamp& stamp,const Runti
 }
 void PreparedGraph::rebase_local_producers(RuntimeContext& context,std::uint64_t previous,std::uint64_t next,std::uint64_t generation) const noexcept {
     if(!context.impl_ || context.impl_->plan!=this)return;
+    if(previous!=next && context.impl_->ready && context.impl_->ready->lineage.producer_epoch==previous)
+        cancel_ready_tasks(context);
     for(auto& state:context.impl_->states)if(state.numeric_marker&&state.numeric_stamp.producer_epoch==previous){state.numeric_stamp.producer_epoch=next;state.numeric_stamp.generation=generation;}
 }
 namespace {

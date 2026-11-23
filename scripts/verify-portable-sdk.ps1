@@ -43,18 +43,34 @@ try {
     Invoke-Checked cmake (@('-S', (Join-Path $taskRoot 'tests/platform/sdk_consumer'), '-B', $taskConsumer,
         '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', "-DCMAKE_PREFIX_PATH=$taskPrefix") + $taskCompilerOptions)
     Invoke-Checked cmake @('--build', $taskConsumer, '--parallel', '2')
-    Invoke-Checked (Join-Path $taskConsumer 'sdk_consumer.exe') @()
+    Invoke-Checked ctest @('--test-dir', $taskConsumer, '--output-on-failure', '--no-tests=error')
 
-    # Host component smoke compiles the installed firmware sources with API stubs.
-    # It checks manifests/adapter contracts, never replaces an ESP-IDF cross-build.
+    $taskCoreBuild = Join-Path $taskBuild 'constrained-core'
+    $taskCorePrefix = Join-Path $taskCoreBuild 'install'
+    Invoke-Checked cmake (@('-S', $taskRoot, '-B', $taskCoreBuild, '-G', 'Ninja',
+        '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_BARELIEF_CORE=ON', '-DBUILD_GUI=OFF', '-DBUILD_TESTING=OFF',
+        '-DPORTABLE_DISABLE_EXCEPTIONS_RTTI=ON', '-DPORTABLE_DSP_MAX_FFT_SIZE=4096',
+        "-DCMAKE_PREFIX_PATH=$taskPrefix") + $taskCompilerOptions)
+    Invoke-Checked cmake @('--build', $taskCoreBuild, '--parallel', '3')
+    Invoke-Checked cmake @('--install', $taskCoreBuild, '--prefix', $taskCorePrefix)
+    $taskHostBuild = Join-Path $taskBuild 'installed-host'
+    Invoke-Checked cmake (@('-S', (Join-Path $taskRoot 'tests/platform/embedded_sdk_host'), '-B', $taskHostBuild,
+        '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
+        "-DCMAKE_PREFIX_PATH=$taskCorePrefix;$taskPrefix") + $taskCompilerOptions)
+    Invoke-Checked cmake @('--build', $taskHostBuild, '--parallel', '3')
+    Invoke-Checked ctest @('--test-dir', $taskHostBuild, '--output-on-failure', '--no-tests=error')
+
+    # The component smoke independently compiles installed firmware sources against API stubs.
     $taskComponentBuild = Join-Path $taskBuild 'installed-component'
     $taskBdspSources = if ($BdspSourceDirectory) { $BdspSourceDirectory } else { Join-Path $taskBuild '_deps/bdsp-src' }
     Invoke-Checked cmake (@('-S', (Join-Path $taskRoot 'tests/platform/embedded_sdk_component'), '-B', $taskComponentBuild,
         '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
-        "-DSDK_ROOT=$(Join-Path $taskPrefix 'share/PortableDSP/embedded')", "-DBDSP_SOURCE_DIR=$taskBdspSources") + $taskCompilerOptions)
+        "-DSDK_ROOT=$(Join-Path $taskPrefix 'share/PortableDSP/embedded')",
+        "-DCORE_ROOT=$(Join-Path $taskCorePrefix 'share/BareliefCore/embedded')",
+        "-DBDSP_SOURCE_DIR=$taskBdspSources") + $taskCompilerOptions)
     Invoke-Checked cmake @('--build', $taskComponentBuild, '--parallel', '3')
     Invoke-Checked ctest @('--test-dir', $taskComponentBuild, '--output-on-failure', '--no-tests=error')
-    Write-Output 'Installed host SDK and component smoke verified. Native ESP-IDF, optimized backend and hardware remain separate checks.'
+    Write-Output 'Installed SDK/Core host links and source-component smoke verified. Native ESP-IDF, optimized backend and hardware remain separate checks.'
 } finally {
     $env:PATH = $taskOriginalPath
     Pop-Location

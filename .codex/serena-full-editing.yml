@@ -1,0 +1,10 @@
+description: Enable optional line edits alongside Serena's semantic editing mode
+prompt: |
+  Semantic and file-based edits remain preferred for their respective scopes.
+  Optional line-edit tools are also available when a precise line operation is
+  appropriate; they do not replace reference-aware renaming or deletion.
+excluded_tools: []
+included_optional_tools:
+  - delete_lines
+  - replace_lines
+  - insert_at_line

@@ -1,3 +1,6 @@
+#include "../support/desktop_frame_fixture.h"
+#include "../support/frame_access.h"
+#include <pipeline/graph_editor_access.h>
 #include <pipeline/numeric_engine.h>
 #include <pipeline/test_signal.h>
 #include <core_app/numeric_default_graph.h>
@@ -40,7 +43,7 @@ namespace {
 struct ColdHistory {
     DeliveredNumericFrame frame;
     std::uint64_t ordinal=0,filled=0;
-    NumericView view() const {return std::get<NumericView>(frame.frame.view().payload);}
+    NumericView view() const {return std::get<NumericView>(pipeline::frame_view(frame.frame).payload);}
 };
 struct RetainedHistory {
     std::uint64_t ordinal=0,rows=0,producer=0,generation=0;
@@ -102,10 +105,10 @@ void verify_retained_row(const NumericView& view,std::size_t filled,std::size_t 
 }
 class HistoryProviderScenario {
     domain::NumericProcessingGraph graph=numeric_test_graph();
-    const EndpointIdentity producer{"main",7,domain::PortDirection::Output,0};
-    const EndpointIdentity consumer{"main",8,domain::PortDirection::Input,0};
-    const EndpointIdentity count{"main",7,domain::PortDirection::Output,1};
-    const EndpointIdentity scalar{"main",12,domain::PortDirection::Input,0};
+    const EndpointIdentity producer{"main",7,pipeline::PortDirection::Output,0};
+    const EndpointIdentity consumer{"main",8,pipeline::PortDirection::Input,0};
+    const EndpointIdentity count{"main",7,pipeline::PortDirection::Output,1};
+    const EndpointIdentity scalar{"main",12,pipeline::PortDirection::Input,0};
     Signature source,sink;
     std::uint64_t count_value=0,scalar_value=0;
     std::size_t generic_history=0,generic_errors=0;
@@ -119,7 +122,7 @@ class HistoryProviderScenario {
         if(!row.compact.context || row.event!=NumericHistoryEvent::Row)return;
         auto* current=signature(row.compact.context->endpoint);if(!current)return;
         if(row.compact.status!=Status::ok || !row.compact.frame){bad=true;return;}
-        const auto frame=row.compact.frame.view();const auto* numeric=std::get_if<NumericView>(&frame.payload);
+        const auto frame=pipeline::frame_view(row.compact.frame);const auto* numeric=std::get_if<NumericView>(&frame.payload);
         if(!numeric || !valid_row(row,*numeric)){bad=true;return;}
         if(!contiguous_row(row,frame.stamp,*current))bad=true;
         if(!record_values(*numeric,*current))bad=true;
@@ -130,7 +133,7 @@ class HistoryProviderScenario {
         const auto& endpoint=delivered.context->endpoint;
         if(endpoint==producer || endpoint==consumer){++generic_history;generic_errors+=delivered.status!=Status::ok;return;}
         if(!delivered.frame || delivered.status!=Status::ok || (endpoint!=count && endpoint!=scalar))return;
-        const auto frame=delivered.frame.view();const auto* numeric=std::get_if<NumericView>(&frame.payload);
+        const auto frame=pipeline::frame_view(delivered.frame);const auto* numeric=std::get_if<NumericView>(&frame.payload);
         std::uint64_t value=0;
         if(!numeric || numeric->contract->dtype!=DType::UInt64 || numeric->contract->shape.rank!=Rank::Scalar
             || load_element(*numeric,{0,0,0},value)!=Status::ok || value>400){bad=true;return;}
@@ -147,13 +150,12 @@ class HistoryProviderScenario {
         require(wait_for([this]{return accepted||rejected;})&&accepted,"engine command rejected");
     }
     void apply() {
-        QByteArray bytes;require(bool(desktop::encode_numeric_graph(graph,bytes)),"encode actual default graph");
-        EngineCommand command;command.kind=EngineCommand::ApplyGraph;command.graph=QJsonDocument::fromJson(bytes).object();
+        EngineCommand command;command.kind=EngineCommand::ApplyGraph;command.processing=make_graph_submission(graph);
         submit(std::move(command));
     }
     ColdHistory query(const char* message) {
         ColdHistory result;
-        require(engine.query_numeric(consumer,result.frame,&result.ordinal,&result.filled)==Status::ok,message);
+        require(desktop_frame_fixture::query(engine,consumer,result.frame,&result.ordinal,&result.filled)==Status::ok,message);
         return result;
     }
     void start() {

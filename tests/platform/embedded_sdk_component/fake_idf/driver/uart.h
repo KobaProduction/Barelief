@@ -12,6 +12,7 @@ int uart_tx_chars(uart_port_t,const char *,std::uint32_t);
 esp_err_t uart_param_config(uart_port_t,const uart_config_t *);
 esp_err_t uart_set_pin(uart_port_t,int,int,int,int);
 esp_err_t uart_driver_install(uart_port_t,int,int,int,QueueHandle_t *,int);
+esp_err_t uart_set_rx_full_threshold(uart_port_t,int);
 esp_err_t uart_driver_delete(uart_port_t);
 esp_err_t uart_flush_input(uart_port_t);
 }

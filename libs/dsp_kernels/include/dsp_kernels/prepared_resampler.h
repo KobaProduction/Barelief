@@ -1,6 +1,7 @@
 #pragma once
 #include "pcm_resampler.h"
 #include <dsp_kernels/resampling_window.h>
+#include <signal_contracts/frame.h>
 #include <signal_contracts/resampling_policy.h>
 #include <array>
 #include <memory>
@@ -121,6 +122,9 @@ public:
     bool anchored() const noexcept {return anchored_;}
     void anchor(std::int64_t ticks) noexcept {anchor_=ticks;anchored_=true;}
     bool start_at(std::int64_t output_tick,std::uint32_t input_position_numerator) noexcept;
+    // Use the first output sample at or after the input tick on sample grids
+    // with a shared origin. A nonintegral phase is passed to the selected backend.
+    signal_contracts::Status start_at_input_tick(std::int64_t input_tick) noexcept;
     std::int64_t anchor_ticks() const noexcept {return anchor_;}
     std::uint64_t produced() const noexcept {return produced_;}
 private:

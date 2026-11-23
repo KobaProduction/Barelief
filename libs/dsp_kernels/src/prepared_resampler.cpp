@@ -33,6 +33,28 @@ bool finite_channels(std::span<const float> values,std::size_t count,std::size_t
     return true;
 }
 
+struct ResamplerStart {std::int64_t output_tick;std::uint32_t phase;};
+
+std::uint64_t magnitude(std::int64_t value) noexcept {
+    return value<0?std::uint64_t(-(value+1))+1:std::uint64_t(value);
+}
+
+bool resampler_start(std::int64_t tick,std::uint32_t input,std::uint32_t output,ResamplerStart& start) noexcept {
+    const bool negative=tick<0;
+    const auto absolute=magnitude(tick);
+    const auto remainder=(absolute%input)*output;
+    const auto fraction=std::uint32_t(remainder%input);
+    const auto offset=remainder/input+std::uint64_t(!negative && fraction!=0);
+    const auto limit=std::uint64_t(INT64_MAX)+std::uint64_t(negative);
+    const auto full=absolute/input;
+    if(offset>limit || full>(limit-offset)/output)return false;
+    const auto converted=full*output+offset;
+    if(converted>std::uint64_t(INT64_MAX))start.output_tick=INT64_MIN;
+    else start.output_tick=negative?-std::int64_t(converted):std::int64_t(converted);
+    start.phase=negative || !fraction?fraction:input-fraction;
+    return true;
+}
+
 }
 PreparedResampler::PreparedResampler(const PreparedResampler& other) {
     if(!other.prepared_)return;
@@ -85,6 +107,13 @@ bool PreparedResampler::start_at(std::int64_t output_tick,std::uint32_t numerato
     if(backend_ && !backend_->initial_position(numerator,config_.output_rate))return false;
     until_=numerator/config_.output_rate+std::size_t(numerator%config_.output_rate!=0);
     fraction_=numerator%config_.output_rate;anchor_=output_tick;anchored_=true;return true;
+}
+signal_contracts::Status PreparedResampler::start_at_input_tick(std::int64_t input_tick) noexcept {
+    using signal_contracts::Status;
+    if(!prepared_ || window_mode_ || stream64_mode_ || has_input_ || anchored_)return Status::invalid_argument;
+    ResamplerStart start{};
+    if(!resampler_start(input_tick,config_.input_rate,config_.output_rate,start))return Status::overflow;
+    return start_at(start.output_tick,start.phase)?Status::ok:Status::invalid_argument;
 }
 bool PreparedResampler::compatible_profiles(const PreparedResampler& other) const noexcept {
     return prepared_ && other.prepared_ && config_==other.config_ && window_mode_==other.window_mode_ &&

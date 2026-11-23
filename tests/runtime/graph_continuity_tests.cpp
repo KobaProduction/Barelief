@@ -50,7 +50,7 @@ void positive_latest(const Snapshot& snapshot){
  CHECK(positive);
 }
 struct Fixture {
- NumericRuntimeProfile p=profile();GraphExecutor executor{p};application::GraphLifecycle lifecycle{executor,executor,PreparedGraph::numeric_capabilities(p),{p.admission,p.resources}};
+ NumericRuntimeProfile p=profile();GraphExecutor executor{p};graph_core::GraphLifecycle lifecycle{executor,executor,PreparedGraph::numeric_capabilities(p),{p.admission,p.resources}};
  NumericProcessingGraph graph=numeric_test_graph(initial_fft_size);std::uint64_t sequence=0,ordinal=0,filled=0,history_sequence=0;std::size_t events=0;
  NumericContract source;std::array<float,256> samples{};std::array<PlaneLayout,1> planes{{{0,{4,0}}}};
  Fixture(){graph.execution_interval={1,60};source=std::get<NumericContract>(graph.nodes[0].outputs[0].contract.view());}

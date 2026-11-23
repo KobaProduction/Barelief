@@ -1,7 +1,8 @@
 #pragma once
 #include <pipeline/engine_port.h>
 #include <pipeline/audio_source.h>
-#include <application/processing_control.h>
+#include <graph_core/processing_control.h>
+#include <graph_core/frame.h>
 #include <QObject>
 #include <memory>
 #include <optional>
@@ -9,9 +10,9 @@
 
 namespace dataflow_runtime {struct NumericRuntimeProfile;}
 namespace pipeline {
-// Cold platform adaptation before Apply. Changes a candidate atomically, using
-// actual native endpoint formats and the common downstream contract resolver.
-bool resolve_native_capture_graph(domain::NumericProcessingGraph&,
+// Builds an admitted execution candidate with native endpoint formats.
+// The requested graph stays available to the document owner.
+bool resolve_native_capture_graph(const domain::NumericProcessingGraph&,domain::NumericProcessingGraph&,
     const domain::ProcessingAdmissionLimits& admission,
     const std::map<domain::NodeId,QString>& devices={},QString* error=nullptr);
 // Desktop resources surround the same portable executor and application service.
@@ -23,7 +24,7 @@ public:
     // registered envelopes. Trusted composition may select4..16MiB; the extra
     // four-buffer reservation is charged to the selected process profile.
     explicit NumericEngine(AudioSourceFactory = {}, QObject* parent=nullptr,ProfileDecorator = {},
-        std::size_t local_control_envelope_bytes=4*1024*1024);
+        std::size_t local_control_envelope_bytes=4*1024*1024,unsigned worker_budget=1);
     ~NumericEngine() override;
     struct AdapterHandlers {
         std::function<bool(const QJsonObject&,QString*)> validate_graph;
@@ -38,7 +39,7 @@ public:
     bool subscribe_numeric_frames(std::vector<EndpointIdentity>,QString* error=nullptr) override;
     void set_numeric_frame_handler(std::function<void(DeliveredNumericFrame)>) override;
     void set_numeric_history_handler(std::function<void(DeliveredNumericHistoryRow)>) override;
-    void set_numeric_preview_cadence_hz(int) override;
+    void set_numeric_preview_cadence_hz(int);
     // Cold owner-thread diagnostics for the effective Qt timer policy.
     int numeric_preview_interval_ms() const;
     quint64 submit(EngineCommand) override;
@@ -49,26 +50,29 @@ public:
     QString network_warning() const override;
     void connect_remote() override {}
     void disconnect_remote() override {}
-    signal_contracts::Status feed_numeric(domain::NodeId,const signal_contracts::DataFrameView&);
-    signal_contracts::Status feed_numeric_owned(domain::NodeId,const signal_contracts::OwnedDataFrame&,
-        std::optional<std::uint64_t> history_ordinal={},std::shared_ptr<const void> retention_owner={},std::optional<std::uint64_t> history_filled_count={});
+    graph_core::frames::Status feed_frame(domain::NodeId,const graph_core::frames::View&);
+    graph_core::frames::Status feed_owned_frame(domain::NodeId,const graph_core::frames::OwnedFrame&,
+        std::optional<std::uint64_t> history_ordinal={},std::shared_ptr<const void> retention_owner={},
+        std::optional<std::uint64_t> history_filled_count={});
     // The callback must project borrowed service replies before returning.
-    void with_control_service(const std::function<void(application::ProcessingControlService&)>&);
+    void with_control_service(const std::function<void(graph_core::ProcessingControlService&)>&);
     // Owner-loop CONTROL reply boundary: publish committed runtime revision before the next packet.
-    void synchronize_control_state(const application::ProcessingReply&);
+    void synchronize_control_state(const graph_core::ProcessingReply&);
     // Cold CONTROL owner only: register/unregister inside with_control_service.
     // Each check pins a peer reply capability snapshot through its session lifetime.
     std::uint64_t register_control_reply_check(std::function<bool(const domain::NumericProcessingGraph&)>);
     void unregister_control_reply_check(std::uint64_t);
-    application::ProcessingCapabilities capabilities() const;
-    // Cold per-node support query; does not prepare/apply a graph or start resources.
-    domain::ProcessingDiagnostic validate_numeric_node(const domain::ConfiguredProcessingNode&) const;
+    graph_core::ProcessingCapabilities capabilities() const;
+    std::optional<SessionAdmissionLimits> admission_limits() const override;
+    std::optional<EngineDiagnostic> check_node(SessionNodeView) const override;
+    std::vector<AudioCaptureDevice> capture_devices(int,QString* error=nullptr) const override;
     std::uint64_t subscribe_numeric_tap(std::vector<EndpointIdentity>,
         std::function<void(DeliveredNumericFrame)>,std::function<void(DeliveredNumericHistoryRow)>);
     void unsubscribe_numeric_tap(std::uint64_t);
     void update_numeric_tap(std::uint64_t,std::vector<EndpointIdentity>);
-    signal_contracts::Status query_numeric(const EndpointIdentity&,DeliveredNumericFrame&,std::uint64_t* history_ordinal=nullptr,std::uint64_t* filled_count=nullptr,bool* is_history=nullptr);
+    SessionStatus query_numeric(const EndpointIdentity&,DeliveredNumericFrame&,std::uint64_t* history_ordinal=nullptr,std::uint64_t* filled_count=nullptr,bool* is_history=nullptr);
 private:
+    domain::ProcessingDiagnostic validate_numeric_node(const domain::ConfiguredProcessingNode&) const;
     struct Impl;
     std::unique_ptr<Impl> impl_;
     AdapterHandlers adapter_handlers_;

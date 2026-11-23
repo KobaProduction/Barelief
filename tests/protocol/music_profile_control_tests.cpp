@@ -1,4 +1,6 @@
 #include "../support/numeric_transport_fixture.h"
+#include "../support/control_fixture_limits.h"
+#include <control/numeric_processing_message_mapper.h>
 #include <control/numeric_remote_support.h>
 #include <bdsp_protocol/numeric_control_codec.h>
 #include <project_storage/numeric_array_codec.h>
@@ -12,7 +14,7 @@ domain::NumericProcessingGraph profile_graph(){
     static constexpr std::array<std::uint32_t,1> mono{0};NumericContract c;c.channel_order=mono;c.dtype=DType::Float32;
     c.shape={Rank::Vector,{Axis::Bin,Axis::None},{ExtentBounds{2049,2049},ExtentBounds{}}};c.clock={"profile-control",{1,32768},32768};
     c.quantity=Quantity::SpectrumPower;c.unit=NumericUnit::SquaredAmplitude;c.coordinates[0]={CoordinateMode::Regular,NumericUnit::Hertz,{0,1},{8,1}};c.representation.alignment=4;
-    domain::OwnedProcessingContract owner;require(domain::own_processing_contract(c,remote_numeric::control_limits().frame,16384,owner)==Status::ok,"own power contract");
+    domain::OwnedProcessingContract owner;require(domain::own_processing_contract(c,test_fixture::wire_limits(remote_numeric::control_limits()).frame,16384,owner)==Status::ok,"own power contract");
     domain::ConfiguredProcessingNode source;source.id=0;source.kind="NetworkInput";source.outputs={{0,domain::PortDirection::Output,owner}};
     domain::ConfiguredProcessingNode normalizer;normalizer.id=1;normalizer.kind="FrequencyNormalizer";
     normalizer.parameters=domain::TransformProcessingParameters{{
@@ -32,15 +34,28 @@ const std::vector<float>& profile_values(const domain::NumericProcessingGraph& g
     throw std::runtime_error("Missing typed profile coefficients");
 }
 
-domain::NumericProcessingGraph decoded_graph(const pipeline::EngineSnapshot& snapshot){domain::NumericProcessingGraph graph;require(bool(desktop::decode_numeric_graph(QJsonDocument(snapshot.graph).toJson(QJsonDocument::Compact),graph)),"decode profile CONTROL snapshot");return graph;}
-void codec_envelope(const domain::NumericProcessingGraph& graph,const application::ProcessingCapabilities& capabilities){
-    const auto limits=remote_numeric::control_limits();require(limits.string_bytes==OneMiB && limits.wire_bytes==4*OneMiB && limits.arena_bytes==4*OneMiB,"bounded PC profile envelope");
+domain::NumericProcessingGraph decoded_graph(const pipeline::EngineSnapshot& snapshot){const auto* graph=CoreGraphAccess::definition(snapshot.processing);require(graph,"own profile CONTROL snapshot");return *graph;}
+nc::Resources wire_resources(const graph_core::control_exchange::Resources& resources) {
+    return {resources.plan,resources.payload,resources.scratch,resources.stack,resources.peak};
+}
+std::vector<nc::CapabilityRow> wire_rows(const remote_numeric::CapabilitySnapshot& snapshot,const nc::Graph& graph) {
+    std::vector<nc::CapabilityRow> rows;
+    for(std::size_t index=0;index<snapshot.rows.size();++index){
+        const auto& row=snapshot.rows[index];rows.push_back({graph.nodes[index],row.kernel,row.backend,ValueDomain(row.values),wire_resources(row.resources)});
+    }
+    return rows;
+}
+void codec_envelope(const domain::NumericProcessingGraph& graph,const graph_core::ProcessingCapabilities& capabilities){
+    const auto envelope_limits=remote_numeric::control_limits();const auto limits=test_fixture::wire_limits(envelope_limits);
+    require(limits.string_bytes==OneMiB && limits.wire_bytes==4*OneMiB && limits.arena_bytes==4*OneMiB,"bounded PC profile envelope");
     require(nc::device_limits().wire_bytes==16384 && nc::device_limits().string_bytes==64,"device limits unchanged");
-    remote_numeric::CapabilitySnapshot advertised;require(advertised.assign(graph,capabilities)==Status::ok,"large profile capability projection");
-    const auto envelope=control::numeric::reply_envelope_fits(graph,limits,advertised.value);require(bool(envelope),"full State/capability/diagnostic envelope fits");
+    remote_numeric::CapabilitySnapshot advertised;require(advertised.assign(graph,capabilities)==graph_core::frames::Status::ok,"large profile capability projection");
+    const auto envelope=remote_numeric::nc::reply_envelope_fits(graph,envelope_limits,advertised.value);require(bool(envelope),"full State/capability/diagnostic envelope fits");
     require(envelope.required_text>=3*project_storage::encode_array_generator_values(profile_values(graph)).size() && envelope.required_wire<=limits.wire_bytes && envelope.required_arena<=limits.arena_bytes,"full envelope measured including repeated profile");
     control::numeric::GraphProjection projected;require(bool(projected.assign(graph,limits)),"project typed coefficient array");
-    std::string diagnostic(OneMiB,'x');nc::Reply reply;reply.command=nc::CommandId::Capabilities;reply.state.applied=projected.wire();reply.capabilities=advertised.value;reply.diagnostic.parameter=diagnostic;
+    const auto rows=wire_rows(advertised,projected.wire());
+    std::string diagnostic(OneMiB,'x');nc::Reply reply;reply.command=nc::CommandId::Capabilities;reply.state.applied=projected.wire();reply.diagnostic.parameter=diagnostic;
+    reply.capabilities=nc::Capabilities{advertised.value.control_version,advertised.value.data_version,advertised.value.codec_mask,rows,wire_resources(advertised.value.maximum)};
     nc::Message message;message.body=reply;
     std::vector<std::uint8_t> wire(limits.wire_bytes),scratch(limits.wire_bytes);
     std::vector<std::max_align_t> arena((limits.arena_bytes+sizeof(std::max_align_t)-1)/sizeof(std::max_align_t)),stage(arena.size());
@@ -56,12 +71,12 @@ void codec_envelope(const domain::NumericProcessingGraph& graph,const applicatio
     }
     auto config=remote_numeric::desktop_session_config();config.endpoint_authorized=true;config.device_identity="numeric-desktop";
     require(config.read_chunk_bytes==65535 && config.timeout_ms==5000,"packet-sized PC reads keep original session deadline");
-    const auto storage=control::numeric::ControlSession::storage_requirements(config);require(storage.has_value() && storage->persistent_bytes<=config.storage_budget_bytes,"actual session storage fits 17MiB budget");
+    const auto storage=remote_numeric::nc::Session::storage_requirements(config);require(storage.has_value() && storage->persistent_bytes<=config.storage_budget_bytes,"actual session storage fits 17MiB budget");
     std::printf("profile CONTROL storage=%zu budget=%zu peer=%zu reserved_four_peers=%zu\n",storage->persistent_bytes,config.storage_budget_bytes,config.peer_budget_bytes,remote_numeric::ControlTransportReservationBytes);
 }
 void dump_remote(const char* phase,const NumericRemoteEndpoint& remote,const NumericEngine& engine,const NumericControlServer& server){
     const auto snapshot=remote.snapshot();std::fprintf(stderr,"profile CONTROL phase=%s remote_epoch=%llu remote_graph_revision=%llu local_graph_revision=%llu graph_empty=%d warning=%s server=%s diagnostics=%s\n",
-        phase,static_cast<unsigned long long>(snapshot.epoch),static_cast<unsigned long long>(snapshot.graph_revision),static_cast<unsigned long long>(engine.snapshot().graph_revision),snapshot.graph.isEmpty(),
+        phase,static_cast<unsigned long long>(snapshot.epoch),static_cast<unsigned long long>(snapshot.graph_revision),static_cast<unsigned long long>(engine.snapshot().graph_revision),!snapshot.processing,
         qPrintable(remote.network_warning()),qPrintable(server.error_string()),QJsonDocument(snapshot.diagnostics).toJson(QJsonDocument::Compact).constData());
 }
 EngineReply profile_apply(Replies& replies,NumericRemoteEndpoint& remote,NumericEngine& engine,const NumericControlServer& server,EngineCommand command){
@@ -84,17 +99,17 @@ void global_peer_bound(NumericEngine& engine){
 }
 void application_bounds(NumericEngine& engine,const domain::NumericProcessingGraph& graph){
     const auto caps=engine.capabilities();require(caps.control.max_field_string_bytes==OneMiB,"application profile field bound");
-    const auto snapshot=application::control_snapshot_bytes(caps);require(snapshot.has_value() && *snapshot<=caps.control.max_control_scratch_bytes && *snapshot<=caps.control.max_replay_bytes_per_session,"aggregate bound preserves replay/scratch budget");
+    const auto snapshot=graph_core::control_snapshot_bytes(caps);require(snapshot.has_value() && *snapshot<=caps.control.max_control_scratch_bytes && *snapshot<=caps.control.max_replay_bytes_per_session,"aggregate bound preserves replay/scratch budget");
     engine.with_control_service([&](auto& service){
         const auto opened=service.open_session(991);require(bool(opened),"open bounded application session");const auto before=service.observe_state();
         domain::TransformProcessingParameters too_large;
         for(unsigned i=0;i<5;++i)too_large.values.push_back({"gains",std::string(OneMiB,'x')});
-        application::SetNumericProcessingParameters update{1,std::move(too_large),true};
+        graph_core::SetNumericProcessingParameters update{1,std::move(too_large),true};
         const auto refused=service.submit(opened.identity,{1,before.revision},update);
-        require(refused.error==application::ControlError::limit_exceeded && service.observe_state().graph_revision==before.graph_revision,"aggregate oversized SetParameters rejected atomically");
+        require(refused.error==graph_core::ControlError::limit_exceeded && service.observe_state().graph_revision==before.graph_revision,"aggregate oversized SetParameters rejected atomically");
         update.parameters=domain::TransformProcessingParameters{{{"gains",std::string(OneMiB+1,'x')}}};
         const auto field_refused=service.submit(opened.identity,{2,before.revision},update);
-        require(field_refused.error==application::ControlError::limit_exceeded && service.observe_state().graph_revision==before.graph_revision,"single overlong field rejected atomically");
+        require(field_refused.error==graph_core::ControlError::limit_exceeded && service.observe_state().graph_revision==before.graph_revision,"single overlong field rejected atomically");
         require(service.observe_state().applied_numeric && profile_values(*service.observe_state().applied_numeric)==profile_values(graph),"rejected update preserved exact working profile");
         service.close_session(opened.identity);
     });
@@ -105,7 +120,7 @@ int main(int argc,char** argv){QCoreApplication app(argc,argv);try{
     require(profile_values(decoded_graph(engine.snapshot()))==profile_values(graph),"local Apply supports typed profile");codec_envelope(graph,engine.capabilities());application_bounds(engine,graph);global_peer_bound(engine);
     NumericControlServer server(engine);require(server.listen(QHostAddress::LocalHost,0),"bounded desktop CONTROL server");NumericRemoteEndpoint remote("127.0.0.1",server.port());Replies replies(remote);
     remote.connect_remote();const auto boot_deadline=int(2*remote_numeric::desktop_session_config().timeout_ms);
-    const bool negotiated=wait([&]{return remote.snapshot().graph_revision==engine.snapshot().graph_revision&&!remote.snapshot().graph.isEmpty();},boot_deadline);
+    const bool negotiated=wait([&]{return remote.snapshot().graph_revision==engine.snapshot().graph_revision&&bool(remote.snapshot().processing);},boot_deadline);
     if(!negotiated)dump_remote("HELLO+Capabilities deadline",remote,engine,server);
     require(negotiated,"fragmented large State/capability negotiation");
     require(profile_values(decoded_graph(remote.snapshot()))==profile_values(graph),"remote State profile exact");

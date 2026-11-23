@@ -1,0 +1,53 @@
+set(domain_model_sources
+    "${CMAKE_CURRENT_LIST_DIR}/src/graph_definition.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/graph/window_parameters.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/graph/processing_parameters.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/graph/parameter_registry.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/numeric/contract_snapshot.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/numeric/parameter_descriptors.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/signal/parameter_descriptors.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/music/parameter_descriptors.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/graph/routing_parameter_descriptors.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/graph/adapter_parameter_descriptors.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/graph/view_parameter_descriptors.cpp")
+
+set(domain_numeric_sources
+    "${CMAKE_CURRENT_LIST_DIR}/src/numeric/array_generator_contract.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/numeric/array_concat_contract.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/numeric/array_product_contract.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/numeric/array_extraction.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/numeric/matrix_contracts.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/numeric/interval_operation_contracts.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/numeric/common_operation_contracts.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/numeric/sequence_operation_contracts.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/numeric/temporal_operation_contracts.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/numeric/spectral_sequence_parameters.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/numeric/reference_operation_contracts.cpp")
+
+set(domain_signal_sources
+    "${CMAKE_CURRENT_LIST_DIR}/src/signal/fourier_contracts.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/signal/window_coefficients.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/signal/parameter_contracts.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/signal/mel_contract.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/signal/power_to_db_contract.cpp")
+
+set(domain_music_sources
+    "${CMAKE_CURRENT_LIST_DIR}/src/music/spectral_features_contract.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/music/rhythm_contract.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/music/tempo_evidence_contract.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/music/onset_strength_contract.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/music/spectral_descriptor_contract.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/music/frequency_normalizer_contract.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/music/musical_spectrogram_contract.cpp")
+
+set(graph_domain_sources
+    "${CMAKE_CURRENT_LIST_DIR}/src/graph_validation.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/graph/processing_contracts.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/numeric_parameter_bindings.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/graph/preparation_vector_values.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/graph/node_factory.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/graph/node_validation.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/graph/graph_admission.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/graph/clock_provenance.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/graph/owned_footprint.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/graph/configuration_bindings.cpp")

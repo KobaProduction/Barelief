@@ -8,6 +8,8 @@
 #include <span>
 #include <vector>
 
+namespace dsp_kernels { class FourierBackendFactory; }
+
 namespace dataflow_runtime {
 struct NumericOperationProfile;
 namespace detail {struct NumericInputLatch;struct NumericOperationBindingAccess;struct NumericOperationInvocation;struct NumericOperationClock;struct NumericOperationAuthority;struct NumericOperationWriterLease;}
@@ -109,6 +111,9 @@ struct NumericOperationPolicy {
     bool dense_float_matrix_copy=false;
     // Opt in to comparing the retained successful snapshot before replacing it.
     bool prove_snapshot_overlap=false;
+    // Independent invocation with owned inputs and workspace. Held/control
+    // inputs, persistent processor state and nested workers are excluded.
+    bool offload_independent_batch=false;
     std::optional<domain::PortId> trailing_extent_output;
     std::optional<domain::PortId> snapshot_start_output;
     bool operator==(const NumericOperationPolicy&) const=default;
@@ -168,6 +173,9 @@ struct NumericOperationProfile {
     domain::ProcessingResourceProfile resources;
     dsp_kernels::KernelLimits kernels;
     dsp_kernels::KernelCapabilities capabilities;
+    // Borrowed for admission and preparation only; prepared operations own their plan.
+    const dsp_kernels::FourierBackendFactory* fourier_backend=nullptr;
+    std::span<const std::shared_ptr<const dsp_kernels::FourierBackendFactory>> additional_fourier_backends{};
 };
 signal_contracts::Status resolve_numeric_operation_parameter(const NumericOperationNodeView&,
     std::string_view,domain::ProcessingParameterView&) noexcept;

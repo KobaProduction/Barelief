@@ -1,26 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#include <pipeline/graph_editor_access.h>
 #include "research_gui_engine.h"
 #include "research_profile.h"
-#include <kiss_backend.h>
-#include <ooura_backend.h>
-#include <pffft_backend.h>
 #if defined(BARELIEF_MIR_PREPARED_OPERATIONS)
 #include <mir_native_execution/reference_graph.h>
 #include <mir_graph_adapters/placement.h>
 #endif
 
-namespace {
-dataflow_runtime::NumericRuntimeProfile gui_research_profile(dataflow_runtime::NumericRuntimeProfile profile) {
-    profile.additional_fourier_backends.emplace_back(&desktop_fourier::kiss_backend_factory(),[](const auto*){});
-    profile.additional_fourier_backends.emplace_back(&desktop_fourier::ooura_backend_factory(),[](const auto*){});
-    profile.additional_fourier_backends.emplace_back(&desktop_fourier::pffft_backend_factory(),[](const auto*){});
-    const auto backend=profile.fourier_backend;
-    return research_profile(std::move(profile),backend);
-}
-}
 
 std::unique_ptr<pipeline::NumericEngine> make_research_gui_engine(pipeline::AudioSourceFactory source) {
-    return std::make_unique<pipeline::NumericEngine>(std::move(source),nullptr,gui_research_profile,research_local_control_envelope_bytes);
+    return std::make_unique<pipeline::NumericEngine>(std::move(source),nullptr,research_profile_for_gui,research_local_control_envelope_bytes);
 }
 
 #if defined(BARELIEF_MIR_PREPARED_OPERATIONS)
@@ -29,12 +18,14 @@ using mir_graph_adapters::OperationPlacement;
 using mir_graph_adapters::OperationRegistration;
 using numeric_editor::ResearchNodeDescriptor;
 
-std::optional<domain::ConfiguredProcessingNode> validated_default(
+std::optional<application::editor_graph::ConfiguredProcessingNode> validated_default(
     const OperationRegistration& entry,const OperationPlacement* placement,const pipeline::NumericEngine* engine) {
     if(!entry.placement_default || !placement || !engine)return {};
     domain::ConfiguredProcessingNode candidate;
-    if(!entry.placement_default(entry.kind,*placement,candidate) || !engine->validate_numeric_node(candidate))return {};
-    return candidate;
+    if(!entry.placement_default(entry.kind,*placement,candidate))return {};
+    const auto support=engine->check_node(pipeline::CoreGraphAccess::inspect(candidate));
+    if(!support || support->error!=pipeline::GraphError::None)return {};
+    return pipeline::editor_node(candidate);
 }
 
 QString label_key(std::string_view value) {
@@ -47,16 +38,16 @@ std::vector<ResearchNodeDescriptor> catalogue(
     std::vector<ResearchNodeDescriptor> nodes;
     nodes.reserve(entries.size());
     for(const auto& entry:entries) {
-        const auto* source=mir_reference_ports::source_pin(entry.library);
-        if(source)nodes.push_back({QString::fromStdString(entry.kind),label_key(source->slug),
-            label_key(entry.display_name_key),validated_default(entry,placement,engine),entry.musical_analysis,entry.editable_parameters});
+        const auto source=mir_graph_adapters::registration_source_slug(entry);
+        if(!source.empty())nodes.push_back({QString::fromStdString(entry.kind),label_key(source),
+            label_key(entry.display_name_key),validated_default(entry,placement,engine),entry.musical_analysis,pipeline::editor_parameter_descriptors(entry.editable_parameters)});
     }
     return nodes;
 }
 }
 
 std::vector<numeric_editor::ResearchNodeDescriptor> research_gui_catalogue(const pipeline::NumericEngine* engine) {
-    const auto capabilities=engine?engine->capabilities():application::ProcessingCapabilities{};
+    const auto capabilities=engine?engine->capabilities():graph_core::ProcessingCapabilities{};
     if(!capabilities.numeric)return catalogue(nullptr,nullptr);
     const auto& limits=capabilities.numeric->runtime.admission;
     const domain::NodeFactorySettings settings{};

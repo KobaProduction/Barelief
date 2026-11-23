@@ -1,4 +1,4 @@
-#include <domain/numeric/array_processing_ports.h>
+#include <application/editor_contracts.h>
 #include "numeric_graph_draft.h"
 #include <desktop/numeric_frame_budget.h>
 #include <desktop/numeric_graph_budget.h>
@@ -7,8 +7,8 @@
 #include <cmath>
 #include <limits>
 namespace numeric_editor {
-using namespace domain;
-using namespace signal_contracts;
+using namespace application::editor_graph;
+using namespace application::editor_numeric;
 ProcessingAdmissionLimits limits() {return {desktop::NumericGraphBudget::nodes,desktop::NumericGraphBudget::edges,64,128,1024*1024,16*1024*1024,{16,desktop::NumericFrameBudget::elements,desktop::NumericFrameBudget::payload_bytes,desktop::NumericFrameBudget::metadata_bytes,4096,desktop::NumericFrameBudget::coordinate_bytes}};}
 
 namespace {
@@ -192,14 +192,14 @@ namespace {
 bool add_filter_state_input(ConfiguredProcessingNode& node) {
     if(node.inputs.size()!=1)return false;
     const auto state=std::find_if(node.outputs.begin(),node.outputs.end(),[](const auto& port){
-        return port.id==PortId(domain::RecursiveFilterOutput::FinalState);
+        return port.id==PortId(application::editor_graph::RecursiveFilterOutput::FinalState);
     });
     if(state==node.outputs.end())return false;
-    node.inputs.push_back({PortId(domain::RecursiveFilterInput::InitialState),PortDirection::Input,state->contract});
+    node.inputs.push_back({PortId(application::editor_graph::RecursiveFilterInput::InitialState),PortDirection::Input,state->contract});
     return true;
 }
 bool remove_filter_state_input(ConfiguredProcessingNode& node,PortId id) {
-    if(node.inputs.size()!=2 || id!=PortId(domain::RecursiveFilterInput::InitialState))return false;
+    if(node.inputs.size()!=2 || id!=PortId(application::editor_graph::RecursiveFilterInput::InitialState))return false;
     return std::erase_if(node.inputs,[id](const auto& port){return port.id==id;})==1;
 }
 }

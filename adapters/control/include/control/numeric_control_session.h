@@ -1,6 +1,8 @@
 #pragma once
 #include <control/control_session_types.h>
-#include <application/processing_control.h>
+#include <graph_core/byte_transport.h>
+#include <graph_core/packet_stream.h>
+#include <graph_core/processing_control.h>
 #include <bdsp_protocol/byte_stream.h>
 #include <memory>
 #include <string>
@@ -13,7 +15,7 @@ struct SessionConfig {
     std::string device_identity;
     std::uint64_t client_identity=0;
     std::uint32_t codec_mask=3, schema_version=bdsp_protocol::numeric_control::SchemaVersion;
-    const application::ProcessingCapabilities* application_capabilities=nullptr;
+    const graph_core::ProcessingCapabilities* application_capabilities=nullptr;
     // Trusted immutable composition snapshot of implemented combinations. Its
     // backing metadata outlives session; admission remains the service's query.
     const bdsp_protocol::numeric_control::Capabilities* advertised_capabilities=nullptr;
@@ -43,7 +45,7 @@ struct SessionConfig {
     bool runtime_preflights_reply_envelope=false;
     std::uint64_t timeout_ms=5000;
 };
-using CommandCommitHandler=void (*)(const application::ProcessingReply&,void*);
+using CommandCommitHandler=void (*)(const graph_core::ProcessingReply&,void*);
 using ReplyHandler=void (*)(const bdsp_protocol::numeric_control::Message&,void*);
 struct SessionStorageRequirements {
     std::size_t persistent_bytes=0;
@@ -59,7 +61,7 @@ struct SessionStorageRequirements {
 // Reply views expire at callback return; handlers must not reenter this session.
 class ControlSession final {
 public:
-    ControlSession(SessionConfig,application::ControlClock&,application::ProcessingControlService* =nullptr);
+    ControlSession(SessionConfig,graph_core::ControlClock&,graph_core::ProcessingControlService* =nullptr);
     static std::optional<SessionStorageRequirements> storage_requirements(const SessionConfig&) noexcept;
     ~ControlSession();
     ControlSession(const ControlSession&)=delete;
@@ -68,6 +70,7 @@ public:
     signal_contracts::Status send(const bdsp_protocol::numeric_control::Command&,
         std::uint64_t request,std::uint64_t expected_revision=0);
     signal_contracts::Status poll(bdsp_protocol::ByteTransport&,std::int64_t device_pending_bytes=0);
+    signal_contracts::Status poll(graph_core::ByteTransport&,std::int64_t device_pending_bytes=0);
     void reset() noexcept;
     void set_reply_handler(ReplyHandler,void* =nullptr) noexcept;
     // Server-only, unconditional after service submit and before fallible encoding.
@@ -78,6 +81,7 @@ public:
     // during this callback. Outbound packets fit packet_payload_capacity() (DATA performs
     // its own bounded fragmentation). Commands retain priority at adapter level.
     void set_packet_handler(bdsp_protocol::PacketHandler,void* =nullptr) noexcept;
+    void set_platform_packet_handler(graph_core::PacketHandler,void* =nullptr) noexcept;
     signal_contracts::Status send_packet(std::uint8_t,std::span<const std::uint8_t>);
     // Fence DATA28/30/31 only. A partially written packet finishes unchanged;
     // would_block means keep polling the SAME transport until its boundary.
@@ -87,7 +91,8 @@ public:
     signal_contracts::Status update_capabilities(const bdsp_protocol::numeric_control::Capabilities*);
     ControlSessionState state() const noexcept;
     ControlSessionError error() const noexcept;
-    application::SessionIdentity identity() const noexcept;
+    bool allows_mutations() const noexcept;
+    graph_core::SessionIdentity identity() const noexcept;
     std::uint64_t nonce() const noexcept;
     std::size_t packet_payload_capacity() const noexcept;
     std::optional<bdsp_protocol::numeric_control::CodecId> codec() const noexcept;

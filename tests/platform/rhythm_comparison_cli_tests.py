@@ -30,7 +30,7 @@ def validate(path):
     check(data["complete"] and data["processing_status"] == 0, "actual run must complete")
     check(frames > 0, "actual analysis frames required")
     check({s.family for s in measurement.streams} == {"librosa", "aubio", "btrack", "madmom", "essentia"}, "all five families required")
-    check(len(measurement.streams) == len(data["catalog"]["methods"]), "complete catalog export required")
+    check(len(measurement.streams) == len(data["catalog"]["methods"]) == 73, "all 73 catalog observations required")
     for stream in measurement.streams:
         check(len(stream.observations) == frames, f"every analysis frame must be collected for {stream.family}/{stream.variant}")
         check(not any(f.status == "error" for f in stream.observations), f"unexpected numerical error in {stream.family}/{stream.variant}")
@@ -147,15 +147,170 @@ def discrete_option_cases(runner, directory):
     check(result.returncode == 0 and json.loads(result.stdout)["schema"] == "rhythm-comparison-catalog.v1", "valid discrete integers retain catalog composition")
 
 
+def trace_identity(event):
+    return tuple(event[key] for key in ("graph_revision", "epoch", "producer_epoch", "generation",
+                                        "sequence", "source_sequence", "timestamp_ticks"))
+
+
+def invocation_frames(data, node):
+    frames = {}
+    for row in data["operation_invocations"]:
+        if row["stage_id"] != f"node/{node}" or row["analysis_sequence"] is None:
+            continue
+        key = tuple(row[field] for field in ("graph_revision", "epoch", "producer_epoch", "generation",
+                                             "publication_sequence", "source_sequence", "timestamp_ticks"))
+        check(key not in frames, "one attributed operation invocation per exact publication identity")
+        frames[key] = row["analysis_sequence"]
+    return frames
+
+
+def correlate_fft(data, events, tasks):
+    telemetry = data["telemetry"]
+    node = telemetry["shared_pcm_rfft_node"]
+    fft_invocations = invocation_frames(data, node)
+    task_invocations = invocation_frames(data, telemetry["ready_task_node"])
+    fft = {}
+    for event in events:
+        check(event["node"] == node, "trace comes from the shared PCM RFFT")
+        identity = trace_identity(event)
+        check(identity in fft_invocations,
+              "kernel edge matches an actual analysis frame invocation")
+        fft.setdefault(identity, []).append(
+            (event["phase"], int(event["monotonic_nanoseconds"])))
+    check(len(fft) == telemetry["analysis_frames"], "one actual shared RFFT per analysis frame")
+    fft_intervals = {}
+    for identity, rows in fft.items():
+        check([phase for phase, _ in rows] == ["fft_enter", "fft_exit"], "paired FFT kernel edges carry one frame identity")
+        check(rows[0][1] <= rows[1][1], "FFT kernel interval is ordered")
+        fft_intervals[fft_invocations[identity]] = (identity[:4], rows[0][1], rows[1][1])
+    check(len(fft_intervals) == len(fft), "each FFT pair belongs to one distinct analysis frame")
+    check(all(identity in task_invocations for identity in tasks),
+          "each ready task belongs to its actual triggering analysis frame")
+    return {identity: fft_intervals[ordinal + 1] for identity, ordinal in task_invocations.items()
+            if identity in tasks and ordinal + 1 in fft_intervals
+            and fft_intervals[ordinal + 1][0] == identity[:4]}
+
+
+def check_ready_trace(data, threads):
+    telemetry = data["telemetry"]
+    node = telemetry["ready_task_node"]
+    check(data["profile"]["ready_task_workers"] == threads - 1, "one shared DSP thread budget")
+    check(node is not None and telemetry["dropped_ready_task_packets"] == 0, "offline ready mode waits instead of dropping")
+    check(telemetry["failed_ready_task_commits"] == 0, "all deferred computations committed successfully")
+    tasks = {}
+    committed = []
+    fft_events = []
+    for event in data["ready_task_trace"]:
+        phase = event["phase"]
+        if phase in ("fft_enter", "fft_exit"):
+            fft_events.append(event)
+            continue
+        check(event["node"] == node and event["port"] == 0, "only the explicit independent tempogram may be offloaded")
+        identity = trace_identity(event)
+        tasks.setdefault(identity, []).append((phase, int(event["monotonic_nanoseconds"])))
+        if phase == "commit":
+            committed.append(identity)
+    check(len(tasks) >= 2 and committed == list(tasks), "all ready snapshots are committed in submission order at EOF")
+    for rows in tasks.values():
+        check([phase for phase, _ in rows] == ["ready", "start", "finish", "commit"], "ready trace captures one complete task lifecycle")
+        check([time for _, time in rows] == sorted(time for _, time in rows), "task clocks are monotonic")
+    return tasks, correlate_fft(data, fft_events, tasks)
+
+
+def selected_tempogram(data):
+    return next(stream for stream in data["streams"]
+                if (stream["family"], stream["variant"]) == ("librosa", "fourier-tempogram"))
+
+
+def check_pilot_parity(sequential, parallel):
+    check(parallel["processing_graph_sha256"] == sequential["processing_graph_sha256"],
+          "ready pilot compares the same admitted processing graph")
+    same_predictions(sequential, parallel)
+    baseline, comparison = selected_tempogram(sequential), selected_tempogram(parallel)
+    check(comparison["diagnostics"] == baseline["diagnostics"], "selected tempogram port diagnostics are equivalent")
+    for before, after in zip(baseline["frames"], comparison["frames"]):
+        for key in ("observation_lineage", "publication_lineage", "published_this_frame", "last_publication_s"):
+            check(before[key] == after[key], f"ordered ready commits preserve tempogram {key}")
+
+
+def controlled_overlap(runner, directory, options, baseline):
+    extra = [*options, "--comparison-threads", "2", "--comparison-controlled-overlap"]
+    data = run_case(runner, directory, "ready-controlled", extra, 700)
+    check_pilot_parity(baseline, data)
+    tasks, next_fft = check_ready_trace(data, 2)
+    check(len(next_fft) == len(tasks), "every controlled-run batch has its own next FFT")
+    evidence = data["controlled_overlap"]
+    check(data["profile"]["controlled_overlap"] and evidence["witnessed"] and not evidence["timed_out"],
+          "controlled witness records both genuine numerical checkpoints")
+    selected = [identity for identity in tasks if identity[4] == evidence["task_sequence"]]
+    check(len(selected) == 1 and selected[0] in next_fft, "controlled task has one actual next FFT on its own lineage")
+    identity = selected[0]
+    _, fft_entry, fft_exit = next_fft[identity]
+    completed_first = int(evidence["first_row_completed_nanoseconds"])
+    completed_last = int(evidence["last_row_completed_nanoseconds"])
+    check(tasks[identity][1][1] <= completed_first < fft_entry < fft_exit < completed_last <= tasks[identity][2][1],
+          "in-progress worker performs genuine tempogram rows on both sides of the exact actual FFT for frame N+1")
+    controlled_timeout(runner, directory, extra)
+
+
+def controlled_timeout(runner, directory, extra):
+    # This input reaches analysis frame 13 but ends before the next FFT.
+    target = directory / "ready-controlled-timeout"
+    command = [str(runner), "--full-comparison", "--synthetic", "--duration", "323",
+               "--output", str(target), *extra]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=45, encoding="utf-8", errors="replace")
+    (directory / "ready-controlled-timeout.log").write_text(result.stdout + result.stderr, encoding="utf-8")
+    check(result.returncode == 3, "missing successor must fail the diagnostic and exit")
+    data = read(target / "measurements.json")
+    evidence = data["controlled_overlap"]
+    check(not data["complete"] and data["processing_status"] == 0 and evidence["timed_out"] and not evidence["witnessed"],
+          "controlled timeout is a proof failure, while bounded numerical drain succeeds")
+    check(data["telemetry"]["analysis_frames"] == evidence["task_sequence"] == 13
+          and int(evidence["first_row_completed_nanoseconds"]) > 0,
+          "EOF timer actually released a worker active at the numerical checkpoint")
+    tasks, next_fft = check_ready_trace(data, 2)
+    check(all(identity[4] != evidence["task_sequence"] for identity in next_fft) and len(tasks) == 2,
+          "no successor was available and both deferred jobs still committed")
+
+
+def ready_pilot(runner, directory):
+    # Keep the shared PCM fixture and analysis cadence, while stressing the
+    # selected Fourier batch with a 2,049-sample onset-grid window.
+    config = directory / "ready-overlap-config.json"
+    config.write_text(json.dumps({"schema": "rhythm-comparison-config.v1",
+                                  "librosa": {"history_seconds": 4, "tempogram_seconds": 34.14}}),
+                      encoding="utf-8")
+    options = ["--comparison-config", str(config)]
+    sequential = run_case(runner, directory, "ready-sequential", [*options, "--comparison-threads", "1"], 700)
+    check(not sequential["ready_task_trace"] and sequential["controlled_overlap"] is None,
+          "one thread is the original sequential path")
+    natural = {}
+    for threads in (2, 4):
+        parallel = run_case(runner, directory, f"ready-{threads}", [*options, "--comparison-threads", str(threads)], 700)
+        check(parallel["controlled_overlap"] is None, "natural trace does not coordinate dispatcher and worker")
+        check_pilot_parity(sequential, parallel)
+        tasks, next_fft = check_ready_trace(parallel, threads)
+        check(len(next_fft) == len(tasks), "every natural-run batch has its own next FFT")
+        natural[threads] = [max(0, min(end, tasks[identity][2][1]) - max(start, tasks[identity][1][1]))
+                            for identity, (_, start, end) in next_fft.items()]
+    (directory / "natural-overlap-ns.json").write_text(json.dumps(natural, indent=2) + "\n", encoding="utf-8")
+    controlled_overlap(runner, directory, options, sequential)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runner", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--milliseconds", type=int, default=12000)
     parser.add_argument("--capacity", action="store_true", help="Add a distinct compute-only capacity artifact in the coordinator's isolated execution window")
+    parser.add_argument("--ready-pilot", action="store_true", help="Compare 1, 2 and 4 total DSP threads on the same short input")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     args.out = Path(tempfile.mkdtemp(prefix="run-", dir=args.out))
+    if args.ready_pilot:
+        ready_pilot(args.runner, args.out)
+        print(json.dumps({"schema": "rhythm-ready-pilot-tests.v1", "passed": True, "threads": [1, 2, 4]}))
+        return
     discrete_option_cases(args.runner, args.out)
     wide = run_case(args.runner, args.out, "packet4096", ["--packet-samples", "4096", "--comparison-family", "aubio"], args.milliseconds)
     project_case(args.runner, args.out, wide)

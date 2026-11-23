@@ -1,3 +1,4 @@
+#include <application/editor_contracts.h>
 #include "core_app/scheme_editor/typed_parameter_helper.h"
 #include <charconv>
 #include <cmath>
@@ -17,7 +18,7 @@ bool valid_integer_spelling(const char* begin,const char* end) {
 }
 
 template<class T>
-bool parse_typed_literal(const QByteArray& bytes,signal_contracts::NumericLiteral& candidate) {
+bool parse_typed_literal(const QByteArray& bytes,application::editor_numeric::NumericLiteral& candidate) {
     const char* begin=bytes.constData();
     const char* end=begin+bytes.size();
     if(!valid_integer_spelling<T>(begin,end))return false;
@@ -29,10 +30,10 @@ bool parse_typed_literal(const QByteArray& bytes,signal_contracts::NumericLitera
     return true;
 }
 }
-bool parse_literal(const QString& text,const signal_contracts::NumericLiteral& type,signal_contracts::NumericLiteral& out) {
+bool parse_literal(const QString& text,const application::editor_numeric::NumericLiteral& type,application::editor_numeric::NumericLiteral& out) {
     const auto bytes=text.toUtf8();
     if(bytes.isEmpty() || type.valueless_by_exception())return false;
-    signal_contracts::NumericLiteral candidate;
+    application::editor_numeric::NumericLiteral candidate;
     const bool valid=std::visit([&](const auto& sample) {
         using T=std::decay_t<decltype(sample)>;
         return parse_typed_literal<T>(bytes,candidate);
@@ -40,7 +41,7 @@ bool parse_literal(const QString& text,const signal_contracts::NumericLiteral& t
     if(valid)out=candidate;
     return valid;
 }
-QString literal_text(const signal_contracts::NumericLiteral& value) {
+QString literal_text(const application::editor_numeric::NumericLiteral& value) {
     if(value.valueless_by_exception())return {};
     return std::visit([](const auto& number) {
         std::array<char,128> buffer{};

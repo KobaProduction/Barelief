@@ -30,14 +30,20 @@ QString configuration_text(const full_comparison::Config& config) {
         .arg(config.source_rate).arg(double(frontend.sample_rate)/frontend.hop_samples).arg(frontend.fft_size).arg(frontend.hop_samples)
         .arg(QString::fromStdString(frontend.window_function)).arg(frontend.periodic).arg(frontend.grid_refresh_seconds).arg(config.observer).arg(frontend.sample_rate);
 }
+bool snapshot_shape(const pipeline::SessionFrameDescription& shape) {
+    if(shape.shape!=pipeline::SessionFrameShape::Vector && shape.shape!=pipeline::SessionFrameShape::Matrix)return false;
+    const auto& axis=shape.axes[0];
+    return axis.mode==pipeline::SessionCoordinateMode::ExplicitFloat64LE && axis.unit==pipeline::SessionNumericUnit::Seconds;
+}
 std::optional<core_app::RhythmComparisonWindow> snapshot_window(const pipeline::DeliveredNumericFrame& frame,
     const rhythm_frontend::Profile& profile) {
-    if(frame.status!=signal_contracts::Status::ok || !frame.frame)return {};
-    const auto view=frame.frame.view();if(!view.stamp.available)return {};
-    const auto* numeric=std::get_if<signal_contracts::NumericView>(&view.payload);
+    if(frame.status!=pipeline::SessionStatus::ok)return {};
+    auto stamp=frame.frame.stamp();if(!stamp.available)return {};
+    const auto shape=frame.frame.description();
+    if(!shape || !snapshot_shape(*shape))return {};
     rhythm_frontend::SnapshotExtent extent;
-    if(!numeric || !rhythm_frontend::snapshot_extent(*numeric,profile,extent))return {};
-    auto stamp=view.stamp;stamp.stream_id={};
+    if(!rhythm_frontend::snapshot_extent(shape->axes[0].explicit_coordinates,shape->extents[0],profile,extent))return {};
+    stamp.stream_id={};
     return core_app::RhythmComparisonWindow{stamp,frame.delivery,extent.origin_seconds,extent.frame_grid_end_seconds,extent.processed_until_seconds,extent.frames};
 }
 core_app::RhythmComparisonCatalog catalog_view(const full_comparison::Config& config,const std::string& graph) {

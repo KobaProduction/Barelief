@@ -1,12 +1,9 @@
 #include "matrix_execution.h"
 #include "frame_access.h"
+#include <dsp_kernels/array_transform.h>
 #include <dsp_kernels/correlation.h>
-#include <dsp_kernels/sequence_statistics.h>
-#include <numeric>
 #include <algorithm>
 #include <cmath>
-#include <cstring>
-#include <limits>
 
 namespace dataflow_runtime::detail {
 namespace {
@@ -29,19 +26,6 @@ Status coordinates(const PlanNode& node, State& state, const NumericView& source
     return Status::ok;
 }
 
-Status copy_values(const NumericView& source, MutableNumericView& output, bool transpose) noexcept {
-    for (std::size_t row = 0; row < source.actual[0]; ++row) {
-        for (std::size_t column = 0; column < source.actual[1]; ++column) {
-            std::uint64_t bits = 0;
-            auto status = load_bits(source, {0, row, column}, source.contract->dtype, bits);
-            if (status != Status::ok) return status;
-            status = store_bits(output, {0, transpose ? column : row, transpose ? row : column}, output.contract->dtype, bits);
-            if (status != Status::ok) return status;
-        }
-    }
-    return Status::ok;
-}
-
 Status window_coefficients(const PlanNode& node, State& state, std::size_t columns,
                            std::span<const float>& coefficients) noexcept {
     if (!node.windows || !node.windows->prepared() || columns > state.coefficients.size())
@@ -58,79 +42,20 @@ Status window_coefficients(const PlanNode& node, State& state, std::size_t colum
     return Status::ok;
 }
 
-Status window_element(const NumericView& source,MutableNumericView& output,std::size_t row,std::size_t column,float coefficient) noexcept {
-            float value = 0;
-            auto status = load_element(source, {0, row, column}, value);
-            if (status != Status::ok) return status;
-            if (!std::isfinite(value)) return Status::invalid_argument;
-            const auto windowed = value * coefficient;
-            if (!std::isfinite(windowed)) return Status::overflow;
-            status = store_element(output, {0, row, column}, windowed);
-            if (status != Status::ok) return status;
-    return Status::ok;
-}
-Status window_rows(const PlanNode& node, State& state, const NumericView& source,
-                   MutableNumericView& output) noexcept {
+Status window_rows(const PlanNode& node,State& state,const NumericView& source,MutableNumericView& output) noexcept {
     std::span<const float> coefficients;
-    auto status = window_coefficients(node, state, source.actual[1], coefficients);
-    if (status != Status::ok) return status;
-    for (std::size_t row = 0; row < source.actual[0]; ++row) {
-        for (std::size_t column = 0; column < source.actual[1]; ++column) {
-            status=window_element(source,output,row,column,coefficients[column]);if(status!=Status::ok)return status;
-        }
-    }
-    return Status::ok;
+    const auto status=window_coefficients(node,state,source.actual[1],coefficients);
+    return status==Status::ok?dsp_kernels::window_float32_rows(source,output,coefficients):status;
 }
 
-struct RowCenterAccumulator {
-    float sum=0,correction=0,minimum=std::numeric_limits<float>::max(),maximum=-minimum;
-    template<bool mean> Status include(float value,std::size_t count) noexcept {
-        if constexpr(mean)return dsp_kernels::accumulate_scaled_mean_float32(value,float(count),sum,correction)?Status::ok:Status::overflow;
-        else {minimum=std::min(minimum,value);maximum=std::max(maximum,value);return Status::ok;}
+dsp_kernels::RowCenter row_center_method(MatrixCenterMethod method) noexcept {
+    using Center=dsp_kernels::RowCenter;
+    switch(method){
+    case MatrixCenterMethod::Mean:return Center::Mean;
+    case MatrixCenterMethod::Midrange:return Center::Midrange;
+    case MatrixCenterMethod::ManualOffset:return Center::ManualOffset;
     }
-    template<bool mean> float value() const noexcept {return mean?sum:std::midpoint(minimum,maximum);}
-};
-template<bool mean>
-Status measured_row_center(const NumericView& source,std::size_t row,float& center) noexcept {
-    RowCenterAccumulator accumulator;
-    for (std::size_t column = 0; column < source.actual[1]; ++column) {
-        float value = 0;
-        auto status = load_element(source, {0, row, column}, value);
-        if (status != Status::ok) return status;
-        if (!std::isfinite(value)) return Status::invalid_argument;
-        status=accumulator.include<mean>(value,source.actual[1]);if(status!=Status::ok)return status;
-    }
-    center=accumulator.value<mean>();
-    return std::isfinite(center) ? Status::ok : Status::overflow;
-}
-Status row_center(const PlanNode& node, const NumericView& source, std::size_t row, float& center) noexcept {
-    if (node.center_method == MatrixCenterMethod::ManualOffset) { center = node.center_offset; return Status::ok; }
-    if (!source.actual[1]) { center = 0; return Status::ok; }
-    return node.center_method==MatrixCenterMethod::Mean?
-        measured_row_center<true>(source,row,center):measured_row_center<false>(source,row,center);
-}
-
-Status center_element(const NumericView& source,MutableNumericView& output,std::size_t row,std::size_t column,float center) noexcept {
-            float value = 0;
-            auto status = load_element(source, {0, row, column}, value);
-            if (status != Status::ok) return status;
-            if (!std::isfinite(value)) return Status::invalid_argument;
-            const float centered=value-center;
-            if (!std::isfinite(centered) || std::abs(centered) > std::numeric_limits<float>::max()) return Status::overflow;
-            status = store_element(output, {0, row, column}, float(centered));
-            if (status != Status::ok) return status;
-    return Status::ok;
-}
-Status center_rows(const PlanNode& node, const NumericView& source, MutableNumericView& output) noexcept {
-    for (std::size_t row = 0; row < source.actual[0]; ++row) {
-        float center = 0;
-        auto status = row_center(node, source, row, center);
-        if (status != Status::ok) return status;
-        for (std::size_t column = 0; column < source.actual[1]; ++column) {
-            status=center_element(source,output,row,column,center);if(status!=Status::ok)return status;
-        }
-    }
-    return Status::ok;
+    return Center::Midrange;
 }
 
 Status load_fft_row(State& state,const NumericView& source,std::size_t row,std::size_t first,std::size_t used) noexcept {
@@ -183,9 +108,10 @@ Status correlation_rows(State& state,const NumericView& source,MutableNumericVie
 namespace {
 Status matrix_operation(const PlanNode& node,State& state,const NumericView& source,MutableNumericView& output) noexcept {
     switch (node.operation) {
-        case ProcessingOperation::MatrixTranspose: return copy_values(source, output, true);
+        case ProcessingOperation::MatrixTranspose: return dsp_kernels::copy_numeric_array(source,output,true);
         case ProcessingOperation::MatrixWindowFunction: return window_rows(node, state, source, output);
-        case ProcessingOperation::MatrixCenter: return center_rows(node, source, output);
+        case ProcessingOperation::MatrixCenter:
+            return dsp_kernels::center_float32_rows(source,output,row_center_method(node.center_method),node.center_offset);
         case ProcessingOperation::MatrixAutocorrelation: return correlation_rows(state, source, output);
         default: return Status::invalid_argument;
     }
@@ -213,7 +139,7 @@ Status render_matrix(const PlanNode& node,State& state,const DataFrameView& curr
     if (!node.node.enabled) {
         // A compatible ring bypass preserves logical values and coordinates,
         // but publishes an ordinary matrix owned by this transforming node.
-        status = node.identity_bypass ? copy_values(source, output, false) : fill_silence(output, limits);
+        status = node.identity_bypass?dsp_kernels::copy_numeric_array(source,output):fill_silence(output,limits);
     }
     else status=matrix_operation(node,state,source,output);
     if (status == Status::ok) state.numeric_frames[0] = {current.stamp, output.view()};

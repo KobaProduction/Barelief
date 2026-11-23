@@ -1,5 +1,8 @@
+#include <pipeline/session_frame_access.h>
 #include "numeric_engine_ingress.h"
 #include <QDebug>
+#include <graph_core/frame_contract.h>
+#include <graph_core/processing_values.h>
 #include <algorithm>
 
 namespace pipeline::numeric_engine_detail {
@@ -10,8 +13,8 @@ static Status invalid(const char* phase,domain::NodeId node=-1,const char* field
 bool SourceIngress::physical_rate_supported(const domain::ResolvedProcessingNode& node,std::uint32_t rate) noexcept {
         if(node.kind!="SignalGenerator") {
             domain::ProcessingParameterView value;
-            if(domain::resolve_processing_parameter(node,"sample_rate",value)!=Status::ok)return false;
-            const auto* literal=std::get_if<NumericLiteral>(&value);
+            if(graph_core::processing_values::resolve_parameter(node,"sample_rate",value)!=Status::ok)return false;
+            const auto* literal=std::get_if<frames::Number>(&value);
             if(!literal || std::visit([](auto x){return double(x);},*literal)!=rate)return false;
         }
         return true;
@@ -26,12 +29,12 @@ bool SourceIngress::physical_supported(const domain::ResolvedProcessingNode& nod
     }
 bool SourceIngress::physical_output_supported(const domain::ProcessingPort& port,std::uint32_t& rate) noexcept {
     if(!port.contract)return false;
-    const auto data=port.contract.view();const auto* c=std::get_if<NumericContract>(&data);
-    if(!c || c->dtype!=DType::Float32 || c->representation.encoding!=StorageEncoding::Native ||
-       c->shape.rank!=Rank::Vector || c->shape.axes[0]!=Axis::Sample || c->channel_order.size()!=1 ||
+    const auto data=frames::describe(port.contract);const auto* c=std::get_if<frames::NumericContract>(&data);
+    if(!c || c->dtype!=frames::DType::Float32 || c->representation.encoding!=frames::StorageEncoding::Native ||
+       c->shape.rank!=frames::Rank::Vector || c->shape.axes[0]!=frames::Axis::Sample || c->channel_order.size()!=1 ||
        !c->clock.sample_rate || c->clock.sample_rate>192000 || c->clock.tick_seconds.numerator!=1 ||
        c->clock.tick_seconds.denominator!=c->clock.sample_rate || !c->shape.extents[0].maximum ||
-       c->shape.extents[0].maximum>8192 || c->coordinates[0].mode!=CoordinateMode::None)return false;
+       c->shape.extents[0].maximum>8192 || c->coordinates[0].mode!=frames::CoordinateMode::None)return false;
     if(rate && rate!=c->clock.sample_rate)return false;
     rate=c->clock.sample_rate;
     return true;
@@ -64,7 +67,7 @@ std::size_t SourceIngress::reserved_capture_lanes(const domain::ConfiguredProces
     if(!fields)return lanes;
     for(const auto& p:fields->values) {
         if(p.key!="output_count")continue;
-        const auto* value=std::get_if<NumericLiteral>(&p.value);
+        const auto* value=std::get_if<frames::Number>(&p.value);
         if(value && std::visit([](auto n){return n>0;},*value))return 64;
     }
     return lanes;
@@ -78,7 +81,7 @@ Status SourceIngress::reserve_capture_ports(const domain::ConfiguredProcessingNo
 }
 Status SourceIngress::reserve_capture_node(const domain::ConfiguredProcessingNode& node,std::size_t& bytes) noexcept {
             if(node.outputs.empty())return Status::incompatible_contract;
-            const auto view=node.outputs.front().contract.view();const auto* numeric=std::get_if<NumericContract>(&view);
+            const auto view=frames::describe(node.outputs.front().contract);const auto* numeric=std::get_if<frames::NumericContract>(&view);
             if(!numeric)return Status::incompatible_contract;
             // Ring and reusable channel-major dispatch frame coexist. A source
             // owns one worker stack; reserve its bounded platform bookkeeping too.
@@ -90,7 +93,7 @@ Status SourceIngress::reserve_capture_node(const domain::ConfiguredProcessingNod
             return reserve_capture_ports(node,bytes);
     }
 Status SourceIngress::reserve_capture_port(const domain::ProcessingPort& port,std::size_t& bytes) noexcept {
-                const auto data=port.contract.view();const auto* lane=std::get_if<NumericContract>(&data);
+                const auto data=frames::describe(port.contract);const auto* lane=std::get_if<frames::NumericContract>(&data);
                 std::size_t ingress=0;
                 if(!lane)return Status::incompatible_contract;
                 const auto queue=capture_queue_bounds(lane->clock.sample_rate,std::size_t(lane->shape.extents[0].maximum));
@@ -125,23 +128,23 @@ Status SourceIngress::stage(const domain::NumericProcessingGraph& requested,cons
     if(timelines!=Status::ok)return timelines;
     return stage_capture_inputs(graph,admission,staged);
 }
-void SourceIngress::configure_external_cadence(ExternalInput& input,const NumericContract& contract) {
+void SourceIngress::configure_external_cadence(ExternalInput& input,const frames::NumericContract& contract) {
     const auto* numeric=&contract;
-            if(numeric->shape.rank==Rank::Vector && numeric->shape.axes[0]==Axis::Sample) {
+            if(numeric->shape.rank==frames::Rank::Vector && numeric->shape.axes[0]==frames::Axis::Sample) {
                 input.block=std::size_t(numeric->shape.extents[0].maximum);
                 input.cadence={std::int64_t(input.block),input.rate};
                 input.stamp.sample_count=input.block;input.stamp.has_sample_interval=true;
             }
 }
 void SourceIngress::stage_external_node(const domain::NumericProcessingGraph& graph,const domain::ConfiguredProcessingNode& node,Staged& staged) {
-            const auto view=node.outputs[0].contract.view();const auto* numeric=std::get_if<NumericContract>(&view);
+            const auto view=frames::describe(node.outputs[0].contract);const auto* numeric=std::get_if<frames::NumericContract>(&view);
             if(!numeric || !numeric->clock.sample_rate || numeric->clock.tick_seconds.numerator<=0)return;
             ExternalInput input;input.contract=node.outputs[0].contract;input.rate=numeric->clock.sample_rate;
-            input.cadence=graph.execution_interval;input.origin_ns=steady_ns();
+            input.cadence=graph_core::processing_values::execution_interval(graph);input.origin_ns=steady_ns();
             configure_external_cadence(input,*numeric);
             input.stamp.producer_epoch=state.epoch;input.stamp.discontinuity=true;
             const auto prior=external_inputs.find(node.id);
-            if(prior!=external_inputs.end() && same_contract(prior->second.contract.view(),view) && prior->second.cadence==input.cadence)input=prior->second;
+            if(prior!=external_inputs.end() && frames::same_contract(frames::describe(prior->second.contract),view) && prior->second.cadence==input.cadence)input=prior->second;
             staged.external_inputs_candidate.emplace(node.id,std::move(input));
 }
 void SourceIngress::stage_external_inputs(const domain::NumericProcessingGraph& graph,Staged& staged) {
@@ -151,9 +154,9 @@ void SourceIngress::stage_external_inputs(const domain::NumericProcessingGraph& 
 }
 Status SourceIngress::limit_clock_block(const domain::NumericProcessingGraph& graph,const domain::ConfiguredProcessingNode& node,ClockInput& input) {
             for(const auto& consumer:graph.nodes)if((consumer.kind=="SignalGenerator" || consumer.kind=="Mixer") && consumer.clock_node==node.id && !consumer.outputs.empty()) {
-                const auto view=consumer.outputs[0].contract.view();const auto* numeric=std::get_if<NumericContract>(&view);
+                const auto view=frames::describe(consumer.outputs[0].contract);const auto* numeric=std::get_if<frames::NumericContract>(&view);
                 if(!numeric)return Status::incompatible_contract;
-                if(numeric->coordinates[0].mode==CoordinateMode::None)
+                if(numeric->coordinates[0].mode==frames::CoordinateMode::None)
                     input.block=std::min(input.block,std::size_t(numeric->shape.extents[0].maximum));
             }
     return Status::ok;
@@ -177,7 +180,7 @@ Status SourceIngress::stage_sample_clocks(const domain::NumericProcessingGraph& 
 }
 Status SourceIngress::stage_unbound_generator(const domain::ConfiguredProcessingNode& node,Staged& staged) {
             if(node.outputs.empty())return Status::incompatible_contract;
-            const auto data=node.outputs.front().contract.view();const auto* numeric=std::get_if<NumericContract>(&data);
+            const auto data=frames::describe(node.outputs.front().contract);const auto* numeric=std::get_if<frames::NumericContract>(&data);
             if(!numeric || !numeric->clock.sample_rate)return Status::incompatible_contract;
             ClockInput input;input.node=node.id;input.rate=numeric->clock.sample_rate;
             input.block=std::min(std::size_t(std::max(1u,input.rate/120)),std::size_t(numeric->shape.extents[0].maximum));
@@ -236,7 +239,7 @@ Status SourceIngress::configure_capture_input(const domain::ConfiguredProcessing
     const domain::ResolvedProcessingNode& resolved,std::size_t lane,CaptureInput& input) {
     const auto& port=node.outputs[lane];
     input.node=node.id;input.port=port.id;input.lane=lane;input.source_lanes=node.outputs.size();input.owned=port.contract;
-    const auto contract=input.owned.view();const auto* numeric=std::get_if<NumericContract>(&contract);
+    const auto contract=frames::describe(input.owned);const auto* numeric=std::get_if<frames::NumericContract>(&contract);
     input.contract=*numeric;input.block=std::size_t(numeric->shape.extents[0].maximum);
     input.source=node.kind=="TestSignal"?AudioSourceKind::TestSignal:AudioSourceKind::SystemOutput;
     input.configuration["sample_rate"]=int(numeric->clock.sample_rate);
@@ -260,8 +263,8 @@ Status SourceIngress::configure_capture_parameters(const domain::ConfiguredProce
 Status SourceIngress::configure_audio_capture(const domain::ConfiguredProcessingNode& node,
     const domain::ResolvedProcessingNode& resolved,CaptureInput& input) {
         domain::ProcessingParameterView count;
-        if(domain::resolve_processing_parameter(resolved,"output_count",count)!=Status::ok)return invalid("output-count",node.id);
-        const auto* literal=std::get_if<NumericLiteral>(&count);if(!literal)return invalid("output-count-type",node.id);
+        if(graph_core::processing_values::resolve_parameter(resolved,"output_count",count)!=Status::ok)return invalid("output-count",node.id);
+        const auto* literal=std::get_if<frames::Number>(&count);if(!literal)return invalid("output-count-type",node.id);
         input.select_native_lanes=std::visit([](auto value){return value>0;},*literal);
         if(input.select_native_lanes)input.configuration["channel_count"]=0;
         if(const auto device=capture_devices.find(node.id);device!=capture_devices.end())
@@ -272,8 +275,8 @@ Status SourceIngress::configure_test_signal(const domain::ConfiguredProcessingNo
     const domain::ResolvedProcessingNode& resolved,CaptureInput& input) {
     for(const auto key:{"tones","minimum_hz","maximum_hz","amplitude","period_seconds","sweep_depth"}) {
         domain::ProcessingParameterView value;
-        if(domain::resolve_processing_parameter(resolved,key,value)!=Status::ok)return invalid("parameter-resolve",node.id,key);
-        const auto* literal=std::get_if<NumericLiteral>(&value);if(!literal)return invalid("literal-parameter-type",node.id);
+        if(graph_core::processing_values::resolve_parameter(resolved,key,value)!=Status::ok)return invalid("parameter-resolve",node.id,key);
+        const auto* literal=std::get_if<frames::Number>(&value);if(!literal)return invalid("literal-parameter-type",node.id);
         input.configuration[key]=std::visit([](auto v){return double(v);},*literal);
     }
     return Status::ok;
@@ -281,7 +284,7 @@ Status SourceIngress::configure_test_signal(const domain::ConfiguredProcessingNo
 Status SourceIngress::configure_capture_source(const domain::ConfiguredProcessingNode& node,CaptureInput& input) {
     if(const auto* params=std::get_if<domain::EndpointProcessingParameters>(&node.parameters))
         for(const auto& parameter:params->values)if(parameter.key=="source") {
-            const auto* literal=std::get_if<NumericLiteral>(&parameter.value);
+            const auto* literal=std::get_if<frames::Number>(&parameter.value);
             if(!literal)return invalid("literal-parameter-type",node.id);
             const auto selected=std::visit([](auto value){return double(value);},*literal);
             if(selected!=0 && selected!=1)return invalid("capture-source",node.id);
@@ -295,13 +298,13 @@ void SourceIngress::retain_capture_state(CaptureInput& input) {
             previous.lane==input.lane && previous.source_lanes==input.source_lanes &&
             previous.select_native_lanes==input.select_native_lanes &&
             (previous.configuration==input.configuration || input.source==AudioSourceKind::TestSignal) &&
-            same_contract(previous.owned.view(),input.owned.view());
+            frames::same_contract(frames::describe(previous.owned),frames::describe(input.owned));
     });
     if(prior!=inputs.end()) {
         auto configuration=input.configuration;input=*prior;input.configuration=std::move(configuration);
     } else if(const auto token=source_tokens.find(input.node);token!=source_tokens.end())
         input.producer_epoch=state.epoch+token->second;
-    const auto rebound=input.owned.view();input.contract=std::get<NumericContract>(rebound);
+    input.contract=std::get<frames::NumericContract>(frames::describe(input.owned));
 }
 void SourceIngress::commit(Staged&& staged) {
     working_capture_bytes=staged.capture_bytes;
@@ -325,15 +328,15 @@ Status DeliveryHub::stage(const domain::NumericProcessingGraph& graph,const doma
         }
     return Status::ok;
 }
-void DeliveryHub::stage_history_port(const std::shared_ptr<NumericDeliveryContext>& context,const DataContract& data,Staged& staged) {
+void DeliveryHub::stage_history_port(const std::shared_ptr<NumericDeliveryContext>& context,const frames::DataContract& data,Staged& staged) {
     // NumberAccumulator publishes a one-dimensional History; unlike an
     // ordinary vector, it must be queryable as an owning history snapshot.
-    if(const auto* numeric=std::get_if<NumericContract>(&data);numeric &&
-       (numeric->shape.rank==Rank::Matrix ||
-        (numeric->semantic==Semantic::History && numeric->shape.rank==Rank::Vector))) {
+    if(const auto* numeric=std::get_if<frames::NumericContract>(&data);numeric &&
+       (numeric->shape.rank==frames::Rank::Matrix ||
+        (numeric->semantic==frames::Semantic::History && numeric->shape.rank==frames::Rank::Vector))) {
         const auto prior=history_ordinals.find(context->endpoint);
         const auto old=contexts.find(context->endpoint);
-        const bool compatible=old!=contexts.end() && same_contract(old->second->contract.view(),data);
+        const bool compatible=old!=contexts.end() && old->second->contract.matches(context->contract);
         staged.history_ordinals_candidate.emplace(context->endpoint,!compatible || prior==history_ordinals.end()?0:prior->second);
         auto cached=latest_matrices.find(context->endpoint);DeliveredNumericFrame retained;
         if(compatible && cached!=latest_matrices.end()){retained=cached->second;retained.context=context;}
@@ -343,14 +346,14 @@ void DeliveryHub::stage_history_port(const std::shared_ptr<NumericDeliveryContex
 void DeliveryHub::stage_port(const domain::NumericProcessingGraph& graph,const domain::ConfiguredProcessingNode& node,
                              const domain::ProcessingPort& port,Staged& staged) {
     auto context=std::make_shared<NumericDeliveryContext>();
-    context->endpoint={graph.graph_id,node.id,port.direction,port.id};
-    context->contract=port.contract;context->retention_owner=retention_arenas;
-    const auto data=port.contract.view();
+    context->endpoint={graph.graph_id,node.id,pipeline::PortDirection(port.direction),port.id};
+    context->contract=pipeline::own_session_contract(port.contract);context->retention_owner=retention_arenas;
+    const auto data=frames::describe(port.contract);
     stage_history_port(context,data,staged);
     const auto pending=delivery_gaps.find(context->endpoint);
     const auto old_context=contexts.find(context->endpoint);
     staged.delivery_gaps_candidate.emplace(context->endpoint,pending!=delivery_gaps.end()&&pending->second&&
-        old_context!=contexts.end()&&same_contract(old_context->second->contract.view(),data));
+        old_context!=contexts.end()&&old_context->second->contract.matches(context->contract));
     staged.contexts_candidate.emplace(context->endpoint,std::move(context));
 }
 Status DeliveryHub::assign_wled_address(domain::NodeId id,const char* key,std::string_view text,WledOutput& output) {
@@ -362,7 +365,7 @@ Status DeliveryHub::assign_wled_address(domain::NodeId id,const char* key,std::s
 Status DeliveryHub::assign_wled_parameter(domain::NodeId id,const char* key,const domain::ProcessingParameterView& value,WledOutput& output,std::uint32_t& cadence) {
         if(const auto* text=std::get_if<std::string_view>(&value)) {
             return assign_wled_address(id,key,*text,output);
-        } else if(const auto* number=std::get_if<NumericLiteral>(&value)) {
+        } else if(const auto* number=std::get_if<frames::Number>(&value)) {
             const auto numeric_value=std::visit([](auto item){return std::uint32_t(item);},*number);
             if(std::string_view(key)=="port")output.port=quint16(numeric_value);else cadence=numeric_value;
         } else return invalid("WLED-parameter-type",id,key);
@@ -372,7 +375,7 @@ Status DeliveryHub::configure_wled_output(const domain::ConfiguredProcessingNode
     const domain::ResolvedProcessingNode& resolved,WledOutput& output,std::uint32_t& cadence) {
     for(const auto key:{"destination","interface","port","cadence_ms"}) {
         domain::ProcessingParameterView value;
-        if(domain::resolve_processing_parameter(resolved,key,value)!=Status::ok)return invalid("parameter-resolve",node.id,key);
+        if(graph_core::processing_values::resolve_parameter(resolved,key,value)!=Status::ok)return invalid("parameter-resolve",node.id,key);
         const auto status=assign_wled_parameter(node.id,key,value,output,cadence);
         if(status!=Status::ok)return status;
     }
@@ -380,7 +383,7 @@ Status DeliveryHub::configure_wled_output(const domain::ConfiguredProcessingNode
 }
 Status DeliveryHub::stage_wled(const domain::ConfiguredProcessingNode& node,
                                const domain::ResolvedProcessingNode& resolved,Staged& staged) {
-    WledOutput output;std::uint32_t cadence=17;
+    WledOutput output;std::uint32_t cadence=graph_core::WledOutput::default_cadence_ms;
     const auto status=configure_wled_output(node,resolved,output,cadence);
     if(status!=Status::ok)return status;
     output.policy.set_cadence(cadence);

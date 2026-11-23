@@ -164,17 +164,58 @@ private:
     }
     CommonArrayGeometry geometry_;CorrelationConfig config_;std::vector<float> left_,right_,output_;
 };
+bool matches_backend(const FourierBackendFactory* factory,std::string_view id) noexcept {
+    return factory && factory->id() && factory->id()==id;
+}
+const FourierBackendFactory* find_inverse_backend(const dataflow_runtime::NumericOperationProfile& profile,std::string_view id) noexcept {
+    if(matches_backend(profile.fourier_backend,id))return profile.fourier_backend;
+    for(const auto& factory:profile.additional_fourier_backends)
+        if(matches_backend(factory.get(),id))return factory.get();
+    return nullptr;
+}
+bool inverse_backend(const dataflow_runtime::NumericOperationNodeView& node,const dataflow_runtime::NumericOperationProfile& profile,
+    const FourierBackendFactory*& selected) noexcept {
+    selected=nullptr;domain::ProcessingParameterView value;
+    if(dataflow_runtime::resolve_numeric_operation_parameter(node,"backend_id",value)!=Status::ok)return false;
+    const auto* id=std::get_if<std::string_view>(&value);
+    if(!id)return false;
+    if(id->empty())return true;
+    selected=find_inverse_backend(profile,*id);
+    return selected!=nullptr;
+}
+FourierBackendRequest inverse_request(std::size_t size) noexcept {return {size,FourierBackendTransform::ComplexInverse};}
+bool charge_backend(domain::ProcessingResources& resources,FourierBackendResources backend) noexcept {
+    return prepared_storage::add_bytes(resources.payload_bytes,backend.shared_bytes) &&
+        prepared_storage::add_bytes(resources.stack_bytes,backend.hot_stack_bytes);
+}
 class Inverse final:public CommonKernel<Inverse> {
 public:
-    bool prepare(const dataflow_runtime::NumericOperationNodeView& n){
-        if(!paired_arrays(n,geometry_) || !integer(n,"fft_size",512,size_) || size_!=geometry_.width() || !kernel_.prepare(size_))return false;
+    bool prepare(const dataflow_runtime::NumericOperationNodeView& n,const dataflow_runtime::NumericOperationProfile& profile){
+        const FourierBackendFactory* factory=nullptr;
+        if(!paired_arrays(n,geometry_) || !integer(n,"fft_size",512,size_) || size_!=geometry_.width() ||
+           !inverse_backend(n,profile,factory) || !prepare_transform(factory))return false;
         real_.resize(size_);imaginary_.resize(size_);output_.resize(size_*2);return true;
     }
-    std::size_t workspace_bytes() const noexcept override {return (real_.capacity()+imaginary_.capacity()+output_.capacity())*sizeof(float)+kernel_.workspace_bytes();}
+    std::size_t workspace_bytes() const noexcept override {
+        return (real_.capacity()+imaginary_.capacity()+output_.capacity()+staging_.capacity())*sizeof(float)+
+            kernel_.workspace_bytes()+backend_.workspace_bytes();
+    }
+    bool owned_resources(domain::ProcessingResources& out) const noexcept override {
+        return CommonOperation::owned_resources(out) && charge_backend(out,backend_.resources());
+    }
 private:
+    bool prepare_transform(const FourierBackendFactory* factory) {
+        if(!factory)return kernel_.prepare(size_);
+        if(!backend_.prepare(inverse_request(size_),*factory))return false;
+        staging_.resize(2*size_);return true;
+    }
+    bool transform() noexcept {
+        if(backend_.ready())return backend_.process_split(real_,imaginary_,staging_,output_);
+        return kernel_.process(real_,imaginary_,output_,true);
+    }
     bool row(std::span<const NumericOperationInput> in,std::span<NumericOperationOutput> out,std::size_t at) noexcept {
         if(!common_array_read(in[0].value,at,real_,geometry_) || !common_array_read(in[1].value,at,imaginary_,geometry_) ||
-           !kernel_.process(real_,imaginary_,output_,true))return false;
+           !transform())return false;
         for(std::size_t i=0;i<size_;++i){real_[i]=output_[2*i];imaginary_[i]=output_[2*i+1];}
         return common_array_write(out[0].value,at,real_,geometry_) && common_array_write(out[1].value,at,imaginary_,geometry_);
     }
@@ -184,7 +225,9 @@ private:
         for(std::size_t at=0;at<common_array_rows(in[0].value,geometry_);++at)if(!row(in,out,at))return false;
         return true;
     }
-    CommonArrayGeometry geometry_;std::size_t size_=0;PreparedFourierTransform kernel_;std::vector<float> real_,imaginary_,output_;
+    CommonArrayGeometry geometry_;std::size_t size_=0;
+    PreparedFourierTransform kernel_;PreparedFourierBackend backend_;
+    std::vector<float> real_,imaginary_,output_,staging_;
 };
 struct ClampConfig {CommonArrayGeometry geometry;float minimum=0,maximum=std::numeric_limits<float>::max();};
 bool clamp_config(const dataflow_runtime::NumericOperationNodeView& node,ClampConfig& config) noexcept {
@@ -258,11 +301,21 @@ domain::ProcessingSupport correlation_support(const dataflow_runtime::NumericOpe
        !prepared_storage::add_array(bytes,config.lags,sizeof(float)) || !array_output(n,0,output_width(geometry,config.lags)))return {};
     common_resources(n,p,sizeof(Correlation),bytes,support);return support;
 }
+bool inverse_transform_storage(std::size_t size,const FourierBackendFactory* factory,std::size_t& bytes,
+    FourierBackendResources& backend) noexcept {
+    if(!factory)return PreparedFourierTransform::storage_bytes(size,bytes);
+    if(!PreparedFourierBackend::query(inverse_request(size),*factory,backend))return false;
+    bytes=backend.cold_peak_bytes;
+    return prepared_storage::add_array(bytes,size,2*sizeof(float));
+}
 domain::ProcessingSupport inverse_support(const dataflow_runtime::NumericOperationNodeView& n,const dataflow_runtime::NumericOperationProfile& p,CommonArrayGeometry geometry) noexcept {
-    std::size_t fft=0,bytes=0;domain::ProcessingSupport support;
-    if(!integer(n,"fft_size",512,fft) || fft!=geometry.width() || !PreparedFourierTransform::storage_bytes(fft,bytes) ||
-       !prepared_storage::add_array(bytes,fft,4*sizeof(float)) || !array_output(n,0,geometry) || !array_output(n,1,geometry))return {};
-    common_resources(n,p,sizeof(Inverse),bytes,support);return support;
+    const FourierBackendFactory* factory=nullptr;
+    FourierBackendResources backend;std::size_t fft=0,bytes=0;domain::ProcessingSupport support;
+    if(!integer(n,"fft_size",512,fft) || fft!=geometry.width() || !inverse_backend(n,p,factory) ||
+       !inverse_transform_storage(fft,factory,bytes,backend) || !prepared_storage::add_array(bytes,fft,4*sizeof(float)) ||
+       !array_output(n,0,geometry) || !array_output(n,1,geometry) ||
+       !common_resources(n,p,sizeof(Inverse),bytes,support) || !charge_backend(support.resources,backend))return {};
+    return support;
 }
 
 domain::ProcessingSupport element_support(const dataflow_runtime::NumericOperationNodeView& n,const dataflow_runtime::NumericOperationProfile& p) noexcept {
@@ -294,7 +347,6 @@ template<class T> PreparedCommon make(const dataflow_runtime::NumericOperationNo
 PreparedCommon prepare_value_filters(const dataflow_runtime::NumericOperationNodeView& n) {
     if(n.kind=="SameConvolution")return contract(n,domain::PortDirection::Input,0)->dtype==DType::Float64?make<Convolution<double>>(n):make<Convolution<float>>(n);
     if(n.kind=="DirectCorrelation")return make<Correlation>(n);
-    if(n.kind=="InverseFourier")return make<Inverse>(n);
     return {};
 }
 
@@ -309,7 +361,11 @@ PreparedCommon prepare_element_values(const dataflow_runtime::NumericOperationNo
 }
 }
 
-PreparedCommon prepare_common_values(const dataflow_runtime::NumericOperationNodeView& n){
+PreparedCommon prepare_common_values(const dataflow_runtime::NumericOperationNodeView& n,const dataflow_runtime::NumericOperationProfile& profile){
+    if(n.kind=="InverseFourier"){
+        auto result=std::make_unique<Inverse>();
+        return result->prepare(n,profile)?std::move(result):nullptr;
+    }
     if(n.kind=="TemporalFrameSequence")return prepare_temporal_frame_sequence(n);
     if(n.kind=="FeatureAggregate")return prepare_feature_aggregate(n);
     return prepare_element_values(n);

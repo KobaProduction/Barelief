@@ -3,8 +3,8 @@
 ## Входная карта AI Agent Workflow
 
 - При входе в рабочий чат прочитайте базовую карту
-  [AI Agent Workflow / AGENTS.md](https://github.com/ArthurKoba/ai-agent-workflow/blob/93d5e3eebd3b693c33930a3127e168e48cdd4143/AGENTS.md)
-  и [карту навыков](https://github.com/ArthurKoba/ai-agent-workflow/blob/93d5e3eebd3b693c33930a3127e168e48cdd4143/skills/README.md).
+  [AI Agent Workflow / AGENTS.md](https://github.com/ArthurKoba/ai-agent-workflow/blob/0571a353fb3a49c126f801fa2a0b830b2c738d87/AGENTS.md)
+  и [карту навыков](https://github.com/ArthurKoba/ai-agent-workflow/blob/0571a353fb3a49c126f801fa2a0b830b2c738d87/skills/README.md).
   Выбирайте навыки по деятельности; не загружайте всю библиотеку, account/project
   prompt templates и профильные навыки без необходимости. Выбранный обязательный
   файл читайте полностью; уже прочитанную редакцию в том же чате не повторяйте.
@@ -39,8 +39,8 @@
   `initial_instructions` и активируйте текущий проект. Для всего checkout
   используйте один общий сервер и C++ language server с отдельными клиентскими
   сессиями; не запускайте сервер и индексатор для каждого чата или агента.
-  Подключение `serena_barelief` в `.codex/config.toml` по умолчанию отключено;
-  включайте его только при необходимости. Явный запуск: CMake-цель `serena-mcp`
+  Подключение `serena_barelief` в `.codex/config.toml` включено и использует
+  общий HTTP endpoint `http://127.0.0.1:8766/mcp`. Явный запуск: CMake-цель `serena-mcp`
   или `scripts/start_serena.ps1`. Не держите ненужный резервный сервер работающим;
   перед остановкой учитывайте активные задачи других клиентов.
   Порядок работы описан в [руководстве инструментов](docs/reference/code-quality.md).

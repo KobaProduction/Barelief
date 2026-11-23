@@ -232,7 +232,7 @@ class Session {
     }
     void prepare() {
         validate_options(options_);QString error;
-        if(!decoder_.open(options_.input,error,dsp_kernels::ChannelPolicy::Mean))throw std::runtime_error(error.toStdString());
+        if(!decoder_.open(options_.input,error,application::frequency_analysis::ChannelPolicy::Mean))throw std::runtime_error(error.toStdString());
         result_.source_rate=decoder_.sample_rate();input_sha_=hash_file(options_.input);
         prepare_source_storage();
         if(options_.beat_graph==BeatGraph::Replay){

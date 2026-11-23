@@ -45,6 +45,5 @@ target_link_libraries(${LIB_NAME} PUBLIC
         Qt6::Core
         Qt6::Network
         Qt6::SerialPort
-        bdsp_protocol
-        BDSP
 )
+target_link_libraries(${LIB_NAME} PUBLIC BareliefCore::Core)

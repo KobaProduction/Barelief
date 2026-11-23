@@ -1,14 +1,15 @@
+#include <application/editor_contracts.h>
 #include "core_app/scheme_editor/numeric_node_operations.h"
 #include "barelief/ui_text.h"
 #include <limits>
 #include "numeric_graph_draft.h"
 #include "parameter_field_specs.h"
 namespace numeric_editor {
-using namespace domain;
-using namespace signal_contracts;
+using namespace application::editor_graph;
+using namespace application::editor_numeric;
 bool view_accepts(const QString& kind,const NumericContract& c) {return draft_view_accepts(kind.toStdString(),c);}
 namespace {
-QString processing_reason_caption(domain::ProcessingReason reason) {
+QString processing_reason_caption(application::editor_graph::ProcessingReason reason) {
     static constexpr const char* captions[]{
         "", "FFT size does not match", "Sample rate does not match",
         "Spectrum layout does not match", "Spectrum representation does not match",
@@ -21,7 +22,7 @@ QString processing_reason_caption(domain::ProcessingReason reason) {
 }
 }
 
-QString processing_reason_text(domain::ProcessingReason reason,std::string_view parameter) {
+QString processing_reason_text(application::editor_graph::ProcessingReason reason,std::string_view parameter) {
     auto result=processing_reason_caption(reason);
     if(!parameter.empty()) {
         const auto key=QString::fromUtf8(parameter.data(),qsizetype(parameter.size()));
@@ -30,7 +31,7 @@ QString processing_reason_text(domain::ProcessingReason reason,std::string_view 
     return result;
 }
 
-QString processing_diagnostic_text(const domain::ProcessingDiagnostic& diagnostic) {
+QString processing_diagnostic_text(const application::editor_graph::ProcessingDiagnostic& diagnostic) {
     static constexpr const char* messages[]{"", "Unsupported version", "Graph exceeds limits", "Invalid node", "Unknown node kind",
         "Invalid parameters", "Invalid port", "Invalid contract", "Incompatible connection", "Multiple connections to one input",
         "Missing endpoint", "Graph contains a cycle", "Unsupported operation combination", "Resource limit exceeded", "Insufficient workspace",
@@ -38,7 +39,7 @@ QString processing_diagnostic_text(const domain::ProcessingDiagnostic& diagnosti
         "Preparation value is invalid", "Preparation value is outside the allowed range"};
     const auto index=std::size_t(diagnostic.error);
     if(!index)return {};
-    const auto message=diagnostic.reason==domain::ProcessingReason::None
+    const auto message=diagnostic.reason==application::editor_graph::ProcessingReason::None
         ?ui::text(index<std::size(messages)?messages[index]:"Unsupported node settings")
         :processing_reason_caption(diagnostic.reason);
     auto result=ui::text("Node %1, port %2: %3").arg(diagnostic.node).arg(diagnostic.port).arg(message);
@@ -105,7 +106,7 @@ void append_destination_effects(const DTypeDescriptor& source,const DTypeDescrip
     if(!target.ieee)result<<destination_integer_range(target);
 }
 QString conversion_effects(DType from,DType to) {
-    if(domain::dtype_conversion_is_exact(from,to))return ui::text("Every finite source value is preserved exactly");
+    if(application::editor_graph::dtype_conversion_is_exact(from,to))return ui::text("Every finite source value is preserved exactly");
     const auto* a=dtype_descriptor(from);const auto* b=dtype_descriptor(to);if(!a || !b)return ui::text("Incompatible connection");QStringList result;
     append_destination_effects(*a,*b,result);
     result<<ui::text("Overflow is rejected or saturated according to the selected policy; no wrap");
@@ -116,7 +117,7 @@ QString conversion_policy_caption(std::uint8_t mode) {
     return mode<4?ui::text(names[mode]):ui::text("Invalid policy");
 }
 QString conversion_policy_details(std::uint8_t mode) {
-    const auto p=domain::edge_conversion_policy(mode);
+    const auto p=application::editor_graph::edge_conversion_policy(mode);
     return ui::text("Rounding")+": "+ui::text(p.rounding==Rounding::TowardZero?"Toward zero":"Nearest ties to even")+"\n"+
         ui::text("Overflow")+": "+ui::text(p.overflow==Overflow::Reject?"Reject":"Saturate")+"\n"+
         ui::text("Precision loss")+": "+ui::text(p.precision_loss==PrecisionLoss::RejectInexact?"Reject inexact":"Allow declared")+"\n"+ui::text("Nonfinite values are rejected");

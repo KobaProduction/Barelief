@@ -1,6 +1,7 @@
 #pragma once
+#include <graph_core/data_exchange.h>
+#include "frame_access.h"
 #include <pipeline/numeric_engine.h>
-#include <bdsp_protocol/numeric_control_limits.h>
 #include <domain/numeric/contracts.h>
 #include <algorithm>
 #include <array>
@@ -26,7 +27,7 @@ inline bool graph_is_basic(const domain::NumericProcessingGraph& graph,std::size
     return contract.dtype==DType::Float32&&contract.shape.rank==Rank::Vector&&contract.shape.extents[0]==ExtentBounds{size,size};
 }
 inline std::vector<EndpointIdentity> endpoints() {
-    return {{"main",1,domain::PortDirection::Output,0},{"main",2,domain::PortDirection::Output,0},{"main",3,domain::PortDirection::Input,0}};
+    return {{"main",1,pipeline::PortDirection::Output,0},{"main",2,pipeline::PortDirection::Output,0},{"main",3,pipeline::PortDirection::Input,0}};
 }
 struct Observation {
     static constexpr std::size_t retained_samples=8192;
@@ -44,7 +45,7 @@ struct Observation {
     bool valid(const DeliveredNumericFrame& delivered,const DataFrameView& frame,const NumericView* numeric) {
         if(!delivered.context||delivered.delivery!=fence){fail("public delivery context/fence");return false;}
         if(delivered.status!=Status::ok||!frame.stamp.available||!numeric){fail("unavailable numeric frame");return false;}
-        if(validate_view(frame,bdsp_protocol::numeric_control::desktop_limits().frame)!=Status::ok){fail("invalid frame shape/coordinates");return false;}
+        if(validate_view(frame,graph_core::data_exchange::desktop_limits().frame)!=Status::ok){fail("invalid frame shape/coordinates");return false;}
         if(numeric->contract->dtype!=DType::Float32||numeric->contract->shape.rank!=Rank::Vector){fail("expected Float32 vector");return false;}
         return true;
     }
@@ -87,7 +88,7 @@ struct Observation {
         return true;
     }
     bool window(const DeliveredNumericFrame& delivered,bool sink) {
-        const auto frame=delivered.frame.view();const auto numeric=std::get<NumericView>(frame.payload);
+        const auto frame=pipeline::frame_view(delivered.frame);const auto numeric=std::get<NumericView>(frame.payload);
         if(!window_geometry(numeric,frame.stamp))return true;
         if(!covered(frame.stamp))return false;
         const auto last=frame.stamp.sample_begin+std::int64_t(size)-1;
@@ -100,20 +101,20 @@ struct Observation {
         if(pending_view.frame&&window(pending_view,true))pending_view={};
     }
     void route_window(const DeliveredNumericFrame& delivered,const EndpointIdentity& endpoint) {
-        const bool sink=endpoint.node==3&&endpoint.direction==domain::PortDirection::Input;
-        if(!sink&&(endpoint.node!=2||endpoint.direction!=domain::PortDirection::Output)){fail("unexpected Window/view endpoint");return;}
+        const bool sink=endpoint.node==3&&endpoint.direction==pipeline::PortDirection::Input;
+        if(!sink&&(endpoint.node!=2||endpoint.direction!=pipeline::PortDirection::Output)){fail("unexpected Window/view endpoint");return;}
         if(!window(delivered,sink)){if(sink)pending_view=delivered;else pending_window=delivered;}
     }
     void route(const DeliveredNumericFrame& delivered,const DataFrameView& frame,const NumericView& numeric) {
         const auto& endpoint=delivered.context->endpoint;
         if(endpoint.graph_id!="main"||endpoint.port!=0){fail("unexpected endpoint identity");return;}
-        if(endpoint.node==1&&endpoint.direction==domain::PortDirection::Output){source(numeric,frame.stamp);retry_pending();return;}
+        if(endpoint.node==1&&endpoint.direction==pipeline::PortDirection::Output){source(numeric,frame.stamp);retry_pending();return;}
         route_window(delivered,endpoint);
     }
     void observe(const DeliveredNumericFrame& delivered) {
         std::lock_guard lock(mutex);if(bad)return;
         if(!delivered.frame){fail("missing owned frame");return;}
-        const auto frame=delivered.frame.view();const auto* numeric=std::get_if<NumericView>(&frame.payload);
+        const auto frame=pipeline::frame_view(delivered.frame);const auto* numeric=std::get_if<NumericView>(&frame.payload);
         if(valid(delivered,frame,numeric))route(delivered,frame,*numeric);
     }
     bool ready(){std::lock_guard lock(mutex);return bad||(windows>=3&&views>=3&&last_window==last_view);}

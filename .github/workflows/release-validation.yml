@@ -56,9 +56,22 @@ jobs:
           pattern: barelief-*-release
           merge-multiple: true
           path: ${{ runner.temp }}/barelief-release-packages
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: pc-dependencies-windows-Release
+          path: ${{ runner.temp }}/barelief-windows-dependencies
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: pc-dependencies-linux
+          path: ${{ runner.temp }}/barelief-linux-dependencies
       - name: Verify source and all package identities
         id: packages
-        run: python scripts/prepare_release.py --source . --packages "$RUNNER_TEMP/barelief-release-packages" --expected-commit "$GITHUB_SHA" --github-output "$GITHUB_OUTPUT"
+        run: >-
+          python scripts/prepare_release.py --source .
+          --packages "$RUNNER_TEMP/barelief-release-packages"
+          --windows-dependencies "$RUNNER_TEMP/barelief-windows-dependencies"
+          --linux-dependencies "$RUNNER_TEMP/barelief-linux-dependencies"
+          --expected-commit "$GITHUB_SHA" --github-output "$GITHUB_OUTPUT"
       - name: Publish immutable GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

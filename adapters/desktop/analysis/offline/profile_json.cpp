@@ -1,8 +1,8 @@
 #include "profile_codec.h"
 #include "music_archive.h"
 #include "curve_json.h"
-#include <dsp_kernels/frequency_measurements.h>
-#include <signal_contracts/spectral_calibration.h>
+#include <application/frequency_analysis.h>
+#include <graph_core/offline_analysis.h>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -16,9 +16,15 @@
 namespace desktop_analysis::offline {
 namespace {
 constexpr qsizetype max_json_bytes=1024ll*1024*1024;
-using namespace dsp_kernels;
+using namespace application::frequency_analysis;
+namespace core_analysis=graph_core::offline_analysis;
 bool resampler_mode(const QString& text,ResamplerMode& mode) {
-    return signal_contracts::parse_resampler_mode(text.toStdString(),mode);
+    return application::frequency_analysis::parse_resampler_mode(text.toStdString(),mode);
+}
+bool parse_amplitude_projection(const QString& text,SpectrumProjection& output) {
+    if(!application::frequency_analysis::parse_spectrum_projection(text.toStdString(),output))return false;
+    const auto projections=core_analysis::amplitude_spectrum_projections();
+    return std::find(projections.begin(),projections.end(),core_analysis::SpectrumProjection(output))!=projections.end();
 }
 bool number(const QJsonObject& o,const char* key,double& v) {auto x=o.value(key);if(!x.isDouble())return false;v=x.toDouble();return std::isfinite(v);}
 bool count(const QJsonObject& o,const char* key,std::size_t& v) {double n;if(!number(o,key,n)||n<0||n>1000000000000.0||std::floor(n)!=n)return false;v=std::size_t(n);return true;}
@@ -40,14 +46,14 @@ template<class T> bool valid_values(const std::vector<T>& values) {
     return std::all_of(values.begin(),values.end(),[](auto value){return std::isfinite(value) && value>=0;});
 }
 bool valid_measurement_metadata(const CompositionStatistics& t,double fallback) {
-    const auto rate=dsp_kernels::measurement_rate(t,fallback);
+    const auto rate=application::frequency_analysis::measurement_rate(t,fallback);
     const auto valid_rate=[](double r){return std::isfinite(r) && r>0 && r<=768000 && std::floor(r)==r;};
     return valid_rate(rate) && (!t.source_sample_rate || valid_rate(t.source_sample_rate)) &&
         ((!t.sample_rate && !t.source_sample_rate) || (t.sample_rate>0 && t.source_sample_rate>0)) && t.measured_max_hz<=rate/2;
 }
 bool read_rms_band(const QJsonObject& o,CompositionStatistics::RmsBand& b) {
     std::size_t index=0,frames=0;
-    if(!count(o,"index",index) || index>dsp_kernels::rms_overflow_band || !count(o,"frames",frames) ||
+    if(!count(o,"index",index) || index>application::frequency_analysis::rms_overflow_band || !count(o,"frames",frames) ||
         !number(o,"square_sum",b.square_sum))return false;
     b.index=unsigned(index);b.frames=frames;return true;
 }
@@ -57,14 +63,14 @@ bool read_band_spectra(const QJsonObject& o,CompositionStatistics::RmsBand& b,st
 bool read_rms_bands(const QJsonObject& o,CompositionStatistics& t,std::size_t bins,std::size_t& budget,ProfileArraySource* source) {
     if(o.value("version").toDouble()!=1 || !o.value("bands").isArray())return false;
     const auto bands=o.value("bands").toArray();
-    if(bands.size()>dsp_kernels::rms_overflow_band+1 || std::size_t(bands.size())>budget/sizeof(CompositionStatistics::RmsBand))return false;
+    if(bands.size()>application::frequency_analysis::rms_overflow_band+1 || std::size_t(bands.size())>budget/sizeof(CompositionStatistics::RmsBand))return false;
     budget-=std::size_t(bands.size())*sizeof(CompositionStatistics::RmsBand);t.rms_statistics_version=1;
     for(const auto& value:bands){
         CompositionStatistics::RmsBand band;
         if(!value.isObject() || !read_rms_band(value.toObject(),band) || !read_band_spectra(value.toObject(),band,bins,budget,source))return false;
         t.rms_bands.push_back(std::move(band));
     }
-    return dsp_kernels::valid_rms_bands(t);
+    return application::frequency_analysis::valid_rms_bands(t);
 }
 bool read_measurements(const QJsonObject& o,CompositionStatistics& t,std::size_t bins,std::size_t& budget,ProfileArraySource* source) {
     if(o.contains("analysis")){
@@ -75,7 +81,7 @@ bool read_measurements(const QJsonObject& o,CompositionStatistics& t,std::size_t
     return !o.contains("rms_statistics") || read_rms_bands(o.value("rms_statistics").toObject(),t,bins,budget,source);
 }
 bool valid_composition(const CompositionStatistics& track,std::size_t bins) {
-    if(!dsp_kernels::valid_rms_bands(track))return false;
+    if(!application::frequency_analysis::valid_rms_bands(track))return false;
     if(track.quiet_frames>track.active_frames || track.digital_silence_frames>track.frames-track.active_frames ||
         !std::isfinite(track.quiet_rms) || track.quiet_rms<0 || !std::isfinite(track.measured_max_hz) || track.measured_max_hz<0 ||
         !std::isfinite(track.minimum_frame_rms) || track.minimum_frame_rms<0 ||
@@ -89,7 +95,7 @@ bool valid_composition(const CompositionStatistics& track,std::size_t bins) {
 }
 bool valid_preview(const SpectrogramPreview& image,const CompositionStatistics& track,const ProfileCompatibility& frontend,std::size_t bins) {
     if(image.rows>2048 || image.bands<1 || image.bands>2048 || image.bands>bins || image.values.size()!=image.rows*image.bands)return false;
-    const auto rate=dsp_kernels::measurement_rate(track,frontend.sample_rate);
+    const auto rate=application::frequency_analysis::measurement_rate(track,frontend.sample_rate);
     if(image.source!=QString::fromStdString(track.source) || image.sample_rate!=rate || image.bin_hz!=rate/frontend.fft_size || image.duration_seconds!=double(track.samples)/rate)return false;
     return valid_values(image.values) && valid_preview_coordinates(image);
 }
@@ -162,7 +168,7 @@ class ProfileDecoder {
     bool resampler(const QJsonObject& metadata){
         const auto object=metadata.value("resampler").toObject();std::size_t quality=0,design=0;
         auto& c=frontend();
-        if(!resampler_mode(object.value("mode").toString(),c.resampler_mode) || !count(object,"quality",quality) || quality>10 || !count(object,"design_version",design) || design!=PreparedResampler::design_version)return fail("Missing or unsupported resampler provenance",ProfileReadIssue::Resampler,"resampler");
+        if(!resampler_mode(object.value("mode").toString(),c.resampler_mode) || !count(object,"quality",quality) || quality>10 || !count(object,"design_version",design) || design!=core_analysis::resampler_design_version)return fail("Missing or unsupported resampler provenance",ProfileReadIssue::Resampler,"resampler");
         c.resampler_quality=unsigned(quality);c.resampler_design_version=std::uint32_t(design);return true;
     }
     bool channels(const QJsonObject& metadata){
@@ -178,7 +184,8 @@ class ProfileDecoder {
     bool projection(const QJsonObject& metadata){
         auto& c=frontend();
         if(!parse_window_function(metadata.value("window").toString().toStdString(),c.window))return fail("Unknown window",ProfileReadIssue::Window,"window_function");
-        if(!parse_spectrum_projection(metadata.value("spectrum").toString().toStdString(),c.projection.representation) || !is_amplitude_spectrum_projection(c.projection.representation))return fail("Unsupported spectrum",ProfileReadIssue::Representation,"representation");
+        if(!parse_amplitude_projection(metadata.value("spectrum").toString(),c.projection.representation))
+            return fail("Unsupported spectrum",ProfileReadIssue::Representation,"representation");
         const auto normalization=metadata.value("normalization").toString();
         if(normalization=="one_sided_window_corrected_v1")c.projection.compensate=true;
         else if(normalization=="raw_rfft_v1")c.projection.compensate=false;
@@ -247,7 +254,7 @@ class ProfileDecoder {
     template<class T> bool coefficient_vector(const char* key,std::vector<T>& output,std::size_t bins) {
         if(!coefficient_payload(source_.value(QString::fromUtf8(key)),key,output,bins))return false;
         if constexpr(std::is_same_v<T,float>){
-            if(!std::all_of(output.begin(),output.end(),[](float value){return signal_contracts::valid_profile_gain(value);}))return fail("Invalid gain value",ProfileReadIssue::GainValue,key);
+            if(!std::all_of(output.begin(),output.end(),[](float value){return application::frequency_analysis::valid_profile_gain(value);}))return fail("Invalid gain value",ProfileReadIssue::GainValue,key);
         }
         return true;
     }
@@ -268,7 +275,7 @@ class ProfileDecoder {
     bool preview(const QJsonObject& track,const CompositionStatistics& statistics){
         if(!track.contains("preview")){candidate_.previews.emplace_back();return true;}
         const auto object=track.value("preview").toObject();SpectrogramPreview image;
-        const auto rate=dsp_kernels::measurement_rate(statistics,frontend().sample_rate);
+        const auto rate=application::frequency_analysis::measurement_rate(statistics,frontend().sample_rate);
         if(!count(object,"rows",image.rows) || !count(object,"bands",image.bands) || image.rows<1 || image.rows>2048 || image.bands<1 || image.bands>2048 || image.bands>frontend().fft_size/2+1 || !number(object,"duration_seconds",image.duration_seconds) || image.duration_seconds!=double(statistics.samples)/rate || object.value("frequency_reduction").toString()!="mean_contiguous_fft_bins")return fail("Invalid composition preview");
         image.source=track.value("source").toString();image.sample_rate=rate;image.bin_hz=image.sample_rate/frontend().fft_size;
         if(!preview_values(object,image))return false;

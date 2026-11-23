@@ -46,7 +46,7 @@ ComparisonInput::ComparisonInput(const QString& wav,double synthetic_seconds,dou
         intended_=limit_=std::uint64_t(std::ceil(synthetic_seconds*rate_));return;
     }
     const auto info=inspect_wave_input(wav);decoder_=std::make_unique<desktop_analysis::offline::AudioDecoder>();QString error;
-    require(decoder_->open(wav,error,dsp_kernels::ChannelPolicy::Mean),"Cannot decode comparison WAV");
+    require(decoder_->open(wav,error,application::frequency_analysis::ChannelPolicy::Mean),"Cannot decode comparison WAV");
     rate_=decoder_->sample_rate();intended_=decoder_->length();limit_=intended_;
     require(rate_==info.sample_rate && intended_==info.frames && rate_ && intended_,"Comparison WAV metadata mismatch");
     if(maximum_seconds>0)limit_=std::min(limit_,std::uint64_t(std::ceil(maximum_seconds*rate_)));

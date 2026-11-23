@@ -747,20 +747,20 @@ void MainWindow::bind_workspace_position_changes(SettingsWidget* settings_widget
     });
 }
 
-void MainWindow::bind_editor_graph_navigation(SchemeEditorWidget *editor) {
+void MainWindow::rename_graph_node(int node) {
+    auto* dock=graph_dock(node);
+    if(!dock){open_graph_node(node);dock=graph_dock(node);}
+    if(dock)request_graph_rename(dock);
+}
+void MainWindow::bind_editor_graph_navigation(SchemeEditorWidget* editor) {
+    connect(editor,&SchemeEditorWidget::numeric_draft_changed,this,&MainWindow::refresh_view_axis_options);
     connect(editor,&SchemeEditorWidget::graph_view_requested,this,&MainWindow::open_graph_node);
-    connect(editor,&SchemeEditorWidget::graph_rename_requested,this,[this](int node) {
-        auto* dock=graph_dock(node);
-        if(!dock){open_graph_node(node);dock=graph_dock(node);}
-        if(dock)request_graph_rename(dock);
-    });
+    connect(editor,&SchemeEditorWidget::graph_rename_requested,this,&MainWindow::rename_graph_node);
     connect(editor,&SchemeEditorWidget::graph_open_requested,this,&MainWindow::add_graph_node);
-    editor->set_graph_menu_provider([this](int node,QMenu *menu) { populate_graph_menu(node,menu); });
+    editor->set_graph_menu_provider([this](int node,QMenu* menu){populate_graph_menu(node,menu);});
     editor->set_preset_presentation_provider([this]{return capture_preset_presentation();});
     connect(editor,&SchemeEditorWidget::preset_presentation_requested,this,&MainWindow::restore_preset_presentation);
-    if(auto *presets=editor->findChild<QToolButton *>("pipelinePresets")) {
-        presets->hide(); // Added to the shared upper navigation bar by the constructor.
-    }
+    if(auto* presets=editor->findChild<QToolButton*>("pipelinePresets"))presets->hide();
 }
 
 bool MainWindow::restore_serialized_workspace(const UIApplicationConfig& saved_ui) {

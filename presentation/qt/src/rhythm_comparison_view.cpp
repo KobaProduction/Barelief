@@ -154,7 +154,7 @@ void RhythmComparisonView::showEvent(QShowEvent* event){QDialog::showEvent(event
 void RhythmComparisonView::hideEvent(QHideEvent* event){subscribe(false);QDialog::hideEvent(event);}
 void RhythmComparisonView::accept_output(Location location,const pipeline::DeliveredNumericFrame& frame) {
     const auto [method,output]=location;
-    if(frame.frame && frame.frame.view().stamp.sequence>0)method_receipts_[method]=true;
+    if(frame.frame && frame.frame.stamp().sequence>0)method_receipts_[method]=true;
     auto value=rhythm_comparison_value(frame,catalog_.methods[method].outputs[output],clock_.elapsed());
     if(catalog_.methods[method].outputs[output].snapshot.node>=0) {
         stage_snapshot(location,std::move(value));return;
@@ -194,7 +194,7 @@ bool RhythmComparisonView::source_endpoint(const pipeline::EndpointIdentity& end
 }
 bool RhythmComparisonView::observe_source(const pipeline::DeliveredNumericFrame& frame) {
     if(!frame.frame || !source_endpoint(frame.context->endpoint))return true;
-    const auto stamp=frame.frame.view().stamp;
+    const auto stamp=frame.frame.stamp();
     const auto event=source_fence_.observe(stamp);
     if(event==RhythmComparisonSourceFence::Event::Stale)return false;
     if(event==RhythmComparisonSourceFence::Event::Reset){clear_values();source_fence_.observe(stamp);}

@@ -1,0 +1,1 @@
+include_rules = ['-dsp_kernels', '-signal_contracts', '-bdsp_protocol', '-wled_protocol', '-BDSP', '-graph_core/detail']

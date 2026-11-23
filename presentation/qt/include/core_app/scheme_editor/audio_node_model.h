@@ -1,10 +1,10 @@
 #pragma once
+#include <application/editor_contracts.h>
 #include <QtNodes/NodeDelegateModel>
 #include <QPointer>
 #include <QLabel>
 #include <QJsonArray>
 #include "pipeline/engine_models.h"
-#include <domain/processing_contracts.h>
 #include <optional>
 #include <span>
 class NodePreviewCard;
@@ -26,8 +26,8 @@ public:
     QString operation_summary() const;
     QString stream_name(unsigned) const;
     unsigned grouped_channels(QtNodes::PortType) const;
-    std::optional<domain::ConfigurationRole> configuration_role(QtNodes::PortType,QtNodes::PortIndex) const;
-    QtNodes::PortIndex configuration_port(QtNodes::PortType,domain::ConfigurationRole) const;
+    std::optional<application::editor_graph::ConfigurationRole> configuration_role(QtNodes::PortType,QtNodes::PortIndex) const;
+    QtNodes::PortIndex configuration_port(QtNodes::PortType,application::editor_graph::ConfigurationRole) const;
     unsigned int nPorts(QtNodes::PortType type) const override;
     QtNodes::NodeDataType dataType(QtNodes::PortType type, QtNodes::PortIndex) const override;
     bool portCaptionVisible(QtNodes::PortType, QtNodes::PortIndex) const override { return true; }
@@ -38,8 +38,8 @@ public:
     QJsonObject save() const override;
     void load(const QJsonObject &json) override;
     struct DiagnosticPreview {
-        domain::PortDirection direction=domain::PortDirection::Output;
-        domain::PortId port=0;
+        application::editor_graph::PortDirection direction=application::editor_graph::PortDirection::Output;
+        application::editor_graph::PortId port=0;
         bool available=false;
         QString count_source="Values", exact_value, description, failure;
         std::int64_t timestamp_ticks=0;
@@ -50,20 +50,20 @@ public:
     bool preview(const pipeline::DeliveredNumericHistoryRow&);
     bool preview_history_snapshot(const pipeline::DeliveredNumericFrame&,std::uint64_t ordinal,std::uint64_t filled_count);
     void clear_preview();
-    QString diagnostic_failure(domain::PortDirection,domain::PortId) const;
+    QString diagnostic_failure(application::editor_graph::PortDirection,application::editor_graph::PortId) const;
     void set_preview_activity(const QString& status_key);
     void set_processing_activity(bool measured,bool active,double calls_hz);
     bool processing_measured() const {return _activity_measured;}
     bool processing_active() const {return _activity_active;}
     QWidget *parameter_widget(QWidget *parent = nullptr);
     NodeParameterModel* parameter_model() const { return _parameters; }
-    void set_admission_limits(std::optional<domain::ProcessingAdmissionLimits>);
+    void set_admission_limits(std::optional<application::editor_graph::ProcessingAdmissionLimits>);
     QWidget *preview_widget(QWidget *parent = nullptr,bool compact=false);
-    const domain::ConfiguredProcessingNode* numeric_node() const { return _numeric ? &*_numeric : nullptr; }
+    const application::editor_graph::ConfiguredProcessingNode* numeric_node() const { return _numeric ? &*_numeric : nullptr; }
     bool numeric_mode() const { return _numeric.has_value() || !_numeric_load_error.isEmpty(); }
     QString numeric_load_error() const { return _numeric_load_error; }
-    void set_numeric_node(const domain::ConfiguredProcessingNode&);
-    void set_numeric_edit_handler(std::function<bool(const domain::ConfiguredProcessingNode&)> handler) { _numeric_edit=std::move(handler); }
+    void set_numeric_node(const application::editor_graph::ConfiguredProcessingNode&);
+    void set_numeric_edit_handler(std::function<bool(const application::editor_graph::ConfiguredProcessingNode&)> handler) { _numeric_edit=std::move(handler); }
     QJsonObject presentation() const { return _presentation; }
     static bool valid_presentation(const QJsonObject&);
     void set_presentation(const QJsonObject&);
@@ -73,16 +73,16 @@ public:
     void set_dc_connections_visible(bool);
     QWidget* scalar_inputs_widget(QWidget* parent=nullptr,bool inline_form=false);
     bool add_scalar_input();
-    bool remove_scalar_input(domain::PortId);
-    bool edit_scalar_input_name(domain::PortId,const QString&);
-    bool set_scalar_input_enabled(domain::PortId,bool);
-    void set_scalar_topology_handler(std::function<bool(const domain::ConfiguredProcessingNode&,const QJsonObject&)> handler){_scalar_topology_edit=std::move(handler);}
+    bool remove_scalar_input(application::editor_graph::PortId);
+    bool edit_scalar_input_name(application::editor_graph::PortId,const QString&);
+    bool set_scalar_input_enabled(application::editor_graph::PortId,bool);
+    void set_scalar_topology_handler(std::function<bool(const application::editor_graph::ConfiguredProcessingNode&,const QJsonObject&)> handler){_scalar_topology_edit=std::move(handler);}
     bool parameter_on_block(const QString&) const;
     bool set_parameter_on_block(const QString&,bool);
-    domain::PortId port_id(QtNodes::PortType,QtNodes::PortIndex) const;
-    QtNodes::PortIndex port_index(QtNodes::PortType,domain::PortId) const;
-    domain::PortId selected_input() const;
-    bool select_input(domain::PortId);
+    application::editor_graph::PortId port_id(QtNodes::PortType,QtNodes::PortIndex) const;
+    QtNodes::PortIndex port_index(QtNodes::PortType,application::editor_graph::PortId) const;
+    application::editor_graph::PortId selected_input() const;
+    bool select_input(application::editor_graph::PortId);
     void populate_selector_menu(QMenu*);
     std::vector<QtNodes::PortIndex> visual_port_order(QtNodes::PortType) const;
     void set_presentation_edit_handler(std::function<bool(const QJsonObject&)> handler) { _presentation_edit=std::move(handler); }
@@ -105,8 +105,8 @@ protected:
     bool eventFilter(QObject *object, QEvent *event) override;
 private:
     NodeParameterModel* _parameters=nullptr;
-    AudioNodeModel(QString kind,std::optional<domain::ConfiguredProcessingNode> initial,
-                   QString caption_key,QString source_library,std::span<const domain::ParameterDescriptor>);
+    AudioNodeModel(QString kind,std::optional<application::editor_graph::ConfiguredProcessingNode> initial,
+                   QString caption_key,QString source_library,std::span<const application::editor_graph::ParameterDescriptor>);
     QString _kind;
     QString _research_caption_key,_source_library;
     QPointer<QWidget> _widget;
@@ -117,33 +117,35 @@ private:
     std::vector<DiagnosticPreview> _diagnostics;
     QString _preview_activity;
     QString _diagnostic_error_key;
-    std::optional<domain::ConfiguredProcessingNode> _numeric;
-    std::optional<domain::ProcessingAdmissionLimits> _admission_limits;
+    std::optional<application::editor_graph::ConfiguredProcessingNode> _numeric;
+    std::optional<application::editor_graph::ProcessingAdmissionLimits> _admission_limits;
     QString _numeric_load_error, _rejected_numeric_snapshot;
-    std::function<bool(const domain::ConfiguredProcessingNode&)> _numeric_edit;
+    std::function<bool(const application::editor_graph::ConfiguredProcessingNode&)> _numeric_edit;
     QJsonObject _presentation;
     bool _dc_connections_visible=false;
-    unsigned visible_numeric_ports(QtNodes::PortType,const domain::ConfiguredProcessingNode&) const;
+    unsigned visible_numeric_ports(QtNodes::PortType,const application::editor_graph::ConfiguredProcessingNode&) const;
     void update_dc_visibility(bool shown,bool connected);
     void publish_dc_port_visibility(unsigned before,unsigned after,bool shown,bool connected);
     std::function<bool(const QJsonObject&)> _presentation_edit;
-    std::function<bool(const domain::ConfiguredProcessingNode&,const QJsonObject&)> _scalar_topology_edit;
+    std::function<bool(const application::editor_graph::ConfiguredProcessingNode&,const QJsonObject&)> _scalar_topology_edit;
     QJsonObject _adapter;
     std::function<bool(const QJsonObject&)> _adapter_edit;
     std::function<QJsonArray(int,QString*)> _capture_device_provider;
     using PortLabelEdits=std::vector<std::pair<QString,QLineEdit*>>;
     void edit_port_contracts(QWidget*);
     void edit_port_labels(QWidget*);
-    std::pair<QString,QLineEdit*> port_label_editor(QWidget*,QtNodes::PortType,domain::PortId) const;
+    std::pair<QString,QLineEdit*> port_label_editor(QWidget*,QtNodes::PortType,application::editor_graph::PortId) const;
     PortLabelEdits append_port_label_editors(QFormLayout*) const;
     void apply_port_labels(const PortLabelEdits&);
     QWidget* numeric_inspector(QWidget*);
+    void append_view_axis_editors(QVBoxLayout*,QWidget*);
+    void append_view_axis_editor(QFormLayout*,QWidget*,const char*,const char*,double,int,double);
     QWidget* numeric_parameter_widget(QWidget* parent,bool inline_form=false);
     QWidget* selector_parameter_widget(QWidget* parent,QWidget* form);
     QWidget* scalar_parameter_widget(QWidget* parent,QWidget* form,bool inline_form);
     bool can_add_configured_input() const;
     bool add_configured_input();
-    bool remove_configured_input(domain::PortId);
+    bool remove_configured_input(application::editor_graph::PortId);
     void append_stream_menu(QMenu*);
     void append_input_menu(QMenu*);
     void append_filter_state_menu(QMenu*);
@@ -155,11 +157,11 @@ private:
     QWidget* stream_names_widget(QWidget*);
     void rebuild_scalar_inputs(QWidget*,bool);
     void bind_scalar_input_updates(QWidget*,bool);
-    void append_scalar_input(QVBoxLayout*,domain::PortId,const QJsonObject&,bool);
+    void append_scalar_input(QVBoxLayout*,application::editor_graph::PortId,const QJsonObject&,bool);
     void append_scalar_input_action(QVBoxLayout*,bool);
-    void replace_port_side(QtNodes::PortType,const domain::ConfiguredProcessingNode&);
-    void publish_numeric_change(const std::optional<domain::ConfiguredProcessingNode>&,bool);
-    bool edit_numeric(domain::ConfiguredProcessingNode);
+    void replace_port_side(QtNodes::PortType,const application::editor_graph::ConfiguredProcessingNode&);
+    void publish_numeric_change(const std::optional<application::editor_graph::ConfiguredProcessingNode>&,bool);
+    bool edit_numeric(application::editor_graph::ConfiguredProcessingNode);
     QVBoxLayout* create_embedded_body();
     void add_embedded_summary(QVBoxLayout*);
     void initialize_embedded_activity();
@@ -167,16 +169,16 @@ private:
     void update_previews();
     void update_diagnostic_error();
     bool publish_preview(DiagnosticPreview);
-    const domain::ProcessingPort* preview_port(const pipeline::DeliveredNumericFrame&) const;
-    bool read_preview_value(const signal_contracts::DataFrameView&,const signal_contracts::DataContract&,DiagnosticPreview&) const;
-    QString preview_failure(signal_contracts::Status) const;
+    const application::editor_graph::ProcessingPort* preview_port(const pipeline::DeliveredNumericFrame&) const;
+    bool read_preview_value(const pipeline::SessionFrame&,const application::editor_graph::OwnedProcessingContract&,DiagnosticPreview&) const;
+    QString preview_failure(pipeline::SessionStatus) const;
     QString field_summary(const QString&,bool) const;
     QString routing_summary() const;
     QString processing_summary() const;
     QString parameter_operation_summary() const;
     QString specialized_port_caption(QtNodes::PortType,QtNodes::PortIndex) const;
     void refresh_embedded_geometry();
-    bool publish_history_snapshot_preview(const pipeline::DeliveredNumericFrame&,const signal_contracts::NumericContract&,
+    bool publish_history_snapshot_preview(const pipeline::DeliveredNumericFrame&,const pipeline::SessionContract&,
         DiagnosticPreview,std::uint64_t,std::uint64_t);
     QString scalar_metric_port_caption(QtNodes::PortType,QtNodes::PortIndex) const;
     QString descriptive_port_caption(QtNodes::PortType,QtNodes::PortIndex) const;
@@ -187,10 +189,14 @@ private:
     QString numeric_port_caption(QtNodes::PortType,QtNodes::PortIndex) const;
     QString numeric_output_caption(QtNodes::PortType,QtNodes::PortIndex) const;
     QString array_multiply_caption(QtNodes::PortType,QtNodes::PortIndex) const;
+    void bind_parameter_edits();
+    void bind_numeric_parameter_updates();
     void bind_parameter_model();
+    bool load_presentation(const QJsonObject&);
+    void append_contract_editors(QVBoxLayout*,QWidget*);
     void reject_numeric_snapshot(const QString& snapshot,const QString& error);
     void load_numeric_snapshot(const QString& snapshot);
-    DiagnosticPreview preview_for_port(const domain::ProcessingPort& port) const;
+    DiagnosticPreview preview_for_port(const application::editor_graph::ProcessingPort& port) const;
     void schedule_widget_size_update();
     void refresh_widget_size();
     QString fourier_port_caption(QtNodes::PortType,QtNodes::PortIndex) const;

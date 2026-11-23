@@ -126,7 +126,7 @@ void compressor_graph_frame(GraphExecutor& executor,const domain::ConfiguredProc
 void prepare_compressor_graph(NumericRuntimeProfile p,const domain::ConfiguredProcessingNode& n) {
     p.kernels={1024,1,4096,4096,4096};
     auto graph=compressor_graph(n);
-    GraphExecutor executor(p);application::PreparedExecution prepared;
+    GraphExecutor executor(p);graph_core::PreparedExecution prepared;
     check(executor.prepare_numeric(graph,{p.admission,p.resources},prepared)==Status::ok,"real compressor graph prepares");
     check(executor.apply(std::move(prepared))==Status::ok,"real compressor graph applies");
     Buffers buffers(n);
@@ -150,7 +150,7 @@ void compressor_refuses_changed_channel(const NumericRuntimeProfile& p,domain::C
     audio.channel_order=std::span(&other_channel,1);
     n.outputs.front()=port(0,false,audio,p.admission.frame);
     GraphExecutor executor(p);
-    application::PreparedExecution prepared;
+    graph_core::PreparedExecution prepared;
     check(executor.prepare_numeric(compressor_graph(n),{p.admission,p.resources},prepared)!=Status::ok,
           "matching audio storage cannot disguise changed output channel identity");
 }

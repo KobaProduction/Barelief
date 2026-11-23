@@ -98,6 +98,12 @@ void require_complete(const CaptureFrame& frame){
     check(!frame.refused && std::all_of(frame.seen.begin(),end,[](bool x){return x;}),"graph omitted or changed a typed output");
 }
 
+void fill_observation_inputs(Buffers& inputs,const domain::ConfiguredProcessingNode& target,std::span<const float> first,
+                             std::span<const float> second,std::size_t offset,std::size_t width){
+    std::copy_n(first.begin()+std::ptrdiff_t(offset),width,inputs.in_data[0].begin());
+    if(target.inputs.size()==2)std::copy_n(second.begin()+std::ptrdiff_t(offset),width,inputs.in_data[1].begin());
+}
+
 Rows observe(GraphExecutor& graph,const domain::ConfiguredProcessingNode& target,std::span<const float> first,
              std::span<const float> second,AubioGeometry setup,std::size_t width){
     Rows rows;
@@ -105,8 +111,7 @@ Rows observe(GraphExecutor& graph,const domain::ConfiguredProcessingNode& target
     const auto packets=first.size()/width;
     rows.samples.reserve(packets);
     for(std::size_t i=0;i<packets;++i){
-        std::copy_n(first.begin()+std::ptrdiff_t(i*width),width,inputs.in_data[0].begin());
-        if(target.inputs.size()==2)std::copy_n(second.begin()+std::ptrdiff_t(i*width),width,inputs.in_data[1].begin());
+        fill_observation_inputs(inputs,target,first,second,i*width,width);
         allocate_row(target,rows);
         const auto time=routes::stamp(i,setup.hop,1);
         CaptureFrame result{target,time,rows};
@@ -174,7 +179,7 @@ void capture(const Settings& s,std::span<const float> first,std::span<const floa
     const auto timer=clock(setup);
     routes::annotate_ports(target,schema.description(),timer,p.admission.frame);
     GraphExecutor graph(p);
-    application::PreparedExecution plan;
+    graph_core::PreparedExecution plan;
     check(graph.prepare_numeric(routes::definition(target,timer.tick_seconds),{p.admission,p.resources},plan)==Status::ok,
           "prepare selected Aubio route");
     check(graph.apply(std::move(plan))==Status::ok,"activate selected Aubio route");

@@ -1,5 +1,5 @@
 #include "curve_coefficients.h"
-#include <dsp_kernels/window_math.h>
+#include <application/frequency_analysis.h>
 #include <cmath>
 #include <iomanip>
 #include <limits>
@@ -24,18 +24,18 @@ void emit_values(std::ostringstream& text,const std::vector<float>& gains) {
     }
 }
 }
-bool frequency_coefficients_cpp_header(const dsp_kernels::FrequencyProfile& source,
-    const dsp_kernels::ProfileCompatibility& target,std::string& header,std::string& error) {
-    dsp_kernels::FrequencyProfile sampled;
+bool frequency_coefficients_cpp_header(const application::frequency_analysis::FrequencyProfile& source,
+    const application::frequency_analysis::ProfileCompatibility& target,std::string& header,std::string& error) {
+    application::frequency_analysis::FrequencyProfile sampled;
     if(!source.curve){error="An analytic frequency function is required";return false;}
-    if(!dsp_kernels::resample_frequency_profile(source,target,sampled,error))return false;
+    if(!application::frequency_analysis::resample_frequency_profile(source,target,sampled,error))return false;
     std::ostringstream text;
     text.imbue(std::locale::classic());
     text<<"#pragma once\n#include <array>\n\n"
         <<"// Barelief amplitude gain table, generated from saved frequency profile.\n"
         <<"// One-sided FFT bins k=0..N/2, f_k=k*sample_rate_hz/fft_size.\n"
         <<"// FFT input must use the same window and peak-amplitude calibration.\n"
-        <<"// Source window: "<<dsp_kernels::window_function_name(target.window)<<"\n"
+        <<"// Source window: "<<application::frequency_analysis::window_function_name(target.window)<<"\n"
         <<"// Out-of-support bins and DC retain the profile-defined unity policy.\n"
         <<"namespace barelief_profile {\n"
         <<"inline constexpr double sample_rate_hz="

@@ -1,12 +1,9 @@
-# These sources belong exclusively to the explicit optional research target.
+# Numerical providers remain behind the optional Core graph adapters.
+include_rules = ['-dsp_kernels', '-rhythm_reference_ports', '-signal_contracts', '-bdsp_protocol', '-wled_protocol', '-BDSP', '-graph_core/detail']
 specific_include_rules = {
-    r'^essentia_graph_parts\.cpp$': ['+rhythm_graph_adapters', '+rhythm_reference_ports'],
-    r'^numeric_(aubio|btrack)_adapted_graph\.cpp$': ['+rhythm_graph_adapters', '+rhythm_reference_ports'],
-    r'^numeric_adapted_reference_graphs\.h$': ['+rhythm_reference_ports'],
-    r'^numeric_essentia_adapted_graph\.cpp$': [
-        '+rhythm_graph_adapters', '+rhythm_reference_ports',
-    ],
-    r'^numeric_(aubio|btrack|essentia)_reference_graph\.cpp$': [
-        '+rhythm_graph_adapters', '+rhythm_reference_ports',
-    ],
+    r'^essentia_graph_parts\.cpp$': ['+rhythm_graph_adapters'],
+    r'^adapted_reference_builder\.h$': ['+rhythm_graph_adapters/preset_stage.h'],
+    r'^numeric_(aubio|btrack|essentia)_adapted_graph\.cpp$': ['+rhythm_graph_adapters'],
+    r'^numeric_adapted_reference_graphs\.h$': ['+rhythm_graph_adapters/preset_geometry.h'],
+    r'^numeric_(aubio|btrack|essentia)_reference_graph\.cpp$': ['+rhythm_graph_adapters'],
 }

@@ -1,7 +1,6 @@
 #pragma once
 #include <dsp_kernels/correlation.h>
 #include <dsp_kernels/fourier_transform.h>
-#include <dsp_kernels/detail/prepared_reference_fourier.h>
 #include <dsp_kernels/numerical_precision.h>
 #include <span>
 #include <vector>
@@ -67,7 +66,7 @@ private:
     float compressed(float real,float imaginary) const noexcept;
     float inverse_value(std::size_t lag) const noexcept;
     bool collect(std::size_t samples,std::size_t lags) noexcept;
-    bool configure_reference();
+    bool configure_reference(const FourierBackendFactory&);
     bool process_reference(std::span<const float>,std::span<float>) noexcept;
     bool forward_reference(std::span<const double>) noexcept;
     bool compress_reference() noexcept;
@@ -76,7 +75,6 @@ private:
     bool publish_reference(std::size_t) noexcept;
     PreparedRfft real_fft_;
     PreparedFourierTransform complex_fft_;
-    detail::PreparedReferenceFourier reference_fft_;
     PreparedFourierBackend backend_forward_,backend_inverse_;
     SpectralAutocorrelationConfig config_;
     std::size_t samples_=0,active_samples_=0,active_lags_=0;

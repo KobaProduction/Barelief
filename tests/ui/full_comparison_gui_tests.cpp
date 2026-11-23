@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#include "../support/frame_access.h"
+#include <pipeline/graph_editor_access.h>
 #include "editor_ui_test_fixture.h"
 #include "isolated_gui_platform.h"
 #include "../support/synthetic_capture.h"
@@ -35,7 +37,7 @@ void verify_value_states() {
     double scalar=0;
     NumericView numeric{&contract,std::as_bytes(std::span(&scalar,1)),planes,{1,1}};
     DataFrameView input;input.payload=numeric;input.stamp.sequence=42;input.stamp.producer_epoch=9;
-    pipeline::DeliveredNumericFrame delivery;delivery.status=Status::ok;
+    pipeline::DeliveredNumericFrame delivery;delivery.status=pipeline::SessionStatus::ok;
     require(retain_frame(input,{1,32,1024,1024,128,128},payload_pool,metadata_pool,delivery.frame)==Status::ok,"Retain comparison scalar fixture");
     core_app::RhythmComparisonOutput output;output.semantic="bpm";output.unit="BPM";
     auto result=core_app::rhythm_comparison_value(delivery,output,123);
@@ -43,15 +45,15 @@ void verify_value_states() {
     output.semantic="confidence";
     result=core_app::rhythm_comparison_value(delivery,output,124);
     require(result.status=="Available" && result.text=="0","Raw zero confidence is available and unnormalized");
-    delivery.status=Status::unavailable;
+    delivery.status=pipeline::SessionStatus::unavailable;
     result=core_app::rhythm_comparison_value(delivery,output,125);
     require(result.status=="Unavailable" && result.text.isEmpty() && result.preview.empty(),"Unavailable must discard stale scalar");
-    delivery.status=Status::malformed;
+    delivery.status=pipeline::SessionStatus::malformed;
     require(core_app::rhythm_comparison_value(delivery,output,126).status=="Output error","Errors must remain distinct from no result");
     delivery.frame={};contract.shape={Rank::Vector,{Axis::Declared,Axis::None},{ExtentBounds{0,4},ExtentBounds{1,1}}};
     const std::array<double,4> empty_backing{};
     numeric.contract=&contract;numeric.actual={0,1};numeric.storage=std::as_bytes(std::span(empty_backing));input.payload=numeric;
-    delivery.status=Status::ok;
+    delivery.status=pipeline::SessionStatus::ok;
     require(retain_frame(input,{1,32,1024,1024,128,128},payload_pool,metadata_pool,delivery.frame)==Status::ok,"Retain empty event fixture");
     output.semantic="beats";
     require(core_app::rhythm_comparison_value(delivery,output,127).status=="Available empty","An available empty event list must remain distinct from no result and unavailable");
@@ -129,8 +131,8 @@ void verify_selected_editor_profile(CoreApplication& app) {
     auto* current=dynamic_cast<NumericEditorGraphModel*>(app.presenter().state().data_flow_graph.get());
     require(current && current->admission_limits(),"Selected engine admission profile missing");
     NumericEditorGraphModel selected(registry);selected.set_admission_limits(current->admission_limits());
-    require(selected.set_numeric_graph(graph,&error),qPrintable("Selected profile import: "+error));
-    domain::NumericProcessingGraph exported;
+    require(selected.set_numeric_graph(pipeline::editor_graph(graph),&error),qPrintable("Selected profile import: "+error));
+    application::editor_graph::NumericProcessingGraph exported;
     require(selected.export_numeric_graph(exported,&error),qPrintable("Selected profile export: "+error));
     require(exported.nodes.size()==graph.nodes.size() && exported.edges.size()==graph.edges.size(),"Editor profile propagation must retain the complete composition");
 }
@@ -154,7 +156,7 @@ void verify_method_receipts(core_app::RhythmComparisonView& view) {
 
 void render_theme(core_app::RhythmComparisonView& view,const QString& theme,const QString& directory) {
     const auto font=QRawFont::fromFont(view.font());
-    require(font.isValid() && font.supportsCharacter('B') && font.supportsCharacter(U'Д'),"Actual offscreen renderer requires readable Latin and Cyrillic font glyphs");
+    require(font.isValid() && font.supportsCharacter('B') && font.supportsCharacter(U'\u0414'),"Actual offscreen renderer requires readable Latin and Cyrillic font glyphs");
     require(ui::Theme::instance().set(theme),"Set central theme");QCoreApplication::processEvents();
     require(editor_ui_test_fixture::wait_until([&]{return view.observer_received();},10000),"Render requires an actual512x96 UInt8 compact observer delivery with producer lineage");
     auto* tree=view.findChild<QTreeWidget*>("rhythmComparisonMethods");tree->expandItem(tree->topLevelItem(0));

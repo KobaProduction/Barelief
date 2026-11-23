@@ -1,10 +1,17 @@
 #include <domain/numeric/array_extraction.h>
+#include <dsp_kernels/array_transform.h>
 #include <cmath>
 #include <algorithm>
 
 namespace domain {
 using namespace signal_contracts;
 namespace {
+dsp_kernels::ArraySelection sdk_selection(const AxisExtraction& selection) noexcept {
+    const auto padding=selection.padding==ArrayPadding::Edge?dsp_kernels::ArrayPadding::Edge:
+        dsp_kernels::ArrayPadding::Constant;
+    return {selection.axis,selection.first,selection.length,selection.before,selection.after,
+        selection.output_length,padding,selection.preserve_empty,selection.indices};
+}
 bool number(const ResolvedProcessingNode& node,const char* key,double& result) noexcept {
     ProcessingParameterView field;
     if(resolve_processing_parameter(node,key,field)!=Status::ok)return false;
@@ -53,10 +60,10 @@ bool extraction_padding(const ResolvedProcessingNode& node,std::size_t maximum,A
     result.padding=ArrayPadding(padding);
     result.preserve_empty=enabled(node,"preserve_empty");
     if(result.preserve_empty && (!result.indices.empty() || result.output_length))return false;
-    const auto count=extraction_selected(result,maximum);
-    if(result.before>SIZE_MAX-count || result.after>SIZE_MAX-count-result.before)return false;
-    const auto total=count+result.before+result.after;
-    return total && (!result.output_length || result.output_length>=total);
+    std::size_t length=0;
+    const auto selected=dsp_kernels::array_selected_count(sdk_selection(result),maximum);
+    return (selected || result.before || result.after) &&
+        dsp_kernels::array_selection_length(sdk_selection(result),maximum,length);
 }
 Status element_contract(const ResolvedProcessingNode& node,const NumericContract& input,NumericContract& result) noexcept {
     std::size_t channel=0,row=0,column=0;
@@ -95,14 +102,11 @@ bool extraction_mode(const ResolvedProcessingNode& node,ExtractionMode& result) 
     result=ExtractionMode(mode);return true;
 }
 std::size_t extraction_selected(const AxisExtraction& selection,std::size_t actual) noexcept {
-    if(!selection.indices.empty())return selection.indices.size();
-    if(actual<selection.first)return 0;
-    const auto available=actual-selection.first;
-    return selection.length?std::min(selection.length,available):available;
+    return dsp_kernels::array_selected_count(sdk_selection(selection),actual);
 }
 std::size_t extraction_length(const AxisExtraction& selection,std::size_t actual) noexcept {
-    if(!actual && selection.preserve_empty)return 0;
-    return selection.output_length?selection.output_length:selection.before+extraction_selected(selection,actual)+selection.after;
+    std::size_t length=0;
+    return dsp_kernels::array_selection_length(sdk_selection(selection),actual,length)?length:0;
 }
 bool axis_extraction(const ResolvedProcessingNode& node,const NumericContract& input,AxisExtraction& result) noexcept {
     return extraction_geometry(node,input,result) && extraction_padding(node,std::size_t(input.shape.extents[result.axis].maximum),result);

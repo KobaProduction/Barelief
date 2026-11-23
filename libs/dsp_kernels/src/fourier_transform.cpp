@@ -98,9 +98,9 @@ bool PreparedFourierTransform::process(std::span<const float> re,std::span<const
     finish(output,inverse);return true;
 }
 bool PreparedFourierTransform::process_backend(std::span<const float> re,std::span<const float> im,std::span<float> output,bool inverse) noexcept {
-    for(std::size_t i=0;i<samples_;++i){transformed_[2*i]=re[i];transformed_[2*i+1]=im.empty()?0.f:im[i];}
     auto& backend=inverse?inverse_backend_:forward_backend_;
-    if(!backend.process(transformed_,result_))return false;
-    std::copy(result_.begin(),result_.end(),output.begin());return true;
+    if(!backend.process_split(re,im,transformed_,result_))return false;
+    std::copy(result_.begin(),result_.end(),output.begin());
+    return true;
 }
 }

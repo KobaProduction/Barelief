@@ -1,3 +1,4 @@
+#include "support/rhythm_snapshot_fixture.h"
 #include <core_app/numeric_graph_builder.h>
 #include <core_app/numeric_snapshot_extent.h>
 #include <dataflow_runtime/runtime.h>
@@ -41,7 +42,7 @@ struct Seen {
         check(view.actual[0]==rows,"history contains only the current session rows");
         check(stamp.producer_epoch==epoch && stamp.generation==generation && stamp.epoch==epoch+100 && stamp.graph_revision==generation+900,"history session stamp");
         rhythm_frontend::SnapshotExtent extent;
-        check(!known || (rhythm_frontend::snapshot_extent(view,{},extent) && extent.frames==rows),"shared vector/matrix snapshot time extent");
+        check(!known || (rhythm_snapshot_fixture::extent(view,{},extent) && extent.frames==rows),"shared vector/matrix snapshot time extent");
         for(std::size_t i=0;i<rows;++i){
             const double expected=double(origin)/rate+double(first+i)*hop/rate;
             check(!known || std::abs(coordinate(view.coordinates.axes[0],i)-expected)<1e-12,"uniform current-session time coordinates");
@@ -108,10 +109,10 @@ void snapshot_contracts(){
     std::array<std::byte,24> bytes{};
     for(std::size_t i=0;i<3;++i){const auto bits=std::bit_cast<std::uint64_t>(double(i)/60);for(std::size_t b=0;b<8;++b)bytes[i*8+b]=std::byte((bits>>(8*b))&255);}
     NumericView view;view.contract=&c;view.actual={3,1};view.coordinates.axes[0]=bytes;rhythm_frontend::SnapshotExtent extent;
-    check(rhythm_frontend::snapshot_extent(view,{},extent) && extent.frames==3,"valid explicit vector extent");
+    check(rhythm_snapshot_fixture::extent(view,{},extent) && extent.frames==3,"valid explicit vector extent");
     for(std::size_t b=0;b<8;++b)bytes[8+b]=std::byte((UINT64_C(0x7ff8000000000000)>>(8*b))&255);
-    check(!rhythm_frontend::snapshot_extent(view,{},extent) && extent.frames==0,"nonfinite middle coordinate rejected even with valid endpoints");
-    view.actual[0]=0;check(!rhythm_frontend::snapshot_extent(view,{},extent) && extent.frames==0,"empty snapshot is not a numerical zero result");
+    check(!rhythm_snapshot_fixture::extent(view,{},extent) && extent.frames==0,"nonfinite middle coordinate rejected even with valid endpoints");
+    view.actual[0]=0;check(!rhythm_snapshot_fixture::extent(view,{},extent) && extent.frames==0,"empty snapshot is not a numerical zero result");
 }
 }
 void* operator new(std::size_t size){++allocations;if(auto* p=std::malloc(size?size:1))return p;throw std::bad_alloc();}

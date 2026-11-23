@@ -54,7 +54,7 @@ struct Pcm {
   check(allocations==before,"new regression hot allocation");return status;
  }
 };
-inline Collected partition(std::size_t partition_size,bool random=false){auto g=short_window(44101,512);g.execution_interval={1,37};GraphExecutor e(profile());application::PreparedExecution prepared;prepare(e,g,prepared);check(e.apply(std::move(prepared))==Status::ok&&e.running(),"Apply auto-runs partition");Pcm pcm(g);Collected c;std::uint32_t seed=123;
+inline Collected partition(std::size_t partition_size,bool random=false){auto g=short_window(44101,512);g.execution_interval={1,37};GraphExecutor e(profile());graph_core::PreparedExecution prepared;prepare(e,g,prepared);check(e.apply(std::move(prepared))==Status::ok&&e.running(),"Apply auto-runs partition");Pcm pcm(g);Collected c;std::uint32_t seed=123;
  while(pcm.offset<44101){c.count=0;seed=seed*1664525+1013904223;const auto size=random?1+seed%4096:partition_size;check(pcm.send(e,std::min<std::size_t>(size,44101-pcm.offset),c)==Status::ok,"partition processing");}
  check(c.count==1,"one accumulation per input packet");return c;
 }
@@ -72,7 +72,7 @@ inline void partition_equivalence(){
 inline void reject_low_interval(){ auto low=short_window();node(low,1).kind="NetworkInput";node(low,1).parameters=EndpointProcessingParameters{{{"sample_rate",NumericLiteral{std::uint64_t{30}}}}};geometry(low,30,1024,4096);std::array<std::size_t,64> workspace{};ProcessingGraphAdmission admission;const auto p=profile();const auto rejected=admit_processing_graph(low,p.admission,PreparedGraph::numeric_capabilities(p),workspace,admission);check(bool(rejected),"generic accumulator does not depend on the graph interval or sample rate");
 }
 struct GapScenario {
- NumericProcessingGraph g=short_window();GraphExecutor e{profile()};application::PreparedExecution prepared;Pcm pcm{g};Collected c;
+ NumericProcessingGraph g=short_window();GraphExecutor e{profile()};graph_core::PreparedExecution prepared;Pcm pcm{g};Collected c;
  void start(){prepare(e,g,prepared);check(e.apply(std::move(prepared))==Status::ok,"gap initial Apply");}
  void gap(){ check(pcm.send(e,256,c,.5f)==Status::ok&&c.count==1,"first partial packet is accumulated");
  FrameStamp absent;absent.sequence=0;absent.producer_epoch=17;absent.generation=4;absent.available=false;
@@ -116,13 +116,13 @@ inline void reject_mixer_metadata(const NumericProcessingGraph& g,const NumericC
  for(int mutation=0;mutation<4;++mutation){auto bad=g;node(bad,5).outputs[0].contract=own(mixer_metadata_drift(mono,mutation));ResolvedProcessingNode resolved;check(!resolve_processing_node(node(bad,5),profile().admission,resolved),"Mixer real metadata drift rejected");}
 }
 inline void check_extreme_payload(const Collected& c){for(std::size_t j=0;j<256;++j)check(c.data[j]==std::numeric_limits<float>::max(),"Mean/RMS FLT_MAX oracle");}
-inline void extreme_mixer_mode(NumericProcessingGraph& g,const NumericContract& mono,MixerMode mode,std::span<const float> data,const PlaneLayout& plane){std::get<MixerProcessingParameters>(node(g,5).parameters).mode=mode;GraphExecutor e(profile());application::PreparedExecution prepared;prepare(e,g,prepared);check(e.apply(std::move(prepared))==Status::ok,"extreme Mixer Apply");Collected c;c.target=5;FrameStamp stamp;stamp.sequence=stamp.source_sequence=1;stamp.sample_count=800;stamp.has_sample_interval=true;
+inline void extreme_mixer_mode(NumericProcessingGraph& g,const NumericContract& mono,MixerMode mode,std::span<const float> data,const PlaneLayout& plane){std::get<MixerProcessingParameters>(node(g,5).parameters).mode=mode;GraphExecutor e(profile());graph_core::PreparedExecution prepared;prepare(e,g,prepared);check(e.apply(std::move(prepared))==Status::ok,"extreme Mixer Apply");Collected c;c.target=5;FrameStamp stamp;stamp.sequence=stamp.source_sequence=1;stamp.sample_count=800;stamp.has_sample_interval=true;
   const auto before=allocations;auto frame=DataFrameView{stamp,NumericView{&mono,std::as_bytes(std::span(data)),std::span(&plane,1),{256,1},{},{}}};
   check(e.process_numeric_ports(1,frame,{},{collect,nullptr,nullptr,&c})==Status::ok&&e.process_numeric_ports(13,frame,{},{collect,nullptr,nullptr,&c})==Status::ok&&c.count==0,"Mixer inputs queue without hidden output clock");
   check(e.process_clock(16,stamp,{},{collect,nullptr,nullptr,&c})==Status::ok&&c.count==1&&allocations==before,"clocked extreme Mixer success/noalloc");check_extreme_payload(c);
  }
 struct GainBypassScenario {
- NumericProcessingGraph identity;GraphExecutor e{profile()};application::PreparedExecution prepared;
+ NumericProcessingGraph identity;GraphExecutor e{profile()};graph_core::PreparedExecution prepared;
  std::array<float,256> values;PlaneLayout layout{0,{4,0}};FrameStamp stamp;Collected c;DataFrameView frame;
  void prepare_identity(const NumericContract& mono){ identity=transform_graph("SpectrumGain",mono,mono);node(identity,5).parameters=TransformProcessingParameters{{{"gain",NumericLiteral{2.}}}};node(identity,5).enabled=false;prepare(e,identity,prepared);check(e.apply(std::move(prepared))==Status::ok,"identity bypass Apply");values.fill(3);stamp.sequence=1;c.target=5;
 }
@@ -144,7 +144,7 @@ inline void merge_metadata_extremes_and_bypass(){
 }
 struct NormalizedPcmScenario {
  NumericProcessingGraph base;const std::array<std::uint32_t,1> channels{0};NumericContract pcm,integer,window;
- GraphExecutor e{profile()};application::PreparedExecution prepared;std::array<std::int16_t,800> samples;
+ GraphExecutor e{profile()};graph_core::PreparedExecution prepared;std::array<std::int16_t,800> samples;
  std::array<PlaneLayout,1> planes{{{0,{2,0}}}};FrameStamp stamp;Collected c;bool dc_seen=false;
  static void observe(void* user,const NumericPortFrameView& frame){
   auto& self=*static_cast<NormalizedPcmScenario*>(user);collect(&self.c,frame);
@@ -184,7 +184,7 @@ struct MelCoordinateScenario {
  }
  void run_mode(NumericContract c,const NumericContract& output,unsigned mode){
   if(mode)c.coordinates[0].mode=CoordinateMode::ExplicitFloat64LE;
-  auto g=graph(c,output,mode);GraphExecutor e(profile());application::PreparedExecution pending;
+  auto g=graph(c,output,mode);GraphExecutor e(profile());graph_core::PreparedExecution pending;
   prepare(e,g,pending);check(e.apply(std::move(pending))==Status::ok,"Mel coordinate mode Apply");
   FrameStamp stamp;stamp.sequence=1;
   NumericView view{&c,std::as_bytes(std::span(data)),std::span(&plane,1),{256,1},{},{}};
@@ -233,13 +233,13 @@ inline void verify_new_interval(GraphExecutor& e,Pcm& pcm,Collected& c){
  const auto count=c.count;check(pcm.send(e,800,c)==Status::ok&&c.count==count+1&&rows(e)==2,"graph interval does not gate an input packet");check(pcm.send(e,800,c)==Status::ok&&c.count==count+2&&rows(e)==3&&c.ticks[count+1]==2400,"new interval actual sample timestamp");
 }
 inline void interval_change_retains_history(){
- auto g=oracle_graph();geometry(g,48000,512,4096);GraphExecutor e(profile());application::PreparedExecution pending;
+ auto g=oracle_graph();geometry(g,48000,512,4096);GraphExecutor e(profile());graph_core::PreparedExecution pending;
  prepare(e,g,pending);check(e.apply(std::move(pending))==Status::ok,"cadence history Apply");Pcm pcm(g);Collected c;c.target=6;
  check(pcm.send(e,1600,c)==Status::ok&&rows(e)==1,"initial cadence rows");const auto expected=history_oracle(e);
  g.execution_interval={1,30};prepare(e,g,pending);check(e.apply(std::move(pending))==Status::ok&&rows(e)==1,"interval Apply keeps compatible History");
  compare_retained_history(e,expected);verify_new_interval(e,pcm,c);
 }
-inline void reject_expansion_bounds(){application::PreparedExecution pending;
+inline void reject_expansion_bounds(){graph_core::PreparedExecution pending;
  auto bounded=profile();bounded.max_windows_per_ingress=1;GraphExecutor limited(bounded);auto g=short_window();check(limited.prepare_numeric(g,{bounded.admission,bounded.resources},pending)==Status::ok&&bool(pending),"generic Window emits once per ingress");
  bounded=profile();bounded.max_callback_deliveries_per_ingress=1;GraphExecutor callbacks(bounded);check(callbacks.prepare_numeric(g,{bounded.admission,bounded.resources},pending)==Status::ok&&bool(pending),"one accumulator callback fits the explicit callback budget");
 }
@@ -247,16 +247,16 @@ inline void widen_clock(NumericProcessingGraph& g){ for(auto& n:g.nodes)for(auto
 }
 inline void wide_clock_and_expansion_bounds(){auto g=short_window();node(g,1).kind="NetworkInput";node(g,1).parameters=EndpointProcessingParameters{};
  widen_clock(g);
- GraphExecutor e(profile());application::PreparedExecution pending;prepare(e,g,pending);check(e.apply(std::move(pending))==Status::ok,"wide physical clock Apply");Pcm pcm(g);Collected out;check(pcm.send(e,800,out,.1f)==Status::ok&&out.count==1&&out.ticks[0]==0,"wide clock product divide returns representable zero tick");
+ GraphExecutor e(profile());graph_core::PreparedExecution pending;prepare(e,g,pending);check(e.apply(std::move(pending))==Status::ok,"wide physical clock Apply");Pcm pcm(g);Collected out;check(pcm.send(e,800,out,.1f)==Status::ok&&out.count==1&&out.ticks[0]==0,"wide clock product divide returns representable zero tick");
  reject_expansion_bounds();
 }
-inline void detached_initial(GraphExecutor& e,GraphExecutor& foreign,const NumericProcessingGraph& g,application::PreparedExecution& pending,const NumericRuntimeProfile& p){auto empty=e.snapshot_preparation_base();check(e.prepare_numeric_detached(g,{p.admission,p.resources},empty,pending)==Status::ok,"detached empty Prepare");check(foreign.register_prepared(pending,empty)==Status::invalid_argument&&bool(pending),"foreign detached registration refused atomically");check(e.register_prepared(pending,empty)==Status::ok&&e.apply(std::move(pending))==Status::ok,"detached owner Apply");
+inline void detached_initial(GraphExecutor& e,GraphExecutor& foreign,const NumericProcessingGraph& g,graph_core::PreparedExecution& pending,const NumericRuntimeProfile& p){auto empty=e.snapshot_preparation_base();check(e.prepare_numeric_detached(g,{p.admission,p.resources},empty,pending)==Status::ok,"detached empty Prepare");check(foreign.register_prepared(pending,empty)==Status::invalid_argument&&bool(pending),"foreign detached registration refused atomically");check(e.register_prepared(pending,empty)==Status::ok&&e.apply(std::move(pending))==Status::ok,"detached owner Apply");
 }
-inline void detached_refresh(GraphExecutor& e,NumericProcessingGraph& g,application::PreparedExecution& pending,const NumericRuntimeProfile& p){ Pcm pcm(g);Collected out;out.target=6;check(pcm.send(e,1600,out)==Status::ok,"detached base accumulation");auto base=e.snapshot_preparation_base();node(g,9).enabled=false;check(e.prepare_numeric_detached(g,{p.admission,p.resources},base,pending)==Status::ok,"owning detached snapshot preparation");check(pcm.send(e,1600,out)==Status::ok,"processing continues after detached snapshot");const auto latest=rows(e);check(e.register_prepared(pending,base)==Status::ok&&e.apply(std::move(pending))==Status::ok&&rows(e)==latest,"detached Apply refreshes latest compatible history");
+inline void detached_refresh(GraphExecutor& e,NumericProcessingGraph& g,graph_core::PreparedExecution& pending,const NumericRuntimeProfile& p){ Pcm pcm(g);Collected out;out.target=6;check(pcm.send(e,1600,out)==Status::ok,"detached base accumulation");auto base=e.snapshot_preparation_base();node(g,9).enabled=false;check(e.prepare_numeric_detached(g,{p.admission,p.resources},base,pending)==Status::ok,"owning detached snapshot preparation");check(pcm.send(e,1600,out)==Status::ok,"processing continues after detached snapshot");const auto latest=rows(e);check(e.register_prepared(pending,base)==Status::ok&&e.apply(std::move(pending))==Status::ok&&rows(e)==latest,"detached Apply refreshes latest compatible history");
 }
-inline void detached_stale(GraphExecutor& e,const NumericProcessingGraph& g,application::PreparedExecution& pending,const NumericRuntimeProfile& p){ auto stale=e.snapshot_preparation_base();application::PreparedExecution old;check(e.prepare_numeric_detached(g,{p.admission,p.resources},stale,old)==Status::ok,"stale candidate prepared");prepare(e,g,pending);check(e.apply(std::move(pending))==Status::ok,"intervening owner Apply");check(e.register_prepared(old,stale)==Status::would_block&&bool(old)&&e.running(),"stale detached base refused without consumption");
+inline void detached_stale(GraphExecutor& e,const NumericProcessingGraph& g,graph_core::PreparedExecution& pending,const NumericRuntimeProfile& p){ auto stale=e.snapshot_preparation_base();graph_core::PreparedExecution old;check(e.prepare_numeric_detached(g,{p.admission,p.resources},stale,old)==Status::ok,"stale candidate prepared");prepare(e,g,pending);check(e.apply(std::move(pending))==Status::ok,"intervening owner Apply");check(e.register_prepared(old,stale)==Status::would_block&&bool(old)&&e.running(),"stale detached base refused without consumption");
 }
-inline void detached_preparation_ownership(){auto g=oracle_graph();geometry(g,48000,fft_size,4096);GraphExecutor e(profile()),foreign(profile());application::PreparedExecution pending;const auto p=profile();detached_initial(e,foreign,g,pending,p);detached_refresh(e,g,pending,p);detached_stale(e,g,pending,p);}
+inline void detached_preparation_ownership(){auto g=oracle_graph();geometry(g,48000,fft_size,4096);GraphExecutor e(profile()),foreign(profile());graph_core::PreparedExecution pending;const auto p=profile();detached_initial(e,foreign,g,pending,p);detached_refresh(e,g,pending,p);detached_stale(e,g,pending,p);}
 struct BurstObservation {
  std::size_t begin=0,count=0;float peak=0;
  float sample(std::int64_t index)const {
@@ -293,7 +293,7 @@ struct BurstStream {
 inline void burst_partition(std::size_t begin,std::size_t partition){
  auto graph=short_window(48000,512,256);graph.execution_interval={1,120};
  append_spectrum(graph,2,3,4,512,48000);
- GraphExecutor executor(profile());application::PreparedExecution pending;prepare(executor,graph,pending);
+ GraphExecutor executor(profile());graph_core::PreparedExecution pending;prepare(executor,graph,pending);
  check(executor.apply(std::move(pending))==Status::ok,"burst explicit mono Window/FFT Apply");
  auto contract=std::get<NumericContract>(node(graph,1).outputs[0].contract.view());BurstObservation observation{begin};BurstStream stream{contract,observation};
  while(stream.sent<1600)stream.send(executor,std::min(partition,1600-stream.sent));

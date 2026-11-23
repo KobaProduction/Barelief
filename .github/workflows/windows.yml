@@ -50,15 +50,32 @@ jobs:
           $toolchain = Join-Path (Split-Path (Split-Path $env:QT_ROOT_DIR)) 'Tools/mingw1310_64/bin'
           $toolchain >> $env:GITHUB_PATH
           $env:PATH = "$toolchain;$env:PATH"
+          $env:CC = Join-Path $toolchain 'gcc.exe'
+          $env:CXX = Join-Path $toolchain 'g++.exe'
           $null = python scripts/git_version.py --source . --require-clean
           if ($LASTEXITCODE) { git status --short; exit 1 }
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.configuration }} -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" -DCMAKE_C_COMPILER="$toolchain/gcc.exe" -DCMAKE_CXX_COMPILER="$toolchain/g++.exe" -DPORTABLE_DSP_MAX_FFT_SIZE=16384 -DBUILD_TESTING=ON
+          $dependencies = Join-Path $env:RUNNER_TEMP 'pc-dependencies'
+          $dependencyArgs = @('--output', $dependencies, '--configuration', '${{ matrix.configuration }}', '--mir')
+          if ('${{ inputs.release_validation }}' -eq 'true' -and '${{ matrix.configuration }}' -eq 'Release') {
+            $dependencyArgs += @('--full-tests')
+          }
+          python scripts/build-pc-dependencies.py @dependencyArgs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.configuration }} -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR;$dependencies/sdk;$dependencies/core" -DCMAKE_C_COMPILER="$toolchain/gcc.exe" -DCMAKE_CXX_COMPILER="$toolchain/g++.exe" -DPORTABLE_DSP_MAX_FFT_SIZE=16384 -DBUILD_TESTING=ON
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Build
         run: cmake --build build --parallel 4
+      - name: Upload installed PC dependencies
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pc-dependencies-windows-${{ matrix.configuration }}
+          path: |
+            ${{ runner.temp }}/pc-dependencies/sdk/
+            ${{ runner.temp }}/pc-dependencies/core/
+          if-no-files-found: error
       - name: Quick tests
         if: ${{ !inputs.release_validation || matrix.configuration != 'Release' }}
-        run: ctest --test-dir build --output-on-failure --no-tests=error -L quick -LE 'integration|audit|native|long'
+        run: ctest --test-dir build --output-on-failure --no-tests=error -L '^quick$'
       - name: Full release validation
         if: ${{ inputs.release_validation && matrix.configuration == 'Release' }}
         run: ctest --test-dir build --output-on-failure --no-tests=error --output-junit "$env:GITHUB_WORKSPACE/build/Testing/release-validation.xml"
@@ -101,7 +118,7 @@ jobs:
         run: cmake --build build --parallel 2
       - name: Quick portable tests
         if: ${{ !inputs.release_validation }}
-        run: ctest --test-dir build --output-on-failure --no-tests=error -L quick -LE 'integration|audit|native|long'
+        run: ctest --test-dir build --output-on-failure --no-tests=error -L '^quick$'
       - name: Full portable release validation
         if: ${{ inputs.release_validation }}
         run: ctest --test-dir build --output-on-failure --no-tests=error
@@ -141,11 +158,26 @@ jobs:
         run: |
           set -o pipefail
           python scripts/git_version.py --source . --require-clean > "$RUNNER_TEMP/barelief-source-identity.json" || { git status --short; exit 1; }
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" -DBUILD_GUI=${{ matrix.gui }} -DBARELIEF_TEST_QPA_PLATFORM=xcb -DPORTABLE_DSP_MAX_FFT_SIZE=16384 -DBUILD_TESTING=ON 2>&1 | tee linux-configure.log
+          dependencies="$RUNNER_TEMP/pc-dependencies"
+          dependency_flags=(--mir)
+          if [[ "${{ inputs.release_validation }}" == true && "${{ matrix.gui }}" == ON ]]; then
+            dependency_flags+=(--full-tests)
+          fi
+          python scripts/build-pc-dependencies.py --output "$dependencies" "${dependency_flags[@]}" 2>&1 | tee linux-dependencies.log
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR;$dependencies/sdk;$dependencies/core" -DBUILD_GUI=${{ matrix.gui }} -DBARELIEF_TEST_QPA_PLATFORM=xcb -DPORTABLE_DSP_MAX_FFT_SIZE=16384 -DBUILD_TESTING=ON 2>&1 | tee linux-configure.log
       - name: Build
         run: |
           set -o pipefail
           cmake --build build --parallel 4 2>&1 | tee linux-build.log
+      - name: Upload installed PC dependencies
+        if: matrix.gui == 'ON'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pc-dependencies-linux
+          path: |
+            ${{ runner.temp }}/pc-dependencies/sdk/
+            ${{ runner.temp }}/pc-dependencies/core/
+          if-no-files-found: error
       - name: Test headless
         if: matrix.gui == 'OFF'
         env:
@@ -157,7 +189,7 @@ jobs:
         run: |
           set -o pipefail
           selection=()
-          if [[ "$RELEASE_VALIDATION" != true ]]; then selection=(-L quick -LE 'integration|audit|native|long'); fi
+          if [[ "$RELEASE_VALIDATION" != true ]]; then selection=(-L "^quick\$"); fi
           ctest --test-dir build --output-on-failure --no-tests=error "${selection[@]}" 2>&1 | tee linux-test.log
       - name: Test GUI using virtual X11 display
         if: matrix.gui == 'ON'
@@ -169,7 +201,7 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: '1'
         run: |
           set -o pipefail
-          xvfb-run --auto-servernum --server-args='-screen 0 1920x1080x24 +extension GLX' bash -c 'openbox >/tmp/barelief-openbox.log 2>&1 & sleep 1; selection=(); if [[ "$RELEASE_VALIDATION" != true ]]; then selection=(-L quick -LE "integration|audit|native|long"); fi; exec ctest --test-dir build --output-on-failure --no-tests=error "${selection[@]}"' 2>&1 | tee linux-test.log
+          xvfb-run --auto-servernum --server-args='-screen 0 1920x1080x24 +extension GLX' bash -c 'openbox >/tmp/barelief-openbox.log 2>&1 & sleep 1; selection=(); if [[ "$RELEASE_VALIDATION" != true ]]; then selection=(-L "^quick\$"); fi; exec ctest --test-dir build --output-on-failure --no-tests=error "${selection[@]}"' 2>&1 | tee linux-test.log
       - name: Verify PulseAudio virtual capture endpoints
         run: |
           pactl info
@@ -204,7 +236,7 @@ jobs:
       - name: Report Linux CI failure
         if: failure()
         run: |
-          for file in linux-configure.log linux-build.log linux-package.log linux-test.log; do
+          for file in linux-dependencies.log linux-configure.log linux-build.log linux-package.log linux-test.log; do
             if test -f "$file"; then
               diagnostic=$(grep -E 'CMake Error|fatal error:|error:|FAILED:|CPack Error' "$file" | tail -5 | tr '\n' ' ' | cut -c 1-700 || true)
               if test -n "$diagnostic"; then
@@ -232,6 +264,7 @@ jobs:
         with:
           name: barelief-linux-${{ matrix.gui }}-diagnostics
           path: |
+            linux-dependencies.log
             linux-configure.log
             linux-build.log
             linux-package.log

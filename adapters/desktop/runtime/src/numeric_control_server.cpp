@@ -1,3 +1,5 @@
+#include <pipeline/session_frame_access.h>
+#include <pipeline/graph_editor_access.h>
 #include <control/numeric_control_server.h>
 #include <control/numeric_remote_support.h>
 #include <pipeline/numeric_engine.h>
@@ -9,7 +11,7 @@ using namespace remote_numeric;
 struct NumericControlServer::Impl {
     struct Peer;
     NumericControlServer& owner;NumericEngine& engine;QTcpServer listener;QTimer timer;Clock clock;
-    application::ProcessingCapabilities profile;
+    graph_core::ProcessingCapabilities profile;
     domain::NumericProcessingGraph graph;EngineSnapshot state;
     std::shared_ptr<CapabilitySnapshot> capabilities;
     std::vector<std::unique_ptr<Peer>> peers;
@@ -18,7 +20,7 @@ struct NumericControlServer::Impl {
     Impl(NumericControlServer& q,NumericEngine& e):owner(q),engine(e),profile(e.capabilities()) {
         timer.setInterval(5);QObject::connect(&timer,&QTimer::timeout,&owner,[this]{pump();});
         QObject::connect(&listener,&QTcpServer::newConnection,&owner,[this]{accept();});
-        tap=engine.subscribe_numeric_tap({EndpointIdentity{"",-1,domain::PortDirection::Output,0}},[this](DeliveredNumericFrame f){deliver(Queued{std::move(f)});},
+        tap=engine.subscribe_numeric_tap({EndpointIdentity{"",-1,pipeline::PortDirection::Output,0}},[this](DeliveredNumericFrame f){deliver(Queued{std::move(f)});},
             [this](DeliveredNumericHistoryRow r){deliver(Queued{std::move(r)});});
         refresh();timer.start();
     }
@@ -33,10 +35,7 @@ struct NumericControlServer::Impl {
     }
     bool refresh_capabilities(EngineSnapshot next) {
         domain::NumericProcessingGraph candidate;
-        if(!next.graph.isEmpty()) {
-            const auto result=desktop::decode_numeric_graph(QJsonDocument(next.graph).toJson(QJsonDocument::Compact),candidate);
-            if(!result){error=result.error;return false;}
-        }
+        if(next.processing)candidate=*CoreGraphAccess::definition(next.processing);
         auto caps=std::make_shared<CapabilitySnapshot>();
         if(caps->assign(candidate,profile)!=Status::ok){error=QStringLiteral("Actual numeric capabilities unavailable");return false;}
         // Projection storage remains pinned by each peer until a checked replacement.
@@ -52,7 +51,7 @@ struct NumericControlServer::Impl {
         std::unique_ptr<desktop::QtTcpByteTransport> tcp;
         std::unique_ptr<desktop::QtSerialByteTransport> serial;
         std::shared_ptr<CapabilitySnapshot> capabilities;
-        std::unique_ptr<control::numeric::ControlSession> control;
+        std::unique_ptr<nc::Session> control;
         CodecStorage codec;std::shared_ptr<Arena> arena=std::make_shared<Arena>(nd::desktop_limits().frame);
         std::deque<Binding> bindings;std::deque<std::uint32_t> acknowledgements;
         struct Ingress {domain::NodeId node;DeliveredNumericFrame frame;std::optional<std::uint64_t> history_ordinal;std::uint64_t filled_count=0;};
@@ -63,30 +62,30 @@ struct NumericControlServer::Impl {
         bool failed=false,gap=false,writable=true;
         Peer(Impl& s):server(s),capabilities(s.capabilities),revision(s.state.graph_revision),stop(s.stop_generation) {}
         ~Peer(){if(reply_check)server.engine.unregister_control_reply_check(reply_check);}
-        void initialize(application::ProcessingControlService& service,bool writable) {
-            reply_check=server.engine.register_control_reply_check([pinned=capabilities,limits=control_limits(server.profile.numeric->runtime.admission.frame)](const domain::NumericProcessingGraph& graph){
-                return bool(control::numeric::reply_envelope_fits(graph,limits,pinned->value));
+        void initialize(graph_core::ProcessingControlService& service,bool writable) {
+            reply_check=server.engine.register_control_reply_check([pinned=capabilities,limits=control_limits(frames::frame_limits(server.profile.numeric->runtime.admission))](const domain::NumericProcessingGraph& graph){
+                return bool(nc::reply_envelope_fits(graph,limits,pinned->value));
             });
             if(!reply_check){failed=true;return;}
             this->writable=writable;
             auto config=session_config(writable);
-            control=std::make_unique<control::numeric::ControlSession>(config,server.clock,&service);
-            control->set_packet_handler([](bdsp_protocol::PacketView p,void* c){static_cast<Peer*>(c)->packet(p);},this);
-            control->set_command_commit_handler([](const application::ProcessingReply& reply,void* context){static_cast<Peer*>(context)->server.engine.synchronize_control_state(reply);},this);
-            if(control->state()==control::ControlSessionState::Failed)failed=true;
+            control=std::make_unique<nc::Session>(config,server.clock,&service);
+            control->set_packet_handler([](graph_core::PacketView p,void* c){static_cast<Peer*>(c)->packet(p);},this);
+            control->set_command_commit_handler([](const graph_core::ProcessingReply& reply,void* context){static_cast<Peer*>(context)->server.engine.synchronize_control_state(reply);},this);
+            if(control->state()==nc::SessionState::Failed)failed=true;
         }
-        control::numeric::SessionConfig session_config(bool writable) {
+        nc::SessionConfig session_config(bool writable) {
             auto config=desktop_session_config();config.endpoint_authorized=true;config.allow_mutations=writable;
             config.device_identity="numeric-desktop";config.client_identity=server.next_client++;
             config.application_capabilities=&server.profile;config.advertised_capabilities=&capabilities->value;
-            config.codec_limits=control_limits(server.profile.numeric->runtime.admission.frame);config.runtime_preflights_reply_envelope=true;
+            config.codec_limits=control_limits(frames::frame_limits(server.profile.numeric->runtime.admission));config.runtime_preflights_reply_envelope=true;
             return config;
         }
         void fence() {
             bindings.clear();acknowledgements.clear();outbound.clear();outbound_losses.clear();inbound.clear();inbound_losses.clear();queries.clear();codec.reset();gap=false;
             if(control)control->discard_outbound_data();
         }
-        bdsp_protocol::ByteTransport& transport(){return serial?static_cast<bdsp_protocol::ByteTransport&>(*serial):*tcp;}
+        graph_core::ByteTransport& transport(){return serial?static_cast<graph_core::ByteTransport&>(*serial):*tcp;}
         qint64 pending(){return serial?serial->device().bytesToWrite():socket->bytesToWrite();}
         void synchronize() {
             if(!control)return;
@@ -99,15 +98,15 @@ struct NumericControlServer::Impl {
         }
         bool valid_data_envelope(std::uint8_t id,const nd::Message& m) const {
             const auto identity=control->identity();
-            if(m.envelope.nonce!=control->nonce()||m.envelope.session!=identity.session||m.envelope.revision!=revision||
-               m.envelope.delivery_epoch!=identity.epoch||(id!=nd::SubscribeId&&m.envelope.delivery_generation!=m.stamp.generation))return false;
+            if(m.delivery.nonce!=control->nonce()||m.delivery.session!=identity.session||m.delivery.revision!=revision||
+               m.delivery.delivery_epoch!=identity.epoch||(id!=nd::SubscribeId&&m.delivery.delivery_generation!=m.frame.stamp.generation))return false;
             return true;
         }
-        bool accept_data_payload(bdsp_protocol::PacketView p,std::span<const std::uint8_t>& bytes) {
-            if(p.id==nd::FragmentId)return codec.assembler.accept(bytes,bytes)==Status::ok&&!bytes.empty();
+        bool accept_data_payload(graph_core::PacketView p,std::span<const std::uint8_t>& bytes) {
+            if(p.id==nd::FragmentId)return codec.assembler.accept(bytes,bytes)==frames::Status::ok&&!bytes.empty();
             return p.id==nd::SubscribeId||p.id==nd::EventsId||p.id==nd::QueryId;
         }
-        void packet(bdsp_protocol::PacketView p) {
+        void packet(graph_core::PacketView p) {
             auto bytes=p.payload;
             if(!accept_data_payload(p,bytes))return;
             nd::Message m;const auto identity=control->identity();
@@ -124,8 +123,8 @@ struct NumericControlServer::Impl {
             receive_input(m,e,*b);
         }
         void acknowledge_existing_subscription(const nd::Message& m,const EndpointIdentity& e,const Binding& old) {
-                if(old.context->endpoint==e&&old.stream==m.stamp.stream_id&&m.values==signal_contracts::ValueDomain::FiniteOnly&&
-                   signal_contracts::same_contract(old.wire_owner.view(),m.contract))acknowledgements.push_back(old.id);
+                if(old.context->endpoint==e&&old.stream==m.frame.stamp.stream_id&&m.values==frames::ValueDomain::FiniteOnly&&
+                   frames::same_contract(frames::describe(old.wire_owner),m.contract))acknowledgements.push_back(old.id);
         }
         void install_subscription(Binding b) {
             b.acknowledged=true;
@@ -137,63 +136,63 @@ struct NumericControlServer::Impl {
             inbound.clear();inbound_losses.clear();queries.clear();gap=false;selection_generation=generation;
         }
         void complete_subscription(const nd::Message& m,const EndpointIdentity& e,const domain::ProcessingPort& port) {
-            Binding b;if(make_binding(e,port.contract,std::uint32_t(m.envelope.request),arena,b)!=Status::ok||
-                !signal_contracts::same_contract(b.wire_owner.view(),m.contract)||b.stream!=m.stamp.stream_id||m.values!=b.view().values)return;
-            if(!history_subscription_matches(m,port.contract.view()))return;
-            if(m.envelope.delivery_generation>selection_generation)retire_selection(m.envelope.delivery_generation);
+            Binding b;if(make_binding(e,port.contract,std::uint32_t(m.delivery.request),arena,b)!=Status::ok||
+                !frames::same_contract(frames::describe(b.wire_owner),m.contract)||b.stream!=m.frame.stamp.stream_id||m.values!=b.view().values)return;
+            if(!history_subscription_matches(m,frames::describe(port.contract)))return;
+            if(m.delivery.delivery_generation>selection_generation)retire_selection(m.delivery.delivery_generation);
             install_subscription(std::move(b));
         }
         bool accepts_subscription(const nd::Message& m) const {
-            return m.kind==nd::Kind::Unavailable && !m.stamp.available && m.envelope.request && m.envelope.request<=UINT32_MAX &&
-                m.envelope.delivery_sequence==1 && m.envelope.delivery_generation && !m.stamp.generation &&
-                m.envelope.delivery_generation>=selection_generation && acknowledgements.size()<QueueSize;
+            return m.kind==nd::Kind::Unavailable && !m.frame.stamp.available && m.delivery.request && m.delivery.request<=UINT32_MAX &&
+                m.delivery.delivery_sequence==1 && m.delivery.delivery_generation && !m.frame.stamp.generation &&
+                m.delivery.delivery_generation>=selection_generation && acknowledgements.size()<QueueSize;
         }
         bool handle_existing_subscription(const nd::Message& m,const EndpointIdentity& e,const domain::ProcessingPort& port) {
-            auto old=std::find_if(bindings.begin(),bindings.end(),[&](const auto& b){return b.context->endpoint==e||b.id==m.envelope.request;});
+            auto old=std::find_if(bindings.begin(),bindings.end(),[&](const auto& b){return b.context->endpoint==e||b.id==m.delivery.request;});
             if(old==bindings.end())return false;
-            if(old->id==m.envelope.request && history_subscription_matches(m,port.contract.view()))
+            if(old->id==m.delivery.request && history_subscription_matches(m,frames::describe(port.contract)))
                 acknowledge_existing_subscription(m,e,*old);
             return true;
         }
         void subscribe(const nd::Message& m,const EndpointIdentity& e) {
             if(!accepts_subscription(m))return;
             const auto* port=find_port(server.graph,e);if(!port)return;
-            if(m.envelope.delivery_generation==selection_generation) {
+            if(m.delivery.delivery_generation==selection_generation) {
                 if(handle_existing_subscription(m,e,*port))return;
                 if(bindings.size()>=MaxBindings)return;
             }
             complete_subscription(m,e,*port);
         }
-        bool history_subscription_matches(const nd::Message& m,const signal_contracts::DataContract& c) const {
-            const auto* history=std::get_if<signal_contracts::NumericContract>(&c);
-            return !m.history.capacity || (history && history->shape.rank==signal_contracts::Rank::Matrix && m.history.capacity==history->shape.extents[0].maximum);
+        bool history_subscription_matches(const nd::Message& m,const frames::DataContract& c) const {
+            const auto* history=std::get_if<frames::NumericContract>(&c);
+            return !m.history.capacity || (history && snapshot_shape(*history) && m.history.capacity==history->shape.extents[0].maximum);
         }
         void query(const nd::Message& m,const EndpointIdentity& e,const Binding& b) {
-            const auto c=b.context->contract.view();const auto* h=std::get_if<signal_contracts::NumericContract>(&c);
-            if(m.kind==nd::Kind::Query&&m.envelope.request&&m.envelope.delivery_sequence>received_sequence&&
-               h&&h->shape.rank==signal_contracts::Rank::Matrix&&
-               signal_contracts::same_contract(m.contract,b.wire_owner.view())&&queries.size()<QueueSize) {
-                queries.emplace_back(e,m.envelope.request);received_sequence=m.envelope.delivery_sequence;
+            const auto c=FrameLeaseAccess::contract(b.context->contract);const auto* h=std::get_if<frames::NumericContract>(&c);
+            if(m.kind==nd::Kind::Query&&m.delivery.request&&m.delivery.delivery_sequence>received_sequence&&
+               h&&snapshot_shape(*h)&&
+               frames::same_contract(m.contract,frames::describe(b.wire_owner))&&queries.size()<QueueSize) {
+                queries.emplace_back(e,m.delivery.request);received_sequence=m.delivery.delivery_sequence;
             }
         }
         void receive_input(nd::Message& m,const EndpointIdentity& e,const Binding& b) {
             if(!writable)return;
-            if(!m.envelope.delivery_sequence||m.envelope.delivery_sequence<=received_sequence)return;
-            if(inbound.size()>=QueueSize){inbound_losses.insert(e);received_sequence=m.envelope.delivery_sequence;return;}
+            if(!m.delivery.delivery_sequence||m.delivery.delivery_sequence<=received_sequence)return;
+            if(inbound.size()>=QueueSize){inbound_losses.insert(e);received_sequence=m.delivery.delivery_sequence;return;}
             const auto n=std::find_if(server.graph.nodes.begin(),server.graph.nodes.end(),[&](const auto& n){return n.id==e.node;});
-            if(n==server.graph.nodes.end()||n->kind!="NetworkInput"||e.direction!=domain::PortDirection::Output||e.port!=domain::processing_output)return;
+            if(n==server.graph.nodes.end()||n->kind!="NetworkInput"||e.direction!=pipeline::PortDirection::Output||e.port!=domain::processing_output)return;
             if(!retain_input(m,e,b))return;
-            received_sequence=m.envelope.delivery_sequence;
+            received_sequence=m.delivery.delivery_sequence;
         }
         bool retain_input_snapshot(nd::Message& m,const EndpointIdentity& e,const Binding& b) {
-                if(!m.envelope.request)return false;
+                if(!m.delivery.request)return false;
                 DeliveredNumericFrame retained;if(retain_snapshot(m,b,codec,arena,retained)!=Status::ok||!retained.frame)return false;
                 if(inbound_losses.erase(e))retained.frame=retained.frame.with_discontinuity();
                 inbound.push_back({e.node,std::move(retained),m.history.ordinal,m.history.filled});
             return true;
         }
         bool retain_input_frame(nd::Message& m,const EndpointIdentity& e,const Binding& b) {
-                if(m.envelope.request)return false;
+                if(m.delivery.request)return false;
                 Queued retained;if(retain_delivery(m,b,codec,arena,retained)!=Status::ok)return false;
                 auto* frame=std::get_if<DeliveredNumericFrame>(&retained);if(!frame||!frame->frame){inbound_losses.insert(e);return false;}
                 if(inbound_losses.erase(e))frame->frame=frame->frame.with_discontinuity();
@@ -211,7 +210,7 @@ struct NumericControlServer::Impl {
             enqueue_delivery(outbound,value,outbound_losses);
         }
         void transmit() {
-            if(failed||control->state()!=control::ControlSessionState::Ready)return;
+            if(failed||control->state()!=nc::SessionState::Ready)return;
             if(codec.wire_bytes){flush_wire();return;}
             if(!acknowledgements.empty()){transmit_acknowledgement();return;}
             if(!queries.empty()){transmit_query();return;}
@@ -226,7 +225,7 @@ struct NumericControlServer::Impl {
             auto b=std::find_if(bindings.begin(),bindings.end(),[&](const auto& b){return b.id==id;});
             if(b==bindings.end())return;
             auto m=handshake(*b,control->nonce(),control->identity().session,revision,control->identity().epoch);
-            m.envelope.delivery_generation=selection_generation;
+            m.delivery.delivery_generation=selection_generation;
             if(codec.encode(m,nd::AckId)!=Status::ok)failed=true;else codec.flush(*control);
         }
         void transmit_query() {
@@ -235,7 +234,7 @@ struct NumericControlServer::Impl {
             if(b==bindings.end())return;
             DeliveredNumericFrame snapshot;std::uint64_t ordinal=0,filled_count=0;bool explicit_history=false;
             const auto status=server.engine.query_numeric(query.first,snapshot,&ordinal,&filled_count,&explicit_history);
-            if(status!=Status::ok)snapshot.status=status;
+            if(status!=SessionStatus::ok)snapshot.status=status;
             if(encode_snapshot(codec,snapshot,*b,control->nonce(),control->identity().session,revision,++sequence,
                 query.second,control->identity().epoch,ordinal,filled_count,nd::SnapshotId,explicit_history)==Status::ok)codec.flush(*control);
         }
@@ -298,9 +297,9 @@ struct NumericControlServer::Impl {
         while(!peer.inbound.empty()) {
             auto value=std::move(peer.inbound.front());peer.inbound.pop_front();
             if(value.history_ordinal)
-                engine.feed_numeric_owned(value.node,value.frame.frame,value.history_ordinal,
+                engine.feed_owned_frame(value.node,FrameLeaseAccess::lease(value.frame.frame),value.history_ordinal,
                                           value.frame.context->retention_owner,value.filled_count);
-            else engine.feed_numeric(value.node,value.frame.frame.view());
+            else engine.feed_frame(value.node,FrameLeaseAccess::lease(value.frame.frame).view());
         }
     }
     void service_peer(Peer& peer) {

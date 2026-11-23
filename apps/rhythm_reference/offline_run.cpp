@@ -69,7 +69,7 @@ Input open_input(const QString& path) {
     require(declared.frames>0 && declared.frames<=maximum,"PCM exceeds declared offline frame budget");
     require(declared.sample_rate==native_rate,"Finite Essentia preset requires native44100 Hz");
     result.decoder=std::make_unique<desktop_analysis::offline::AudioDecoder>();QString error;
-    require(result.decoder->open(path,error,dsp_kernels::ChannelPolicy::Mean),"Cannot decode input WAV");
+    require(result.decoder->open(path,error,application::frequency_analysis::ChannelPolicy::Mean),"Cannot decode input WAV");
     require(result.decoder->sample_rate()==declared.sample_rate && result.decoder->length()==declared.frames,"WAV decoder metadata differs from declared PCM frames");
     result.sample_rate=result.decoder->sample_rate();result.declared_samples=std::size_t(result.decoder->length());
     result.hash=file_sha256(path);return result;

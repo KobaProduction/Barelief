@@ -1,6 +1,6 @@
 #include <bdsp_protocol/numeric_control_codec.h>
+#include <bdsp_protocol/numeric_data_codec.h>
 #include <bdsp_protocol/version_admission.h>
-#include "../runtime/numeric_fourier_fixture.h"
 #include <array>
 #include <cstdio>
 #include <bit>
@@ -9,8 +9,8 @@
 #include <new>
 #include <algorithm>
 #ifdef NUMERIC_CONTROL_MAPPER_TESTS
+#include "../runtime/numeric_fourier_fixture.h"
 #include <control/numeric_processing_message_mapper.h>
-#include <bdsp_protocol/numeric_data_codec.h>
 #endif
 using namespace bdsp_protocol::numeric_control;
 namespace {
@@ -351,7 +351,7 @@ void preflight_regression(const Codec &c) {
     Parameter parameter{"label", std::string_view{"x"}};
     Node node{1, "TestSignal", EndpointParameters{{&parameter, 1}}, {}, {}};
     node.enabled = false;
-    domain::Edge edge{1, 2, 0, 0, 3};
+    Edge edge{1, 2, 0, 0, 3};
     Graph graph{"graph", {}, {&node, 1}, {&edge, 1}};
     CapabilityRow row{node, "k", "b", signal_contracts::ValueDomain::FiniteOnly, {21, 22, 23, 24, 25}};
     std::array<std::uint8_t, 5> extension_bytes{1, 2, 3, 4, 5};
@@ -395,7 +395,7 @@ void literal_contract_case(const Codec& c,const auto& desc,signal_contracts::Ran
                 contract.shape.extents[1] = {2, 3};
                 contract.representation.layout = ChannelLayout::Interleaved;
             }
-            std::array<Port, 1> ports{Port{0, domain::PortDirection::Output, contract}};
+            std::array<Port, 1> ports{Port{0, PortDirection::Output, contract}};
             std::array<Node, 1> nodes{Node{42, "NetworkInput", EndpointParameters{params}, {}, ports, true}};
             Graph g{"graph", {}, nodes, {}};
             g.versions.document = bdsp_protocol::document_version;
@@ -439,7 +439,7 @@ void packed_literal_contract(const Codec& c,signal_contracts::StorageEncoding en
         n.representation.valid_bits = 24;
         if (enc == StorageEncoding::FixedBigEndian)
             n.representation.placement = BitPlacement::MostSignificant;
-        Port p{0, domain::PortDirection::Output, n};
+        Port p{0, PortDirection::Output, n};
         Node node{1, "NetworkInput", EndpointParameters{}, {}, {&p, 1}};
         Graph g{"pcm", {}, {&node, 1}, {}};
         Command cmd;
@@ -482,11 +482,11 @@ void literal_extension_limits(const Codec& c,std::array<Parameter,10>& params,No
 void structured_literal_extensions(const Codec& c,std::array<Parameter,10>& params){
     using namespace signal_contracts;
     StructuredContract sc{"custom/schema", 7, "opaque-v7", {8, 256}};
-    Port p{17, domain::PortDirection::Output, sc};
+    Port p{17, PortDirection::Output, sc};
     ConversionPolicy policy;
     policy.scaling.gain.numerator = UINT64_MAX;
     policy.nan_replacement = std::bit_cast<double>(0x7ff8000000004321ULL);
-    Node n{3, "Converter", domain::ConverterProcessingParameters{policy}, {}, {&p, 1}};
+    Node n{3, "Converter", ConverterParameters{policy}, {}, {&p, 1}};
     Graph g{"structured", {}, {&n, 1}, {}};
     Command cmd;
     cmd.id = CommandId::Prepare;
@@ -498,7 +498,7 @@ void structured_literal_extensions(const Codec& c,std::array<Parameter,10>& para
     Message out;
     CHECK(decode(c, e.produced, out));
     auto &result =
-        std::get<domain::ConverterProcessingParameters>(std::get<Command>(out.body).graph->nodes[0].parameters).policy;
+        std::get<ConverterParameters>(std::get<Command>(out.body).graph->nodes[0].parameters).policy;
     CHECK(same_literal(result.scaling.gain.numerator, policy.scaling.gain.numerator));
     CHECK(same_literal(result.nan_replacement, policy.nan_replacement));
     CHECK(same_contract(std::get<Command>(out.body).graph->nodes[0].outputs[0].contract, sc));
@@ -558,8 +558,8 @@ void single_stream_parameters(const Codec& codec) {
     std::array<signal_contracts::OscillatorParameters,2> tones{};
     tones[0]={9007199254740993ULL,true,440.25,0.75,-0.25,0.125,0.5};
     tones[1]={UINT64_MAX,false,220.5,-0.125,1.25,0.0,2.0};
-    std::array<domain::MixerInputWeight,2> weights{{{3,0.25},{9,0.75}}};
-    std::array<Parameters,3> values{GeneratorParameters{tones},ClockParameters{44100,"exact-clock"},MixerParameters{domain::MixerMode::WeightedRMS,weights,125}};
+    std::array<MixerInputWeight,2> weights{{{3,0.25},{9,0.75}}};
+    std::array<Parameters,3> values{GeneratorParameters{tones},ClockParameters{44100,"exact-clock"},MixerParameters{MixerMode::WeightedRMS,weights,125}};
     for(const auto& parameters:values) {
         Node node{17,"typed",parameters,{},{},true};Graph graph;graph.nodes={&node,1};
         Command command;command.id=CommandId::Prepare;command.graph=graph;Message message;message.body=command;
@@ -570,20 +570,20 @@ void single_stream_parameters(const Codec& codec) {
             for(std::size_t i=0;i<2;++i){const auto& a=generator->oscillators[i];const auto& b=tones[i];CHECK(a.id==b.id&&a.enabled==b.enabled&&a.frequency_hz==b.frequency_hz&&a.amplitude==b.amplitude&&a.phase_radians==b.phase_radians&&a.attack_seconds==b.attack_seconds&&a.release_seconds==b.release_seconds);}
         }
         if(const auto* clock=std::get_if<ClockParameters>(&result.parameters))CHECK(clock->sample_rate==44100&&clock->domain=="exact-clock");
-        if(const auto* mixer=std::get_if<MixerParameters>(&result.parameters)){CHECK(mixer->mode==domain::MixerMode::WeightedRMS&&mixer->fifo_milliseconds==125&&mixer->weights.size()==2);for(std::size_t i=0;i<2;++i)CHECK(mixer->weights[i].port==weights[i].port&&mixer->weights[i].weight==weights[i].weight);}
+        if(const auto* mixer=std::get_if<MixerParameters>(&result.parameters)){CHECK(mixer->mode==MixerMode::WeightedRMS&&mixer->fifo_milliseconds==125&&mixer->weights.size()==2);for(std::size_t i=0;i<2;++i)CHECK(mixer->weights[i].port==weights[i].port&&mixer->weights[i].weight==weights[i].weight);}
     }
 }
 void binding_regression(const Codec& codec) {
-    const std::array<domain::ConfigurationBinding,2> bindings{{{1,2},{3,4,domain::ConfigurationRole::FrequencyGrid,domain::ConfigurationRole::FrequencyGrid}}};
+    const std::array<ConfigurationBinding,2> bindings{{{1,2},{3,4,ConfigurationRole::FrequencyGrid,ConfigurationRole::FrequencyGrid}}};
     Graph graph;graph.graph_id="bindings";graph.configuration_bindings=bindings;
     Command command;command.id=CommandId::Prepare;command.graph=graph;Message message;message.body=command;
     const auto encoded=encode(codec,message);CHECK(encoded);Message restored;CHECK(decode(codec,encoded.produced,restored));
     const auto& copy=std::get<Command>(restored.body).graph->configuration_bindings;CHECK(copy.size()==2);for(std::size_t i=0;i<copy.size();++i)CHECK(copy[i]==bindings[i]);
-    domain::RouteProcessingParameters route;route.outputs=3;route.channels_per_stream=2;route.selected=2;
+    RouteParameters route;route.outputs=3;route.channels_per_stream=2;route.selected=2;
     command.graph.reset();command.id=CommandId::SetParameters;command.node=1;command.parameters=route;message.body=command;
-    const auto routed=encode(codec,message);CHECK(routed);CHECK(decode(codec,routed.produced,restored));const auto& result=std::get<domain::RouteProcessingParameters>(*std::get<Command>(restored.body).parameters);CHECK(result.outputs==3 && result.channels_per_stream==2 && result.selected==2);
-    const std::array<domain::MixerInputWeight,1> weights{{{0,1.0}}};MixerParameters mixer;mixer.mode=domain::MixerMode::WeightedMean;mixer.weights=weights;mixer.consumption=domain::MixerConsumption::SourceAligned;
-    command.parameters=mixer;message.body=command;const auto mixer_bytes=encode(codec,message);CHECK(mixer_bytes);CHECK(decode(codec,mixer_bytes.produced,restored));CHECK(std::get<MixerParameters>(*std::get<Command>(restored.body).parameters).consumption==domain::MixerConsumption::SourceAligned);
+    const auto routed=encode(codec,message);CHECK(routed);CHECK(decode(codec,routed.produced,restored));const auto& result=std::get<RouteParameters>(*std::get<Command>(restored.body).parameters);CHECK(result.outputs==3 && result.channels_per_stream==2 && result.selected==2);
+    const std::array<MixerInputWeight,1> weights{{{0,1.0}}};MixerParameters mixer;mixer.mode=MixerMode::WeightedMean;mixer.weights=weights;mixer.consumption=MixerConsumption::SourceAligned;
+    command.parameters=mixer;message.body=command;const auto mixer_bytes=encode(codec,message);CHECK(mixer_bytes);CHECK(decode(codec,mixer_bytes.produced,restored));CHECK(std::get<MixerParameters>(*std::get<Command>(restored.body).parameters).consumption==MixerConsumption::SourceAligned);
 
 }
 void interval_regression(const Codec& codec) {
@@ -605,7 +605,7 @@ void messages(const Codec &c) {
         }
         if (id == CommandId::SetParameters) {
             cmd.node = 0;
-            cmd.parameters = domain::HistoryProcessingParameters{UINT64_MAX};
+            cmd.parameters = HistoryParameters{UINT64_MAX};
         }
         if (id == CommandId::Persist)
             cmd.graph_revision = UINT64_MAX;
@@ -620,7 +620,7 @@ void messages(const Codec &c) {
         CHECK(decode(c, e.produced, out));
         CHECK(std::get<Command>(out.body).id == id);
     }
-    Node n{0, "Gate", domain::RouteProcessingParameters{1, 0, true}, {}, {}};
+    Node n{0, "Gate", RouteParameters{1, 0, true}, {}, {}};
     CapabilityRow row{
         n, "implemented-gate", "test-backend", signal_contracts::ValueDomain::AnyIeee, {UINT64_MAX, 1, 2, 3, 4}};
     Reply r;
@@ -672,7 +672,7 @@ void parameter_alternative_case(const Codec& c,const Parameters& alternative){
         }
         if (auto v = std::get_if<ReductionParameters>(&p)) {
             CHECK(v->selected_channels[1] == 23);
-            CHECK(v->rows == domain::ReductionRows::LatestHistoryRow);
+            CHECK(v->rows == ReductionRows::LatestHistoryRow);
         }
         arena.fill(std::byte{0x5a});
         out.request = 71;
@@ -705,14 +705,14 @@ void converter_alternative_case(const Codec& c,signal_contracts::ScaleMode mode)
         p.positive_inf_replacement = std::uint64_t{1};
         Command cmd;
         cmd.id = CommandId::SetParameters;
-        cmd.parameters = domain::ConverterProcessingParameters{p};
+        cmd.parameters = ConverterParameters{p};
         Message m;
         m.body = cmd;
         auto e = encode(c, m);
         CHECK(e);
         Message out;
         CHECK(decode(c, e.produced, out));
-        const auto &q = std::get<domain::ConverterProcessingParameters>(*std::get<Command>(out.body).parameters).policy;
+        const auto &q = std::get<ConverterParameters>(*std::get<Command>(out.body).parameters).policy;
         CHECK(q.scaling.mode == mode);
         CHECK(q.scaling.gain.exponent2 == -63);
         CHECK(q.scaling.offset.exponent2 == 63);
@@ -726,13 +726,13 @@ void alternatives_and_limits(const Codec &c) {
     std::array<Parameter, 2> named{Parameter{"flag", true}, Parameter{"name", std::string_view{"exact"}}};
     std::array<Parameters, 6> alternatives{EndpointParameters{named},
                                            TransformParameters{named},
-                                           domain::ConverterProcessingParameters{},
-                                           domain::RouteProcessingParameters{8, 7, false},
-                                           ReductionParameters{domain::NumericReduction::RMS,
-                                                               domain::ReductionChannels::SelectedChannels,
-                                                               domain::ReductionRows::LatestHistoryRow, selected,
+                                           ConverterParameters{},
+                                           RouteParameters{8, 7, false},
+                                           ReductionParameters{NumericReduction::RMS,
+                                                               ReductionChannels::SelectedChannels,
+                                                               ReductionRows::LatestHistoryRow, selected,
                                                                PrecisionLoss::AllowDeclared, Rounding::TowardZero},
-                                           domain::HistoryProcessingParameters{UINT64_MAX}};
+                                           HistoryParameters{UINT64_MAX}};
     for (const auto &alternative : alternatives) {
         parameter_alternative_case(c,alternative);
     }
@@ -873,7 +873,7 @@ void codec_mask_case(const Codec& c,std::uint32_t mask,const CapabilityRow& row)
         codec_mask_decode_case(c,mask,valid,reply,message);
 }
 void codec_mask_regression(const Codec &c) {
-    Node combination{0, "Gate", domain::RouteProcessingParameters{1, 0, true}, {}, {}};
+    Node combination{0, "Gate", RouteParameters{1, 0, true}, {}, {}};
     CapabilityRow row{combination, "gate", "test", signal_contracts::ValueDomain::FiniteOnly, {}};
     for (std::uint32_t mask : {0U, 1U, 2U, 3U, 4U, 5U, 8U}) {
         codec_mask_case(c,mask,row);
@@ -930,6 +930,7 @@ auto native_contracts(const std::array<std::uint32_t,1>& channels){
     const std::array<sc::NumericContract, 3> output_contracts{win, coefficients, spectrum};
     return std::pair{input_contracts,output_contracts};
 }
+#ifdef NUMERIC_CONTROL_MAPPER_TESTS
 domain::NumericProcessingGraph native_owned_graph(const auto& input_contracts,const auto& output_contracts){
     namespace sc=signal_contracts;
     domain::NumericProcessingGraph owned;
@@ -963,6 +964,7 @@ domain::NumericProcessingGraph native_owned_graph(const auto& input_contracts,co
     }
     return owned;
 }
+#endif
 void native_capability_data_boundary(const Codec& c,const std::array<std::uint32_t,1>& channels){
     namespace sc=signal_contracts;
     // Actual T advertised Native scalar capabilities use the same control grammar.
@@ -970,7 +972,7 @@ void native_capability_data_boundary(const Codec& c,const std::array<std::uint32
     scalar.dtype = sc::DType::UInt64;
     scalar.channel_order = {channels.data(), 1};
     scalar.clock.domain = "exact.clock";
-    Port source{0, domain::PortDirection::Output, scalar}, sink{0, domain::PortDirection::Input, scalar};
+    Port source{0, PortDirection::Output, scalar}, sink{0, PortDirection::Input, scalar};
     std::array<CapabilityRow, 2> rows{CapabilityRow{Node{1, "NetworkInput", EndpointParameters{}, {}, {&source, 1}},
                                                     "source",
                                                     "test",
@@ -997,7 +999,6 @@ void native_capability_data_boundary(const Codec& c,const std::array<std::uint32
     std::uint8_t data_id = 123;
     CHECK(!bdsp_protocol::numeric_data::symbol_id(sc::StorageEncoding::Native, data_id));
     CHECK(data_id == 123);
-#ifdef NUMERIC_CONTROL_MAPPER_TESTS
     namespace nd = bdsp_protocol::numeric_data;
     std::array<std::byte, 8> payload{};
     std::array<sc::PlaneLayout, 1> planes{sc::PlaneLayout{0, {8, 0}}};
@@ -1023,7 +1024,6 @@ void native_capability_data_boundary(const Codec& c,const std::array<std::uint32
     CHECK(!refused);
     CHECK(refused.produced == 0);
     CHECK(arena == data_before);
-#endif
 }
 void native_encoding_case(const Codec& c,signal_contracts::StorageEncoding encoding,const std::array<std::uint32_t,1>& channels){
     namespace sc=signal_contracts;
@@ -1033,7 +1033,7 @@ void native_encoding_case(const Codec& c,signal_contracts::StorageEncoding encod
         n.representation.encoding = encoding;
         if (encoding == sc::StorageEncoding::PackedSigned24LE || encoding == sc::StorageEncoding::PackedSigned24BE)
             n.representation.valid_bits = 24;
-        Port p{0, domain::PortDirection::Output, n};
+        Port p{0, PortDirection::Output, n};
         Node node{1, "NetworkInput", EndpointParameters{}, {}, {&p, 1}};
         Graph one{"all-control-encodings", {}, {&node, 1}, {}};
         Command cmd;
@@ -1137,44 +1137,37 @@ void native_applied_case(const Codec& c,bool applied,const Graph& g,const auto& 
 void native_descriptor_regression(const Codec &c) {
     namespace sc = signal_contracts;
     std::array<std::uint32_t, 1> channels{7};
-    // Native buffered PCM, explicit coefficient generator and FFT descriptors.
-    // WindowFunction consumes scalar N and produces coefficients; it does not transform PCM.
-    const auto contracts=native_contracts(channels);const auto& input_contracts=contracts.first;const auto& output_contracts=contracts.second;
-    auto owned=native_owned_graph(input_contracts,output_contracts);
-    std::array<Port, 3> inputs{}, outputs{};
-    std::array<Node, 3> nodes{};
-    std::array<Port, 2> fourier_outputs{};
-    Parameter size{"size", Literal{std::uint64_t{512}}};
-    Parameter input_rate{"input_rate", Literal{std::uint64_t{48000}}};
-    Parameter fft_size{"fft_size", Literal{std::uint64_t{512}}};
-    std::array<Parameter, 2> window_parameters{size, input_rate};
-    for (std::size_t i = 0; i < 3; ++i) {
-        const auto &n = owned.nodes[i];
-        inputs[i] = {0, domain::PortDirection::Input, n.inputs[0].contract.view()};
-        outputs[i] = {0, domain::PortDirection::Output, n.outputs[0].contract.view()};
-        nodes[i] = {n.id,
-                    n.kind,
-                    TransformParameters{i == 0 ? std::span<const Parameter>{window_parameters}
-                                               : i == 1 ? std::span<const Parameter>{&size, 1}
-                                                        : std::span<const Parameter>{&fft_size,1}},
-                    {&inputs[i], 1},
-                    {&outputs[i], 1},
-                    true};
+    const auto contracts=native_contracts(channels);
+    const auto& [input_contracts,output_contracts]=contracts;
+    std::array<Port,3> inputs{},outputs{};
+    std::array<Node,3> nodes{};
+    Parameter size{"size",Literal{std::uint64_t{512}}};
+    Parameter input_rate{"input_rate",Literal{std::uint64_t{48000}}};
+    Parameter fft_size{"fft_size",Literal{std::uint64_t{512}}};
+    const std::array<Parameter,2> window_parameters{size,input_rate};
+    const std::array<std::span<const Parameter>,3> parameters{window_parameters,std::span(&size,1),std::span(&fft_size,1)};
+    constexpr std::array kinds{"Window","WindowFunction","RealFourier"};
+    for (std::size_t i=0;i<nodes.size();++i) {
+        inputs[i]={0,PortDirection::Input,input_contracts[i]};
+        outputs[i]={0,PortDirection::Output,output_contracts[i]};
+        nodes[i]={std::int32_t(i+2),kinds[i],TransformParameters{parameters[i]},
+            std::span(&inputs[i],1),std::span(&outputs[i],1)};
     }
-    for(std::size_t index=0;index<fourier_outputs.size();++index)
-        fourier_outputs[index]={domain::PortId(index),domain::PortDirection::Output,owned.nodes[2].outputs[index].contract.view()};
+    auto imaginary=output_contracts[2];
+    imaginary.quantity=sc::Quantity::SpectrumImaginary;
+    const std::array<Port,2> fourier_outputs{outputs[2],Port{1,PortDirection::Output,imaginary}};
     nodes[2].outputs=fourier_outputs;
-    const GraphVersions envelope{bdsp_protocol::document_version,owned.versions.graph,owned.versions.processing,
-        bdsp_protocol::control_version,bdsp_protocol::processing_data_version};
-    Graph g{owned.graph_id, envelope, nodes, owned.edges};
+    const std::array<Edge,1> edges{{{2,4,0,0}}};
+    Graph g{"typed.dsp.native",{},nodes,edges};
 #ifdef NUMERIC_CONTROL_MAPPER_TESTS
+    const auto owned=native_owned_graph(input_contracts,output_contracts);
     control::numeric::GraphProjection projection;
-    auto projected = projection.assign(owned, limits);
+    auto projected=projection.assign(owned,limits);
     CHECK(projected);
-    if (projected)
-        g = projection.wire();
-    if (projected)
+    if(projected) {
+        g=projection.wire();
         projection_binding_bounds(projection,owned);
+    }
 #endif
     for (bool applied : {false, true}) {
         native_applied_case(c,applied,g,input_contracts,output_contracts);
@@ -1231,14 +1224,14 @@ void operator delete[](void *p, std::size_t) noexcept {
 void diagnostic_reason_roundtrip(const Codec& codec) {
     Reply reply;reply.error=Error::Validation;reply.diagnostic.node=70;reply.diagnostic.parameter="fft_size";
     Message message;
-    for(unsigned reason=0;reason<=unsigned(domain::ProcessingReason::ProfileEncoding);++reason){
-        reply.diagnostic.reason=domain::ProcessingReason(reason);message.body=reply;
+    for(unsigned reason=0;reason<=unsigned(DiagnosticReason::ProfileEncoding);++reason){
+        reply.diagnostic.reason=DiagnosticReason(reason);message.body=reply;
         const auto encoded=encode(codec,message);CHECK(encoded);
         Message restored;CHECK(decode(codec,encoded.produced,restored));
         const auto& copy=std::get<Reply>(restored.body).diagnostic;
         CHECK(copy.reason==reply.diagnostic.reason);CHECK(copy.parameter=="fft_size");CHECK(copy.node==70);
     }
-    reply.diagnostic.reason=domain::ProcessingReason(255);message.body=reply;
+    reply.diagnostic.reason=DiagnosticReason(255);message.body=reply;
     CHECK(!encode(codec,message));
 }
 
@@ -1298,9 +1291,16 @@ int report(const char* label) {
     return failures ? 1 : 0;
 }
 int main(int argc, char **argv) {
-    boundary_versions_tests();
     CborCodec c;
     ProtobufCodec p;
+#ifdef NUMERIC_CONTROL_MAPPER_TESTS
+    native_descriptor_regression(c);
+    native_descriptor_regression(p);
+    graph_boundary_versions(c);
+    graph_boundary_versions(p);
+    return report("numeric control graph mapper");
+#else
+    boundary_versions_tests();
     if (argc == 2 && std::strcmp(argv[1], "--native") == 0) {
         native_cases(c,p);
         return report("native-descriptor");
@@ -1317,4 +1317,5 @@ int main(int argc, char **argv) {
         sizeof(Node), sizeof(Port), sizeof(Parameter), sizeof(CapabilityRow), 2 * device_limits().arena_bytes,
         2 * desktop_limits().arena_bytes);
     return failures ? 1 : 0;
+#endif
 }

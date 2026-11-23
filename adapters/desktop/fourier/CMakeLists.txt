@@ -13,15 +13,8 @@ target_include_directories(desktop_fourier_backend
 target_link_libraries(desktop_fourier_backend PUBLIC dsp_kernels
     PRIVATE mir_reference_catalogue mir_aubio_ooura_math)
 # Keep the optional provider's C symbols private to this adapter's namespace.
-target_compile_definitions(desktop_fourier_backend PRIVATE
-    kiss_fft_alloc=barelief_kiss130_fft_alloc
-    kiss_fft_stride=barelief_kiss130_fft_stride
-    kiss_fft=barelief_kiss130_fft
-    kiss_fft_cleanup=barelief_kiss130_fft_cleanup
-    kiss_fft_next_fast_size=barelief_kiss130_fft_next_fast_size
-    kiss_fftr_alloc=barelief_kiss130_fftr_alloc
-    kiss_fftr=barelief_kiss130_fftr
-    kiss_fftri=barelief_kiss130_fftri)
+include("${PROJECT_SOURCE_DIR}/cmake/kiss_fft_symbols.cmake")
+target_compile_definitions(desktop_fourier_backend PRIVATE ${barelief_kiss_fft_symbols})
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
     target_compile_options(desktop_fourier_backend PRIVATE -fstack-usage)
 endif()
@@ -40,5 +33,6 @@ endif()
 if(BUILD_QUALITY_HEADER_AUDIT)
     add_library(quality_fourier_headers OBJECT "${PROJECT_SOURCE_DIR}/tools/quality/fourier_headers.cpp")
     target_link_libraries(quality_fourier_headers PRIVATE desktop_fourier_backend)
+    target_include_directories(quality_fourier_headers PRIVATE "${PROJECT_SOURCE_DIR}/libs/mir_reference_ports")
     set_target_properties(quality_fourier_headers PROPERTIES AUTOMOC OFF CXX_STANDARD 20)
 endif()

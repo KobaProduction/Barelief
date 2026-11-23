@@ -36,7 +36,7 @@ using SnapshotExtent=rhythm_frontend::SnapshotExtent;
 // Read synchronously from Ports::refresh. Event indices and output rows use
 // origin+i*hop/Fs; key this extent by the refresh frame's complete provenance.
 // The processed PCM extent also includes the newest full N-sample window.
-bool snapshot_extent(const signal_contracts::NumericView&,const rhythm_frontend::Profile&,SnapshotExtent&) noexcept;
+bool snapshot_extent(const graph_core::frames::NumericView&,const rhythm_frontend::Profile&,SnapshotExtent&) noexcept;
 AcfEvidence selected_acf_evidence(const Config&) noexcept;
 // Requires a nonempty Float32 tempo grid strictly below maximum_bpm and no
 // selectable lag1. DP capacity covers every admitted lag, independent of history.

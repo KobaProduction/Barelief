@@ -115,8 +115,8 @@ struct Fixture {
         auto& f=*static_cast<Fixture*>(user);Seen::output(&f.seen,event);if(f.observer)f.observer(f.observer_user,event);
     }
     Fixture(unsigned a=1,unsigned b=6,rhythm_frontend::Profile f={},std::uint32_t rate=36000,bool extent=true,bool observer=false):frontend(f) {
-        auto builder=rhythm_frontend::make(f,rate);aubio_adapted::Config ac;ac.method=rhythm_reference_ports::OnsetRecipe(a);
-        btrack_adapted::Config bc;bc.method=rhythm_reference_ports::PredictiveOnsetMethod(b);
+        auto builder=rhythm_frontend::make(f,rate);aubio_adapted::Config ac;ac.method=rhythm_graph_adapters::preset::AubioDescriptor(a);
+        btrack_adapted::Config bc;bc.method=rhythm_graph_adapters::preset::BTrackDescriptor(b);
         aubio_adapted::append(builder,rhythm_frontend::endpoints(),f,ac);btrack_adapted::append(builder,rhythm_frontend::endpoints(),f,bc);
         if(!extent)default_point_stamps(builder);seen.expect_aubio_extent=extent;
         if(observer)rhythm_frontend::append_compact_observer(builder,rhythm_frontend::endpoints(),f);

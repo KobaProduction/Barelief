@@ -1,12 +1,19 @@
 #pragma once
 #include <domain/processing_contracts.h>
+#include <dataflow_runtime/ready_tasks.h>
+#include <graph_core/frame_runtime.h>
 #include <dsp_kernels/prepared_resampler.h>
 #include <memory>
 #include <signal_contracts/data_frame.h>
 
-namespace dataflow_runtime { struct NumericRuntimeProfile;struct NodeStats; }
+namespace dataflow_runtime { struct NumericRuntimeProfile;using NodeStats=graph_core::frames::NodeStats; }
 namespace dataflow_runtime::detail {
 struct PlanNode;struct State;struct OperationKernelState;
+struct FourierTrace {
+    ReadyTaskExecutor* executor=nullptr;
+    ReadyTaskIdentity identity;
+    void record(ReadyTaskEvent event) const noexcept {if(executor)executor->trace(event,identity);}
+};
 // Cold-owned prepared operation state; numeric, signal and music handlers are separate.
 class PreparedOperationKernel {
 public:
@@ -22,7 +29,7 @@ private:
     friend bool music_support(const domain::ResolvedProcessingNode&,domain::ProcessingResources&,const NumericRuntimeProfile&) noexcept;
     friend signal_contracts::Status prepare_music(PlanNode&,State&,const domain::ResolvedProcessingNode&,const NumericRuntimeProfile&);
     friend signal_contracts::Status execute_music(const PlanNode&,State&,const signal_contracts::DataFrameView&,const signal_contracts::FrameLimits&) noexcept;
-    friend signal_contracts::Status accept_paired_operation(const PlanNode&,State&,std::size_t,const signal_contracts::DataFrameView&,const signal_contracts::FrameLimits&) noexcept;
+    friend signal_contracts::Status accept_paired_operation(const PlanNode&,State&,std::size_t,const signal_contracts::DataFrameView&,const signal_contracts::FrameLimits&,const FourierTrace&) noexcept;
 };
 bool spectral_frontend_resources(const domain::ResolvedProcessingNode&,domain::ProcessingResources&) noexcept;
 bool music_support(const domain::ResolvedProcessingNode&,domain::ProcessingResources&,const NumericRuntimeProfile&) noexcept;
@@ -32,5 +39,5 @@ bool resampler_config(const domain::ResolvedProcessingNode&,dsp_kernels::Resampl
 // Copies each borrowed plane into bounded owning storage. Emits only matching
 // signal intervals; would_block means one of the connected planes is pending.
 signal_contracts::Status accept_paired_operation(const PlanNode&,State&,std::size_t,
-    const signal_contracts::DataFrameView&,const signal_contracts::FrameLimits&) noexcept;
+    const signal_contracts::DataFrameView&,const signal_contracts::FrameLimits&,const FourierTrace&) noexcept;
 }

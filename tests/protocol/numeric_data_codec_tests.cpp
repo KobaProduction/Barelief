@@ -801,6 +801,14 @@ void history_cases() {
     check(b.decoded.numeric.ring.silence_mask[1] == std::byte{1}, "snapshot mask owns copied bytes");
     m.numeric.ring.oldest = 0;
     check(bool(b.roundtrip(m)), "plain History snapshot remains accepted");
+    auto empty=m;
+    empty.history={0,3,0};
+    empty.stamp.sequence=empty.stamp.source_sequence=0;
+    empty.stamp.discontinuity=true;
+    check(bool(b.roundtrip(empty)) && b.decoded.stamp.available && b.decoded.history.filled==0 &&
+        b.decoded.stamp.sequence==0,"initial empty History roundtrips without a producer frame");
+    empty.history.filled=empty.history.ordinal=1;
+    check(!measure(empty,desktop_limits()),"occupied History still requires a producer frame sequence");
     history_record_markers(m,b);
     history_reference_row(m,b,row,h,ring,rowplanes);
 }

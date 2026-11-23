@@ -3,6 +3,7 @@
 #include <bit>
 #include <cstring>
 #include <limits>
+#include <optional>
 namespace bdsp_protocol::numeric_data {
 namespace {
 using namespace signal_contracts;
@@ -11,18 +12,20 @@ struct Plan {
     std::array<std::uint32_t, 32> channels{};
     std::array<PlaneLayout, 16> planes{};
 };
-const Binding *binding_for(const Message &m, ReferenceContext context) {
-    if (!m.reference.binding || !m.reference.contract || context.bindings.size() > 256 ||
+std::optional<Binding> binding_for(const Message &m, ReferenceContext context) {
+    if (!m.reference.binding || !m.reference.contract || context.size() > 256 ||
         context.nonce != m.envelope.nonce || context.session != m.envelope.session ||
         context.revision != m.envelope.revision)
-        return nullptr;
-    const Binding *found = nullptr;
-    for (const auto &binding : context.bindings)
+        return {};
+    std::optional<Binding> found;
+    for (std::size_t index=0;index<context.size();++index) {
+        const auto binding=context.at(index);
         if (binding.reference.binding == m.reference.binding) {
             if (found || binding.reference.contract != m.reference.contract)
-                return nullptr;
-            found = &binding;
+                return {};
+            found = binding;
         }
+    }
     return found;
 }
 bool dense_extents(const NumericContract &contract,std::size_t &e0,std::size_t &e1,unsigned &rank) {
@@ -122,7 +125,7 @@ bool reference_numeric_layout(const Message& message) {
     return reference_actual_extents(message.numeric,*contract);
 }
 bool reference_matches(const Message &m, ReferenceContext context) {
-    const auto *b = binding_for(m, context);
+    const auto b = binding_for(m, context);
     if (!b || b->values != m.values || b->endpoint.graph != m.endpoint.graph ||
         b->endpoint.node != m.endpoint.node || b->endpoint.port != m.endpoint.port ||
         b->endpoint.direction != m.endpoint.direction || b->stream != m.stamp.stream_id ||
@@ -329,7 +332,7 @@ struct Archive {
     bool reference_binding(Message &m) {
         u(m.reference.binding);
         u(m.reference.contract);
-        const auto *b = binding_for(m, context);
+        const auto b = binding_for(m, context);
         if (!b) { fail(Status::incompatible_contract); return false; }
         if (!reading) return true;
         m.contract = binding_contract(*b,m.kind);

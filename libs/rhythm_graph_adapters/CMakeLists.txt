@@ -1,5 +1,8 @@
 # Optional AGPL composition. Main application and SDK do not link/install it.
 add_library(rhythm_graph_adapters STATIC
+    src/host_providers.cpp
+    src/preset_geometry.cpp
+    src/preset_stage.cpp
     src/metadata_policy.cpp
     src/metadata_feature_policy.cpp
     src/metadata_batch_policy.cpp
@@ -114,7 +117,8 @@ target_include_directories(rhythm_graph_adapters PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 target_compile_features(rhythm_graph_adapters PUBLIC cxx_std_20)
 target_link_libraries(rhythm_graph_adapters PUBLIC dataflow_runtime graph_domain
-    rhythm_reference_ports rhythm_probabilistic_reference dsp_graph_adapters)
+    rhythm_reference_ports rhythm_probabilistic_reference dsp_graph_adapters
+    PRIVATE desktop_resampling desktop_fourier_backend desktop_pffft_backend)
 set_property(TARGET rhythm_graph_adapters PROPERTY SPDX_LICENSE_IDENTIFIER "AGPL-3.0-or-later")
 add_executable(rhythm_operations_composition EXCLUDE_FROM_ALL
     "${PROJECT_SOURCE_DIR}/examples/rhythm_operations/profile_composition.cpp"

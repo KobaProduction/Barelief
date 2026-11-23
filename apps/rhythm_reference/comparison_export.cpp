@@ -175,6 +175,8 @@ QJsonValue binary_hash() {
 QJsonObject comparison_profile(const ComparisonArguments& args,const QJsonObject& runtime_backends) {
     auto result=comparison_configuration(args);
     result.insert("tempogram_workers",qint64(args.tempogram_workers));
+    result.insert("ready_task_workers",qint64(args.tempogram_workers-1));
+    result.insert("execution_schedule",args.tempogram_workers==1?"sequential":"independent Fourier tempogram ready tasks; serialized ordered commit");
     result.insert("resampler","SpeexQ15 quality5; explicit graph source/target rates; ODF sinc is separate");
     result.insert("hardware",QJsonObject{{"architecture",QSysInfo::currentCpuArchitecture()},{"build_architecture",QSysInfo::buildCpuArchitecture()},
         {"kernel",QSysInfo::kernelType()},{"kernel_version",QSysInfo::kernelVersion()},{"product",QSysInfo::prettyProductName()}});

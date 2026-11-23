@@ -11,6 +11,7 @@
 namespace canonical_test {
 using namespace domain;using namespace signal_contracts;using namespace dataflow_runtime;
 inline std::size_t allocations=0;
+inline thread_local std::size_t* maximum_allocation=nullptr;
 inline constexpr auto fft_size=std::min<std::uint32_t>(4096,dsp_kernels::max_fft_samples);
 inline void check(bool value,const char* why){if(!value){std::fprintf(stderr,"FAIL %s\n",why);std::exit(1);}}
 inline constexpr FrameLimits limits{8,32768,262144,16384,256,8192};
@@ -118,7 +119,7 @@ inline void print_invalid_node(const ConfiguredProcessingNode& configured,const 
   if(const auto* numeric=std::get_if<NumericContract>(&contract))print_contract(*numeric);
  }
 }
-inline void prepare(GraphExecutor& executor,const NumericProcessingGraph& graph,application::PreparedExecution& output){
+inline void prepare(GraphExecutor& executor,const NumericProcessingGraph& graph,graph_core::PreparedExecution& output){
  const auto runtime_profile=profile();const auto status=executor.prepare_numeric(graph,{runtime_profile.admission,runtime_profile.resources},output);
  if(status!=Status::ok){
   std::fprintf(stderr,"prepare status=%d nodes=%zu edges=%zu\n",int(status),graph.nodes.size(),graph.edges.size());
@@ -130,10 +131,14 @@ inline void prepare(GraphExecutor& executor,const NumericProcessingGraph& graph,
  }
  check(status==Status::ok&&bool(output),"prepare");
 }
-inline Status restart(GraphExecutor& e,const NumericProcessingGraph& g){application::PreparedExecution pending;prepare(e,g,pending);return e.apply(std::move(pending));}
+inline Status restart(GraphExecutor& e,const NumericProcessingGraph& g){graph_core::PreparedExecution pending;prepare(e,g,pending);return e.apply(std::move(pending));}
 inline std::size_t rows(const GraphExecutor& e,NodeId id=7){DataFrameView f;std::uint64_t filled=0;check(e.plan()->history(id,0,*e.context(),f,&filled)==Status::ok,"history query");return std::size_t(filled);}
 }
-void* operator new(std::size_t n){++canonical_test::allocations;auto* p=std::malloc(n?n:1);if(!p)std::abort();return p;}
+void* operator new(std::size_t n){
+ ++canonical_test::allocations;
+ if(auto* maximum=canonical_test::maximum_allocation)*maximum=std::max(*maximum,n);
+ auto* p=std::malloc(n?n:1);if(!p)std::abort();return p;
+}
 void* operator new[](std::size_t n){return ::operator new(n);}
 void operator delete(void* p)noexcept{std::free(p);}void operator delete[](void* p)noexcept{std::free(p);}
 void operator delete(void* p,std::size_t)noexcept{std::free(p);}void operator delete[](void* p,std::size_t)noexcept{std::free(p);}

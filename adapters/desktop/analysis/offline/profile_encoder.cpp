@@ -1,15 +1,14 @@
 #include "profile_codec.h"
 #include "curve_json.h"
-#include <signal_contracts/spectral_calibration.h>
 #include <QJsonDocument>
 #include <algorithm>
 
 namespace desktop_analysis::offline {
 namespace {
-using namespace dsp_kernels;
+using namespace application::frequency_analysis;
 QString window_name(WindowFunction w){return QString::fromUtf8(window_function_name(w));}
 QString spectrum_name(SpectrumProjection s){return QString::fromUtf8(spectrum_projection_name(s));}
-QString resampler_name(ResamplerMode m){return QString::fromUtf8(signal_contracts::resampler_mode_name(m));}
+QString resampler_name(ResamplerMode m){return QString::fromUtf8(application::frequency_analysis::resampler_mode_name(m));}
 class ProfileEncoder {
 
     ProfileArraySink* sink_;

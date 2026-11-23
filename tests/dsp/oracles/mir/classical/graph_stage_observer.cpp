@@ -95,7 +95,7 @@ struct Stage {
         // scheduler supports intervals of at least one millisecond.
         const auto cadence=target.kind=="mir.silvet.compressor"?Ratio{1,1000}:setup.clock().tick_seconds;
         const auto spec=routes::definition(target,cadence);
-        application::PreparedExecution plan;
+        graph_core::PreparedExecution plan;
         check(graph.prepare_numeric(spec,{profile.admission,profile.resources},plan)==Status::ok,"prepare actual stage graph");
         check(graph.apply(std::move(plan))==Status::ok,"publish actual stage graph");
     }

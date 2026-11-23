@@ -20,7 +20,10 @@
       "hidden": true,
       "inherits": "base",
       "cacheVariables": {
-        "CMAKE_PREFIX_PATH": "$env{QT_ROOT}",
+        "CMAKE_PREFIX_PATH": "$env{QT_ROOT};${sourceDir}/cmake-build-sdk/pc-install;${sourceDir}/cmake-build-sdk/core-install",
+        "BUILD_BARELIEF_CORE": false,
+        "BARELIEF_BUILD_CORE_FROM_SOURCE": false,
+        "BARELIEF_BUILD_SDK_FOR_QUALITY": false,
         "BUILD_DSP_ONLY": false,
         "BUILD_PORTABLE_SDK": false,
         "BUILD_GUI": true,
@@ -46,6 +49,8 @@
       "binaryDir": "${sourceDir}/cmake-build-debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
+        "BARELIEF_BUILD_CORE_FROM_SOURCE": true,
+        "BARELIEF_BUILD_SDK_FOR_QUALITY": true,
         "BARELIEF_DEV_TELEMETRY": true
       }
     },
@@ -56,6 +61,8 @@
       "binaryDir": "${sourceDir}/cmake-build-dev",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "BARELIEF_BUILD_CORE_FROM_SOURCE": true,
+        "BARELIEF_BUILD_SDK_FOR_QUALITY": true,
         "BARELIEF_DEV_TELEMETRY": true
       }
     },
@@ -72,6 +79,33 @@
         "PORTABLE_DISABLE_EXCEPTIONS_RTTI": true,
         "PORTABLE_DSP_MAX_FFT_SIZE": "4096",
         "CMAKE_INSTALL_PREFIX": "${sourceDir}/cmake-build-sdk/install"
+      }
+    },
+    {
+      "name": "sdk-pc",
+      "displayName": "PC SDK Release",
+      "inherits": "sdk",
+      "binaryDir": "${sourceDir}/cmake-build-sdk/pc",
+      "cacheVariables": {
+        "PORTABLE_DISABLE_EXCEPTIONS_RTTI": false,
+        "PORTABLE_DSP_MAX_FFT_SIZE": "16384",
+        "PORTABLE_SDK_MIR_REFERENCES": true,
+        "CMAKE_INSTALL_PREFIX": "${sourceDir}/cmake-build-sdk/pc-install"
+      }
+    },
+    {
+      "name": "core-pc",
+      "displayName": "PC Core Release with installed SDK",
+      "inherits": "base",
+      "binaryDir": "${sourceDir}/cmake-build-sdk/core",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_BARELIEF_CORE": true,
+        "BARELIEF_MIR_NATIVE_REFERENCES": true,
+        "BUILD_GUI": false,
+        "PORTABLE_DSP_MAX_FFT_SIZE": "16384",
+        "CMAKE_PREFIX_PATH": "${sourceDir}/cmake-build-sdk/pc-install",
+        "CMAKE_INSTALL_PREFIX": "${sourceDir}/cmake-build-sdk/core-install"
       }
     }
   ],
@@ -91,6 +125,14 @@
     {
       "name": "dev",
       "configurePreset": "dev"
+    },
+    {
+      "name": "sdk-pc",
+      "configurePreset": "sdk-pc"
+    },
+    {
+      "name": "core-pc",
+      "configurePreset": "core-pc"
     }
   ],
   "testPresets": [
@@ -98,7 +140,8 @@
       "name": "parallel-tests",
       "hidden": true,
       "execution": {
-        "jobs": 6
+        "jobs": 6,
+        "noTestsAction": "error"
       }
     },
     {
@@ -110,10 +153,20 @@
       },
       "filter": {
         "include": {
-          "label": "quick"
-        },
-        "exclude": {
-          "label": "integration|audit|native|long"
+          "label": "^quick$"
+        }
+      }
+    },
+    {
+      "name": "unit-tests",
+      "inherits": "parallel-tests",
+      "hidden": true,
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "include": {
+          "label": "^unit$"
         }
       }
     },
@@ -138,7 +191,17 @@
       "configurePreset": "sdk"
     },
     {
-      "name": "release-kernel",
+      "name": "release-unit",
+      "inherits": "unit-tests",
+      "configurePreset": "release"
+    },
+    {
+      "name": "sdk-unit",
+      "inherits": "unit-tests",
+      "configurePreset": "sdk"
+    },
+    {
+      "name": "release-smoke",
       "inherits": "parallel-tests",
       "configurePreset": "release",
       "output": {
@@ -146,23 +209,36 @@
       },
       "filter": {
         "include": {
-          "label": "kernel"
+          "label": "^smoke$"
+        }
+      }
+    },
+    {
+      "name": "release-kernel",
+      "inherits": "parallel-tests",
+      "configurePreset": "sdk-pc",
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "include": {
+          "label": "^kernel$"
         },
         "exclude": {
-          "label": "integration|audit|native"
+          "label": "^(integration|audit|native)$"
         }
       }
     },
     {
       "name": "release-node",
       "inherits": "parallel-tests",
-      "configurePreset": "release",
+      "configurePreset": "core-pc",
       "output": {
         "outputOnFailure": true
       },
       "filter": {
         "include": {
-          "label": "node"
+          "label": "^node$"
         },
         "exclude": {
           "label": "^(integration|ui|audit|native|long)$"
@@ -178,10 +254,10 @@
       },
       "filter": {
         "include": {
-          "label": "integration"
+          "label": "^integration$"
         },
         "exclude": {
-          "label": "audit|native"
+          "label": "^(audit|native)$"
         }
       }
     },
@@ -194,10 +270,10 @@
       },
       "filter": {
         "include": {
-          "label": "ui"
+          "label": "^ui$"
         },
         "exclude": {
-          "label": "audit|native"
+          "label": "^(audit|native)$"
         }
       }
     },
@@ -210,7 +286,7 @@
       },
       "filter": {
         "include": {
-          "label": "audit"
+          "label": "^audit$"
         }
       }
     },
@@ -223,10 +299,10 @@
       },
       "filter": {
         "include": {
-          "label": "long"
+          "label": "^long$"
         },
         "exclude": {
-          "label": "audit|native"
+          "label": "^(audit|native)$"
         }
       }
     },
@@ -240,7 +316,7 @@
     },
     {
       "name": "release-validation",
-      "displayName": "Release validation: all tests",
+      "displayName": "Release validation: all Desktop tests",
       "inherits": "release-all"
     },
     {
@@ -263,6 +339,16 @@
       "name": "dev",
       "inherits": "quick-tests",
       "configurePreset": "dev"
+    },
+    {
+      "name": "sdk-pc",
+      "inherits": "parallel-tests",
+      "configurePreset": "sdk-pc"
+    },
+    {
+      "name": "core-pc",
+      "inherits": "parallel-tests",
+      "configurePreset": "core-pc"
     }
   ]
 }

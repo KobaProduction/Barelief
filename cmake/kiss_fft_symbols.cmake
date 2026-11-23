@@ -1,0 +1,9 @@
+set(barelief_kiss_fft_symbols
+    kiss_fft_alloc=barelief_kiss130_fft_alloc
+    kiss_fft_stride=barelief_kiss130_fft_stride
+    kiss_fft=barelief_kiss130_fft
+    kiss_fft_cleanup=barelief_kiss130_fft_cleanup
+    kiss_fft_next_fast_size=barelief_kiss130_fft_next_fast_size
+    kiss_fftr_alloc=barelief_kiss130_fftr_alloc
+    kiss_fftr=barelief_kiss130_fftr
+    kiss_fftri=barelief_kiss130_fftri)

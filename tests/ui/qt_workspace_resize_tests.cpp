@@ -1,3 +1,4 @@
+#include <pipeline/graph_editor_access.h>
 #include "isolated_gui_platform.h"
 #include <QQuickItem>
 #include "synthetic_engine_provider.h"
@@ -65,7 +66,7 @@ static GuiState fixture() {
     state.delegate_model_registry=std::make_shared<QtNodes::NodeDelegateModelRegistry>();
     for(const auto kinds=numeric_editor::model_catalog();const auto& kind:kinds)state.delegate_model_registry->registerModel([kind]{return std::make_unique<AudioNodeModel>(kind);},numeric_editor::category(kind));
     auto model=std::make_shared<NumericEditorGraphModel>(state.delegate_model_registry);
-    require(model->set_numeric_graph(configured),"canonical model fixture");state.data_flow_graph=model;
+    require(model->set_numeric_graph(pipeline::editor_graph(configured)),"canonical model fixture");state.data_flow_graph=model;
     return state;
 }
 
@@ -285,7 +286,7 @@ static void narrow_controls(GuiPresenter &presenter) {
 }
 
 static void dataflow_footer(GuiPresenter &presenter) {
-    MainWindow window(presenter);emit presenter.active_graph_changed(presenter.client().snapshot().graph);
+    MainWindow window(presenter);emit presenter.active_graph_changed(presenter.active_graph_document());
     const auto menuFont = menu_row_fixture_font();
     window.setFont(menuFont);
     // The window was polished before the offscreen font was registered. Apply
@@ -308,7 +309,7 @@ static void restored_startup(GuiPresenter &presenter) {
     // Restore a saved tabbed workspace before the first event loop, as the
     // desktop entrypoint does, then close and restore its resulting layout.
     for (int pass = 0; pass < 4; ++pass) {
-        MainWindow window(presenter);emit presenter.active_graph_changed(presenter.client().snapshot().graph);
+        MainWindow window(presenter);emit presenter.active_graph_changed(presenter.active_graph_document());
         auto *fft = window.workspaceDock("fftDock");
         auto *mel = window.workspaceDock("melDock");
         require(fft && mel, "Saved workspace graph docks absent");
@@ -322,7 +323,7 @@ static void restored_startup(GuiPresenter &presenter) {
 }
 
 static void compact_chrome(GuiPresenter &presenter) {
-    MainWindow window(presenter);emit presenter.active_graph_changed(presenter.client().snapshot().graph); window.resize(1000,700); window.show(); presenter.initialize(); settle();
+    MainWindow window(presenter);emit presenter.active_graph_changed(presenter.active_graph_document()); window.resize(1000,700); window.show(); presenter.initialize(); settle();
     for(const auto *theme:{"dark","light"}) {
         ui::Theme::instance().set(QString::fromLatin1(theme)); settle();
         for(const auto size:{QSize(800,600),QSize(1200,760)}) {
@@ -350,7 +351,7 @@ static void compact_chrome(GuiPresenter &presenter) {
 }
 
 static void scoped_windows(GuiPresenter &presenter) {
-    MainWindow window(presenter);emit presenter.active_graph_changed(presenter.client().snapshot().graph);window.resize(1500,900);window.show();settle();
+    MainWindow window(presenter);emit presenter.active_graph_changed(presenter.active_graph_document());window.resize(1500,900);window.show();settle();
     auto* editor=window.findChild<SchemeEditorWidget*>();auto* flow=window.workspaceDock("dataFlowDock");
     for(const auto docks=window.workspaceDocks();auto* dock:docks)if(dock!=flow)dock->toggleView(false);
     emit editor->graph_view_requested(10);settle();
@@ -367,7 +368,7 @@ static void scoped_windows(GuiPresenter &presenter) {
 }
 
 static void graph_docking(GuiPresenter &presenter) {
-    MainWindow window(presenter);emit presenter.active_graph_changed(presenter.client().snapshot().graph);
+    MainWindow window(presenter);emit presenter.active_graph_changed(presenter.active_graph_document());
     window.resize(1200,850); window.show(); presenter.initialize(); QTest::qWait(100);
     auto *flow=window.workspaceDock("dataFlowDock");
     auto *fft=window.workspaceDock("fftDock");
@@ -391,7 +392,7 @@ static void graph_docking(GuiPresenter &presenter) {
 }
 
 static void chart_fill(GuiPresenter &presenter) {
-    MainWindow window(presenter);emit presenter.active_graph_changed(presenter.client().snapshot().graph);
+    MainWindow window(presenter);emit presenter.active_graph_changed(presenter.active_graph_document());
     window.resize(1200,850);window.show();settle();
     auto *fft=window.workspaceDock("fftDock"),*mel=window.workspaceDock("melDock"),*flow=window.workspaceDock("dataFlowDock");
     require(fft && mel && flow,"chart fill docks");

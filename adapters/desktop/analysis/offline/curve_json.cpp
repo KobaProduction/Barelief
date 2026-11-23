@@ -4,7 +4,7 @@
 
 namespace desktop_analysis::offline {
 namespace {
-using namespace dsp_kernels;
+using namespace application::frequency_analysis;
 QJsonArray values(const std::vector<double>& input) {
     QJsonArray output;for(auto value:input)output.append(value);return output;
 }
@@ -88,7 +88,7 @@ bool install_function(FrequencyProfile& profile,FrequencyCurve curve,double vers
     return version==1?valid_frequency_curve(profile):update_frequency_curve_gains(profile,error);
 }
 }
-QJsonObject encode_curve(const dsp_kernels::FrequencyCurve& c,QJsonObject o,ProfileArraySink* sink) {
+QJsonObject encode_curve(const application::frequency_analysis::FrequencyCurve& c,QJsonObject o,ProfileArraySink* sink) {
     const auto& options=c.options;
     o["version"]=c.measurement_hz.empty()?1:2;o["domain"]="hz";o["outside_measured_range"]="unity";
     o["regularization"]=c.measurement_hz.empty()?"confidence_hypot_v1":"confidence_hypot_dbfs_v2";
@@ -103,7 +103,7 @@ QJsonObject encode_curve(const dsp_kernels::FrequencyCurve& c,QJsonObject o,Prof
         options.knot_spacing==CurveKnotSpacing::LogarithmicHz?"logarithmic_hz":"linear_hz";
     encode_function_data(c,o,sink);return o;
 }
-bool decode_curve(const QJsonObject& o,dsp_kernels::FrequencyProfile& profile,ProfileArraySource* source,std::size_t* shared_budget) {
+bool decode_curve(const QJsonObject& o,application::frequency_analysis::FrequencyProfile& profile,ProfileArraySource* source,std::size_t* shared_budget) {
     const auto version=o.value("version").toDouble();
     if((version!=1 && version!=2) || o.value("domain").toString()!="hz" || o.value("outside_measured_range").toString()!="unity" ||
         o.value("regularization").toString()!=(version==1?"confidence_hypot_v1":"confidence_hypot_dbfs_v2"))return false;

@@ -1,3 +1,5 @@
+#include "../support/frame_access.h"
+#include <pipeline/graph_editor_access.h>
 #include "editor_ui_test_fixture.h"
 #include <rhythm_graph_adapters/essentia_ports.h>
 #include "isolated_gui_platform.h"
@@ -76,7 +78,7 @@ void verify_shared_frontend(const domain::NumericProcessingGraph& graph,std::str
 
 bool available_output(const pipeline::DeliveredNumericFrame& output) {
     if(output.status!=signal_contracts::Status::ok || !output.frame)return false;
-    const auto frame=output.frame.view();
+    const auto frame=pipeline::frame_view(output.frame);
     const auto* numeric=std::get_if<signal_contracts::NumericView>(&frame.payload);
     return frame.stamp.available && numeric && numeric->actual[0] && numeric->actual[1];
 }
@@ -123,9 +125,9 @@ void verify_preset(CoreApplication& app,MainWindow& window,const ReferencePreset
     require(finished,"Research preset Apply did not finish");
     require(applied.last()[1].toBool(),"Research preset Apply rejected");
     auto& host=dynamic_cast<pipeline::NumericDesktopHost&>(app.presenter().client());
-    domain::NumericProcessingGraph graph;
-    const auto bytes=QJsonDocument(host.snapshot().graph).toJson(QJsonDocument::Compact);
-    require(bool(desktop::decode_numeric_graph(bytes,graph)),"Applied graph could not be decoded");
+    const auto applied_graph=host.snapshot().processing;
+    require(bool(applied_graph),"Applied graph missing");
+    const auto& graph=*pipeline::CoreGraphAccess::definition(applied_graph);
     verify_shared_frontend(graph,preset.id);
     require(host.local_engine() && wait_for_outputs(*host.local_engine(),graph.graph_id,preset.outputs),
         "Applied reference preset did not publish every branch output");
@@ -135,7 +137,7 @@ void verify_preset(CoreApplication& app,MainWindow& window,const ReferencePreset
 void run_presets(CoreApplication& app) {
     auto* window=editor_ui_test_fixture::main_window(require);
     const auto* menu=window->findChild<QMenu*>("rhythmReferencePresetsMenu");
-    require(menu,"Rhythm reference preset menu is available");
+    require(menu,"Research presets menu missing");
     require(editor_ui_test_fixture::wait_until([&]{return app.presenter().client().snapshot().graph_revision>0 &&
         !app.presenter().graph_request_pending();},10000),"Startup graph unavailable");
     for(const auto& preset:presets)verify_preset(app,*window,preset);

@@ -1,9 +1,12 @@
 #include <bdsp_protocol/version_admission.h>
 #include <control/numeric_control_session.h>
+#include <control/detail/wire_transport.h>
+#include <graph_core/packet_stream.h>
 #include <control/numeric_processing_message_mapper.h>
 #include <algorithm>
 #include <cstring>
 #include <limits>
+#include <new>
 #include <vector>
 namespace control::numeric {
 namespace nc=bdsp_protocol::numeric_control;
@@ -67,17 +70,17 @@ struct Reader {
 void put_text(std::span<std::uint8_t> out,std::size_t& at,std::string_view text) {
  put(out,at,text.size(),2);if(!text.empty()){std::memcpy(out.data()+at,text.data(),text.size());at+=text.size();}
 }
-nc::Error reply_error(application::ControlError error) {
+nc::Error reply_error(graph_core::ControlError error) {
  switch(error) {
- case application::ControlError::none:return nc::Error::None;
- case application::ControlError::conflict:return nc::Error::Conflict;
- case application::ControlError::malformed:case application::ControlError::invalid_graph:return nc::Error::Validation;
- case application::ControlError::unsupported:return nc::Error::Unsupported;
- case application::ControlError::limit_exceeded:return nc::Error::Limits;
- case application::ControlError::busy:return nc::Error::Busy;
- case application::ControlError::preparation_expired:return nc::Error::Expired;
- case application::ControlError::no_prepared:return nc::Error::Expired;
- case application::ControlError::foreign_preparation:return nc::Error::Foreign;
+ case graph_core::ControlError::none:return nc::Error::None;
+ case graph_core::ControlError::conflict:return nc::Error::Conflict;
+ case graph_core::ControlError::malformed:case graph_core::ControlError::invalid_graph:return nc::Error::Validation;
+ case graph_core::ControlError::unsupported:return nc::Error::Unsupported;
+ case graph_core::ControlError::limit_exceeded:return nc::Error::Limits;
+ case graph_core::ControlError::busy:return nc::Error::Busy;
+ case graph_core::ControlError::preparation_expired:return nc::Error::Expired;
+ case graph_core::ControlError::no_prepared:return nc::Error::Expired;
+ case graph_core::ControlError::foreign_preparation:return nc::Error::Foreign;
  default:return nc::Error::Internal;
  }
 }
@@ -121,7 +124,7 @@ bool frame_profile_fits(const signal_contracts::FrameLimits& frame,const signal_
     frame.max_payload_bytes<=transport.max_payload_bytes && frame.max_metadata_bytes<=transport.max_metadata_bytes &&
     frame.max_string_bytes<=transport.max_string_bytes && frame.max_coordinate_bytes<=transport.max_coordinate_bytes;
 }
-bool admission_profile_fits(const application::NumericProcessingCapabilities& profile,const nc::Limits& limits) {
+bool admission_profile_fits(const graph_core::NumericProcessingCapabilities& profile,const nc::Limits& limits) {
  const auto& admission=profile.runtime.admission;
  return profile.device.query && admission.max_nodes<=limits.nodes && admission.max_edges<=limits.edges &&
     admission.max_text_bytes<=limits.string_bytes && admission.frame.max_planes<=limits.channels &&
@@ -199,11 +202,11 @@ bool configuration_valid(const SessionConfig& config,bool server) {
 }
 struct ControlSession::Impl {
  SessionConfig config;
- application::ControlClock& clock;
- application::ProcessingControlService* service;
+ graph_core::ControlClock& clock;
+ graph_core::ProcessingControlService* service;
  ControlSessionState state=ControlSessionState::Disconnected;
  ControlSessionError error=ControlSessionError::None;
- application::SessionIdentity context{};
+ graph_core::SessionIdentity context{};
  std::optional<nc::CodecId> selected;
  nc::CborCodec cbor;nc::ProtobufCodec protobuf;
  // TX remains immutable while flushing. RX is reused only after decoding has
@@ -216,13 +219,14 @@ struct ControlSession::Impl {
  ReplyHandler handler=nullptr;void* handler_context=nullptr;
  CommandCommitHandler commit_handler=nullptr;void* commit_context=nullptr;
  bdsp_protocol::PacketHandler packet_handler=nullptr;void* packet_context=nullptr;
+ graph_core::PacketHandler platform_packet_handler=nullptr;
  std::size_t effective_bytes=0,effective_packet_bytes=0,device_pending=0,tx_size=0,tx_offset=0,total=0,received=0;
  std::uint8_t tx_kind=0,assembly_kind=0,packet_kind=0;
  std::uint64_t nonce=0,last_nonce=0,tx_sequence=0,assembly_sequence=0,last_assembly_sequence=0;
  std::uint64_t highest_request=0,pending_request=0,handshake_at=0,assembly_at=0,request_at=0;
  nc::CommandId pending_command=nc::CommandId::State;
  bool in_callback=false,reject_after_write=false;
- Impl(SessionConfig c,application::ControlClock& k,application::ProcessingControlService* s)
+ Impl(SessionConfig c,graph_core::ControlClock& k,graph_core::ProcessingControlService* s)
   :config(std::move(c)),clock(k),service(s) {
   if(!configuration_valid(config,bool(service))){state=ControlSessionState::Failed;error=ControlSessionError::InvalidConfiguration;return;}
   effective_bytes=config.codec_limits.wire_bytes;effective_packet_bytes=config.max_packet_bytes;
@@ -349,13 +353,13 @@ struct ControlSession::Impl {
   last_nonce=request.nonce;effective_packet_bytes=std::min(config.max_packet_bytes,std::size_t(request.packet_maximum));
   if(!negotiate_hello(request))return;
   const auto opened=service->open_session(config.client_identity);
-  if(!opened){ack(opened.error==application::ControlError::busy?6:4,ControlSessionError::Busy,request.nonce);return;}
+  if(!opened){ack(opened.error==graph_core::ControlError::busy?6:4,ControlSessionError::Busy,request.nonce);return;}
   context=opened.identity;nonce=request.nonce;ack(0,ControlSessionError::None,request.nonce);
  }
  struct HelloAcknowledgement {
   Reader reader;
   std::uint64_t version,nonce,status,schema,id,maximum,packet_maximum,writable;
-  application::SessionIdentity issued;
+  graph_core::SessionIdentity issued;
   std::string_view device;
   explicit HelloAcknowledgement(std::span<const std::uint8_t> bytes):reader{bytes} {
    version=reader.number(2);nonce=reader.number(8);status=reader.number(1);schema=reader.number(4);
@@ -417,7 +421,7 @@ struct ControlSession::Impl {
   if(!handler)return;
   in_callback=true;handler(wire,handler_context);in_callback=false;
  }
- void notify_commit(const application::ProcessingReply& reply) {
+ void notify_commit(const graph_core::ProcessingReply& reply) {
   if(!commit_handler)return;
   in_callback=true;commit_handler(reply,commit_context);in_callback=false;
  }
@@ -429,25 +433,25 @@ struct ControlSession::Impl {
   }
   return true;
  }
- bool map_parameters(const nc::Command& command,application::ProcessingCommand& mapped) {
-  application::SetNumericProcessingParameters parameters;parameters.node=command.node;parameters.enabled=command.enabled;
+ bool map_parameters(const nc::Command& command,graph_core::ProcessingCommand& mapped) {
+  graph_core::SetNumericProcessingParameters parameters;parameters.node=command.node;parameters.enabled=command.enabled;
   if(!own_parameters(*command.parameters,limits(),parameters.parameters))return false;
   mapped=std::move(parameters);return true;
  }
- bool map_prepare(const nc::Command& command,application::ProcessingDTO& dto,application::ProcessingCommand& mapped) {
+ bool map_prepare(const nc::Command& command,graph_core::ProcessingDTO& dto,graph_core::ProcessingCommand& mapped) {
   domain::NumericProcessingGraph graph;
   if(!own_graph(*command.graph,limits(),graph))return false;
-  dto.numeric=std::move(graph);mapped=application::PrepareProcessing{&dto};return true;
+  dto.numeric=std::move(graph);mapped=graph_core::PrepareProcessing{&dto};return true;
  }
- bool map_command(const nc::Command& command,application::ProcessingDTO& dto,application::ProcessingCommand& mapped) {
+ bool map_command(const nc::Command& command,graph_core::ProcessingDTO& dto,graph_core::ProcessingCommand& mapped) {
   switch(command.id) {
-  case nc::CommandId::Capabilities:mapped=application::GetCapabilities{};return true;
-  case nc::CommandId::State:mapped=application::GetState{};return true;
+  case nc::CommandId::Capabilities:mapped=graph_core::GetCapabilities{};return true;
+  case nc::CommandId::State:mapped=graph_core::GetState{};return true;
   case nc::CommandId::Prepare:return map_prepare(command,dto,mapped);
-  case nc::CommandId::Apply:mapped=application::ApplyProcessing{command.token,command.graph_id};return true;
-  case nc::CommandId::Release:mapped=application::ReleasePrepared{command.token};return true;
+  case nc::CommandId::Apply:mapped=graph_core::ApplyProcessing{command.token,command.graph_id};return true;
+  case nc::CommandId::Release:mapped=graph_core::ReleasePrepared{command.token};return true;
   case nc::CommandId::SetParameters:return map_parameters(command,mapped);
-  case nc::CommandId::Persist:mapped=application::ExplicitPersist{command.graph_revision};return true;
+  case nc::CommandId::Persist:mapped=graph_core::ExplicitPersist{command.graph_revision};return true;
   default:return false;
   }
  }
@@ -471,18 +475,18 @@ struct ControlSession::Impl {
   if(validation)return diagnostic;
   if(validation.node>=0)diagnostic.node=validation.node;
   if(diagnostic_has_port(validation.error))diagnostic.port=validation.port;
-  diagnostic.edge=validation.edge;diagnostic.parameter=validation.parameter;diagnostic.reason=validation.reason;return diagnostic;
+  diagnostic.edge=validation.edge;diagnostic.parameter=validation.parameter;diagnostic.reason=project_diagnostic_reason(validation.reason);return diagnostic;
  }
- static nc::Lifecycle wire_lifecycle(application::LifecycleState lifecycle) {
+ static nc::Lifecycle wire_lifecycle(graph_core::LifecycleState lifecycle) {
   switch(lifecycle) {
-  case application::LifecycleState::Empty:return nc::Lifecycle::Empty;
-  case application::LifecycleState::Ready:return nc::Lifecycle::Prepared;
-  case application::LifecycleState::Running:return nc::Lifecycle::Running;
-  case application::LifecycleState::Stopped:return nc::Lifecycle::Stopped;
+  case graph_core::LifecycleState::Empty:return nc::Lifecycle::Empty;
+  case graph_core::LifecycleState::Ready:return nc::Lifecycle::Prepared;
+  case graph_core::LifecycleState::Running:return nc::Lifecycle::Running;
+  case graph_core::LifecycleState::Stopped:return nc::Lifecycle::Stopped;
   }
   return nc::Lifecycle::Empty;
  }
- static nc::Reply wire_reply(const application::ProcessingReply& reply,nc::CommandId command) {
+ static nc::Reply wire_reply(const graph_core::ProcessingReply& reply,nc::CommandId command) {
   nc::Reply result;result.command=command;result.error=reply_error(reply.error);
   result.state.revision=reply.state.revision;result.state.run_intent=reply.state.run_requested;
   result.state.token=reply.prepared_token?reply.prepared_token:reply.state.own_prepared_token;
@@ -498,16 +502,20 @@ struct ControlSession::Impl {
   nc::Message out;out.client=context.client;out.session=context.session;out.epoch=context.epoch;
   out.request=request.request;out.expected_revision=request.expected_revision;out.body=reply;return out;
  }
- void encode_reply(const nc::Message& request,const nc::Reply& reply,const application::ProcessingReply& source) {
+ void encode_reply(const nc::Message& request,const nc::Reply& reply,const graph_core::ProcessingReply& source) {
   auto out=response_envelope(request,reply);
   // Graph and persisted revisions retain their exact values in the bounded extension.
   std::array<std::uint8_t,16> revisions{};std::size_t at=0;
   put(revisions,at,source.state.graph_revision,8);put(revisions,at,source.state.persisted_graph_revision,8);
-  nc::Extension extension{1024,revisions};out.extensions=std::span(&extension,1);
+  const auto category=project_processing_diagnostic_category(source.numeric_validation.error);
+  const std::array<std::uint8_t,1> diagnostic{category.value_or(0)};
+  const std::array extensions{nc::Extension{1024,revisions},
+    nc::Extension{ProcessingDiagnosticCategoryTag,diagnostic}};
+  out.extensions=std::span(extensions).first(category && supports_processing_diagnostic_category(limits())?2:1);
   if(!encode_message(out,ControlReplyId)){fail(ControlSessionError::Codec);return;}
   notify_reply(out);
  }
- void send_reply(const nc::Message& request,const application::ProcessingReply& source,nc::CommandId command) {
+ void send_reply(const nc::Message& request,const graph_core::ProcessingReply& source,nc::CommandId command) {
   auto reply=wire_reply(source,command);GraphProjection graph;
   if(source.state.applied_numeric) {
    if(!graph.assign(*source.state.applied_numeric,limits())){fail(ControlSessionError::Mapping);return;}
@@ -519,7 +527,7 @@ struct ControlSession::Impl {
  void server_message(const nc::Message& wire) {
   const auto* command=std::get_if<nc::Command>(&wire.body);
   if(!command_authorized(wire,command))return;
-  application::ProcessingDTO dto;application::ProcessingCommand mapped;
+  graph_core::ProcessingDTO dto;graph_core::ProcessingCommand mapped;
   if(!map_command(*command,dto,mapped)){fail(ControlSessionError::Mapping);return;}
   if(!reply_budget_available()){fail(ControlSessionError::LimitExceeded);return;}
   highest_request=std::max(highest_request,wire.request);
@@ -541,7 +549,7 @@ struct ControlSession::Impl {
   nc::Message wire;
   if(!decode_message(bytes,wire)){fail(ControlSessionError::Codec);return;}
   // The decode lease has ended; only primary-arena views reach application callbacks.
-  if(application::SessionIdentity{wire.client,wire.session,wire.epoch}!=context){fail(ControlSessionError::Identity);return;}
+  if(graph_core::SessionIdentity{wire.client,wire.session,wire.epoch}!=context){fail(ControlSessionError::Identity);return;}
   dispatch_message(wire);
  }
  void dispatch_message(const nc::Message& wire) {
@@ -675,8 +683,11 @@ struct ControlSession::Impl {
  }
  bool notify_packet(PacketView view) {
   if(view.id==ControlCommandId || view.id==ControlReplyId || view.id==ControlFragmentId ||
-     state!=ControlSessionState::Ready || !packet_handler)return false;
-  in_callback=true;packet_handler(view,packet_context);in_callback=false;return true;
+     state!=ControlSessionState::Ready || (!packet_handler && !platform_packet_handler))return false;
+  in_callback=true;
+  if(platform_packet_handler)platform_packet_handler({view.id,view.payload},packet_context);
+  else packet_handler(view,packet_context);
+  in_callback=false;return true;
  }
  void dispatch_packet(PacketView view) {
   if(view.id==ControlHelloId && service){hello(view.payload);return;}
@@ -692,7 +703,7 @@ struct ControlSession::Impl {
   dispatch_packet(view);
  }
 };
-ControlSession::ControlSession(SessionConfig config,application::ControlClock& clock,application::ProcessingControlService* service)
+ControlSession::ControlSession(SessionConfig config,graph_core::ControlClock& clock,graph_core::ProcessingControlService* service)
  :impl_(std::make_unique<Impl>(std::move(config),clock,service)){}
 ControlSession::~ControlSession()=default;
 std::optional<SessionStorageRequirements> ControlSession::storage_requirements(const SessionConfig& c) noexcept {
@@ -725,10 +736,25 @@ Status ControlSession::send(const nc::Command& command,std::uint64_t request,std
 Status ControlSession::poll(ByteTransport& transport,std::int64_t device_pending) {
  return impl_->poll_transport(transport,device_pending);
 }
+Status ControlSession::poll(graph_core::ByteTransport& transport,std::int64_t device_pending) {
+    control::detail::WireTransport boundary(transport);
+    return poll(boundary,device_pending);
+}
 void ControlSession::reset() noexcept {auto& d=*impl_;if(d.in_callback)return;d.clear();if(d.packets){d.state=ControlSessionState::Disconnected;d.error=ControlSessionError::None;}}
 void ControlSession::set_command_commit_handler(CommandCommitHandler handler,void* context) noexcept {if(!impl_->in_callback){impl_->commit_handler=handler;impl_->commit_context=context;}}
 void ControlSession::set_reply_handler(ReplyHandler handler,void* context) noexcept {if(!impl_->in_callback){impl_->handler=handler;impl_->handler_context=context;}}
-void ControlSession::set_packet_handler(bdsp_protocol::PacketHandler handler,void* context) noexcept {if(!impl_->in_callback){impl_->packet_handler=handler;impl_->packet_context=context;}}
+void ControlSession::set_packet_handler(bdsp_protocol::PacketHandler handler,void* context) noexcept {
+    if(impl_->in_callback)return;
+    impl_->packet_handler=handler;
+    impl_->platform_packet_handler=nullptr;
+    impl_->packet_context=context;
+}
+void ControlSession::set_platform_packet_handler(graph_core::PacketHandler handler,void* context) noexcept {
+    if(impl_->in_callback)return;
+    impl_->platform_packet_handler=handler;
+    impl_->packet_handler=nullptr;
+    impl_->packet_context=context;
+}
 Status ControlSession::send_packet(std::uint8_t id,std::span<const std::uint8_t> payload) {
  auto& d=*impl_;
  if(d.in_callback||d.state!=ControlSessionState::Ready)return Status::disconnected;
@@ -758,10 +784,14 @@ Status ControlSession::update_capabilities(const nc::Capabilities* capabilities)
 }
 ControlSessionState ControlSession::state() const noexcept{return impl_->state;}
 ControlSessionError ControlSession::error() const noexcept{return impl_->error;}
-application::SessionIdentity ControlSession::identity() const noexcept{return impl_->context;}
+bool ControlSession::allows_mutations() const noexcept {
+ return impl_->state==ControlSessionState::Ready && impl_->config.allow_mutations;
+}
+graph_core::SessionIdentity ControlSession::identity() const noexcept{return impl_->context;}
 std::uint64_t ControlSession::nonce() const noexcept{return impl_->nonce;}
 std::size_t ControlSession::packet_payload_capacity() const noexcept{return impl_->effective_packet_bytes;}
 std::optional<nc::CodecId> ControlSession::codec() const noexcept{return impl_->selected;}
 std::size_t ControlSession::pending_bytes() const noexcept{return impl_->tx_size+ (impl_->packets?impl_->packets->pending_bytes():0);}
 std::size_t ControlSession::assembly_bytes() const noexcept{return impl_->total;}
 }
+

@@ -9,8 +9,8 @@ namespace desktop_analysis::offline {
 struct CurveCorpus;
 struct CurveAnalysis;
 struct AnalysisOptions {
-    dsp_kernels::ProfileCompatibility compatibility;
-    dsp_kernels::ProfileTraining training;
+    application::frequency_analysis::ProfileCompatibility compatibility;
+    application::frequency_analysis::ProfileTraining training;
     unsigned workers=2;
     std::size_t preview_time_bins=256;
     std::size_t preview_frequency_bins=256;
@@ -53,7 +53,7 @@ struct AnalysisServices {
     decltype(load) load_scan;
     // Pure curve computation; UI owns scheduling and publication of revisions.
     std::function<CurveAnalysis(std::shared_ptr<const CurveCorpus>,
-        const dsp_kernels::FrequencyCurveOptions&,std::shared_ptr<const CurveAnalysis>)> curves;
+        const application::frequency_analysis::FrequencyCurveOptions&,std::shared_ptr<const CurveAnalysis>)> curves;
 };
 // Persists independent bounded scan archives; never materializes the entire
 // music corpus in one ProfileDocument. Completed archives remain valid on cancel.

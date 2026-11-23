@@ -7,6 +7,7 @@ add_library(dsp_graph_adapters STATIC
     src/common_axis.cpp src/common_operations.cpp src/common_support.cpp src/common_values.cpp
     src/common_filters.cpp src/common_sequences.cpp src/feature_aggregate.cpp src/temporal_frame_sequence.cpp src/profile.cpp)
 target_include_directories(dsp_graph_adapters PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_features(dsp_graph_adapters PUBLIC cxx_std_20)
 target_link_libraries(dsp_graph_adapters PUBLIC dataflow_runtime graph_domain dsp_kernels signal_contracts)

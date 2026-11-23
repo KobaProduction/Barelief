@@ -1,4 +1,5 @@
 #pragma once
+#include <application/editor_contracts.h>
 #include "audio_node_model.h"
 #include "node_parameter_model.h"
 #include "barelief/ui_text.h"
@@ -150,7 +151,7 @@ private:
         painter.drawPolygon(diamond);
     }
     static bool selector_selected(const AudioNodeModel& model,QtNodes::PortType side,unsigned port) {
-        const auto channels=domain::data_outputs(*model.numeric_node()).size();
+        const auto channels=application::editor_graph::data_outputs(*model.numeric_node()).size();
         const auto input=model.port_id(side,port);
         return model.selected_input()==(channels>1?input/channels:input);
     }

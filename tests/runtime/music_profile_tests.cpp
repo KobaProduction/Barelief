@@ -1,6 +1,7 @@
 #include <offline/music_analysis.h>
 #include <offline/curve_analysis.h>
 #include <dsp_kernels/pcm_resampler.h>
+#include <dsp_kernels/frequency_profile.h>
 #include <dsp_kernels/sample_cadence.h>
 #include <offline/audio_decoder.h>
 #include <QCoreApplication>
@@ -56,30 +57,30 @@ void cadence_oracle(){
     require(scaling.sum_squares==dsp_kernels::window_square_sum(512,frontend.window),"declared window E scaling");
 }
 void compensation_curve_oracle() {
-    using namespace dsp_kernels;
+    using namespace application::frequency_analysis;
     const std::array<double,6> peaks{0,.5,.1,.25,0,1.2};
     std::vector<float> gains;
-    require(build_frequency_peak_compensation_curve(peaks,1e-6,10,gains),
+    require(dsp_kernels::build_frequency_peak_compensation_curve(peaks,1e-6,10,gains),
             "Per-bin peak compensation must prepare");
     require(gains==std::vector<float>({1,2,10,4,1,1}),
             "Each bin is independently normalized: .5->2, .1->10, .25->4");
-    PreparedFrequencyNormalizer normalizer;
+    dsp_kernels::PreparedFrequencyNormalizer normalizer;
     require(normalizer.prepare(gains),"Prepared peak normalizer");
     const std::vector<float> input{0,.5f,.1f,.25f,0,1.2f};std::vector<float> output(input.size());
     require(normalizer.process(input,output),"Apply peak normalization");
     require(std::abs(output[1]-1)<1e-6 && std::abs(output[2]-1)<1e-6 &&
             std::abs(output[3]-1)<1e-6 && output[5]==input[5],
             "Measured maxima are normalized to unity without attenuating values above one");
-    require(build_frequency_peak_compensation_curve(peaks,1e-6,5,gains) &&
+    require(dsp_kernels::build_frequency_peak_compensation_curve(peaks,1e-6,5,gains) &&
             gains[1]==2 && gains[2]==5 && gains[3]==4,"Maximum boost clips only required gains");
     const auto unchanged=gains;
     auto broken=peaks;broken[2]=std::numeric_limits<double>::quiet_NaN();
-    require(!build_frequency_peak_compensation_curve(broken,0,5,gains) && gains==unchanged,
+    require(!dsp_kernels::build_frequency_peak_compensation_curve(broken,0,5,gains) && gains==unchanged,
             "Nonfinite measurements must preserve destination");
-    require(!build_frequency_peak_compensation_curve(peaks,0,.5,gains) && gains==unchanged,
+    require(!dsp_kernels::build_frequency_peak_compensation_curve(peaks,0,.5,gains) && gains==unchanged,
             "Invalid maximum amplification must be rejected");
     const std::array<double,4> all_silent{};
-    require(build_frequency_peak_compensation_curve(all_silent,1e-6,5,gains) &&
+    require(dsp_kernels::build_frequency_peak_compensation_curve(all_silent,1e-6,5,gains) &&
             std::all_of(gains.begin(),gains.end(),[](float v){return v==1;}),
             "Silent peak bins are not amplified");
     ProfileCompatibility c;c.fft_size=512;
@@ -112,7 +113,7 @@ void compensation_curve_oracle() {
             "Legacy mean equalization remains independent and may attenuate");
 }
 void profile_mismatch_reasons(){
-    using namespace dsp_kernels;
+    using namespace application::frequency_analysis;
     FrequencyProfile profile;const auto bins=profile.compatibility.fft_size/2+1;
     profile.gains.assign(bins,1);profile.mean_spectrum.assign(bins,1);
     auto expected=profile.compatibility;expected.sample_rate=44100;
@@ -155,22 +156,22 @@ void channel_selection_oracle(const QString& path){
     u16(bytes,16384);u16(bytes,std::uint16_t(-16384));u16(bytes,8192);u16(bytes,24576);
     QFile file(path);require(file.open(QIODevice::WriteOnly),"stereo fixture");file.write(bytes);file.close();
     desktop_analysis::offline::AudioDecoder decoder;QString error;std::array<float,2> output;std::size_t count=0;
-    require(decoder.open(path,error,dsp_kernels::ChannelPolicy::Mean),"explicit mean decoder");
+    require(decoder.open(path,error,application::frequency_analysis::ChannelPolicy::Mean),"explicit mean decoder");
     require(decoder.read(output,count,error) && count==2 && output[0]==0 && output[1]==.5f,"arithmetic mean channel oracle");
-    require(decoder.open(path,error,dsp_kernels::ChannelPolicy::Select,1),"explicit selected decoder");
+    require(decoder.open(path,error,application::frequency_analysis::ChannelPolicy::Select,1),"explicit selected decoder");
     require(decoder.read(output,count,error) && count==2 && output[0]==-.5f && output[1]==.75f,"selected channel oracle");
 }
 
 }
 static void budget_and_cancel(const QTemporaryDir& temp,auto& options,std::atomic_bool& cancel) {
-using namespace dsp_kernels;using namespace desktop_analysis::offline;
+using namespace application::frequency_analysis;using namespace desktop_analysis::offline;
         AnalysisOptions over_budget;over_budget.preview_time_bins=2049;over_budget.preview_frequency_bins=2048;QStringList many;for(unsigned i=0;i<4096;++i)many.append(temp.filePath("short.wav"));
         require(!analyze_music_files(many,over_budget,cancel).success,"Out-of-range preview dimensions rejected before processing");
         cancel=true;auto stopped=analyze_music_files({temp.filePath("long.wav")},options,cancel);require(stopped.cancelled&&!stopped.success,"Cancellation ignored");
 }
 
 static void frontend_modes(const QTemporaryDir& temp,std::atomic_bool& cancel,QString& json_error) {
-using namespace dsp_kernels;using namespace desktop_analysis::offline;
+using namespace application::frequency_analysis;using namespace desktop_analysis::offline;
         // Exercise the same frontend choices as the live graph, including EOF
         // drain and a reloaded profile/preview without a second library scan.
         for(const auto mode:{ResamplerMode::ExistingFir,ResamplerMode::CompactFir,ResamplerMode::SpeexDsp,ResamplerMode::IirExperimental,ResamplerMode::LinearDiagnostic}){
@@ -194,7 +195,7 @@ using namespace dsp_kernels;using namespace desktop_analysis::offline;
 }
 
 static void large_fft_scans(const QTemporaryDir& temp,auto& options,std::atomic_bool& cancel) {
-using namespace dsp_kernels;using namespace desktop_analysis::offline;
+using namespace application::frequency_analysis;using namespace desktop_analysis::offline;
         options.training.interval_numerator=1;options.training.interval_denominator=120;
         for(const std::size_t fft:{8192,16384}){
             AnalysisOptions large;large.compatibility.fft_size=fft;large.training.hop=fft/4;large.workers=50;large.preview_time_bins=16;large.preview_frequency_bins=32;
@@ -215,7 +216,7 @@ double value=0;
 return value;
 }
 static void terminal_tail_scans(const QTemporaryDir& temp,auto& options,std::atomic_bool& cancel) {
-using namespace dsp_kernels;using namespace desktop_analysis::offline;
+using namespace application::frequency_analysis;using namespace desktop_analysis::offline;
         channel_selection_oracle(temp.filePath("channels.wav"));
         options.training.interval_numerator=0;options.training.hop=1;
         // Short tracks, decoder chunk boundaries, equal-rate and 8x upsampling:
@@ -229,7 +230,7 @@ using namespace dsp_kernels;using namespace desktop_analysis::offline;
                 require(sampled.success,"Terminal impulse analysis failed");
                 const auto expected=(std::uint64_t(count)*target+rate-1)/rate;
                 const auto& stats=sampled.document.profile.compositions[0];require(stats.samples==expected,"Terminal impulse EOF count is not exact");
-                PcmResampler filter;require(filter.prepare(rate,target,1),"Tail oracle prepare failed");
+                dsp_kernels::PcmResampler filter;require(filter.prepare(rate,target,1),"Tail oracle prepare failed");
                 const auto g=filter.filter_geometry();const auto w=filter.coefficients();
                 const auto discard=(std::uint64_t(g.delay)*target+rate-1)/rate;double squares=0;
                 for(std::uint64_t i=0;i<expected;++i){const auto value=terminal_impulse_sample(i,count,rate,target,discard,g,w);
@@ -240,7 +241,7 @@ using namespace dsp_kernels;using namespace desktop_analysis::offline;
 }
 
 static void resampled_eof(const QTemporaryDir& temp,auto& options,std::atomic_bool& cancel) {
-using namespace dsp_kernels;using namespace desktop_analysis::offline;
+using namespace application::frequency_analysis;using namespace desktop_analysis::offline;
         // EOF regression: previous fixed63-input flush lost the final output.
         for(const auto rate:{48000u,44100u})for(const auto target:{32768u,32000u}){
             const auto path=temp.filePath(QString("resample-%1.wav").arg(rate));wav(path,rate,false,rate);
@@ -251,7 +252,7 @@ using namespace dsp_kernels;using namespace desktop_analysis::offline;
 }
 
 static void library_transfer(const QTemporaryDir& temp,const auto& single,QString& json_error,auto& audited) {
-using namespace dsp_kernels;using namespace desktop_analysis::offline;
+using namespace application::frequency_analysis;using namespace desktop_analysis::offline;
         // A library-sized export fixture contains no decoded music and must not
         // invoke the scanner. This measures JSON/file transfer separately.
         auto library=single.document;library.preserved.remove("analysis_run");library.profile.compatibility.fft_size=4096;library.profile.training.gain_mode=ProfileGainMode::MeanEqualization;library.profile.gains.assign(2049,1);library.profile.mean_spectrum.assign(2049,1);library.profile.peak_spectrum.clear();library.profile.frequency_presence.assign(2049,1);library.profile.compositions.clear();library.previews.clear();
@@ -269,13 +270,13 @@ using namespace dsp_kernels;using namespace desktop_analysis::offline;
 }
 
 static void normalized_preview(const auto& single) {
-using namespace dsp_kernels;using namespace desktop_analysis::offline;
+using namespace application::frequency_analysis;using namespace desktop_analysis::offline;
         auto normalized=single.preview.normalized(std::vector<float>(257,2));require(normalized.size()==single.preview.values.size(),"Normalized preview invalid");
         for(std::size_t i=0;i<normalized.size();++i)require(normalized[i]==single.preview.values[i]*2,"Normalized preview gain is incorrect");
 }
 
 static void worker_determinism(const QTemporaryDir& temp,const auto& single,auto& options,std::atomic_bool& cancel,QString& json_error,auto& audited) {
-using namespace dsp_kernels;using namespace desktop_analysis::offline;
+using namespace application::frequency_analysis;using namespace desktop_analysis::offline;
         options.workers=4;auto parallel=analyze_music_files({temp.filePath("short.wav"),temp.filePath("long.wav"),temp.filePath("silence.wav")},options,cancel);
         require(parallel.success&&encode_profile(single.document)==encode_profile(parallel.document),"Worker count affects exported profile");
         const auto summary=single.document.preserved.value("analysis_run").toObject();require(summary.value("requested_count").toInt()==3 && summary.value("processed_count").toInt()==3 && summary.value("active_composition_count").toInt()==2 && summary.value("failed_count").toInt()==0,"Batch counts distinguish silent files from decoding failures");
@@ -285,7 +286,7 @@ using namespace dsp_kernels;using namespace desktop_analysis::offline;
 }
 
 static void compatibility_matching(const auto& c,const auto& loaded) {
-using namespace dsp_kernels;using namespace desktop_analysis::offline;
+using namespace application::frequency_analysis;using namespace desktop_analysis::offline;
         const auto matches=[&](const ProfileCompatibility& expected,ProfileMatchScope scope=ProfileMatchScope::Exact){return profile_mismatches(loaded.profile,expected,scope).empty();};
         require(matches(c),"Decoded profile does not match its declared frontend");
         auto wrong=c;wrong.window=WindowFunction::Hamming;require(!matches(wrong),"Wrong window accepted");
@@ -301,17 +302,17 @@ using namespace dsp_kernels;using namespace desktop_analysis::offline;
 }
 
 static void normalizer_validation(const auto& sentinel) {
-using namespace dsp_kernels;using namespace desktop_analysis::offline;
-        PreparedFrequencyNormalizer normalizer;require(normalizer.prepare_manual(257,2),"Manual normalizer preparation failed");std::vector<float> input(257,3),out(257,9);
+using namespace application::frequency_analysis;using namespace desktop_analysis::offline;
+        dsp_kernels::PreparedFrequencyNormalizer normalizer;require(normalizer.prepare_manual(257,2),"Manual normalizer preparation failed");std::vector<float> input(257,3),out(257,9);
         require(normalizer.process(input,out)&&out[0]==6,"Manual gain failed");input[1]=NAN;require(!normalizer.process(input,out)&&out[0]==6,"Failure mutated normalizer output");
         input[1]=3;require(normalizer.prepare_manual(257,0)&&normalizer.process(input,out)&&out[0]==0,"Zero manual gain rejected");
         require(normalizer.prepare(sentinel.gains),"Profile normalizer preparation failed");
 }
 
 static void profile_serialization(const auto& c,const auto& doc,const auto& encoded,auto& loaded,QString& json_error) {
-using namespace dsp_kernels;using namespace desktop_analysis::offline;
-        for(const auto kind:amplitude_spectrum_projections())for(const bool compensate:{false,true}){
-            auto candidate=doc;candidate.profile.compatibility.projection={kind,compensate};ProfileDocument roundtrip;
+using namespace application::frequency_analysis;using namespace desktop_analysis::offline;
+        for(const auto kind:dsp_kernels::amplitude_spectrum_projections())for(const bool compensate:{false,true}){
+            auto candidate=doc;candidate.profile.compatibility.projection={SpectrumProjection(kind),compensate};ProfileDocument roundtrip;
             require(decode_profile(encode_profile(candidate),roundtrip,json_error) && roundtrip.profile.compatibility.projection==candidate.profile.compatibility.projection,"representation and explicit compensation survive profile export/import");
         }
         require(encode_profile(loaded)==encoded,"Profile canonical export is not reproducible");require(loaded.profile.gains==doc.profile.gains && loaded.profile.mean_spectrum==doc.profile.mean_spectrum && loaded.profile.compositions[0].mean_spectrum==doc.profile.compositions[0].mean_spectrum,"Binary reload changed gains or per-track Float64 spectra");
@@ -330,7 +331,7 @@ using namespace dsp_kernels;using namespace desktop_analysis::offline;
 }
 
 static auto weighting_profile(const auto& c,const auto& t) {
-using namespace dsp_kernels;using namespace desktop_analysis::offline;
+using namespace application::frequency_analysis;using namespace desktop_analysis::offline;
         CompositionStatistics a,b,quiet;a.frames=a.active_frames=10;a.rms=.1;a.mean_spectrum.assign(257,2);
         b=a;b.frames=b.active_frames=1000;b.mean_spectrum.assign(257,8);quiet=a;quiet.active_frames=0;quiet.mean_spectrum.assign(257,0);
         FrequencyProfile p;std::string error;require(build_frequency_profile(c,t,std::array{a,b,quiet},p,error),"Profile build failed");
@@ -345,13 +346,13 @@ return doc;
 }
 
 namespace {
-using dsp_kernels::FrequencyProfile;
+using application::frequency_analysis::FrequencyProfile;
 double fit_error(const FrequencyProfile& p,double hz,double measured) {
     if(measured<=0)return 0;
-    const auto fitted=dsp_kernels::frequency_curve_amplitude(p,hz);
+    const auto fitted=application::frequency_analysis::frequency_curve_amplitude(p,hz);
     return fitted>0?20*std::log10(fitted/measured):0;
 }
-void print_curve_evidence(const FrequencyProfile& p,const dsp_kernels::FrequencyMeasurements& samples,const char* label){
+void print_curve_evidence(const FrequencyProfile& p,const application::frequency_analysis::FrequencyMeasurements& samples,const char* label){
     std::size_t low_count=0;double sum=0,worst=0,point_error=0;
     for(std::size_t i=1;i<samples.hz.size();++i){
         const auto hz=samples.hz[i];
@@ -365,7 +366,7 @@ void print_curve_evidence(const FrequencyProfile& p,const dsp_kernels::Frequency
       <<" KNOTS="<<p.curve->knot_hz.size()<<'\n';
 }
 int inspect_ready_profile(const QStringList& args){
-    using namespace dsp_kernels;using namespace desktop_analysis::offline;
+    using namespace application::frequency_analysis;using namespace desktop_analysis::offline;
     const auto pos=args.indexOf("--inspect-profile");
     if(pos<0 || pos+1>=args.size())return 2;
     ProfileDocument doc;QString error;
@@ -398,7 +399,7 @@ void run_basic_oracles(){
 } // namespace
 
 int main(int argc,char** argv) {
-    QCoreApplication app(argc,argv);using namespace dsp_kernels;using namespace desktop_analysis::offline;
+    QCoreApplication app(argc,argv);using namespace application::frequency_analysis;using namespace desktop_analysis::offline;
     if(app.arguments().contains("--inspect-profile"))return inspect_ready_profile(app.arguments());
     try {
         run_basic_oracles();

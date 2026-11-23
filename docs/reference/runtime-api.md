@@ -3,9 +3,27 @@
 [Переносимое ядро](../architecture/portable-core.md) · [Desktop runtime](../architecture/desktop-runtime.md)
 
 Публичные контракты находятся в [runtime.h](../../libs/dataflow_runtime/include/dataflow_runtime/runtime.h),
-[graph_lifecycle.h](../../application/include/application/graph_lifecycle.h) и
-[processing_control.h](../../application/include/application/processing_control.h).
+[graph_lifecycle.h](../../core/include/graph_core/graph_lifecycle.h) и
+[processing_control.h](../../core/include/graph_core/processing_control.h).
 Этот справочник описывает назначение границ; точные сигнатуры и defaults задают заголовки.
+
+Продуктовый клиент использует Application
+[EnginePort](../../application/qt/include/pipeline/engine_port.h) и собственные
+[графовые DTO](../../application/include/pipeline/session_graph.h) и
+[кадры](../../application/include/pipeline/session_frame.h).
+Локальное и удалённое подключения поддерживают Validate/Prepare/Apply через
+этот контракт; remote сообщает частичные возможности peer явно.
+Разделение token/epoch/revision и освобождение кандидата описаны в
+[Desktop runtime](../architecture/desktop-runtime.md#публичный-сеанс-и-подготовка).
+
+Потребитель Core подключает `BareliefCore::Core`.
+[Frame runtime](../../core/include/graph_core/frame_runtime.h),
+[CONTROL](../../core/include/graph_core/control_exchange.h) и
+[DATA](../../core/include/graph_core/frame_exchange.h) используют типы Core,
+а независимые SDK API находятся под этой границей.
+Необязательная очередь ready tasks не означает параллельность всего графа:
+текущий пилот и последовательный fallback описаны в
+[FullComparison](../guides/full-rhythm-comparison.md).
 
 ## Модель и подготовка
 
@@ -135,8 +153,9 @@ payload: для матрицы — вектор, для векторной ис�
 dropped/underrun samples. Часы измерения предоставляет platform; export и
 форматирование выполняются вне processing path.
 
-Desktop использует [EnginePort](../../presentation/ports/include/pipeline/engine_port.h):
-Snapshot, ApplyGraph, Subscribe; коррелированные EngineReply и EngineSnapshot;
+Desktop использует [EnginePort](../../application/qt/include/pipeline/engine_port.h):
+Snapshot, ApplyGraph, Subscribe и явные Validate/Prepare/ApplyPrepared/ReleasePrepared;
+коррелированные EngineReply и EngineSnapshot;
 owning numeric frame, History row и cold snapshot callbacks.
 Скрытие UI не должно становиться командой shutdown runtime.
 

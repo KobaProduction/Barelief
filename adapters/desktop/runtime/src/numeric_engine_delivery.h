@@ -3,7 +3,7 @@
 #include "numeric_snapshot_arena.h"
 #include <QUdpSocket>
 #include <QPointer>
-#include <wled/numeric_wled_output_policy.h>
+#include <graph_core/wled_output.h>
 #include <array>
 #include <atomic>
 #include <tuple>
@@ -11,10 +11,7 @@
 namespace pipeline::numeric_engine_detail {
 struct DeliveryArena {
     static constexpr std::size_t slot_count=128,payload_bytes=262144,metadata_bytes=48*1024;
-    std::vector<std::byte> payload{slot_count*payload_bytes},metadata{slot_count*metadata_bytes};
-    std::array<BufferSlot,slot_count> payload_slots{},metadata_slots{};
-    BufferPool payload_pool{payload,payload_slots,payload_bytes};
-    BufferPool metadata_pool{metadata,metadata_slots,metadata_bytes};
+    frames::Pool pool{slot_count,::desktop::numeric_profile::frame_limits,payload_bytes,metadata_bytes};
 };
 // Owns all asynchronous leases, subscriptions, cancellation identities and
 // presentation deadlines. The executor only calls the synchronous callback view.
@@ -24,7 +21,7 @@ struct DeliveryHub {
     std::mutex& mutex;
     EngineSnapshot& state;
     std::shared_ptr<DeliveryArena> arena=std::make_shared<DeliveryArena>(),preview_arena=std::make_shared<DeliveryArena>();
-    std::shared_ptr<HistorySnapshotArena> history_snapshot_arena=std::make_shared<HistorySnapshotArena>();
+    std::shared_ptr<HistorySnapshotArena> history_snapshot_arena=std::make_shared<HistorySnapshotArena>(::desktop::numeric_profile::frame_limits);
     std::shared_ptr<const void> retention_arenas=std::make_shared<std::tuple<std::shared_ptr<DeliveryArena>,std::shared_ptr<DeliveryArena>,std::shared_ptr<HistorySnapshotArena>>>(arena,preview_arena,history_snapshot_arena);
     std::map<EndpointIdentity,std::shared_ptr<const NumericDeliveryContext>> contexts;
     std::map<EndpointIdentity,std::uint64_t> history_ordinals;
@@ -32,7 +29,7 @@ struct DeliveryHub {
     std::map<EndpointIdentity,bool> delivery_gaps;
     struct WledOutput {
         QHostAddress destination,interface;quint16 port=11988;
-        desktop::NumericWledOutputPolicy policy;
+        graph_core::WledOutput policy;
         std::shared_ptr<QUdpSocket> socket;
     };
     std::map<domain::NodeId,WledOutput> wled_outputs;
@@ -65,7 +62,7 @@ struct DeliveryHub {
         decltype(wled_outputs) wled_outputs_candidate;
     };
     Status stage(const domain::NumericProcessingGraph&,const domain::ProcessingAdmissionLimits&,Staged&);
-    void stage_history_port(const std::shared_ptr<NumericDeliveryContext>&,const DataContract&,Staged&);
+    void stage_history_port(const std::shared_ptr<NumericDeliveryContext>&,const frames::DataContract&,Staged&);
     void stage_node_ports(const domain::NumericProcessingGraph&,const domain::ConfiguredProcessingNode&,domain::NodeRole,Staged&);
     Status assign_wled_address(domain::NodeId,const char*,std::string_view,WledOutput&);
     Status assign_wled_parameter(domain::NodeId,const char*,const domain::ProcessingParameterView&,WledOutput&,std::uint32_t&);
@@ -76,23 +73,23 @@ struct DeliveryHub {
                                  WledOutput&,std::uint32_t& cadence);
     void commit(Staged&&);
     void clear();
-    dataflow_runtime::NumericRuntimeCallbacks callbacks() noexcept;
+    frames::Callbacks callbacks() noexcept;
     bool tap_selected(const EndpointIdentity& endpoint) const;
     bool selected(const EndpointIdentity& endpoint) const;
     using ContextIterator=decltype(contexts)::iterator;
     using LatestIterator=decltype(latest_matrices)::iterator;
-    ContextIterator find_context(const dataflow_runtime::NumericPortFrameView& borrowed);
-    void update_wled_input(const dataflow_runtime::NumericPortFrameView& borrowed);
+    ContextIterator find_context(const frames::PortFrame& borrowed);
+    void update_wled_input(const frames::PortFrame& borrowed);
     std::size_t count_preview_matches(const EndpointIdentity&);
-    bool discard_preview(const DeliveredNumericFrame&,const EndpointIdentity&,const FrameStamp&,bool,std::size_t&,std::size_t) const;
-    void commit_tap_frame(ContextIterator,LatestIterator,const dataflow_runtime::NumericPortFrameView&,DeliveredNumericFrame,Status);
-    Status retain_delivery(ContextIterator,const dataflow_runtime::NumericPortFrameView&,const DataFrameView&,DeliveryArena&,DeliveredNumericFrame&);
-    ContextIterator history_context(const dataflow_runtime::NumericHistoryRowView&);
+    bool discard_preview(const DeliveredNumericFrame&,const EndpointIdentity&,const frames::Stamp&,bool,std::size_t&,std::size_t) const;
+    void commit_tap_frame(ContextIterator,LatestIterator,const frames::PortFrame&,DeliveredNumericFrame,frames::Status);
+    frames::Status retain_delivery(ContextIterator,const frames::PortFrame&,const frames::View&,DeliveryArena&,DeliveredNumericFrame&);
+    ContextIterator history_context(const frames::HistoryRow&);
     void record_transport_drop(ContextIterator);
     void update_tap_budget();
     void update_wled_timer();
     std::size_t queued_tap_frames(const EndpointIdentity&);
-    static NumericHistoryEvent history_event(dataflow_runtime::NumericHistoryEventKind);
+    static NumericHistoryEvent history_event(frames::HistoryEvent);
     bool delivery_current(std::uint64_t,const DeliveryStamp&) const;
     bool generation_current(std::uint64_t) const;
     template<class Frame> struct PendingCallback {
@@ -120,13 +117,13 @@ struct DeliveryHub {
     std::size_t select_row_callbacks(const DeliveredNumericHistoryRow&,RowCallbacks&) const;
     bool dispatch_frame_callbacks(const DeliveredNumericFrame&,const FrameCallbacks&,std::size_t,std::uint64_t,QPointer<NumericEngine>);
     bool dispatch_row_callbacks(const DeliveredNumericHistoryRow&,const RowCallbacks&,std::size_t,std::uint64_t,QPointer<NumericEngine>);
-    void coalesce_preview_frames(const EndpointIdentity&,const FrameStamp&,Status);
-    void queue_preview(ContextIterator,LatestIterator,const dataflow_runtime::NumericPortFrameView&);
-    void queue_tap_frame(ContextIterator,LatestIterator,const dataflow_runtime::NumericPortFrameView&);
-    DeliveredNumericHistoryRow retain_history_row(ContextIterator,const dataflow_runtime::NumericHistoryRowView&,
+    void coalesce_preview_frames(const EndpointIdentity&,const frames::Stamp&,frames::Status);
+    void queue_preview(ContextIterator,LatestIterator,const frames::PortFrame&);
+    void queue_tap_frame(ContextIterator,LatestIterator,const frames::PortFrame&);
+    DeliveredNumericHistoryRow retain_history_row(ContextIterator,const frames::HistoryRow&,
                                                   NumericHistoryEvent,DeliveryArena&);
-    void queue_preview_row(ContextIterator,const dataflow_runtime::NumericHistoryRowView&,NumericHistoryEvent);
-    void queue_transport_row(ContextIterator,const dataflow_runtime::NumericHistoryRowView&,NumericHistoryEvent);
+    void queue_preview_row(ContextIterator,const frames::HistoryRow&,NumericHistoryEvent);
+    void queue_transport_row(ContextIterator,const frames::HistoryRow&,NumericHistoryEvent);
     using PreviewSlots=std::array<std::optional<DeliveredNumericFrame>,128>;
     static void mark_latest_previews(const PreviewSlots&,std::array<bool,128>&,std::size_t count,std::size_t depth,
                                      const std::vector<EndpointIdentity>& subscriptions);
@@ -141,12 +138,12 @@ struct DeliveryHub {
         std::shared_ptr<QUdpSocket> socket;
         QHostAddress destination,interface;
         quint16 port;
-        wled_protocol::WledPacket packet;
+        graph_core::WledDatagram packet;
     };
     std::size_t collect_due_wled(std::array<WledSend,512>& pending);
     void send_wled_packet(WledSend& output);
-    void output(const dataflow_runtime::NumericPortFrameView& borrowed);
-    void history(const dataflow_runtime::NumericHistoryRowView& borrowed);
+    void output(const frames::PortFrame& borrowed);
+    void history(const frames::HistoryRow& borrowed);
     std::size_t preview_depth_locked() const;
     void normalize_previews_locked();
     void schedule_preview_locked();

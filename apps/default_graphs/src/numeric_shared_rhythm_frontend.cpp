@@ -1,5 +1,6 @@
 #include <core_app/numeric_shared_rhythm_frontend.h>
-#include <dsp_kernels/window_math.h>
+#include <graph_core/preset_configuration.h>
+#include <algorithm>
 #include <cmath>
 #include <numeric>
 #include <stdexcept>
@@ -7,8 +8,9 @@
 
 namespace rhythm_frontend {
 namespace {
+using graph_core::preset_graph::literal;
 using namespace domain;
-using namespace signal_contracts;
+using namespace graph_core::frames;
 using examples::Builder;
 using examples::transform;
 void connect(Builder& b,Port from,NodeId to,PortId input=0) {
@@ -16,19 +18,17 @@ void connect(Builder& b,Port from,NodeId to,PortId input=0) {
 }
 void converter(Builder& b,NodeId id,Port from,bool integer) {
     b.chain(id,"Converter",from.node,{},from.port);
-    auto data=b.output(from.node,from.port).view();auto output=std::get<NumericContract>(data);
+    auto data=describe(b.output(from.node,from.port));auto output=std::get<NumericContract>(data);
     output.dtype=integer?DType::Int16:DType::Float32;
     output.representation.normalization=integer?Normalization::SignedUnit:Normalization::FloatUnit;
     output.representation.alignment=integer?alignof(std::int16_t):alignof(float);
-    auto& policy=std::get<ConverterProcessingParameters>(b.node(id).parameters).policy;
-    policy.scaling.mode=integer?ScaleMode::PcmDenormalize:ScaleMode::PcmNormalize;
-    policy.precision_loss=PrecisionLoss::AllowDeclared;policy.overflow=Overflow::Saturate;
-    if(own_processing_contract(output,b.limits.frame,b.limits.max_owned_metadata_bytes,b.node(id).outputs[0].contract)!=Status::ok)
+    graph_core::preset_graph::configure_pcm_conversion(std::get<ConverterProcessingParameters>(b.node(id).parameters),integer);
+    if(graph_core::preset_graph::own_contract(output,b.limits,b.node(id).outputs[0].contract)!=Status::ok)
         throw std::runtime_error("Shared frontend PCM conversion contract");
     b.derive(id);
 }
 Port q15_input(Builder& b,NodeId id,Port pcm) {
-    const auto data=b.output(pcm.node,pcm.port).view();const auto* c=std::get_if<NumericContract>(&data);
+    const auto data=describe(b.output(pcm.node,pcm.port));const auto* c=std::get_if<NumericContract>(&data);
     if(!c || c->channel_order.size()!=1 || c->shape.rank!=Rank::Vector || c->shape.axes[0]!=Axis::Sample ||
        (c->dtype!=DType::Float32 && c->dtype!=DType::Int16))throw std::invalid_argument("Shared frontend requires mono PCM");
     if(c->dtype==DType::Int16)return pcm;
@@ -37,13 +37,13 @@ Port q15_input(Builder& b,NodeId id,Port pcm) {
 void framing(Builder& b,Port pcm,Port fs,const Profile& p,NodeId id) {
     const auto q15=q15_input(b,id,pcm);
     b.chain(id+1,"PcmResampler",q15.node,transform({{"mode",std::string{"speex_q15"}},
-        {"output_rate",NumericLiteral{std::uint64_t(p.sample_rate)}},{"quality",NumericLiteral{std::uint64_t{5}}}}),q15.port);
+        {"output_rate",literal(std::uint64_t(p.sample_rate))},{"quality",literal(std::uint64_t{5})}}),q15.port);
     connect(b,fs,id+1,input_sample_rate_input);
-    b.chain(id+2,"FrameBuffer",id+1,transform({{"size",NumericLiteral{std::uint64_t(p.fft_size)}},
-        {"hop_samples",NumericLiteral{std::uint64_t(p.hop_samples)}}}));
+    b.chain(id+2,"FrameBuffer",id+1,transform({{"size",literal(std::uint64_t(p.fft_size))},
+        {"hop_samples",literal(std::uint64_t(p.hop_samples))}}));
     converter(b,id+3,{id+2,0},false);
     b.chain(id+4,"ArrayLength",id+2);
-    b.chain(id+5,"WindowFunction",id+4,transform({{"size",NumericLiteral{std::uint64_t(p.fft_size)}},
+    b.chain(id+5,"WindowFunction",id+4,transform({{"size",literal(std::uint64_t(p.fft_size))},
         {"function",p.window_function},{"periodic",p.periodic}}));
     b.add(id+6,"ArrayMultiply");b.connect(id+3,id+6);b.connect(id+5,id+6,0,1);b.derive(id+6);
 }
@@ -51,28 +51,28 @@ void polar(Builder& b,NodeId id,NodeId fft,NodeId size,NodeId coefficients,NodeI
     std::uint32_t sample_rate,std::string representation,bool normalize) {
     b.add(id,"AmplitudePhase",transform({{"include_dc",true},
         {"representation",std::move(representation)},{"normalize",normalize},{"real_endpoints",true},
-        {"sample_rate",NumericLiteral{std::uint64_t(sample_rate)}}}));
+        {"sample_rate",literal(std::uint64_t(sample_rate))}}));
     b.connect(fft,id);b.connect(fft,id,1,1);
     b.connect(size,id,0,window_size_input);b.connect(coefficients,id,0,window_coefficients_input);
     b.connect(fs,id,sample_rate_output,target_sample_rate_input);
     b.derive(id);
 }
 void spectra(Builder& b,NodeId id,const Profile& p) {
-    b.chain(id+7,"RealFourier",id+6,transform({{"fft_size",NumericLiteral{std::uint64_t(p.fft_size)}}}));
+    b.chain(id+7,"RealFourier",id+6,transform({{"fft_size",literal(std::uint64_t(p.fft_size))}}));
     b.connect(id+4,id+7,0,window_size_input);
     polar(b,id+8,id+7,id+4,id+5,id+1,p.sample_rate,"magnitude",false);
     polar(b,id+9,id+7,id+4,id+5,id+1,p.sample_rate,"power",false);
     polar(b,id+10,id+7,id+4,id+5,id+1,p.sample_rate,"peak_amplitude",true);
 }
 void controls(Builder& b,NodeId id,const Profile& p) {
-    b.add(id+12,"UInt32Constant",EndpointProcessingParameters{{{"value",NumericLiteral{std::uint64_t(p.hop_samples)}}}});
+    b.add(id+12,"UInt32Constant",EndpointProcessingParameters{{{"value",literal(std::uint64_t(p.hop_samples))}}});
     b.number(id+13,double(p.sample_rate)/p.hop_samples,NumericUnit::Hertz);
     examples::add_frequency_step(b,id+1,id+4,id+14);
 }
 Port useful(Builder& b,NodeId id,Port source,const Profile& p) {
     b.chain(id,"IndexExtract",source.node,transform({
-        {"mode",NumericLiteral{std::uint64_t{1}}},{"first",NumericLiteral{std::uint64_t{1}}},
-        {"length",NumericLiteral{std::uint64_t(p.fft_size/2)}},{"preserve_bin_grid",true}}),source.port);
+        {"mode",literal(std::uint64_t{1})},{"first",literal(std::uint64_t{1})},
+        {"length",literal(std::uint64_t(p.fft_size/2))},{"preserve_bin_grid",true}}),source.port);
     return {id,0};
 }
 Ports ports(Builder& b,NodeId id,const Profile& p) {
@@ -83,10 +83,9 @@ Ports ports(Builder& b,NodeId id,const Profile& p) {
     return out;
 }
 bool physical_profile_valid(const Profile& p) noexcept {
-    dsp_kernels::WindowFunction window;
     return p.sample_rate>=8000 && p.sample_rate<=192000 && p.fft_size>=8 && p.fft_size<=65536 &&
         !(p.fft_size&(p.fft_size-1)) && p.hop_samples>0 && p.hop_samples<=p.fft_size &&
-        dsp_kernels::parse_window_function(p.window_function,window);
+        graph_core::preset_configuration::valid_window(p.window_function);
 }
 bool same_port(Port a,Port b) noexcept {return a.node==b.node && a.port==b.port;}
 const ProcessingParameterValue* profile_parameter(const ConfiguredProcessingNode& node,std::string_view key) noexcept {
@@ -98,11 +97,7 @@ const ProcessingParameterValue* profile_parameter(const ConfiguredProcessingNode
     return result;
 }
 bool profile_number(const ConfiguredProcessingNode& node,std::string_view key,double expected) noexcept {
-    const auto* value=profile_parameter(node,key);const auto* literal=value?std::get_if<NumericLiteral>(value):nullptr;
-    return literal && std::visit([&](auto x){
-        if constexpr(std::is_floating_point_v<decltype(x)>)return std::isfinite(x) && x==decltype(x)(expected);
-        else return double(x)==expected;
-    },*literal);
+    return graph_core::preset_graph::equals_number(profile_parameter(node,key),expected);
 }
 bool profile_flag(const ConfiguredProcessingNode& node,std::string_view key,bool expected) noexcept {
     const auto* value=profile_parameter(node,key);const auto* flag=value?std::get_if<bool>(value):nullptr;return flag && *flag==expected;
@@ -122,7 +117,7 @@ struct ProfileGraph {
         const ProcessingPort* result=nullptr;
         for(const auto& p:n->outputs)if(p.id==port.port){if(result)return {};result=&p;}
         if(!result || result->direction!=PortDirection::Output)return {};
-        const auto view=result->contract.view();const auto* numeric=std::get_if<NumericContract>(&view);return numeric?std::optional<NumericContract>{*numeric}:std::nullopt;
+        const auto view=describe(result->contract);const auto* numeric=std::get_if<NumericContract>(&view);return numeric?std::optional<NumericContract>{*numeric}:std::nullopt;
     }
     std::optional<Port> input(NodeId id,PortId input) const noexcept {
         std::optional<Port> result;
@@ -144,13 +139,10 @@ struct ProfileGraph {
     }
 };
 bool window_matches(const ConfiguredProcessingNode& node,const Profile& p) noexcept {
-    dsp_kernels::WindowFunction actual,expected;const auto* value=profile_parameter(node,"periodic");
+    const auto* value=profile_parameter(node,"periodic");
     const auto* periodic=value?std::get_if<bool>(value):nullptr;
-    if(!periodic || !dsp_kernels::parse_window_function(profile_text(node,"function"),actual) || !dsp_kernels::parse_window_function(p.window_function,expected))return false;
-    if(actual==expected && *periodic==p.periodic)return true;
-    for(std::size_t i=0;i<p.fft_size;++i)
-        if(dsp_kernels::window_coefficient(i,p.fft_size,actual,*periodic)!=dsp_kernels::window_coefficient(i,p.fft_size,expected,p.periodic))return false;
-    return true;
+    return periodic && graph_core::preset_configuration::equivalent_windows(
+        p.fft_size,profile_text(node,"function"),*periodic,p.window_function,p.periodic);
 }
 struct ProfileMatch {
     ProfileGraph g;const Ports& o;const Profile& p;
@@ -259,10 +251,10 @@ examples::Builder make(const Profile& p,std::uint32_t source_rate,std::uint32_t 
     Builder b({source_rate,p.fft_size,packet_samples,512});
     const auto divisor=std::gcd(p.hop_samples,p.sample_rate);
     b.graph.graph_id="shared-rhythm-frontend";b.graph.execution_interval={p.hop_samples/divisor,p.sample_rate/divisor};
-    b.add(1,"AudioSource",EndpointProcessingParameters{{{"output_count",NumericLiteral{std::uint64_t{1}}}}});
-    const auto pcm=b.output(1).view();auto c=std::get<NumericContract>(pcm);
+    b.add(1,"AudioSource",EndpointProcessingParameters{{{"output_count",literal(std::uint64_t{1})}}});
+    const auto pcm=describe(b.output(1));auto c=std::get<NumericContract>(pcm);
     c.unit=NumericUnit::NormalizedAmplitude;c.representation.normalization=Normalization::FloatUnit;c.shape.extents[0].minimum=1;
-    if(own_processing_contract(c,b.limits.frame,b.limits.max_owned_metadata_bytes,b.node(1).outputs[0].contract)!=Status::ok)
+    if(graph_core::preset_graph::own_contract(c,b.limits,b.node(1).outputs[0].contract)!=Status::ok)
         throw std::invalid_argument("Shared frontend source contract");
     append(b,{1,0},{1,sample_rate_output},p);return b;
 }

@@ -236,10 +236,6 @@ NumericContract view_input(Factory& f,std::string_view kind) {
 }
 void initialize_views(Factory& f,std::string_view kind) {
     f.port(PortDirection::Input,0,view_input(f,kind));
-    if(one_of(kind,{"AudioLineView","AudioPointView","AudioBarView","AudioPieView"})) {
-        f.field("bin_hz",NumericLiteral{0.0});
-        f.field("first_bin",NumericLiteral{std::uint64_t{0}});
-    }
 }
 void initialize_numeric(Factory& f,std::string_view kind) {
     auto input=f.vector(Semantic::Numeric,f.settings.packet_samples);

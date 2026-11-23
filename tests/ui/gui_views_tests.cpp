@@ -1,3 +1,4 @@
+#include <pipeline/graph_editor_access.h>
 #include "numeric_gui_fixture.h"
 #include <core/performance.h>
 #include <core_app/numeric_view_adapter.h>
@@ -18,7 +19,7 @@ static QJsonObject current_node_positions(gui_fixture::App& app) {
 }
 static void load_view_draft(gui_fixture::App& app,const domain::NumericProcessingGraph& graph,const char* message) {
     const auto positions=current_node_positions(app);
-    gui_fixture::check(app.editor->load_numeric_draft(graph),message);
+    gui_fixture::check(app.editor->load_numeric_draft(pipeline::editor_graph(graph)),message);
     app.editor->restore_node_positions(positions);
 }
 static AbstractChartView* chart(WorkspaceDock* dock) {
@@ -122,10 +123,10 @@ static void scalar_rank_and_ports(gui_fixture::App& app, auto& snapshot) {
         auto* metricNode=app.application->_ctx.data_flow_graph->delegateModel<AudioNodeModel>(12);
         check(metricNode && metricNode->add_scalar_input(),"add independent scalar metric port");
         check(metricNode->edit_scalar_input_name(1,"Second metric"),"name scalar metric port");app.apply();
-        snapshot=app.presenter().client().snapshot();domain::NumericProcessingGraph metricGraph;
+        snapshot=app.presenter().client().snapshot();application::editor_graph::NumericProcessingGraph metricGraph;
         check(app.editor->numeric_draft(metricGraph),"read metrics topology");
-        auto secondContext=context(metricGraph,12,domain::PortDirection::Input,1);
-        auto firstContext=context(metricGraph,12,domain::PortDirection::Input,0);
+        auto secondContext=context(pipeline::core_editor_graph(metricGraph),12,domain::PortDirection::Input,1);
+        auto firstContext=context(pipeline::core_editor_graph(metricGraph),12,domain::PortDirection::Input,0);
         emit presenter.numeric_frame_ready(scalar(firstContext,{snapshot.graph_revision,snapshot.epoch},2,9007199254740993ULL));
         emit presenter.numeric_frame_ready(scalar(secondContext,{snapshot.graph_revision,snapshot.epoch},2,18446744073709551615ULL));
         check(wait([&]{return countPanel->metrics_view()->exact_value(1)=="18446744073709551615" && countPanel->metrics_view()->exact_value(0)=="9007199254740993";}),"multiple exact scalar inputs are independently bound");
@@ -143,7 +144,7 @@ static void scalar_rank_and_ports(gui_fixture::App& app, auto& snapshot) {
 
 static void terminal_and_latest_preview(gui_fixture::App& app,WorkspaceDock* internal,WorkspaceDock* external,WorkspaceDock* mel,const auto& snapshot,const auto& ctx,const auto& deliver) {
     using namespace gui_fixture;auto& presenter=app.presenter();
-        pipeline::DeliveredNumericFrame marker;marker.context=ctx;marker.delivery={snapshot.graph_revision-1,snapshot.epoch};marker.status=signal_contracts::Status::unavailable;
+        pipeline::DeliveredNumericFrame marker;marker.context=ctx;marker.delivery={snapshot.graph_revision-1,snapshot.epoch};marker.status=pipeline::SessionStatus::unavailable;
         emit presenter.numeric_frame_ready(marker);QCoreApplication::processEvents();check(chart(external)->peak_value()==.75f,"stale marker cleared current view");
         // A live display must not replay a capture backlog at the GUI cadence.
         auto* pollingTimer=app.window->findChild<QTimer*>("numericRenderTimer");

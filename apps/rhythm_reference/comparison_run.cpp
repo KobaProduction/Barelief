@@ -8,6 +8,7 @@
 #include "fourier_profile.h"
 #include "research_profile.h"
 #include <desktop/numeric_project_document.h>
+#include <dsp_graph_adapters/factory.h>
 #include <QCommandLineParser>
 #include <QCryptographicHash>
 #include <QDebug>
@@ -45,26 +46,36 @@ std::uint32_t discrete(const QCommandLineParser& parser,const char* key,std::uin
 }
 void validate(const ComparisonArguments& args) {
     require(!(args.catalog && args.capacity),"Catalog and capacity modes are mutually exclusive");
-    require(args.tempogram_workers>0 && args.tempogram_workers<=dsp_graph_adapters::TempogramRowExecutor::max_participants,
+    require(args.tempogram_workers>0 && args.tempogram_workers<=comparison_maximum_threads,
         "Comparison threads must be 1..4");
     require(args.catalog || (!args.output.isEmpty() && (args.synthetic!=!args.input.isEmpty())),"Comparison requires exactly one synthetic or WAV input and a fresh output directory");
     require(rhythm_frontend::valid_profile(args.configuration.frontend),"Invalid comparison frontend profile");
     require(args.configuration.packet_samples>0 && args.configuration.packet_samples<=4096,"Comparison packet samples must be 1..4096");
     require(std::isfinite(args.maximum_seconds) && args.maximum_seconds>=0,"Invalid comparison maximum seconds");
     require(args.catalog || !QFileInfo::exists(args.output),"Comparison output must be a fresh destination");
+    require(!args.controlled_overlap || (args.synthetic && !args.capacity && !args.catalog && args.tempogram_workers==2),
+        "Controlled overlap is a synthetic measurement with two DSP threads");
 }
 struct Sample {
     domain::NodeId node=-1;
     std::uint64_t epoch=0,sequence=0,producer_epoch=0,generation=0,revision=0,source_sequence=0,self=0,inclusive=0;
     std::int64_t timestamp=0;
     std::uint64_t frame=std::numeric_limits<std::uint64_t>::max();
+    std::uint64_t finish_nanoseconds=0;
 };
+bool same_invocation(const Sample& sample,domain::NodeId node,const FrameStamp& stamp) noexcept {
+    return sample.node==node && sample.epoch==stamp.epoch && sample.revision==stamp.graph_revision &&
+        sample.producer_epoch==stamp.producer_epoch && sample.generation==stamp.generation &&
+        sample.sequence==stamp.sequence && sample.source_sequence==stamp.source_sequence &&
+        sample.timestamp==stamp.timestamp_ticks;
+}
 QJsonObject sample_json(const Sample& sample,std::size_t ordinal) {
     return {{"epoch",qint64(sample.epoch)},{"sequence",qint64(ordinal)},{"stage_id",QString("node/%1").arg(sample.node)},
         {"scope","graph"},{"kind","self"},{"cost_us",double(sample.self)/1000.},
         {"inclusive_us",double(sample.inclusive)/1000.},{"publication_sequence",qint64(sample.sequence)},
         {"source_sequence",qint64(sample.source_sequence)},{"producer_epoch",qint64(sample.producer_epoch)},
         {"generation",qint64(sample.generation)},{"graph_revision",qint64(sample.revision)},{"timestamp_ticks",qint64(sample.timestamp)},
+        {"finish_monotonic_nanoseconds",QString::number(qulonglong(sample.finish_nanoseconds))},
         {"analysis_sequence",sample.frame==std::numeric_limits<std::uint64_t>::max()?QJsonValue::Null:QJsonValue(qint64(sample.frame))},
         {"clock_scope",sample.frame==std::numeric_limits<std::uint64_t>::max()?"packet_or_control":"analysis_frame"}};
 }
@@ -82,7 +93,7 @@ std::set<domain::NodeId> shared_nodes(const rhythm_frontend::Ports& p) {
 }
 struct Charge {std::uint64_t self=0,invocations=0;};
 using Charges=std::map<std::tuple<std::uint64_t,std::uint64_t,domain::NodeId>,Charge>;
-struct Packet {double cost_us=0;std::size_t begin=0,count=0;bool accepted=false;};
+struct Packet {double elapsed_us=0;std::size_t begin=0,count=0;bool accepted=false;};
 QJsonObject routing_aliases(const domain::NumericProcessingGraph& graph) {
     domain::NumericProcessingGraph converted,lowered;std::vector<domain::RoutingAlias> aliases;
     const auto limits=offline_research_profile({}).admission;QJsonObject result;
@@ -91,17 +102,54 @@ QJsonObject routing_aliases(const domain::NumericProcessingGraph& graph) {
         {"resolution","public domain dtype/routing lowering of the actual prepared source definition; no execution"}});
     return result;
 }
-QJsonObject worker_resources(const ComparisonWorkerStorage& worker) {
+QJsonObject worker_resources(const ComparisonWorkerStorage& worker,std::size_t count) {
     QJsonArray stacks;
-    for(const auto bytes:worker.stack_reservations)if(bytes)stacks.append(qint64(bytes));
-    return {{"additional_threads",stacks.size()},{"pool_object_bytes",qint64(worker.object_bytes)},
+    for(const auto bytes:std::span(worker.stack_reservations).first(count))
+        stacks.append(bytes?QJsonValue(qint64(bytes)):QJsonValue::Null);
+    return {{"additional_threads",qint64(count)},{"pool_object_bytes",qint64(worker.object_bytes)},
             {"per_worker_reserved_stack_bytes",stacks},{"charged_external_bytes",qint64(worker.charged_bytes)},
             {"stack_high_water_bytes",QJsonValue::Null},{"opaque_platform_thread_bytes",QJsonValue::Null}};
 }
+const char* phase_name(ReadyTaskEvent event) noexcept {
+    switch(event){
+    case ReadyTaskEvent::Ready:return "ready";
+    case ReadyTaskEvent::Start:return "start";
+    case ReadyTaskEvent::Finish:return "finish";
+    case ReadyTaskEvent::Commit:return "commit";
+    case ReadyTaskEvent::Discard:return "discard";
+    case ReadyTaskEvent::FftEnter:return "fft_enter";
+    case ReadyTaskEvent::FftExit:return "fft_exit";
+    }
+    return "unknown";
+}
+QJsonObject ready_trace_json(const ComparisonReadyTrace& item) {
+    const auto& identity=item.identity;
+    const auto& stamp=identity.stamp;
+    return {{"phase",QString::fromLatin1(phase_name(item.event))},{"node",identity.node},{"port",identity.output_port},
+        {"monotonic_nanoseconds",QString::number(qulonglong(item.nanoseconds))},
+        {"graph_revision",qint64(identity.delivery_revision)},{"epoch",qint64(identity.delivery_epoch)},
+        {"producer_epoch",qint64(stamp.producer_epoch)},{"generation",qint64(stamp.generation)},
+        {"sequence",qint64(stamp.sequence)},{"source_sequence",qint64(stamp.source_sequence)},
+        {"timestamp_ticks",qint64(stamp.timestamp_ticks)}};
+}
+QJsonObject overlap_json(const ComparisonOverlap& overlap) {
+    return {{"task_sequence",qint64(overlap.sequence)},{"timed_out",overlap.timed_out},{"witnessed",overlap.witnessed()},
+        {"first_row_completed_nanoseconds",QString::number(qulonglong(overlap.first_row_ns))},
+        {"last_row_completed_nanoseconds",QString::number(qulonglong(overlap.last_row_ns))}};
+}
+struct ReadyLifetime {
+    std::unique_ptr<ComparisonReadyExecutor> workers;
+    std::unique_ptr<RuntimeContext> context;
+    ~ReadyLifetime() {
+        if(workers)workers->disarm_overlap();
+        context.reset();
+        if(workers)workers->stop();
+    }
+};
 class Session {
     const full_comparison::Composition& composition_;
     std::shared_ptr<const PreparedGraph> plan_;
-    std::unique_ptr<RuntimeContext> context_;
+    ReadyLifetime ready_;
     std::unique_ptr<ComparisonCapture> capture_;
     NumericContract source_;
     std::vector<Sample> samples_;
@@ -116,11 +164,32 @@ class Session {
     ComparisonWorkerStorage worker_storage_;
     quintptr analysis_thread_=reinterpret_cast<quintptr>(QThread::currentThreadId());
     std::set<domain::NodeId> analysis_nodes_,shared_nodes_;
+    std::size_t ready_waits_=0;
+    std::size_t ready_workers_=0;
+    double elapsed_us_=0,drain_us_=0;
     static void output(void* user,const NumericPortFrameView& event) noexcept {
         auto& self=*static_cast<Session*>(user);const auto marker=self.composition_.analysis_frame;
         if(event.direction==domain::PortDirection::Output && event.identity.node==marker.node && event.identity.port==marker.port &&
             event.status==Status::ok && event.frame.stamp.available)self.capture_->begin_frame(event.frame.stamp);
         self.capture_->observe(event);
+    }
+    static void ready_output(void* user,const NumericPortFrameView& event) noexcept {
+        auto& self=*static_cast<Session*>(user);
+        self.capture_->observe(event,self.ready_observation(event.identity.node));
+    }
+    std::optional<std::size_t> ready_observation(domain::NodeId node) const noexcept {
+        if(node!=composition_.ready_tempogram)return {};
+        const auto* queue=ready_.context->ready_task_queue();
+        const auto head=queue->next_completed();
+        if(!head)return {};
+        // Commit delivers every port before releasing the head. The retained
+        // input is the actual operation invocation, including history time.
+        const auto& stamp=queue->identity(*head).stamp;
+        const auto samples=std::span(samples_).first(sample_count_);
+        const auto found=std::find_if(samples.rbegin(),samples.rend(),[&](const auto& sample){
+            return same_invocation(sample,node,stamp) && sample.frame!=std::numeric_limits<std::uint64_t>::max();
+        });
+        return found==samples.rend()?std::nullopt:std::optional{std::size_t(found->frame)};
     }
     static void measured(void* user,const NumericExecutionSample& event) noexcept {
         auto& self=*static_cast<Session*>(user);
@@ -132,27 +201,48 @@ class Session {
     void record(const NumericExecutionSample& event) noexcept {
         if(sample_count_==samples_.size()){sample_overflow_=true;return;}
         const auto& s=event.stamp;
+        const auto frame=analysis_nodes_.contains(event.node)?capture_->current_frame():std::nullopt;
         samples_[sample_count_++]={event.node,s.epoch,s.sequence,s.producer_epoch,s.generation,s.graph_revision,s.source_sequence,
             event.self_nanoseconds,event.inclusive_nanoseconds,s.timestamp_ticks,
-            analysis_nodes_.contains(event.node)?capture_->frames():std::numeric_limits<std::uint64_t>::max()};
+            frame?std::uint64_t(*frame):std::numeric_limits<std::uint64_t>::max(),monotonic(nullptr)};
     }
-    NumericRuntimeProfile profile(const domain::NumericProcessingGraph& graph,std::size_t workers) {
-        auto executor=make_comparison_tempogram_executor(workers);
-        worker_storage_=executor.storage;
-        auto result=offline_research_profile(research_fourier_backend(graph),std::move(executor.rows));
+    NumericRuntimeProfile profile(const domain::NumericProcessingGraph& graph) {
+        auto result=offline_research_profile(research_fourier_backend(graph));
         require(numeric_operation_add_bytes(result.resources.retained_working_bytes,worker_storage_.charged_bytes),
-            "Tempogram worker reservation exceeds the external admission range");
+            "Ready worker reservation exceeds the external admission range");
+        if(ready_.workers){
+            result.ready_task_node=composition_.ready_tempogram;
+            result.ready_task_executor=ready_.workers.get();
+            result.ready_task_slots=ReadyTaskQueue::maximum_slots;
+            result.ready_task_workers=ready_workers_;
+            if(!capacity_)result.ready_task_trace_fft_node=composition_.frontend.real.node;
+            attach_overlap_observer(result);
+        }
         result.monotonic_nanoseconds=capacity_?nullptr:monotonic;result.execution_sample=capacity_?nullptr:measured;result.execution_sample_user=this;
         result.analysis_frame_node=composition_.analysis_frame.node;return result;
     }
+    void attach_overlap_observer(NumericRuntimeProfile& result) const {
+        if(auto observer=ready_.workers->batch_observer())
+            result.operation_factory=dsp_graph_adapters::observe_tempogram_batches(
+                std::move(result.operation_factory),composition_.ready_tempogram,std::move(observer));
+    }
+    void prepare_workers(const ComparisonArguments& args,std::size_t maximum) {
+        if(args.tempogram_workers==1)return;
+        require(composition_.ready_tempogram>=0 && maximum<=SIZE_MAX/6,"Missing or oversized ready-task pilot");
+        ready_workers_=args.tempogram_workers-1;
+        ready_.workers=std::make_unique<ComparisonReadyExecutor>(args.tempogram_workers,capacity_?0:6*maximum,args.controlled_overlap);
+        worker_storage_=ready_.workers->storage();
+    }
     void prepare(const domain::NumericProcessingGraph& graph,const ComparisonArguments& args,std::size_t maximum) {
-        const auto runtime=profile(graph,args.tempogram_workers);
-        require(PreparedGraph::prepare_numeric(graph,runtime,plan_,context_)==Status::ok,"FullComparison graph preparation failed");
+        prepare_workers(args,maximum);
+        const auto runtime=profile(graph);
+        require(PreparedGraph::prepare_numeric(graph,runtime,plan_,ready_.context)==Status::ok,"FullComparison graph preparation failed");
+        require(!ready_.workers || ready_.context->ready_task_queue(),"Selected tempogram pilot is absent from the prepared graph");
         const auto source=plan_->port_contract(1,domain::PortDirection::Output,0);
         require(source && std::holds_alternative<NumericContract>(*source),"Missing FullComparison source contract");
         source_=std::get<NumericContract>(*source);
         validate_source(args);
-        if(!capacity_)capture_=std::make_unique<ComparisonCapture>(composition_,*plan_,args.configuration.frontend,maximum);
+        if(!capacity_)capture_=std::make_unique<ComparisonCapture>(composition_,*plan_,args.configuration.frontend,maximum,bool(ready_.workers));
         require(reserved_bytes(args.configuration.packet_samples)<=retained_budget_,"Known comparison capture/sample/packet reservation exceeds external retained admission budget");
     }
     FrameStamp stamp(std::size_t count) const noexcept {
@@ -175,6 +265,37 @@ class Session {
         analysis_nodes_=descendants(graph,composition_.analysis_frame.node);analysis_nodes_.erase(composition_.analysis_frame.node);
         shared_nodes_=shared_nodes(composition_.frontend);prepare(graph,args,maximum);
     }
+    NumericRuntimeCallbacks callbacks() noexcept {
+        return capture_?NumericRuntimeCallbacks{output,nullptr,nullptr,this}:NumericRuntimeCallbacks{};
+    }
+    Status commit_ready() noexcept {
+        const auto publication=capture_?NumericRuntimeCallbacks{ready_output,nullptr,nullptr,this}:NumericRuntimeCallbacks{};
+        return plan_->commit_ready_tasks(*ready_.context,{1,1},publication);
+    }
+    void frontier(std::size_t samples) noexcept {
+        if(capture_)capture_->set_frontier(double(samples)/source_rate_);
+    }
+    bool wait_after(std::uint64_t prior,std::chrono::steady_clock::time_point deadline) noexcept {
+        ++ready_waits_;
+        return ready_.workers->wait_after(prior,deadline);
+    }
+    Status complete_ready(Status status) noexcept {
+        if(status!=Status::ok && first_status_==Status::ok)first_status_=status;
+        return status;
+    }
+    Status feed_ready(const DataFrameView& input,std::size_t count,std::uint64_t before) noexcept {
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(30);
+        for(;;){
+            const auto prior=ready_.workers->completions();
+            const auto pending=commit_ready();
+            if(pending!=Status::ok)return pending;
+            frontier(processed_+count);
+            const auto status=plan_->process_numeric_ports(1,input,*ready_.context,{1,1},callbacks());
+            if(status!=Status::would_block || source_calls()>before)return status;
+            frontier(processed_);
+            if(!wait_after(prior,deadline))return Status::would_block;
+        }
+    }
 public:
     Session(const full_comparison::Composition& composition,const domain::NumericProcessingGraph& graph,
             const ComparisonArguments& args,std::size_t maximum,std::size_t maximum_packets):composition_(composition),source_rate_(args.configuration.source_rate),capacity_(args.capacity) {
@@ -185,14 +306,34 @@ public:
         if(packet_count_==packets_.size()){first_status_=Status::buffer_too_small;return first_status_;}
         const auto before=source_calls();
         const auto first_frame=capture_?capture_->frames():0;
-        if(capture_)capture_->set_frontier(double(processed_+count)/source_rate_);
         const PlaneLayout plane{0,{sizeof(float),0}};
         const NumericView view{&source_,std::as_bytes(backing),{&plane,1},{count,1}};
         const auto started=monotonic(nullptr);
-        const auto callbacks=capture_?NumericRuntimeCallbacks{output,nullptr,nullptr,this}:NumericRuntimeCallbacks{};
-        const auto status=plan_->process_numeric_ports(1,{stamp(count),view},*context_,{1,1},callbacks);
+        const DataFrameView input{stamp(count),view};
+        if(!ready_.workers)frontier(processed_+count);
+        const auto status=ready_.workers?feed_ready(input,count,before):plan_->process_numeric_ports(1,input,*ready_.context,{1,1},callbacks());
         return finish_packet(status,started,before,count,first_frame);
     }
+    Status drain_queue() noexcept {
+        if(!ready_.workers)return Status::ok;
+        frontier(processed_);
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(30);
+        auto* queue=ready_.context->ready_task_queue();
+        while(!queue->empty()){
+            const auto prior=ready_.workers->completions();
+            const auto status=commit_ready();
+            if(status!=Status::ok || queue->empty())return complete_ready(status);
+            if(!wait_after(prior,deadline))return complete_ready(Status::would_block);
+        }
+        return Status::ok;
+    }
+    Status drain() noexcept {
+        const auto started=monotonic(nullptr);
+        const auto status=drain_queue();
+        drain_us_=double(monotonic(nullptr)-started)/1000.;
+        return status;
+    }
+    void measured_elapsed(std::uint64_t elapsed) noexcept {elapsed_us_=double(elapsed)/1000.;}
     Status finish_packet(Status status,std::uint64_t started,std::uint64_t before,std::size_t count,std::size_t first_frame) noexcept {
         accept_packet(status,double(monotonic(nullptr)-started)/1000.,before,count);
         if(capture_ && ingress_accepted_ && status!=Status::ok)capture_->mark_packet_error(first_frame);
@@ -205,18 +346,23 @@ public:
         if(ingress_accepted_)processed_+=count;
     }
     std::uint64_t source_calls() const noexcept {
-        const auto stats=plan_->node_stats(1,*context_);return stats?stats->calls:0;
+        const auto stats=plan_->node_stats(1,*ready_.context);return stats?stats->calls:0;
     }
     bool ingress_accepted() const noexcept {return ingress_accepted_;}
-    bool complete() const noexcept {return first_status_==Status::ok && !sample_overflow_ && !errors() && (capture_?capture_->complete():processed_>0);}
+    bool complete() const noexcept {return first_status_==Status::ok && !sample_overflow_ && !errors() &&
+        ready_complete() && (capture_?capture_->complete():processed_>0);}
+    bool ready_complete() const noexcept {
+        return !ready_.workers || (ready_.context->ready_task_queue()->empty() && !ready_.workers->overflow() &&
+            (!ready_.workers->batch_observer() || ready_.workers->overlap().witnessed()));
+    }
     std::size_t processed() const noexcept {return processed_;}
     std::size_t frames() const noexcept {
         if(capture_)return capture_->frames();
-        const auto stats=plan_->node_stats(composition_.frontend.real.node,*context_);return stats?std::size_t(stats->calls):0;
+        const auto stats=plan_->node_stats(composition_.frontend.real.node,*ready_.context);return stats?std::size_t(stats->calls):0;
     }
     std::uint64_t errors() const noexcept {
         std::uint64_t result=0;const auto* graph=plan_->numeric_definition();if(!graph)return 0;
-        for(const auto& node:graph->nodes){const auto stats=plan_->node_stats(node.id,*context_);if(stats)result+=stats->errors;}
+        for(const auto& node:graph->nodes){const auto stats=plan_->node_stats(node.id,*ready_.context);if(stats)result+=stats->errors;}
         return result;
     }
     std::size_t reserved_bytes(std::size_t packet_size) const noexcept {
@@ -238,17 +384,25 @@ public:
     QJsonArray invocations() const {
         QJsonArray result;for(std::size_t i=0;i<sample_count_;++i)result.append(sample_json(samples_[i],i));return result;
     }
+    QJsonArray ready_trace() const {
+        QJsonArray result;
+        if(ready_.workers)for(const auto& item:ready_.workers->events())result.append(ready_trace_json(item));
+        return result;
+    }
+    QJsonValue overlap_report(bool enabled) const {
+        return enabled?QJsonValue(overlap_json(ready_.workers->overlap())):QJsonValue::Null;
+    }
     QJsonArray packet_timings() const {
         QJsonArray result;
         for(std::size_t i=0;i<packet_count_;++i){const auto& p=packets_[i];result.append(QJsonObject{{"epoch",1},{"packet_sequence",qint64(i+1)},
             {"sample_begin",qint64(p.begin)},{"sample_count",qint64(p.count)},{"accepted_sample_count",qint64(p.accepted?p.count:0)},
             {"t_available_s",double(p.begin+(p.accepted?p.count:0))/source_rate_},{"attempted_sample_end_s",double(p.begin+p.count)/source_rate_},
-            {"ingress_accepted",p.accepted},{"cost_us",p.cost_us},{"scope","entire PCM ingress call"}});}
+            {"ingress_accepted",p.accepted},{"elapsed_us",p.elapsed_us},{"scope","entire PCM ingress call"}});}
         return result;
     }
     QJsonObject packet_distribution() const {
         std::vector<double> costs;costs.reserve(packet_count_);
-        for(std::size_t i=0;i<packet_count_;++i)costs.push_back(packets_[i].cost_us);
+        for(std::size_t i=0;i<packet_count_;++i)costs.push_back(packets_[i].elapsed_us);
         return comparison_distribution(costs);
     }
     QJsonObject resources() const {
@@ -261,7 +415,7 @@ public:
             {"serialization_peak_bytes",QJsonValue::Null},{"pinned_consumer_peak_bytes",QJsonValue::Null},
             {"transient_coverage","serialization temporaries and pinned consumer peaks are not fully inspected"}};
         result.insert("external_retained_admission_bytes",qint64(retained_budget_+worker_storage_.charged_bytes));
-        result.insert("tempogram_executor",worker_resources(worker_storage_));
+        result.insert("tempogram_executor",worker_resources(worker_storage_,ready_workers_));
         result.insert("known_external_vector_reservation_bytes",qint64(reserved_bytes(composition_.configuration.packet_samples)));
         if(admission){const auto& r=admission->resources;result.insert("admission",QJsonObject{{"plan_bytes",qint64(r.plan_bytes)},
             {"payload_bytes",qint64(r.payload_bytes)},{"scratch_bytes",qint64(r.scratch_bytes)},
@@ -276,7 +430,7 @@ public:
         return result;
     }
     QJsonObject stage_row(const domain::ConfiguredProcessingNode& node,QJsonObject stage,const QJsonValue& alias) const {
-        const auto stats=plan_->node_stats(node.id,*context_);
+        const auto stats=plan_->node_stats(node.id,*ready_.context);
         stage.insert("node",node.id);stage.insert("kind",QString::fromStdString(node.kind));stage.insert("prepared_physical_stage",bool(stats));
         stage.insert("physical_operation",bool(stats));stage.insert("logical_routing_alias",node.kind=="Reroute" && !stats);
         if(node.kind=="Reroute" && !stats)stage.insert("logical_alias_target",alias.isUndefined()?QJsonValue::Null:alias);
@@ -289,19 +443,25 @@ public:
     QJsonObject telemetry() const {
         auto result=capture_?capture_->telemetry():QJsonObject{{"analysis_frames",qint64(frames())},
             {"frame_cpu_us",QJsonValue::Null},{"frame_cpu_reason","per-operation/frame timing disabled in compute-capacity mode"}};
-        result.insert("packet_cpu_us",packet_distribution());
+        result.insert("packet_elapsed_us",packet_distribution());
         result.insert("operation_samples",qint64(sample_count_));result.insert("operation_capture_overflow",sample_overflow_);
         result.insert("node_errors",qint64(errors()));
         result.insert("execution_context",QJsonObject{{"process_id",qint64(QCoreApplication::applicationPid())},
             {"analysis_thread_id",QString::number(qulonglong(analysis_thread_))},
             {"thread_id_provider","QThread::currentThreadId; platform identifier captured on the synchronous Session/feed owner"}});
         result.insert("shared_pcm_rfft_node",composition_.frontend.real.node);
+        result.insert("ready_task_node",ready_.workers?QJsonValue(composition_.ready_tempogram):QJsonValue::Null);
+        result.insert("ready_task_waits",qint64(ready_waits_));
+        result.insert("ready_task_eof_drain_us",drain_us_);
+        result.insert("processing_elapsed_us",elapsed_us_);
+        result.insert("dropped_ready_task_packets",qint64(ready_.context->dropped_ready_task_packets()));
+        result.insert("failed_ready_task_commits",qint64(ready_.context->failed_ready_task_commits()));
         result.insert("physical_stage_ledger",stage_ledger());
         result.insert("frame_cpu_scope",capacity_?"not collected in compute-capacity mode":"complete FrameBuffer frame publication, all data/control siblings and synchronous descendants; excludes source resampling and framing assembly/copy; inclusive costs are nonadditive");
-        result.insert("packet_cpu_scope",capacity_?"entire PreparedGraph PCM ingress; no output collector or per-operation clocks; all methods active":"entire PreparedGraph PCM ingress including all produced frames and synchronous collectors");return result;
+        result.insert("packet_elapsed_scope","entire PreparedGraph PCM ingress including serialized commits and offline backpressure waits before acceptance");return result;
     }
     QJsonArray streams(const ComparisonArguments& args) const {return capture_?capture_->streams(args.family,args.variant):QJsonArray{};}
-    QJsonArray buffers() const {return comparison_prepared_buffers(*plan_,*context_);}
+    QJsonArray buffers() const {return comparison_prepared_buffers(*plan_,*ready_.context);}
     QJsonObject backends() const {
         const auto* graph=plan_->numeric_definition();return graph?comparison_backends(*graph,composition_):QJsonObject{};
     }
@@ -311,7 +471,8 @@ QByteArray encoded(const domain::NumericProcessingGraph& graph) {
 }
 QJsonObject measurement(const ComparisonArguments& args,const ComparisonInput& input,const Session& session,const QByteArray& graph) {
     const auto configuration=comparison_configuration(args);
-    const auto profile=comparison_profile(args,session.backends());
+    auto profile=comparison_profile(args,session.backends());
+    profile.insert("controlled_overlap",args.controlled_overlap);
     const auto identity=QCryptographicHash::hash(graph+QJsonDocument(configuration).toJson(QJsonDocument::Compact)+
         QJsonDocument(profile).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex();
     return {{"schema","rhythm-measurements.v1"},{"run_id",QString::fromLatin1(identity)+"/"+args.track_id},
@@ -322,7 +483,8 @@ QJsonObject measurement(const ComparisonArguments& args,const ComparisonInput& i
         {"processed_extents",QJsonArray{QJsonObject{{"epoch",1},{"start_s",0.},{"end_s",double(session.processed())/input.sample_rate()},
             {"intended_end_s",double(input.intended_length())/input.sample_rate()}}}},
         {"streams",session.streams(args)},{"timings",session.timings()},{"operation_invocations",session.invocations()},{"prepared_buffers",session.buffers()},
-        {"packet_timings",session.packet_timings()},
+        {"packet_timings",session.packet_timings()},{"ready_task_trace",session.ready_trace()},
+        {"controlled_overlap",session.overlap_report(args.controlled_overlap)},
         {"resources",session.resources()},{"telemetry",session.telemetry()},{"complete",session.complete()}};
 }
 QJsonObject capacity_report(const ComparisonArguments& args,const ComparisonInput& input,const Session& session,const QByteArray& graph) {
@@ -342,7 +504,8 @@ Status process(Session& session,ComparisonInput& input,std::size_t packet_size) 
         if(status!=Status::ok && first==Status::ok)first=status;
         if(!session.ingress_accepted())return status==Status::ok?Status::invalid_argument:status;
     }
-    return first;
+    const auto drained=session.drain();
+    return first==Status::ok?drained:first;
 }
 full_comparison::Config configuration(const QCommandLineParser& parser) {
     full_comparison::Config result;auto& p=result.frontend;
@@ -356,7 +519,9 @@ int execute(const ComparisonArguments& args,ComparisonInput& input,full_comparis
     const auto graph=composition.graph.finish();
     const auto maximum=std::size_t(std::ceil(double(input.length())*args.configuration.frontend.sample_rate/input.sample_rate()/args.configuration.frontend.hop_samples))+16;
     Session session(composition,graph,args,maximum,std::size_t(input.length()/args.configuration.packet_samples)+1);
+    const auto started=monotonic(nullptr);
     const auto status=process(session,input,args.configuration.packet_samples);
+    session.measured_elapsed(monotonic(nullptr)-started);
     const auto bytes=encoded(graph);auto report=args.capacity?capacity_report(args,input,session,bytes):measurement(args,input,session,bytes);
     report.insert("processing_status",int(status));report.insert("catalog",comparison_catalog(composition));save_comparison_artifacts(args,graph,report);
     qInfo().noquote()<<QJsonDocument(session.telemetry()).toJson(QJsonDocument::Compact);
@@ -369,7 +534,8 @@ void add_comparison_options(QCommandLineParser& parser) {
     parser.addOption({"comparison-catalog","Print the complete typed common-method catalog without processing input"});
     parser.addOption({"comparison-capacity","Measure complete packet CPU capacity with all methods active and per-operation/output collection disabled"});
     parser.addOption({"comparison-config","Strict versioned configuration for common method controls","path"});
-    parser.addOption({"comparison-threads","Windows TempogramSequence row workers including the caller (1..4)","count","1"});
+    parser.addOption({"comparison-threads","Total DSP threads including the dispatcher (1..4); 1 uses sequential execution","count","1"});
+    parser.addOption({"comparison-controlled-overlap","Diagnostic only: synchronize one worker batch around the actual next shared FFT; requires synthetic two-thread measurement"});
     parser.addOption({"comparison-family","Mark one family selected; every catalog member continues executing","family"});
     parser.addOption({"comparison-variant","Mark one variant selected; every catalog member continues executing","variant"});
     parser.addOption({"comparison-track-id","External corpus track identity","id","changing-eight-tones"});
@@ -380,11 +546,17 @@ void add_comparison_options(QCommandLineParser& parser) {
     parser.addOption({"analysis-fft","Shared analysis FFT/window size","samples","4096"});
     parser.addOption({"grid-refresh","Physical snapshot refresh period","seconds","0.2"});
 }
-ComparisonArguments comparison_arguments(const QCommandLineParser& parser) {
-    ComparisonArguments result;result.input=parser.value("input");result.output=parser.value("output");
+namespace {
+void comparison_modes(const QCommandLineParser& parser,ComparisonArguments& result) {
     result.synthetic=parser.isSet("synthetic");result.catalog=parser.isSet("comparison-catalog");
     result.capacity=parser.isSet("comparison-capacity");
-    result.tempogram_workers=discrete(parser,"comparison-threads",dsp_graph_adapters::TempogramRowExecutor::max_participants);
+    result.controlled_overlap=parser.isSet("comparison-controlled-overlap");
+}
+}
+ComparisonArguments comparison_arguments(const QCommandLineParser& parser) {
+    ComparisonArguments result;result.input=parser.value("input");result.output=parser.value("output");
+    comparison_modes(parser,result);
+    result.tempogram_workers=discrete(parser,"comparison-threads",comparison_maximum_threads);
     result.track_id=parser.value("comparison-track-id");result.family=parser.value("comparison-family");result.variant=parser.value("comparison-variant");
     result.synthetic_seconds=positive(parser,"duration",120000)/1000.;
     bool valid=false;result.maximum_seconds=parser.value("comparison-max-seconds").toDouble(&valid);

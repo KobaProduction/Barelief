@@ -1,3 +1,5 @@
+#include <desktop/editor_project_access.h>
+#include <application/editor_contracts.h>
 #include <core/diagnostic_saves.h>
 #include <core_app/core_application.h>
 #include <core_app/main_window.h>
@@ -122,7 +124,7 @@ bool CoreApplication::_prepare_save_destination(SaveState& state,bool force) {
     return false;
 }
 bool CoreApplication::_readable_save_destination(const desktop::NumericSaveConsent& destination) const {
-    desktop::NumericProjectDocument readable;domain::NumericProcessingGraph loaded;
+    desktop::NumericProjectDocument readable;application::editor_graph::NumericProcessingGraph loaded;
     return desktop::read_numeric_project(destination.bytes,readable) && desktop::read_numeric_draft(readable,loaded);
 }
 bool CoreApplication::_confirm_configuration_overwrite(const QString& target) {
@@ -173,7 +175,7 @@ void CoreApplication::_collect_node_presentation(NumericEditorGraphModel& model,
     if(!changed_presentation.isEmpty())delta.node_presentations[key]=changed_presentation;
 }
 QJsonObject CoreApplication::_persisted_node_presentation(const QJsonObject& presentation) const {
-    return {{"inline_parameters",presentation.value("inline_parameters").toArray()},
+    QJsonObject out{{"inline_parameters",presentation.value("inline_parameters").toArray()},
         {"input_port_order",presentation.value("input_port_order").toArray()},
         {"output_port_order",presentation.value("output_port_order").toArray()},
         {"port_labels",presentation.value("port_labels").toObject()},
@@ -182,6 +184,9 @@ QJsonObject CoreApplication::_persisted_node_presentation(const QJsonObject& pre
         {"display_name_key",presentation.value("display_name_key").toString()},
         {"scalar_inputs",presentation.value("scalar_inputs").toObject()},
         {"stream_names",presentation.value("stream_names").toArray()}};
+    for(const auto* key:{"first_midi","bin_hz","first_bin"})
+        if(presentation.contains(key))out[key]=presentation.value(key);
+    return out;
 }
 void CoreApplication::_commit_saved_project(SaveState& state) {
     _clear_save_changes();

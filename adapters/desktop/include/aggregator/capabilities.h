@@ -4,8 +4,8 @@
 #include <QJsonDocument>
 #include <QUuid>
 #include <QSet>
-#include <bdsp_protocol/numeric_control_message.h>
-#include <bdsp_protocol/numeric_data_message.h>
+#include <graph_core/control_exchange.h>
+#include <graph_core/frame_exchange.h>
 namespace aggregator_capabilities {
 constexpr quint8 PacketId=16;
 inline constexpr qsizetype MaxStreams=128;
@@ -14,8 +14,8 @@ inline bool integer(const QJsonValue& value,int minimum,int maximum){return valu
 inline bool decimal(const QJsonValue& value,bool positive){bool ok=false;const auto s=value.toString();const auto n=s.toULongLong(&ok);return ok && (!positive || n) && QString::number(n)==s;}
 inline bool valid_header(const QJsonObject& object) {
     return integer(object["version"],3,3) && !QUuid(object["uuid"].toString()).isNull()
-        && integer(object["control_version"],bdsp_protocol::numeric_control::SchemaVersion,bdsp_protocol::numeric_control::SchemaVersion)
-        && integer(object["data_version"],bdsp_protocol::numeric_data::PayloadVersion,bdsp_protocol::numeric_data::PayloadVersion)
+        && integer(object["control_version"],graph_core::control_exchange::SchemaVersion,graph_core::control_exchange::SchemaVersion)
+        && integer(object["data_version"],graph_core::frame_exchange::PayloadVersion,graph_core::frame_exchange::PayloadVersion)
         && integer(object["stream_port"],0,65535) && decimal(object["publisher_incarnation"],true)
         && decimal(object["graph_revision"],false) && object["streams"].isArray();
 }
@@ -24,7 +24,7 @@ inline bool valid_stream(const QJsonObject& stream,QSet<QString>& identifiers,QS
     if(!text(id) || !text(graph) || identifiers.contains(id)
        || !integer(stream["node_id"],0,INT_MAX) || !integer(stream["port_index"],0,65535)
        || (direction!="input" && direction!="output")
-       || !integer(stream["payload_version"],bdsp_protocol::numeric_data::PayloadVersion,bdsp_protocol::numeric_data::PayloadVersion))return false;
+       || !integer(stream["payload_version"],graph_core::frame_exchange::PayloadVersion,graph_core::frame_exchange::PayloadVersion))return false;
     const auto identity=QString::fromLatin1(QJsonDocument(QJsonArray{graph,stream["node_id"],direction,stream["port_index"]}).toJson(QJsonDocument::Compact).toHex());
     if(ports.contains(identity))return false;
     identifiers.insert(id);

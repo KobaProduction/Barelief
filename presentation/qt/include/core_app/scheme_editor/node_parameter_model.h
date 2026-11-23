@@ -1,10 +1,10 @@
 #pragma once
+#include <application/editor_contracts.h>
 #include <QObject>
 #include <QStringList>
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QMap>
-#include <domain/processing_contracts.h>
 #include <functional>
 #include <map>
 #include <optional>
@@ -17,7 +17,7 @@ class NodeParameterModel final : public QObject {
   public:
     enum class Section { Route, Processing, Contract, Additional };
     enum class Editor { Literal, Choice, Boolean, Text, Integer, Caption, Action };
-    using Value = std::variant<signal_contracts::NumericLiteral, int, bool, QString>;
+    using Value = std::variant<application::editor_numeric::NumericLiteral, int, bool, QString>;
     struct Option {
         QString label;
         Value value;
@@ -47,16 +47,16 @@ class NodeParameterModel final : public QObject {
         bool dirty = false;
     };
     explicit NodeParameterModel(QObject *parent=nullptr,
-                                std::span<const domain::ParameterDescriptor> research_parameters={},
+                                std::span<const application::editor_graph::ParameterDescriptor> research_parameters={},
                                 bool fixed_source_contract=false);
-    void setNode(const domain::ConfiguredProcessingNode &, bool rebuild);
+    void setNode(const application::editor_graph::ConfiguredProcessingNode &, bool rebuild);
     void setAdapter(QJsonObject);
     void setPresentation(QJsonObject);
     void setBoundParameters(QStringList);
-    void setEditHandlers(std::function<bool(const domain::ConfiguredProcessingNode &)>,
+    void setEditHandlers(std::function<bool(const application::editor_graph::ConfiguredProcessingNode &)>,
                          std::function<bool(const QJsonObject &)>, std::function<bool(const QString &, bool)>);
     void setCaptureDeviceProvider(std::function<QJsonArray(int, QString *)>);
-    void setAdmissionLimits(std::optional<domain::ProcessingAdmissionLimits>);
+    void setAdmissionLimits(std::optional<application::editor_graph::ProcessingAdmissionLimits>);
     const std::vector<Field> &fields() const {
         return _fields;
     }
@@ -81,27 +81,27 @@ class NodeParameterModel final : public QObject {
     void editStateChanged(const QString &);
 
   private:
-    domain::ConfiguredProcessingNode _node;
-    std::span<const domain::ParameterDescriptor> _research_parameters;
+    application::editor_graph::ConfiguredProcessingNode _node;
+    std::vector<application::editor_graph::ParameterDescriptor> _research_parameters;
     bool _fixed_source_contract=false;
     QStringList _bound_parameters;
     QJsonObject _adapter, _presentation;
     std::vector<Field> _fields;
     QMap<QString, EditState> _edits;
-    std::map<std::pair<domain::NodeId, int>, bool> _expanded;
-    std::function<bool(const domain::ConfiguredProcessingNode &)> _edit_node;
+    std::map<std::pair<application::editor_graph::NodeId, int>, bool> _expanded;
+    std::function<bool(const application::editor_graph::ConfiguredProcessingNode &)> _edit_node;
     std::function<bool(const QJsonObject &)> _edit_adapter;
     std::function<bool(const QString &, bool)> _edit_presentation;
     std::function<QJsonArray(int, QString *)> _capture_devices;
-    std::optional<domain::ProcessingAdmissionLimits> _admission_limits;
+    std::optional<application::editor_graph::ProcessingAdmissionLimits> _admission_limits;
     std::optional<std::size_t> profilePortLimit() const;
     void requireProfile();
-    bool commit(domain::ConfiguredProcessingNode);
-    bool requiresStructure(const domain::ConfiguredProcessingNode&) const;
-    bool remapOscillatorDrafts(const domain::SignalGeneratorProcessingParameters&,const domain::SignalGeneratorProcessingParameters&);
+    bool commit(application::editor_graph::ConfiguredProcessingNode);
+    bool requiresStructure(const application::editor_graph::ConfiguredProcessingNode&) const;
+    bool remapOscillatorDrafts(const application::editor_graph::SignalGeneratorProcessingParameters&,const application::editor_graph::SignalGeneratorProcessingParameters&);
     void clearOscillatorDrafts(QMap<QString,EditState>&) const;
-    bool copyMappedOscillatorDrafts(const domain::SignalGeneratorProcessingParameters&,
-        const domain::SignalGeneratorProcessingParameters&,QMap<QString,EditState>&) const;
+    bool copyMappedOscillatorDrafts(const application::editor_graph::SignalGeneratorProcessingParameters&,
+        const application::editor_graph::SignalGeneratorProcessingParameters&,QMap<QString,EditState>&) const;
     void copyOscillatorDrafts(std::size_t,std::size_t,QMap<QString,EditState>&) const;
     bool finishEdit(const QString&,bool);
     Section _field_section=Section::Route;
@@ -128,44 +128,44 @@ class NodeParameterModel final : public QObject {
     bool removeOscillator(std::size_t);
     void append_mixing_fields();
     void appendMixerTiming();
-    void appendMixerWeight(domain::PortId);
-    QString mixerShare(domain::PortId) const;
+    void appendMixerWeight(application::editor_graph::PortId);
+    QString mixerShare(application::editor_graph::PortId) const;
     void append_music_fields();
     void append_coefficient_summary();
     void appendReadout(QString,QString,std::function<QString()>,bool primary=false);
     QString musicRowLayout() const;
     QString noteGridDescription() const;
     QString frequencyProfileStatus() const;
-    double parameterNumber(domain::NodeKind,std::string_view) const;
+    double parameterNumber(application::editor_graph::NodeKind,std::string_view) const;
     void append_accumulation_fields();
     void append_registered_fields();
-    domain::ProcessingParameterValue parameterValue(const domain::ParameterDescriptor&) const;
-    static void putParameter(domain::ConfiguredProcessingNode&,std::string_view,domain::ProcessingParameterValue);
-    bool parameterVisible(const domain::ParameterDescriptor&) const;
-    bool specializedParameterVisible(const domain::ParameterDescriptor&) const;
-    void appendParameterField(const domain::ParameterDescriptor&);
+    application::editor_graph::ProcessingParameterValue parameterValue(const application::editor_graph::ParameterDescriptor&) const;
+    static void putParameter(application::editor_graph::ConfiguredProcessingNode&,std::string_view,application::editor_graph::ProcessingParameterValue);
+    bool parameterVisible(const application::editor_graph::ParameterDescriptor&) const;
+    bool specializedParameterVisible(const application::editor_graph::ParameterDescriptor&) const;
+    void appendParameterField(const application::editor_graph::ParameterDescriptor&);
     void appendInvalidParameter(const QString&,const QString&);
-    void configureParameterAvailability(const domain::ParameterDescriptor&);
-    bool writeParameterChoice(const domain::ParameterDescriptor&,const QStringList&,int);
-    void appendParameterChoice(const domain::ParameterDescriptor&,const QString&,const QStringList&,const QStringList&);
-    void appendBooleanParameter(const domain::ParameterDescriptor&,const QString&,const QString&);
-    void appendTextParameter(const domain::ParameterDescriptor&,const QString&,const QString&);
-    void appendNonNumericParameter(const domain::ParameterDescriptor&,const QString&,const QString&);
-    void appendParameterValue(const domain::ParameterDescriptor&,const QString&);
+    void configureParameterAvailability(const application::editor_graph::ParameterDescriptor&);
+    bool writeParameterChoice(const application::editor_graph::ParameterDescriptor&,const QStringList&,int);
+    void appendParameterChoice(const application::editor_graph::ParameterDescriptor&,const QString&,const QStringList&,const QStringList&);
+    void appendBooleanParameter(const application::editor_graph::ParameterDescriptor&,const QString&,const QString&);
+    void appendTextParameter(const application::editor_graph::ParameterDescriptor&,const QString&,const QString&);
+    void appendNonNumericParameter(const application::editor_graph::ParameterDescriptor&,const QString&,const QString&);
+    void appendParameterValue(const application::editor_graph::ParameterDescriptor&,const QString&);
     void append_contracts_fields();
-    void appendContractCaption(const domain::ProcessingPort&,domain::PortDirection);
-    void appendContractDtype(domain::PortDirection,domain::PortId);
-    void appendContractShape(domain::PortDirection,domain::PortId);
-    void appendContractExtent(domain::PortDirection,domain::PortId,std::size_t);
-    void appendContractRepresentation(domain::PortDirection,domain::PortId);
-    void appendContractPort(const domain::ProcessingPort&,domain::PortDirection);
+    void appendContractCaption(const application::editor_graph::ProcessingPort&,application::editor_graph::PortDirection);
+    void appendContractDtype(application::editor_graph::PortDirection,application::editor_graph::PortId);
+    void appendContractShape(application::editor_graph::PortDirection,application::editor_graph::PortId);
+    void appendContractExtent(application::editor_graph::PortDirection,application::editor_graph::PortId,std::size_t);
+    void appendContractRepresentation(application::editor_graph::PortDirection,application::editor_graph::PortId);
+    void appendContractPort(const application::editor_graph::ProcessingPort&,application::editor_graph::PortDirection);
     void append_conversion_fields();
     void appendConverterPolicy();
     void appendConverterScaling();
     void appendConverterExponents();
     void appendConverterReplacements();
     bool resetSettings();
-    bool resetSelectorSettings(domain::ConfiguredProcessingNode&) const;
+    bool resetSelectorSettings(application::editor_graph::ConfiguredProcessingNode&) const;
     void append_devices_fields();
     QJsonValue adapterValue(const QString&,bool) const;
     bool writeAdapterValue(const QString&,bool,const QJsonValue&);
@@ -175,6 +175,7 @@ class NodeParameterModel final : public QObject {
     void appendRemoteEndpointFields();
     QString captureSavedFormat() const;
     Field captureDeviceField(QString&);
+    void ensureCaptureChoice(Field&,QString&) const;
     void appendCaptureChoice();
     void appendCaptureFields();
     void buildFields();

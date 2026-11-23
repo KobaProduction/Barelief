@@ -26,7 +26,10 @@ if(TARGET mir_classical_native_registry AND TARGET mir_librosa_native AND TARGET
         desktop_soxr_backend desktop_fourier_backend mir_native_pocketfft_service)
     set_target_properties(mir_reference_native_registry PROPERTIES AUTOMOC OFF SPDX_LICENSE_IDENTIFIER "AGPL-3.0-or-later")
 endif()
-if(TARGET mir_essentia_reference_ports)
+if(BARELIEF_MIR_ESSENTIA_REFERENCES)
+    if(NOT TARGET mir_essentia_reference_ports)
+        message(FATAL_ERROR "Essentia Core bindings require the Essentia provider from PortableDSP MIRReferences")
+    endif()
     add_library(mir_essentia_native_execution STATIC
         src/essentia_factory.cpp src/essentia_methods.cpp src/essentia_schema.cpp)
     target_include_directories(mir_essentia_native_execution PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)

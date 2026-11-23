@@ -83,6 +83,24 @@ Status PreparedNumericExtension::accept(const PlanNode& node,State& state,std::s
     if(status!=Status::ok){value_->consume();value_->invalidate(state,status);return status;}
     return value_->process(node,state,limits);
 }
+bool PreparedNumericExtension::permits_offload() const noexcept {
+    if(!value_ || !value_->descriptor)return false;
+    const auto& policy=value_->descriptor->policy;
+    return policy.offload_independent_batch && policy.mode==NumericOperationMode::IndependentBatch &&
+        !policy.control && !policy.prove_snapshot_overlap && policy.inputs.size()==1 &&
+        policy.inputs.front().required && policy.inputs.front().use==NumericInputUse::Frame &&
+        policy.trigger==policy.inputs.front().port;
+}
+Status PreparedNumericExtension::retain_for_offload(State& state,const DataFrameView& frame,
+    const FrameLimits& limits) noexcept {
+    const auto status=value_->retain(0,frame,limits);
+    if(status!=Status::ok){value_->consume();value_->invalidate(state,status);}
+    return status;
+}
+Status PreparedNumericExtension::execute_retained(const PlanNode& node,State& state,
+    const FrameLimits& limits) noexcept {
+    return value_->process(node,state,limits);
+}
 Status PreparedNumericExtension::output_status(PortId port) const noexcept {
     if(port>=value_->output_statuses.size())return Status::unavailable;
     const auto status=value_->output_statuses[port];

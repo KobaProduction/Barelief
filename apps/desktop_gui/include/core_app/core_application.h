@@ -1,6 +1,8 @@
 #ifndef CORE_APP_CORE_APPLICATION_H
 #define CORE_APP_CORE_APPLICATION_H
 
+#include <application/editor_contracts.h>
+#include <application/frequency_analysis.h>
 #include <QtWidgets/QApplication>
 #include <QLoggingCategory>
 #include <QMainWindow>
@@ -28,7 +30,7 @@ class QCommandLineParser;
 class SettingsWidget;
 class NumericEditorGraphModel;
 namespace core_app { struct FrequencyProfileTarget; }
-namespace dsp_kernels { struct FrequencyProfile; }
+
 struct NumericExampleGraph;
 namespace desktop { struct NumericProjectDocument; class ProcessorDiscoveryAdapter; struct NumericDocumentResult; struct NumericSaveConsent; struct NumericDraftPresentation; }
 
@@ -121,7 +123,7 @@ class CoreApplication final : public QApplication,public QAbstractNativeEventFil
     void _show_music_analysis();
     void _show_resampler_comparison();
     void _load_default_graph();
-    bool _apply_frequency_profile(const core_app::FrequencyProfileTarget&,const dsp_kernels::FrequencyProfile&,QString&);
+    bool _apply_frequency_profile(const core_app::FrequencyProfileTarget&,const application::frequency_analysis::FrequencyProfile&,QString&);
     void _populate_example_menu(SchemeEditorWidget*);
     void _populate_research_menu(QMenu*,QAction*,SchemeEditorWidget*);
     void _add_example_action(QMenu*,QAction*,SchemeEditorWidget*,NumericExampleGraph);
@@ -144,7 +146,6 @@ class CoreApplication final : public QApplication,public QAbstractNativeEventFil
     void _bind_editor_capabilities();
     void _bind_research_editor_catalogue();
     QJsonArray _capture_devices(int,QString*) const;
-    domain::ProcessingDiagnostic _validate_node(const domain::ConfiguredProcessingNode&) const;
     void _bind_server_events();
     void _create_main_window();
     void _bind_display_settings();

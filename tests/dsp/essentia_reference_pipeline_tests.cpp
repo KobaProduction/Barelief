@@ -68,7 +68,7 @@ void explicit_mel_contracts(const NumericProcessingGraph& graph) {
 }
 void repeated_fourier_power() {
     const auto graph=fourier_power_graph();auto p=profile();GraphExecutor executor{p};
-    application::PreparedExecution prepared;
+    graph_core::PreparedExecution prepared;
     check(executor.prepare_numeric(graph,{p.admission,p.resources},prepared)==Status::ok,"prepare actual Essentia Fourier power route");
     check(executor.apply(std::move(prepared))==Status::ok,"apply repeated Fourier power route");
     const auto contract=std::get<NumericContract>(graph.nodes.front().outputs[0].contract.view());
@@ -88,7 +88,7 @@ void repeated_fourier_power() {
 }
 void session(EssentiaReferenceMethod method,bool silence,const char* output) {
     const auto input=signal(silence);const auto g=graph(method);auto p=profile();GraphExecutor executor{p};
-    application::PreparedExecution prepared;
+    graph_core::PreparedExecution prepared;
     const auto prepared_status=executor.prepare_numeric(g,{p.admission,p.resources},prepared);
     preparation_failure(g,p,prepared_status);check(prepared_status==Status::ok,"prepare reference graph");
     check(executor.apply(std::move(prepared))==Status::ok,"apply reference graph");
@@ -142,7 +142,7 @@ void admission() {
 void finite_session(EssentiaReferenceMethod method,bool silence,const char* output) {
     const bool multi=method==EssentiaReferenceMethod::MultiFeature;
     const auto input=signal(silence,finite_samples);const auto g=finite_graph(method);auto p=profile();GraphExecutor executor{p};
-    application::PreparedExecution prepared;
+    graph_core::PreparedExecution prepared;
     const auto status=executor.prepare_numeric(g,{p.admission,p.resources},prepared);
     preparation_failure(g,p,status);check(status==Status::ok,"prepare complete finite graph");
     check(executor.apply(std::move(prepared))==Status::ok,"apply complete finite graph");

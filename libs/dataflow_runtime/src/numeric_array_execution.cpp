@@ -3,58 +3,43 @@
 #include "preparation_support.h"
 #include "frame_access.h"
 #include "signal_time.h"
+#include <dsp_kernels/array_math.h>
 #include <algorithm>
-#include <charconv>
-#include <cstring>
 #include <cmath>
 #include <limits>
 namespace dataflow_runtime::detail {
 using namespace domain;using namespace signal_contracts;
 namespace {
-template<class Values> double product_value(const Values& values,std::size_t count,std::size_t factors,std::size_t sample) noexcept {
-    double product=1;
-    for(std::size_t factor=0;factor<factors;++factor)product*=values[factor*count+sample];
-    if(std::isfinite(product) && product!=0)return product;
-    double mantissa=1;int exponent=0;
-    for(std::size_t factor=0;factor<factors;++factor){
-        int shift=0;mantissa*=std::frexp(double(values[factor*count+sample]),&shift);exponent+=shift;
+dsp_kernels::ArrayMath sdk_array_operation(ArrayMathOperation operation) noexcept {
+    switch(operation){
+    case ArrayMathOperation::Add:return dsp_kernels::ArrayMath::Add;
+    case ArrayMathOperation::Divide:return dsp_kernels::ArrayMath::Divide;
+    case ArrayMathOperation::Subtract:return dsp_kernels::ArrayMath::Subtract;
+    case ArrayMathOperation::Multiply:return dsp_kernels::ArrayMath::Multiply;
     }
-    return std::ldexp(mantissa,exponent);
+    return dsp_kernels::ArrayMath::Multiply;
 }
-double multiply_factors(const OperationKernelState& kernel,std::size_t sample) noexcept {
-    return kernel.factors64.empty()?product_value(kernel.factors,kernel.input.size(),kernel.factor_ready.size(),sample):
-        product_value(kernel.factors64,kernel.input.size(),kernel.factor_ready.size(),sample);
+dsp_kernels::ArrayMathOptions arithmetic_options(const OperationKernelState& kernel) noexcept {
+    dsp_kernels::ArrayMathOptions options{sdk_array_operation(kernel.array_operation),kernel.input.size(),
+        kernel.factor_ready.size(),kernel.binary_left_input,kernel.frame_input,{}};
+    if(kernel.array_operation==ArrayMathOperation::Add && kernel.clamp_floor)options.floor=kernel.minimum;
+    return options;
 }
-template<class Values> double sum_value(const Values& values,const OperationKernelState& kernel,std::size_t sample) noexcept {
-    const auto count=kernel.input.size();double value=0;
-    for(std::size_t factor=0;factor<kernel.factor_ready.size();++factor)value+=values[factor*count+sample];
-    if(!kernel.clamp_floor)return value;
-    return values[kernel.frame_input*count+sample]<=kernel.minimum?kernel.minimum:std::max(value,kernel.minimum);
-}
-double add_factors(const OperationKernelState& kernel,std::size_t sample) noexcept {
-    return kernel.factors64.empty()?sum_value(kernel.factors,kernel,sample):sum_value(kernel.factors64,kernel,sample);
-}
-template<class Values> Status divide_value(const Values& values,const OperationKernelState& kernel,std::size_t sample,double& value) noexcept {
-    const auto count=kernel.input.size(),numerator=kernel.binary_left_input;
-    const auto denominator=values[(1-numerator)*count+sample];
-    if(kernel.array_operation==ArrayMathOperation::Subtract){value=values[numerator*count+sample]-denominator;return Status::ok;}
-    if(denominator==0)return Status::invalid_argument;
-    value=values[numerator*count+sample]/denominator;return Status::ok;
-}
-Status arithmetic_value(const OperationKernelState& kernel,std::size_t sample,double& value) noexcept {
-    if(kernel.array_operation==ArrayMathOperation::Divide || kernel.array_operation==ArrayMathOperation::Subtract)return kernel.factors64.empty()?divide_value(kernel.factors,kernel,sample,value):divide_value(kernel.factors64,kernel,sample,value);
-    value=kernel.array_operation==ArrayMathOperation::Add?add_factors(kernel,sample):multiply_factors(kernel,sample);return Status::ok;
+Status arithmetic_value(const OperationKernelState& kernel,const dsp_kernels::ArrayMathOptions& options,
+                        std::size_t sample,double& value) noexcept {
+    return kernel.factors64.empty()?dsp_kernels::array_math_at(options,kernel.factors,sample,value):
+        dsp_kernels::array_math_at(options,kernel.factors64,sample,value);
 }
 Status store_product_value(MutableNumericView& output,std::size_t sample,double value) noexcept {
     const ElementIndex index{0,sample/output.actual[1],sample%output.actual[1]};
-    if(!std::isfinite(value))return Status::overflow;
     if(output.contract->dtype==DType::Float64)return store_element(output,index,value);
     return std::abs(value)>std::numeric_limits<float>::max()?Status::overflow:store_element(output,index,float(value));
 }
 Status render_product(OperationKernelState& kernel,const PlanNode& node,State& state) noexcept {
     auto output=mutable_output(node,state,0);output.actual=kernel.product_actual;
+    const auto options=arithmetic_options(kernel);
     for(std::size_t sample=0;sample<output.actual[0]*output.actual[1];++sample){
-        double value=0;auto status=arithmetic_value(kernel,sample,value);
+        double value=0;auto status=arithmetic_value(kernel,options,sample,value);
         if(status==Status::ok)status=store_product_value(output,sample,value);
         if(status!=Status::ok){kernel.product_pending=kernel.product_triggered=false;return status;}
     }

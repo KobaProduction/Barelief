@@ -9,7 +9,8 @@ class NumericPreparation {
     const NumericRuntimeProfile& profile;
     const PreparedGraph* previous;
     const RuntimeContext* old_context;
-    NumericProcessingGraph evaluated,values_lowered,metadata_lowered,converted,lowered;
+    const graph_core::ProcessingPreparationDefinition* resolved_definition;
+    NumericProcessingGraph evaluated,metadata_lowered,converted,lowered;
     std::vector<RoutingAlias> aliases,metadata_aliases;
     const NumericProcessingGraph& g;
     std::vector<std::size_t> order;
@@ -21,7 +22,11 @@ class NumericPreparation {
     std::unique_ptr<RuntimeContext> c;
     Status prepare_definition();
     Status prepare_execution();
+    Status prepare_ready_tasks();
+    Status prepare_ready_task(std::size_t selected);
+    Status reserve_ready_resources(const PlanNode&,std::size_t);
     Status bind_definition();
+    Status resolve_definition(graph_core::ProcessingPreparationDefinition&);
     Status lower_definition();
     Status prepare_lowered_definition();
     void append_parameter_aliases();
@@ -60,6 +65,7 @@ class NumericPreparation {
 
     Status prepare_node_parameters(NodeFrame&);
     Status prepare_input_endpoints(NodeFrame&);
+    Status bind_input_endpoints(NodeFrame&,bool auxiliary);
     Status prepare_output_contracts(NodeFrame&);
     Status prepare_output_storage(NodeFrame&);
     Status prepare_constant(NodeFrame&);
@@ -131,8 +137,9 @@ class NumericPreparation {
     void bind_destination(std::size_t);
     void bind_selector_destinations(std::size_t,std::size_t);
 public:
-    NumericPreparation(const NumericProcessingGraph& graph,const NumericRuntimeProfile& limits,const PreparedGraph* prior,const RuntimeContext* context)
-        :original(graph),profile(limits),previous(prior),old_context(context),g(lowered),checked_profile(limits){}
+    NumericPreparation(const NumericProcessingGraph& graph,const NumericRuntimeProfile& limits,const PreparedGraph* prior,
+        const RuntimeContext* context,const graph_core::ProcessingPreparationDefinition* definition=nullptr)
+        :original(graph),profile(limits),previous(prior),old_context(context),resolved_definition(definition),g(lowered),checked_profile(limits){}
     Status build(std::shared_ptr<const PreparedGraph>& result,std::unique_ptr<RuntimeContext>& context);
 };
 }

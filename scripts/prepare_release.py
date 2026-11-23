@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -18,7 +19,36 @@ def checksum(path: Path) -> str:
     return digest.hexdigest()
 
 
-def prepare(source: Path, packages: Path, expected_commit: str) -> dict:
+def dependency_digest(prefix: Path, package: str, filename: str) -> str:
+    prefix = prefix.resolve()
+    inventory = prefix / "share" / package / filename
+    entries = inventory.read_text(encoding="utf-8").splitlines()
+    seen = set()
+    for entry in entries:
+        match = re.fullmatch(r"([0-9a-f]{64})  ([^/\\].*)", entry)
+        if not match:
+            raise ValueError(f"Invalid {package} artifact inventory entry")
+        expected, relative = match.groups()
+        target = (prefix / relative).resolve()
+        if "\\" in relative or target in seen or not target.is_relative_to(prefix):
+            raise ValueError(f"Invalid {package} artifact inventory path: {relative}")
+        seen.add(target)
+        if not target.is_file() or checksum(target) != expected:
+            raise ValueError(f"{package} artifact changed: {relative}")
+    if not seen:
+        raise ValueError(f"{package} artifact inventory is empty")
+    return checksum(inventory)
+
+
+def dependency_pair(root: Path) -> dict[str, str]:
+    return {
+        "sdkArtifactSha256": dependency_digest(root / "sdk", "PortableDSP", "sdk-inventory.sha256"),
+        "coreArtifactSha256": dependency_digest(root / "core", "BareliefCore", "core-inventory.sha256"),
+    }
+
+
+def prepare(source: Path, packages: Path, expected_commit: str,
+            windows_dependencies: Path, linux_dependencies: Path) -> dict:
     identity = git_version.resolve(source)["identity"]
     if identity["dirty"] or identity["commit"] != expected_commit:
         raise ValueError("Release requires clean source at the CI commit")
@@ -36,6 +66,8 @@ def prepare(source: Path, packages: Path, expected_commit: str) -> dict:
     expected_names = {path.name for path in archives} | {path.name + ".identity.json" for path in archives}
     if {path.name for path in files} != expected_names:
         raise ValueError("Release packages require exactly one identity sidecar per archive")
+    windows = dependency_pair(windows_dependencies)
+    linux = dependency_pair(linux_dependencies)
     for archive in archives:
         if not archive.name.startswith(f"Barelief-{identity['version']}-"):
             raise ValueError(f"Package filename has another version: {archive.name}")
@@ -47,6 +79,10 @@ def prepare(source: Path, packages: Path, expected_commit: str) -> dict:
         for key in ("version", "build", "commit", "releaseTag", "channel"):
             if manifest.get(key) != identity[key]:
                 raise ValueError(f"Package identity mismatch ({key}): {archive.name}")
+        dependencies = windows if archive.suffix in (".zip", ".exe") else linux
+        for key, expected in dependencies.items():
+            if manifest.get(key) != expected:
+                raise ValueError(f"Package dependency mismatch ({key}): {archive.name}")
     (packages / "SHA256SUMS.txt").write_text("".join(f"{checksum(path)}  {path.name}\n" for path in files), encoding="utf-8")
     notes = (f"Barelief {identity['version']}\n\nUnsigned build.\n\n"
              f"Source commit: {expected_commit}\nBuild identity: {identity['build']}\n")
@@ -59,10 +95,13 @@ def main() -> int:
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--packages", type=Path, required=True)
     parser.add_argument("--expected-commit", required=True)
+    parser.add_argument("--windows-dependencies", type=Path, required=True)
+    parser.add_argument("--linux-dependencies", type=Path, required=True)
     parser.add_argument("--github-output", type=Path)
     args = parser.parse_args()
     try:
-        identity = prepare(args.source, args.packages, args.expected_commit)
+        identity = prepare(args.source, args.packages, args.expected_commit,
+                           args.windows_dependencies, args.linux_dependencies)
         if args.github_output:
             with args.github_output.open("a", encoding="utf-8") as output:
                 output.write(f"version={identity['version']}\nreleaseTag={identity['releaseTag']}\n")

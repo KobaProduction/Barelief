@@ -4,23 +4,27 @@
 #include <cmath>
 #include <algorithm>
 namespace presentation {
-using namespace signal_contracts;
+using Status=pipeline::SessionStatus;
+using Shape=pipeline::SessionFrameShape;
+using CoordinateMode=pipeline::SessionCoordinateMode;
+using NumericUnit=pipeline::SessionNumericUnit;
+using NumericLiteral=pipeline::SessionNumericValue;
+using NumericFrame=pipeline::SessionFrameDescription;
+using NumericAxis=pipeline::SessionAxis;
 namespace {
-bool is_vector_history(const NumericContract& contract) {
-    return contract.semantic==Semantic::History && contract.shape.rank==Rank::Vector;
+bool is_vector_history(const NumericFrame& frame) {
+    return frame.history && frame.shape==Shape::Vector;
 }
 bool is_vector_history(const pipeline::DeliveredNumericFrame& input) {
-    const auto contract=input.context->contract.view();
-    const auto* numeric=std::get_if<NumericContract>(&contract);
-    return numeric && is_vector_history(*numeric);
+    const auto contract=input.context->contract.numeric();
+    return contract && contract->history && contract->shape==Shape::Vector;
 }
 Status remember_vector_history_fill(const pipeline::DeliveredNumericFrame& input,std::uint64_t filled_count,
     Status status,std::optional<std::size_t>& occupancy) {
     if(status!=Status::ok || !input.frame)return status;
     // The processing node owns the ring; the GUI remembers only occupancy.
-    const auto snapshot=input.frame.view();
-    if(const auto* view=std::get_if<NumericView>(&snapshot.payload))
-        occupancy=std::size_t(std::min<std::uint64_t>(filled_count,view->actual[0]));
+    if(const auto frame=input.frame.description();frame && frame->dtype)
+        occupancy=std::size_t(std::min<std::uint64_t>(filled_count,frame->extents[0]));
     return status;
 }
 void caption(NumericCaptionPort* target,const char* source,QStringList args={},bool loss=false,bool unavailable=false) {
@@ -31,14 +35,14 @@ void clear_matrix_targets(NumericRenderTarget target,const char* message) {
     if(target.image){target.image->set_matrix({});caption(target.image,message);}
     if(target.pie){target.pie->set_values({});caption(target.pie,message);}
 }
-Status regular_coordinates(const AxisCoordinates& declared,size_t size,std::vector<double>& output) {
-    if(!declared.origin.denominator || !declared.step.denominator)return Status::malformed;
-    for(size_t i=0;i<size;++i)output[i]=double(declared.origin.numerator)/double(declared.origin.denominator)+
-        double(i)*double(declared.step.numerator)/double(declared.step.denominator);
+Status regular_coordinates(const NumericAxis& declared,size_t size,std::vector<double>& output) {
+    if(!declared.origin_denominator || !declared.step_denominator)return Status::malformed;
+    for(size_t i=0;i<size;++i)output[i]=double(declared.origin_numerator)/double(declared.origin_denominator)+
+        double(i)*double(declared.step_numerator)/double(declared.step_denominator);
     return Status::ok;
 }
-Status explicit_coordinates(const NumericView& view,size_t axis,size_t size,std::vector<double>& output) {
-    const auto bytes=view.coordinates.axes[axis];
+Status explicit_coordinates(const NumericFrame& view,size_t axis,size_t size,std::vector<double>& output) {
+    const auto bytes=view.axes[axis].explicit_coordinates;
     if(bytes.size()!=size*8)return Status::malformed;
     // HistoryWriter already exports an oldest-to-newest coordinate span,
     // even when numeric samples use a wrapped ring. Do not rotate twice.
@@ -46,8 +50,8 @@ Status explicit_coordinates(const NumericView& view,size_t axis,size_t size,std:
         output[i]=pipeline::decode_coordinate(bytes.subspan(i*8,8));
     return Status::ok;
 }
-Status coordinates(const NumericView& view,size_t axis,size_t size,std::vector<double>& output) {
-    const auto& declared=view.contract->coordinates[axis];
+Status coordinates(const NumericFrame& view,size_t axis,size_t size,std::vector<double>& output) {
+    const auto& declared=view.axes[axis];
     if(declared.mode==CoordinateMode::None)return Status::ok;
     output.resize(size);
     const auto status=declared.mode==CoordinateMode::Regular?
@@ -90,17 +94,16 @@ std::optional<Status> NumericViewAdapter::accept_frame_for_state(const Key& key,
 }
 std::optional<Status> NumericViewAdapter::accept_available_frame(const Key& key,State& state,
     const pipeline::DeliveredNumericFrame& input,bool changed) {
-    const auto frame=input.frame.view();
-    if(!frame.stamp.available){state.latest={};state.status=Status::unavailable;return std::nullopt;}
+    if(!input.frame.stamp().available){state.latest={};state.status=Status::unavailable;return std::nullopt;}
     if(stale_frame_sequence(state,input,changed))return std::nullopt;
-    if(const auto* numeric=std::get_if<NumericView>(&frame.payload))
-        if(validate_scalar_frame(key,state,*numeric)!=Status::ok)return std::nullopt;
+    if(const auto numeric=input.frame.description();numeric && numeric->dtype)
+        if(validate_scalar_frame(key,state,input.frame,*numeric)!=Status::ok)return std::nullopt;
     state.latest=input;
     return state.status;
 }
 bool NumericViewAdapter::reset_frame_state(State& state,const pipeline::DeliveredNumericFrame& input) {
     state.delivery_fence=input.delivery;state.fence_seen=true;
-    const bool changed=state.context && !same_contract(state.context->contract.view(),input.context->contract.view());
+    const bool changed=state.context && !state.context->contract.matches(input.context->contract);
     if(changed || state.history_mode)state.history.clear();
     state.context=input.context;
     state.matrix_snapshot.clear();state.matrix_projected=false;
@@ -109,17 +112,17 @@ bool NumericViewAdapter::reset_frame_state(State& state,const pipeline::Delivere
 }
 bool NumericViewAdapter::stale_frame_sequence(const State& state,const pipeline::DeliveredNumericFrame& input,bool changed) const {
     if(changed || !state.latest.frame || input.delivery.epoch!=state.latest.delivery.epoch)return false;
-    const auto prior=state.latest.frame.view().stamp;
-    const auto current=input.frame.view().stamp;
+    const auto prior=state.latest.frame.stamp();
+    const auto current=input.frame.stamp();
     return prior.producer_epoch==current.producer_epoch && prior.generation==current.generation && current.sequence<=prior.sequence;
 }
-Status NumericViewAdapter::validate_scalar_frame(const Key& key,State& state,const NumericView& numeric) {
-    if(!numeric.contract || key.plane>=numeric.planes.size()){
+Status NumericViewAdapter::validate_scalar_frame(const Key& key,State& state,const pipeline::SessionFrame& frame,const NumericFrame& numeric) {
+    if(key.plane>=numeric.planes){
         state.latest={};state.status=Status::invalid_argument;return state.status;
     }
-    if(numeric.contract->shape.rank==Rank::Scalar) {
+    if(numeric.shape==Shape::Scalar) {
         NumericLiteral exact;
-        state.status=pipeline::read_numeric_literal(numeric,{key.plane,0,0},exact);
+        state.status=frame.read_number(key.plane,0,0,exact);
         if(state.status!=Status::ok)state.latest={};
     }
     // Scalar graphs display the supplied value; History nodes own time series.
@@ -160,7 +163,7 @@ Status NumericViewAdapter::accept_snapshot_for_state(const Key& key,State& state
     state.latest={};state.context=input.context;state.history_mode=true;state.status=status;
     return status;
 }
-static Status projection_failure(NumericRenderTarget target,domain::PortId port,Status status) {
+static Status projection_failure(NumericRenderTarget target,std::uint16_t port,Status status) {
         if(target.metrics)target.metrics->set_unavailable(port);
         if(target.chart){target.chart->update({});target.chart->set_scalar_readout({},target.chart->scalar_readout_enabled(),false);caption(target.chart,"Renderer projection unavailable");}
         clear_matrix_targets(target,"Renderer projection unavailable");
@@ -240,36 +243,36 @@ Status fill_frequency_coordinates(std::size_t count,NumericRenderTarget::Frequen
     }
     return Status::ok;
 }
-Status explicit_vector_coordinates(const NumericView& numeric,NumericRenderTarget target,std::size_t maximum,std::vector<double>& output,QString& title){
+Status explicit_vector_coordinates(const NumericFrame& numeric,NumericRenderTarget target,std::size_t maximum,std::vector<double>& output,QString& title){
     title=target.frequency_grid.index_title;const auto step=target.frequency_grid.step;
     if(!std::isfinite(step) || step<0)return Status::malformed;
     if(!step)return Status::ok;
-    if(numeric.actual[0]>maximum)return Status::buffer_too_small;
-    const auto status=fill_frequency_coordinates(numeric.actual[0],target.frequency_grid,output);
+    if(numeric.extents[0]>maximum)return Status::buffer_too_small;
+    const auto status=fill_frequency_coordinates(numeric.extents[0],target.frequency_grid,output);
     if(status!=Status::ok)return status;
     title=target.frequency_grid.coordinate_title;return Status::ok;
 }
-Status scalar_readout(const NumericView& numeric,std::size_t plane,NumericRenderTarget target){
-    const bool scalar=numeric.contract->shape.rank==Rank::Scalar;NumericLiteral current;
-    if(scalar && pipeline::read_numeric_literal(numeric,{plane,0,0},current)!=Status::ok)return Status::malformed;
+Status scalar_readout(const pipeline::SessionFrame& frame,const NumericFrame& numeric,std::size_t plane,NumericRenderTarget target){
+    const bool scalar=numeric.shape==Shape::Scalar;NumericLiteral current;
+    if(scalar && frame.read_number(plane,0,0,current)!=Status::ok)return Status::malformed;
     target.chart->set_scalar_readout(scalar?QString::fromStdString(pipeline::exact_scalar_text(current)):QString{},scalar,true);return Status::ok;
 }
-Status history_vector_coordinates(const NumericView& numeric,const NumericRenderTarget& target,
+Status history_vector_coordinates(const NumericFrame& numeric,const NumericRenderTarget& target,
     std::size_t filled,std::vector<double>& values,QString& title) {
-    if(filled>numeric.actual[0])return Status::malformed;
-    if(!target.axes.time || numeric.contract->coordinates[0].mode==CoordinateMode::None)return Status::ok;
-    const auto status=coordinates(numeric,0,numeric.actual[0],values);
+    if(filled>numeric.extents[0])return Status::malformed;
+    if(!target.axes.time || numeric.axes[0].mode==CoordinateMode::None)return Status::ok;
+    const auto status=coordinates(numeric,0,numeric.extents[0],values);
     if(status!=Status::ok)return status;
     values.erase(values.begin(),values.end()-std::ptrdiff_t(filled));
     if(!values.empty())title="Time, seconds (X)";
     return Status::ok;
 }
 }
-Status NumericViewAdapter::configure_vector(const NumericView& numeric,std::size_t plane,
+Status NumericViewAdapter::configure_vector(const pipeline::SessionFrame& frame,const NumericFrame& numeric,std::size_t plane,
                                            NumericRenderTarget target,std::optional<std::size_t> filled){
-    auto status=scalar_readout(numeric,plane,target);if(status!=Status::ok)return status;
+    auto status=scalar_readout(frame,numeric,plane,target);if(status!=Status::ok)return status;
     QString title=target.presentation.vector_x_title;std::vector<double> values;
-    status=filled && is_vector_history(*numeric.contract)
+    status=filled && is_vector_history(numeric)
         ?history_vector_coordinates(numeric,target,*filled,values,title)
         :vector_coordinates(numeric,target,values,title);
     if(status!=Status::ok)return status;
@@ -277,17 +280,16 @@ Status NumericViewAdapter::configure_vector(const NumericView& numeric,std::size
     if(target.chart->set_value_source)target.chart->set_value_source(target.presentation.value_scale.source_decibels,target.presentation.value_scale.factor);
     target.chart->set_axis_title_keys(title,target.presentation.value_title);return Status::ok;
 }
-Status NumericViewAdapter::vector_coordinates(const NumericView& numeric,NumericRenderTarget target,
+Status NumericViewAdapter::vector_coordinates(const NumericFrame& numeric,NumericRenderTarget target,
     std::vector<double>& values,QString& title) {
-    if(numeric.contract->shape.rank==Rank::Scalar)return Status::ok;
+    if(numeric.shape==Shape::Scalar)return Status::ok;
     if(target.frequency_grid.explicit_input)
         return explicit_vector_coordinates(numeric,target,limits_.vectors.max_elements,values,title);
-    const bool timed_history=target.axes.time && numeric.contract &&
-        numeric.contract->semantic==Semantic::History &&
-        numeric.contract->coordinates[0].unit==NumericUnit::Seconds &&
-        numeric.contract->coordinates[0].mode!=CoordinateMode::None;
+    const bool timed_history=target.axes.time && numeric.history &&
+        numeric.axes[0].unit==NumericUnit::Seconds &&
+        numeric.axes[0].mode!=CoordinateMode::None;
     if(target.axes.frequency || timed_history) {
-        const auto status=coordinates(numeric,0,numeric.actual[0],values);
+        const auto status=coordinates(numeric,0,numeric.extents[0],values);
         if(status==Status::ok && timed_history && !values.empty())
             title="Time, seconds (X)";
         return status;
@@ -302,7 +304,7 @@ void NumericViewAdapter::prepare_matrix_snapshot(State& state,std::size_t rows,s
     state.matrix_inexact_elements=report.inexact_elements;state.matrix_projected=true;
 }
 namespace {
-Status matrix_axes(const NumericView& numeric,std::size_t rows,std::size_t columns,NumericRenderTarget target,SpectrogramAxisMetadata& metadata){
+Status matrix_axes(const NumericFrame& numeric,std::size_t rows,std::size_t columns,NumericRenderTarget target,SpectrogramAxisMetadata& metadata){
     metadata.time_index_title_key=target.presentation.row_index_title;metadata.column_index_title_key=target.presentation.column_index_title;metadata.age_axis=false;
     metadata.value_title_key=target.presentation.value_title;metadata.value_scale=target.presentation.value_scale;
     if(target.axes.frequency && coordinates(numeric,1,columns,metadata.columns)!=Status::ok)return Status::malformed;
@@ -325,8 +327,8 @@ Status publish_matrix(const NumericMatrixSnapshot& matrix,const SpectrogramAxisM
     target.spectrogram=nullptr;return publish_snapshot(matrix,metadata,target,false);
 }
 }
-Status NumericViewAdapter::render_matrix(State& state,const NumericView& numeric,const std::vector<float>& projection,const pipeline::FloatProjectionReport& report,NumericRenderTarget target){
-    const auto columns=numeric.actual[1],rows=numeric.actual[0];
+Status NumericViewAdapter::render_matrix(State& state,const NumericFrame& numeric,const std::vector<float>& projection,const pipeline::FloatProjectionReport& report,NumericRenderTarget target){
+    const auto columns=numeric.extents[1],rows=numeric.extents[0];
     if(!NumericPlotLimits::accepts(rows,columns))return projection_failure(target,0,Status::buffer_too_small);
     if(!rows || !columns){
         if(target.spectrogram)target.spectrogram->update_frame_history({});
@@ -339,24 +341,24 @@ Status NumericViewAdapter::render_matrix(State& state,const NumericView& numeric
     return publish_matrix(state.matrix_snapshot,metadata,rows,columns,target);
 }
 namespace {
-bool target_accepts_rank(NumericRenderTarget target,Rank rank){
-    if(target.chart && rank!=Rank::Vector && rank!=Rank::Scalar)return false;
-    if((target.pie || target.piano) && rank!=Rank::Vector)return false;
-    if((target.spectrogram || target.image) && rank!=Rank::Matrix)return false;
-    return !target.metrics || rank==Rank::Scalar;
+bool target_accepts_rank(NumericRenderTarget target,Shape rank){
+    if(target.chart && rank!=Shape::Vector && rank!=Shape::Scalar)return false;
+    if((target.pie || target.piano) && rank!=Shape::Vector)return false;
+    if((target.spectrogram || target.image) && rank!=Shape::Matrix)return false;
+    return !target.metrics || rank==Shape::Scalar;
 }
-Status render_metric(const NumericView& numeric,std::size_t plane,std::uint16_t port,NumericRenderTarget target){
-    NumericLiteral value;const auto status=pipeline::read_numeric_literal(numeric,{plane,0,0},value);
+Status render_metric(const pipeline::SessionFrame& frame,std::size_t plane,std::uint16_t port,NumericRenderTarget target){
+    NumericLiteral value;const auto status=frame.read_number(plane,0,0,value);
     if(status==Status::ok)target.metrics->set_value(port,QString::fromStdString(pipeline::exact_scalar_text(value)));
     return status;
 }
-Status publish_piano(const NumericView& numeric,const std::vector<float>& values,NumericRenderTarget target){
+Status publish_piano(const NumericFrame& numeric,const std::vector<float>& values,NumericRenderTarget target){
     std::vector<double> hz;
     if(target.axes.frequency && target.presentation.piano_frequency_coordinates && coordinates(numeric,0,values.size(),hz)!=Status::ok)return Status::malformed;
     if(!target.piano->set_frequencies(hz) || !target.piano->set_values(values))return Status::malformed;
     caption(target.piano,"");return Status::ok;
 }
-Status publish_radial_views(const NumericView& numeric,const std::vector<float>& values,NumericRenderTarget target) {
+Status publish_radial_views(const NumericFrame& numeric,const std::vector<float>& values,NumericRenderTarget target) {
     if(target.pie){
         if(!target.pie->set_values(values))return Status::malformed;
         caption(target.pie,"");
@@ -377,58 +379,57 @@ Status frame_projection_failure(NumericRenderTarget target,std::uint16_t port,St
     if(target.chart){target.chart->set_scalar_readout(exact,true,true);caption(target.chart,"Renderer projection unavailable",{},false,true);}
     return status;
 }
-Status prepare_scalar_projection(const NumericView& numeric,std::size_t plane,
+Status prepare_scalar_projection(const pipeline::SessionFrame& frame,std::size_t plane,
     std::vector<float>& values,QString& exact) {
     NumericLiteral value;
-    const auto status=pipeline::read_numeric_literal(numeric,{plane,0,0},value);
+    const auto status=frame.read_number(plane,0,0,value);
     if(status!=Status::ok)return status;
     exact=QString::fromStdString(pipeline::exact_scalar_text(value));values.resize(1);
     return Status::ok;
 }
-Status resize_projection(const NumericView& numeric,std::size_t plane,std::size_t maximum,
+Status resize_projection(const pipeline::SessionFrame& frame,const NumericFrame& numeric,std::size_t plane,std::size_t maximum,
     std::vector<float>& values,QString& exact) {
-    const auto rank=numeric.contract->shape.rank;
-    if(rank==Rank::Scalar)return prepare_scalar_projection(numeric,plane,values,exact);
-    const auto columns=rank==Rank::Matrix?numeric.actual[1]:std::size_t{1};
-    if(columns && numeric.actual[0]>maximum/columns)return Status::buffer_too_small;
-    values.resize(numeric.actual[0]*columns);return Status::ok;
+    const auto rank=numeric.shape;
+    if(rank==Shape::Scalar)return prepare_scalar_projection(frame,plane,values,exact);
+    const auto columns=rank==Shape::Matrix?numeric.extents[1]:std::size_t{1};
+    if(columns && numeric.extents[0]>maximum/columns)return Status::buffer_too_small;
+    values.resize(numeric.extents[0]*columns);return Status::ok;
 }
-Status trim_history_projection(const NumericView& numeric,std::optional<std::size_t> filled,std::vector<float>& values) {
-    if(!filled || !is_vector_history(*numeric.contract))return Status::ok;
+Status trim_history_projection(const NumericFrame& numeric,std::optional<std::size_t> filled,std::vector<float>& values) {
+    if(!filled || !is_vector_history(numeric))return Status::ok;
     if(*filled>values.size())return Status::malformed;
     values.erase(values.begin(),values.end()-std::ptrdiff_t(*filled));
     return Status::ok;
 }
 }
-Status NumericViewAdapter::project_frame(State& state,const NumericView& numeric,std::size_t plane,FrameProjection& projection){
-    const auto rank=numeric.contract->shape.rank;
-    if(rank==Rank::Matrix && state.matrix_projected){projection.report.inexact_elements=state.matrix_inexact_elements;return Status::ok;}
-    if(const auto status=resize_projection(numeric,plane,limits_.vectors.max_elements,projection.values,projection.exact);status!=Status::ok)return status;
-    const auto status=pipeline::project_numeric_float(numeric,plane,limits_.vectors,projection.values,projection.report);
+Status NumericViewAdapter::project_frame(State& state,const NumericFrame& numeric,std::size_t plane,FrameProjection& projection){
+    const auto rank=numeric.shape;
+    if(rank==Shape::Matrix && state.matrix_projected){projection.report.inexact_elements=state.matrix_inexact_elements;return Status::ok;}
+    if(const auto status=resize_projection(state.latest.frame,numeric,plane,limits_.vectors.max_elements,projection.values,projection.exact);status!=Status::ok)return status;
+    const auto status=pipeline::project_numeric_float(state.latest.frame,numeric,plane,limits_.vectors,projection.values,projection.report);
     if(status!=Status::ok)return status;
     return trim_history_projection(numeric,state.vector_history_filled,projection.values);
 }
-Status NumericViewAdapter::publish_frame(State& state,const NumericView& numeric,FrameProjection& projection,NumericRenderTarget target){
+Status NumericViewAdapter::publish_frame(State& state,const NumericFrame& numeric,FrameProjection& projection,NumericRenderTarget target){
     if(target.chart)target.chart->update(projection.values);
     if(const auto status=publish_radial_views(numeric,projection.values,target);status!=Status::ok)return status;
     if(target.spectrogram || target.image){
         const auto status=render_matrix(state,numeric,projection.values,projection.report,target);
         if(status!=Status::ok)return status;
     }
-    frame_captions(target,numeric.contract->shape.rank==Rank::Scalar,projection.exact,projection.report.inexact_elements!=0);return Status::ok;
+    frame_captions(target,numeric.shape==Shape::Scalar,projection.exact,projection.report.inexact_elements!=0);return Status::ok;
 }
 Status NumericViewAdapter::render_frame(State& state,const pipeline::EndpointIdentity& endpoint,std::size_t plane,NumericRenderTarget target){
     if(!state.latest.frame || state.status!=Status::ok)return projection_failure(target,endpoint.port,state.status);
-    const auto frame=state.latest.frame.view();
-    if(!std::holds_alternative<NumericView>(frame.payload))return projection_failure(target,endpoint.port,Status::incompatible_contract);
-    const auto& numeric=std::get<NumericView>(frame.payload);
-    return render_numeric_frame(state,endpoint,plane,numeric,target);
+    const auto numeric=state.latest.frame.description();
+    if(!numeric || !numeric->dtype)return projection_failure(target,endpoint.port,Status::incompatible_contract);
+    return render_numeric_frame(state,endpoint,plane,*numeric,target);
 }
 Status NumericViewAdapter::render_numeric_frame(State& state,const pipeline::EndpointIdentity& endpoint,
-    std::size_t plane,const NumericView& numeric,NumericRenderTarget target) {
-    if(!target_accepts_rank(target,numeric.contract->shape.rank))return projection_failure(target,endpoint.port,Status::incompatible_contract);
-    if(target.metrics){const auto status=render_metric(numeric,plane,endpoint.port,target);return status==Status::ok?status:projection_failure(target,endpoint.port,status);}
-    if(target.chart){const auto status=configure_vector(numeric,plane,target,state.vector_history_filled);if(status!=Status::ok)return projection_failure(target,endpoint.port,status);}
+    std::size_t plane,const NumericFrame& numeric,NumericRenderTarget target) {
+    if(!target_accepts_rank(target,numeric.shape))return projection_failure(target,endpoint.port,Status::incompatible_contract);
+    if(target.metrics){const auto status=render_metric(state.latest.frame,plane,endpoint.port,target);return status==Status::ok?status:projection_failure(target,endpoint.port,status);}
+    if(target.chart){const auto status=configure_vector(state.latest.frame,numeric,plane,target,state.vector_history_filled);if(status!=Status::ok)return projection_failure(target,endpoint.port,status);}
     FrameProjection projection;const auto status=project_frame(state,numeric,plane,projection);
     if(status!=Status::ok)return frame_projection_failure(target,endpoint.port,status,projection.exact);
     const auto published=publish_frame(state,numeric,projection,target);

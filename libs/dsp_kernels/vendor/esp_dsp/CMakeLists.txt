@@ -29,4 +29,4 @@ target_sources(dsp PRIVATE
         windows/flat_top/float/dsps_wind_flat_top_f32.c
 )
 
-install(TARGETS dsp EXPORT portable_sdk_targets ARCHIVE DESTINATION lib)
+install(TARGETS dsp EXPORT portable_sdk_targets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")

@@ -224,7 +224,7 @@ struct JoinedStage {
         apply(input,p);
     }
     void apply(const ConfiguredProcessingNode& input,const NumericRuntimeProfile& p) {
-        application::PreparedExecution prepared;
+        graph_core::PreparedExecution prepared;
         check(executor.prepare_numeric(join_graph(input),{p.admission,p.resources},prepared)==Status::ok,"prepare public joined novelty graph");
         check(executor.apply(std::move(prepared))==Status::ok,"apply public joined novelty graph");
     }
