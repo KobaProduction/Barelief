@@ -5,8 +5,8 @@ add_library(mir_librosa_ports STATIC
     src/chroma_filters.cpp src/cq_mapping.cpp src/cq_fft_convolution.cpp src/complex_pitch.cpp src/chroma.cpp src/cens.cpp
     src/cens_smoothing.cpp src/tonnetz.cpp src/spectrogram.cpp src/tuning.cpp
     src/wavelet_geometry.cpp src/wavelet_basis.cpp src/cqt_response.cpp src/cqt.cpp src/hybrid_cqt.cpp)
-target_include_directories(mir_librosa_ports PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    PRIVATE vendor/boost_math/include)
+target_include_directories(mir_librosa_ports PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+target_include_directories(mir_librosa_ports SYSTEM PRIVATE vendor/boost_math/include)
 target_compile_features(mir_librosa_ports PUBLIC cxx_std_20)
 target_link_libraries(mir_librosa_ports PUBLIC dsp_kernels)
 target_compile_definitions(mir_librosa_ports PRIVATE BOOST_MATH_STANDALONE)

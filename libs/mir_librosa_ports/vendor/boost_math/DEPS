@@ -1,7 +1,0 @@
-# Literal dependencies within pinned Boost, including its conditional backends.
-# Barelief builds only the standalone CPU beta path.
-include_rules = [
-    "+boost", "+NTL/RR.h", "+Eigen/Dense",
-    "+cuda/std/array", "+cuda/std/complex", "+cuda/std/cstdint",
-    "+cuda/std/tuple", "+cuda/std/type_traits", "+cuda/std/utility",
-]
