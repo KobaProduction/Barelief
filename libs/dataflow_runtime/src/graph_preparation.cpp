@@ -14,12 +14,20 @@ Status NumericPreparation::build(std::shared_ptr<const PreparedGraph>& result,st
 #endif
     {const auto status=prepare_definition();if(status!=Status::ok)return status;}
     {const auto status=prepare_execution();if(status!=Status::ok)return status;}
-    c->impl_->plan=plan.get();if(previous && old_context)plan->refresh_state(*c,*previous,*old_context);
-    result=std::move(plan);context=std::move(c);return Status::ok;
+    return finish_bundle(result,context);
 #if defined(__cpp_exceptions)
     }catch(const std::bad_alloc&){return Status::exhausted;}
     catch(const std::length_error&){return Status::exhausted;}
 #endif
+}
+Status NumericPreparation::finish_bundle(std::shared_ptr<const PreparedGraph>& result,std::unique_ptr<RuntimeContext>& context) {
+    c->impl_->plan=plan.get();
+    if(previous && old_context) {
+        plan->refresh_state(*c,*previous,*old_context);c->impl_->mutation_revision=old_context->impl_->mutation_revision;
+    }
+    {const auto status=validate_committed_versions();if(status!=Status::ok)return status;}
+    if(c->impl_->tasks)c->impl_->tasks->synchronize_admission();
+    result=std::move(plan);context=std::move(c);return Status::ok;
 }
 Status NumericPreparation::prepare_definition(){
     auto status=bind_definition();if(status!=Status::ok)return status;

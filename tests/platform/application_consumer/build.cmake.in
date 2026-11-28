@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.30)
 
 set(build [==[@CMAKE_CURRENT_BINARY_DIR@/application-consumer]==])
+# A different installation needs its own transitive dependency cache.
+string(SHA256 installed_packages
+    [==[@BareliefCore_DIR@|@BareliefCore_ARTIFACT_SHA256@|@PortableDSP_DIR@|@PortableDSP_ARTIFACT_SHA256@]==])
+string(SUBSTRING "${installed_packages}" 0 16 installed_packages)
+string(APPEND build "/${installed_packages}")
 if(TEST_CONFIG)
     string(APPEND build "/${TEST_CONFIG}")
 endif()
@@ -30,3 +35,16 @@ execute_process(COMMAND "@CMAKE_COMMAND@"
     COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "@CMAKE_COMMAND@" --build "${build}" ${build_configuration}
     --target application_public_consumer --parallel 2 COMMAND_ERROR_IS_FATAL ANY)
+set(consumer_directory "${build}")
+if(NOT "@CMAKE_CONFIGURATION_TYPES@" STREQUAL "")
+    string(APPEND consumer_directory "/${TEST_CONFIG}")
+endif()
+get_filename_component(consumer_qt_bin "@Qt6_DIR@/../../../bin" ABSOLUTE)
+get_filename_component(consumer_compiler_bin "@CMAKE_CXX_COMPILER@" DIRECTORY)
+set(consumer_path "$ENV{PATH}")
+if(WIN32)
+    set(consumer_path "${consumer_qt_bin};${consumer_compiler_bin};${consumer_path}")
+endif()
+execute_process(COMMAND "@CMAKE_COMMAND@" -E env "PATH=${consumer_path}"
+    "${consumer_directory}/application_public_consumer@CMAKE_EXECUTABLE_SUFFIX@"
+    COMMAND_ERROR_IS_FATAL ANY)

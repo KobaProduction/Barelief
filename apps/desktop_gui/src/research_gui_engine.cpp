@@ -8,8 +8,8 @@
 #endif
 
 
-std::unique_ptr<pipeline::NumericEngine> make_research_gui_engine(pipeline::AudioSourceFactory source) {
-    return std::make_unique<pipeline::NumericEngine>(std::move(source),nullptr,research_profile_for_gui,research_local_control_envelope_bytes);
+std::unique_ptr<pipeline::NumericEngine> make_research_gui_engine(pipeline::AudioSourceFactory source,unsigned workers) {
+    return std::make_unique<pipeline::NumericEngine>(std::move(source),nullptr,research_profile_for_gui,research_local_control_envelope_bytes,workers);
 }
 
 #if defined(BARELIEF_MIR_PREPARED_OPERATIONS)

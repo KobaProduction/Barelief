@@ -538,7 +538,9 @@ ProcessingDiagnostic variadic_source_arity(NodeResolution& state) {
         state.input_count=state.inputs.size();
         if(state.input_count<(op==ProcessingOperation::Mixer?1:2) || state.input_count>max_variadic_inputs)return state.error(ProcessingError::InvalidPort);
     }
-    if(state.kind==NodeKind::AudioSource){state.output_count=state.outputs.size();if(!state.output_count)return state.error(ProcessingError::InvalidPort);}
+    if(state.kind==NodeKind::AudioSource || state.kind==NodeKind::NetworkInput){
+        state.output_count=state.outputs.size();if(!state.output_count)return state.error(ProcessingError::InvalidPort);
+    }
     return {};
 }
 ProcessingDiagnostic variable_arity(NodeResolution& state) {

@@ -2,6 +2,7 @@
 #include <rhythm_graph_adapters/factory.h>
 #include "adapter_operation.h"
 #include "metadata_policy.h"
+#include "execution_policy.h"
 #include "parameter_values.h"
 #include "spectral_operation_plan.h"
 #include "descriptor_operations.h"
@@ -120,6 +121,7 @@ public:
     Status describe(const dataflow_runtime::NumericOperationNodeView& node,std::shared_ptr<const NumericOperationDescriptor>& out) const override {
         if(!source_operation_kind(node.kind))return options_.fallback?options_.fallback->describe(node,out):Status::unavailable;
         auto policy=source_policy(node);detail::add_metadata_policy(node,policy);
+        detail::execution_policy(node,policy,options_.window_resampler.get());
         return own_numeric_operation_descriptor(node,std::move(policy),out,this);
     }
     domain::ProcessingSupport assess(const dataflow_runtime::NumericOperationNodeView& node,const NumericOperationProfile& profile) const noexcept override {

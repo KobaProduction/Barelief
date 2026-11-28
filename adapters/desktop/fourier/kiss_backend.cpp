@@ -181,6 +181,8 @@ std::unique_ptr<Backend<Interface>> prepare(FourierBackendRequest request,std::s
 class Factory final:public FourierBackendFactory {
     static constexpr auto maximum=std::min(max_fft_samples,std::size_t(16384));
 public:
+    std::size_t execution_participants() const noexcept override {return 1;}
+    bool execution_any_worker() const noexcept override {return true;}
     const char* id() const noexcept override {return "kiss_fft130_float32";}
     bool query(FourierBackendRequest request,FourierBackendResources& output) const noexcept override {
         return desktop_fourier::query<FourierBackend>(request,maximum,output);
@@ -191,6 +193,8 @@ public:
 };
 class NativeFactory final:public mir_fourier::NativeFourierBackendFactory {
 public:
+    std::size_t execution_participants() const noexcept override {return 1;}
+    bool execution_any_worker() const noexcept override {return true;}
     explicit NativeFactory(std::size_t maximum):maximum_(maximum) {}
     const char* id() const noexcept override {return "mir_kiss_fft130_native_float32";}
     bool query(FourierBackendRequest request,FourierBackendResources& output) const noexcept override {

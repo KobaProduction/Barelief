@@ -155,6 +155,7 @@ class CoreApplication final : public QApplication,public QAbstractNativeEventFil
     void _bind_editor_actions(StartupState& state);
     void _restore_startup_draft(StartupState& state,SchemeEditorWidget* editor);
     void _bind_configuration_events(StartupState& state);
+    void _bind_compute_worker_settings();
     void _start_runtime(StartupState& state);
     void _start_heartbeat();
     void _load_example(SchemeEditorWidget*,NumericExampleGraph);

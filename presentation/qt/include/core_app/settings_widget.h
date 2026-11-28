@@ -15,6 +15,7 @@
 #include "core_app/types.h"
 #include "core_app/ui/settings_change_request.h"
 #include <vector>
+#include <optional>
 
 class QTabWidget;
 class QGridLayout;
@@ -38,6 +39,7 @@ class SettingsWidget : public QWidget {
     void set_display_current_rate_provider(DisplayCurrentRateProvider);
     void set_display_mode_requester(DisplayModeRequester);
     double display_refresh_rate() const;
+    void complete_compute_workers(unsigned requested,bool accepted,unsigned actual,const QString& error={});
     void set_execution_settings(QWidget *settings);
     void refresh_graph_preferences();
     void refresh_display_cadence();
@@ -47,6 +49,7 @@ class SettingsWidget : public QWidget {
 
   signals:
     void settings_change_requested(ui::SettingsChangeRequest request);
+    void compute_worker_count_changed(unsigned count);
     void camera_controls_changed();
     void presentation_preferences_changed();
     void surface_settings_changed();
@@ -60,6 +63,10 @@ class SettingsWidget : public QWidget {
   private:
     friend class GraphSettingsPage;
     GuiState &_context;
+    QSpinBox* _compute_workers=nullptr;
+    QLabel* _compute_status=nullptr;
+    std::optional<unsigned> _compute_pending;
+    bool _compute_rejected=false;
 
     QVBoxLayout *_main_layout = nullptr;
     QVBoxLayout *_processing_layout = nullptr;
@@ -105,6 +112,8 @@ class SettingsWidget : public QWidget {
     QMap<QString, QPair<size_t, size_t>> _graph_dimensions;
     void apply_color_scale(const QString&,const QJsonObject&,const QJsonArray&);
     void setup_sections();
+    void setup_compute_workers(QWidget*,QVBoxLayout*);
+    void refresh_compute_status();
     void setup_adapter_sections(QTabWidget*);
     void setup_control_section(QTabWidget*);
     void setup_scroll_content();

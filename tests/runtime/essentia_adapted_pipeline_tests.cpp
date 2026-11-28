@@ -31,6 +31,7 @@ NumericRuntimeProfile profile() {
         {{67108864,268435456,268435456,16777216},0,805306368},
         {2097152,8,8388608,8388608,16777216},{true,true,true}};
     p.music_enabled=true;p.experimental_resampling_enabled=true;p.resampler_backend=&desktop_resampling::speex_backend_factory();
+    p.analysis_frame_node=10002;
     return rhythm_graph_adapters::with_reference_operations(std::move(p));
 }
 void diagnose(const NumericProcessingGraph& graph) {
@@ -46,19 +47,27 @@ void diagnose(const NumericProcessingGraph& graph) {
     for(const auto& node:lowered.nodes){ResolvedProcessingNode resolved;const auto r=resolve_processing_node(node,p.admission,resolved);
         if(!r || !caps.query(caps.context,resolved,caps.profile).supported)std::fprintf(stderr,"unsupported id=%d kind=%s resolve=%u\n",int(node.id),node.kind.c_str(),unsigned(r.error));}
 }
+struct FrameEvidence {
+    std::array<float,4096> samples{};
+    std::array<std::array<float,2048>,5> candidates{};
+    std::array<std::size_t,5> candidate_counts{};
+    std::uint64_t ticket=0;
+    std::int64_t begin=0;
+    std::size_t reference_end=0,reference_count=0;
+};
 struct Seen {
     std::array<std::size_t,256> counts{};
     std::array<std::uint64_t,4096> signatures{};
     std::size_t features=0,session_features=0,errors=0,available=0;
     float degara=0,multi=0,pulse=0,onset_rate=0;bool silence=false;
-    std::array<std::array<float,2048>,5> candidates{};std::array<std::size_t,5> candidate_counts{};
     std::array<float,2048> agreement{};std::size_t agreement_count=0,alignments=0;
+    std::uint64_t agreement_ticket=0;
     double last_origin=0,actual_available_seconds=0;
     std::array<float,6> pulse_diagnostics{};
     std::array<float,3> legacy_bpm{};std::size_t trajectory_events=0;
     rhythm_frontend::Profile geometry;std::size_t context_frames=480,no_result=0,ready=0;
     float standard_duration=0,streaming_duration=0,standard_rate=0,streaming_rate=0;std::size_t standard_event_count=0;
-    std::array<float,4096> last_pcm{};std::int64_t pcm_begin=0,ingress_available=0;
+    std::int64_t ingress_available=0;
     std::size_t pulse_history_rows=0,pcm_snapshot_samples=0,pcm_publications=0,pcm_elements=0,pcm_empty=0;
     void signature(std::size_t index,const NumericView& v) {
         auto hash=signatures[index]?signatures[index]:1469598103934665603ull;
@@ -86,70 +95,83 @@ struct Seen {
 
     void timing(const NumericPortFrameView& event) {
         const auto id=event.identity.node;const auto port=event.identity.port;const auto& v=std::get<NumericView>(event.frame.payload);
-        if(id==10003 && !port){pcm_begin=event.frame.stamp.sample_begin;for(std::size_t i=0;i<v.actual[0];++i)check(load_element(v,{0,i,0},last_pcm[i])==Status::ok,"read actual unwindowed PCM");observe_pcm_frame(event.frame.stamp);}
-        if(id==20000 && !port)stable_pcm_snapshot();
-        if(id==20000 && port==13)pcm_history(v,event.frame.stamp);
+        if(id==10003 && !port)observe_pcm_frame(event,v);
+        if(id==20000 && port==13)pcm_history(v,event);
         if(id==20085 && !port)pulse_history_rows=v.actual[0];
         if(id==20086 && port==3)for(std::size_t i=0;i<6;++i)check(load_element(v,{0,i,0},pulse_diagnostics[i])==Status::ok,"read raw Percival classifier diagnostics");
-        if(id==20070 && !port){pcm_snapshot_samples=v.actual[0];observe_pcm_snapshot(v);}
+        if(id==20070 && !port){pcm_snapshot_samples=v.actual[0];observe_pcm_snapshot(event,v);}
         if(id==20029 && port==5){std::uint64_t r=2;check(load_element(v,{0,0,0},r)==Status::ok && r<=1,"explicit context readiness");if(r)++ready;else ++no_result;}
         rate_timing(event);
         if(port==2 && (id==20053 || id==20057 || id==20061))check(load_element(v,{0,0,0},legacy_bpm[std::size_t(id-20053)/4])==Status::ok,"actual legacy layout BPM");
     }
-    bool watch_pcm=false,snapshot_valid=false;
+    std::vector<FrameEvidence> source_frames;
     std::vector<float> reference_pcm;
-    std::vector<std::byte> snapshot_bytes;
-    std::span<const std::byte> snapshot_view;
-    std::size_t reference_head=0,reference_count=0,snapshot_count=0;
-    void observe_pcm_frame(const FrameStamp& stamp) {
-        if(!watch_pcm)return;
-        if(stamp.discontinuity){reference_head=reference_count=0;snapshot_valid=false;}
+    std::size_t next_source=0,reference_end=0,reference_count=0,reference_capacity=0;
+    std::size_t source_frame(std::uint64_t ticket) const {
+        const auto frame=std::ranges::find(source_frames,ticket,&FrameEvidence::ticket);
+        check(ticket && frame!=source_frames.end(),"publication matches its own retained source frame");
+        return std::size_t(frame-source_frames.begin());
+    }
+    void append_reference(FrameEvidence& frame,bool discontinuity) {
+        if(reference_pcm.empty())return;
+        if(discontinuity)reference_end=reference_count=0;
         const auto first=reference_count?geometry.fft_size-geometry.hop_samples:0;
-        for(std::size_t i=first;i<geometry.fft_size;++i){reference_pcm[reference_head]=last_pcm[i];reference_head=(reference_head+1)%reference_pcm.size();reference_count=std::min(reference_count+1,reference_pcm.size());}
+        for(std::size_t i=first;i<geometry.fft_size;++i)reference_pcm[reference_end++%reference_pcm.size()]=frame.samples[i];
+        reference_count=std::min(reference_count+geometry.fft_size-first,reference_capacity);
+        frame.reference_end=reference_end;frame.reference_count=reference_count;
     }
-    void observe_pcm_snapshot(const NumericView& v) {
-        if(!watch_pcm)return;
-        if(v.actual[0]!=reference_count)std::fprintf(stderr,"PCM state mismatch actual=%zu expected=%zu features=%zu session=%zu\n",v.actual[0],reference_count,features,session_features);
-        check(v.actual[0]==reference_count,"cadenced snapshot contains complete current source history");
-        for(std::size_t i=0;i<reference_count;++i){float value=0;check(load_element(v,{0,i,0},value)==Status::ok && value==reference_pcm[(reference_head+reference_pcm.size()-reference_count+i)%reference_pcm.size()],"whole PCM continuity survives tail, wrap and state lifecycle");}
-        snapshot_count=v.actual[0]*sizeof(float);check(v.planes[0].stride_bytes[0]==sizeof(float) && snapshot_count<=snapshot_bytes.size(),"snapshot observer has bounded contiguous storage");
-        snapshot_view=v.storage.subspan(v.planes[0].offset,snapshot_count);
-        std::copy(snapshot_view.begin(),snapshot_view.end(),snapshot_bytes.begin());snapshot_valid=true;
+    void observe_pcm_frame(const NumericPortFrameView& event,const NumericView& view) {
+        auto& frame=source_frames[next_source++%source_frames.size()];
+        frame.ticket=event.causal_ticket;frame.begin=event.frame.stamp.sample_begin;
+        frame.candidate_counts.fill(0);
+        check(frame.ticket && view.actual[0]==geometry.fft_size && view.actual[0]<=frame.samples.size(),"complete bounded unwindowed PCM evidence");
+        for(std::size_t i=0;i<view.actual[0];++i)check(load_element(view,{0,i,0},frame.samples[i])==Status::ok,"read actual unwindowed PCM");
+        append_reference(frame,event.frame.stamp.discontinuity);
     }
-    void stable_pcm_snapshot() const {
-        if(watch_pcm && snapshot_valid)check(std::equal(snapshot_view.begin(),snapshot_view.end(),snapshot_bytes.begin()),"last published PCM snapshot bytes stay stable between refreshes");
+    void observe_pcm_snapshot(const NumericPortFrameView& event,const NumericView& v) const {
+        if(reference_pcm.empty())return;
+        const auto& frame=source_frames[source_frame(event.causal_ticket)];
+        const auto start=frame.reference_end-frame.reference_count;
+        check(reference_end>=start && reference_end-start<=reference_pcm.size(),"PCM witness still retains the full matching causal prefix");
+        check(v.actual[0]==frame.reference_count && v.planes.size()==1 && v.planes[0].stride_bytes[0]==sizeof(float),"cadenced snapshot contains contiguous complete source history");
+        for(std::size_t i=0;i<frame.reference_count;++i){float value=0;check(load_element(v,{0,i,0},value)==Status::ok && value==reference_pcm[(start+i)%reference_pcm.size()],"whole PCM continuity survives tail, wrap and state lifecycle");}
     }
 
     void validate_rates() const {
         check(counts[82]==counts[83] && signatures[82*16]==signatures[83*16] && signatures[82*16+3]==signatures[83*16+3],"one onset extraction fans out identical event times/origins to both public modes on every processed prefix");
         if(counts[82])check(standard_rate==float(standard_event_count)/standard_duration && streaming_rate==float(standard_event_count)/streaming_duration,"shared detections retain distinct exact standard/streaming duration divisors");
     }
-    void pcm_history(const NumericView& v,const FrameStamp& stamp) {
-        if(!v.actual[0]){stable_pcm_snapshot();++pcm_empty;check(!stamp.has_sample_interval && !stamp.sample_count,"between-refresh PCM is explicit empty, never old-stamp live data");return;}
+    void pcm_history(const NumericView& v,const NumericPortFrameView& event) {
+        const auto& stamp=event.frame.stamp;
+        if(!v.actual[0]){++pcm_empty;check(!stamp.has_sample_interval && !stamp.sample_count,"between-refresh PCM is explicit empty, never old-stamp live data");return;}
+        const auto& frame=source_frames[source_frame(event.causal_ticket)];
         ++pcm_publications;pcm_elements+=v.actual[0];
         const auto n=geometry.fft_size,hop=geometry.hop_samples;
         const auto expected=n+(std::min(session_features,context_frames)-1)*hop;
         check(v.actual[0]==expected && stamp.has_sample_interval && stamp.sample_count==expected,"PCM context contains first real N plus unique hops");
-        check(stamp.sample_begin==pcm_begin-std::int64_t(expected-n),"PCM origin matches same spectral coverage");
+        check(stamp.sample_begin==frame.begin-std::int64_t(expected-n),"PCM origin matches same spectral coverage");
         check(stamp.sample_begin+std::int64_t(expected)<=ingress_available,"PCM output exclusive extent is bounded by ceil of real source coverage");
         check(double(stamp.sample_begin+std::int64_t(expected)-1)/geometry.sample_rate<actual_available_seconds,"last observed nominal PCM sample precedes actual ingress availability");
-        for(std::size_t i=0;i<n;++i){float x=0;check(load_element(v,{0,expected-n+i,0},x)==Status::ok && x==last_pcm[i],"overlapping PCM never duplicated or skipped");}
+        for(std::size_t i=0;i<n;++i){float x=0;check(load_element(v,{0,expected-n+i,0},x)==Status::ok && x==frame.samples[i],"overlapping PCM never duplicated or skipped");}
     }
     void alignment(const NumericPortFrameView& event) {
         const auto id=event.identity.node;const auto port=event.identity.port;const auto& v=std::get<NumericView>(event.frame.payload);
         if(id>=20030 && id<=20034 && port==PortId(rhythm_graph_adapters::RenewalOutput::Times)){
-            const auto index=std::size_t(id-20030);candidate_counts[index]=v.actual[0];check(v.actual[0]<=2048,"bounded candidate capture");
-            for(std::size_t i=0;i<v.actual[0];++i)check(load_element(v,{0,i,0},candidates[index][i])==Status::ok,"read individual candidate");
+            auto& frame=source_frames[source_frame(event.causal_ticket)];
+            const auto index=std::size_t(id-20030);frame.candidate_counts[index]=v.actual[0];check(v.actual[0]<=2048,"bounded candidate capture");
+            for(std::size_t i=0;i<v.actual[0];++i)check(load_element(v,{0,i,0},frame.candidates[index][i])==Status::ok,"read individual candidate");
         }
-        if(id==20035 && !port){agreement_count=v.actual[0];check(v.actual[0]<=2048,"bounded selected capture");
+        if(id==20035 && !port){agreement_ticket=event.causal_ticket;agreement_count=v.actual[0];check(v.actual[0]<=2048,"bounded selected capture");
             for(std::size_t i=0;i<v.actual[0];++i)check(load_element(v,{0,i,0},agreement[i])==Status::ok,"read selected candidate");}
-        if(id==20035 && port==2)selected(v);
+        if(id==20035 && port==2)selected(event,v);
         if(id==20086 && port==2){check(load_element(v,{0,0,0},last_origin)==Status::ok && std::isfinite(last_origin),"explicit finite snapshot origin");}
     }
-    void selected(const NumericView& v) {
+    void selected(const NumericPortFrameView& source,const NumericView& v) {
+        check(agreement_ticket==source.causal_ticket,"agreement times and selected identity belong to the same frame");
+        const auto& frame=source_frames[source_frame(source.causal_ticket)];
         std::uint64_t method=5;check(load_element(v,{0,0,0},method)==Status::ok && method<5,"agreement selects existing method");
         std::size_t count=0;const float offset=method==4?-5.f/(float(geometry.sample_rate)/float(geometry.hop_samples)):0;
-        for(std::size_t i=0;i<candidate_counts[method];++i){const float event=candidates[method][i]+offset;if(event<0)continue;
+        for(std::size_t i=0;i<frame.candidate_counts[method];++i){const float event=frame.candidates[method][i]+offset;if(event<0)continue;
             check(count<agreement_count && agreement[count++]==event,"agreement uses physical IG event offset without invented doubled cadence");}
         check(count==agreement_count,"aligned selected count");++alignments;
     }
@@ -186,6 +208,8 @@ struct Fixture {
         essentia_adapted::append(b,rhythm_frontend::endpoints(),config,options);graph=b.finish();seen.silence=silence;
         seen.geometry=config;seen.context_frames=rhythm_frontend::frames_for_seconds(options.context_seconds,config);
         input=std::get<NumericContract>(graph.nodes.front().outputs[0].contract.view());
+        const auto scaled_packet=(backing.size()*config.sample_rate+source_rate-1)/source_rate;
+        seen.source_frames.resize(2+scaled_packet/config.hop_samples);
         const auto status=PreparedGraph::prepare_numeric(graph,runtime_profile,plan,context);
         if(status!=Status::ok){std::fprintf(stderr,"prepare status=%u\n",unsigned(status));diagnose(graph);}
         check(status==Status::ok,"complete adapted family prepares");
@@ -218,6 +242,8 @@ struct Fixture {
         const auto before=allocations;
         const auto status=plan->process_numeric_ports(1,{s,v},*context,{}, {Seen::output,nullptr,nullptr,&seen});
         if(status!=Status::ok)std::fprintf(stderr,"ingress at%lld status%u producer_epoch=%llu session_features=%zu pulse_history_rows=%zu real_pcm_snapshot_samples=%zu standard_duration=%.7g streaming_duration=%.7g\n",static_cast<long long>(position),unsigned(status),static_cast<unsigned long long>(producer_epoch),seen.session_features,seen.pulse_history_rows,seen.pcm_snapshot_samples,double(seen.standard_duration),double(seen.streaming_duration));
+        if(status!=Status::ok)std::fprintf(stderr,"failed_worker_commits=%llu last_worker_error=%u\n",
+            static_cast<unsigned long long>(context->failed_ready_task_commits()),unsigned(context->last_ready_task_commit_error()));
         check(status==Status::ok,"execute all shared family branches");check(allocations==before,"no hot heap growth in complete adapted graph");seen.validate_rates();position+=std::int64_t(count);
     }
     void unavailable(std::size_t count) {
@@ -381,11 +407,12 @@ void legacy_parameter_cases() {
 }
 void enable_pcm_watch(Fixture& f) {
     const auto count=f.geometry.fft_size+(f.seen.context_frames-1)*f.geometry.hop_samples;
-    f.seen.reference_pcm.resize(count);f.seen.snapshot_bytes.resize(count*sizeof(float));f.seen.watch_pcm=true;
+    f.seen.reference_capacity=count;
+    f.seen.reference_pcm.resize(count+f.seen.source_frames.size()*f.geometry.hop_samples);
 }
 void clone_fixture(Fixture& target,const Fixture& source) {
     target.plan=source.plan;target.runtime_profile=source.runtime_profile;target.context=std::make_unique<RuntimeContext>(*source.context);
-    target.seen=source.seen;target.seen.snapshot_valid=false;target.seen.snapshot_view={};
+    target.seen=source.seen;
     target.position=source.position;target.sequence=source.sequence;target.epoch=source.epoch;target.producer_epoch=source.producer_epoch;target.generation=source.generation;
 }
 void prepared_feature_copy_case() {
@@ -401,27 +428,35 @@ void prepared_feature_copy_case() {
     const auto before=allocations;const auto status=b->copy_state_from(*a);
     check(status==Status::ok && allocations==before,"compatible feature state copy uses prepared capacity without allocation");
 }
+void require_equal_signatures(const Seen& first,const Seen& second,const char* message) {
+    for(std::size_t index=0;index<first.signatures.size();++index){
+        const auto expected=first.signatures[index],actual=second.signatures[index];
+        if(expected!=actual)std::fprintf(stderr,"Adapted Essentia payload mismatch node=%zu port=%zu expected=%016llx actual=%016llx\n",
+            20000+index/16,index%16,static_cast<unsigned long long>(expected),static_cast<unsigned long long>(actual));
+        check(expected==actual,message);
+    }
+}
 
 void pcm_state_cases() {
     essentia_adapted::Options o;o.context_seconds=2;o.legacy_period_seconds=2;o.pulse_window_seconds=1;
     Fixture f(false,{},o),control(false,{},o);enable_pcm_watch(f);
     f.run(36000*2+137,97);clone_fixture(control,f);
-    std::srand(29);f.run(36000,97);std::srand(29);control.run(36000,4096);
-    check(f.seen.signatures==control.seen.signatures,"context clone preserves PCM ring/cadence and all numerical outputs across packet partitions");
+    f.run(36000,97);control.run(36000,4096);
+    require_equal_signatures(f.seen,control.seen,"context clone preserves PCM ring/cadence and all numerical outputs across packet partitions");
     clone_fixture(control,f);
     std::shared_ptr<const PreparedGraph> next;std::unique_ptr<RuntimeContext> context;
     check(PreparedGraph::prepare_numeric(f.graph,f.runtime_profile,next,context,f.plan.get(),f.context.get())==Status::ok,"compatible Apply prepares retained complete family state");
-    f.seen.snapshot_valid=false;f.seen.snapshot_view={};f.plan=std::move(next);f.context=std::move(context);
-    std::srand(31);f.run(36000,97);std::srand(31);control.run(36000,4096);
+    f.plan=std::move(next);f.context=std::move(context);
+    f.run(36000,97);control.run(36000,4096);
     for(std::size_t i=0;i<f.seen.signatures.size();++i){const bool revised=i/16==113 && (i%16==0 || i%16==2 || i%16==4 || i%16==5);
         if(!revised)check(f.seen.signatures[i]==control.seen.signatures[i],"Apply retains continuing outputs; four Novelty histogram ports have declared reset/revision");}
     check(f.seen.errors==0 && f.seen.counts[113]==control.seen.counts[113] && f.seen.counts[113]>0,"resettable Novelty histogram remains active, available and error-free across Apply");
     ++f.producer_epoch;f.position=0;f.run(4096+11*600,97);
     check(f.seen.reference_count==10696 && f.seen.pcm_snapshot_samples==10696,"producer reset discards pre-reset PCM from current snapshot");
-    f.seen.snapshot_valid=false;f.plan->clear_ingress(1,*f.context);f.seen.session_features=0;f.seen.reference_count=f.seen.reference_head=0;
+    f.plan->clear_ingress(1,*f.context);f.seen.session_features=0;f.seen.reference_count=f.seen.reference_end=0;
     f.run(4095,97);f.unavailable(1);f.run(23*600,97);
     check(f.seen.reference_count==17896 && f.seen.pcm_snapshot_samples==17896,"explicit clear/unavailable/provider recovery retain only current actual and typed-zero PCM");
-    std::puts("PCM full continuity/wrap/stable snapshots/clone/Apply/reset/unavailable/provider recovery PASS");
+    std::puts("PCM full continuity/wrap/causal snapshots/clone/Apply/reset/unavailable/provider recovery PASS");
 }
 
 void pcm_cadence_cases() {
@@ -550,13 +585,13 @@ void compare_partitions(rhythm_frontend::Profile p,std::uint32_t native_rate,con
     essentia_adapted::Options o;o.context_seconds=4;o.legacy_period_seconds=4;o.pulse_window_seconds=3;
     Fixture small(false,p,o,native_rate),large(false,p,o,native_rate);
     const auto samples=std::size_t(native_rate)*6+137;
-    std::srand(17);small.run(samples,97);std::srand(17);large.run(samples,4096);
+    small.run(samples,97);large.run(samples,4096);
     require_all(small);require_all(large);
     const auto memory=small.plan->memory_requirements();const auto admitted=small.plan->numeric_admission();
     check(admitted && admitted->peak_bytes<=profile().resources.max_peak_bytes,"whole adapted profile obeys admitted resource ceiling");
     std::fprintf(stderr,"resources %s state=%zu buffers=%zu scratch=%zu admitted_peak=%zu bytes\n",label,memory.state_bytes,memory.buffer_bytes,memory.scratch_bytes,admitted->peak_bytes);
     check(small.seen.counts==large.seen.counts,"packet partition preserves every family publication count");
-    check(small.seen.signatures==large.seen.signatures,"all current stage payloads are bit-identical for97/4096 partitions and their observed prefixes");
+    require_equal_signatures(small.seen,large.seen,"all current stage payloads are bit-identical for97/4096 partitions and their observed prefixes");
     std::fprintf(stderr,"quality %s Degara=%.4f Multi=%.4f Percival=%.4f\n",label,double(small.seen.degara),double(small.seen.multi),double(small.seen.pulse));
     check(std::abs(small.seen.degara-120)<4.8f && std::abs(small.seen.multi-120)<4.8f,"known120BPM strict Degara/Multi control on actual shared profile");
     const auto& d=small.seen.pulse_diagnostics;

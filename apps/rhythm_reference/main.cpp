@@ -6,6 +6,7 @@
 #include "research_profile.h"
 #include "offline_run.h"
 #include "comparison_run.h"
+#include "project_synthetic.h"
 #include <core_app/numeric_essentia_reference_graph.h>
 #include <rhythm_replay/spectrum_beat_replay.h>
 #include <pipeline/numeric_engine.h>
@@ -21,6 +22,7 @@
 #include <array>
 #include <limits>
 #include <optional>
+#include <stdexcept>
 #include <utility>
 
 namespace {
@@ -50,15 +52,22 @@ void options(QCommandLineParser& parser) {
     parser.addOption({"duration","Bounded run in milliseconds","ms","15000"});
     parser.addOption({"port","Loopback CONTROL/DATA port (0 disables)","port","0"});
     parser.addOption({"synthetic","Use internal changing tones without speakers"});
+}
+void add_probe_options(QCommandLineParser& parser) {
     parser.addOption({"observe","Require an available nonempty output and report its value","node:port"});
+    parser.addOption({"project-pcm-packets","For a synthetic project, feed this many complete native packets within --duration","count"});
+    parser.addOption({"project-frame-proof","Require this FrameBuffer node and exact number of output frames from the finite PCM prefix","node:count"});
 }
 pipeline::AudioSourceFactory capture_factory(bool synthetic) {
     if(!synthetic)return {};
     auto source=pipeline::default_audio_source_factory();
     return [source=std::move(source)](auto){return source(pipeline::AudioSourceKind::TestSignal);};
 }
-void apply(pipeline::NumericEngine& engine,const NumericExampleGraph& example,QCoreApplication& app,bool& applied) {
-    engine.set_reply_handler([&app,&applied](const pipeline::EngineReply& reply){applied=reply.accepted;if(!applied){qCritical()<<reply.error;app.exit(3);}});
+void apply(pipeline::NumericEngine& engine,const NumericExampleGraph& example,QCoreApplication& app,pipeline::DeliveryStamp& applied) {
+    engine.set_reply_handler([&app,&applied](const pipeline::EngineReply& reply){
+        if(reply.accepted)applied={reply.snapshot.graph_revision,reply.snapshot.epoch};
+        else{qCritical()<<reply.error;app.exit(3);}
+    });
     pipeline::EngineCommand command;command.kind=pipeline::EngineCommand::ApplyGraph;
     command.processing=pipeline::make_graph_submission(example.graph);
     engine.submit(std::move(command));
@@ -85,23 +94,46 @@ void control_ledger(pipeline::NumericEngine& engine,const NumericExampleGraph& e
     qInfo()<<"Research CONTROL reply envelope"<<unsigned(first.status)<<"profile reply envelope"<<unsigned(second.status)
         <<"local_reply_bound_bytes"<<qulonglong(research_local_control_envelope_bytes);
 }
-struct RunSettings {int duration=0,port=0;};
+struct RunSettings {int duration=0,port=0;unsigned workers=pipeline::DefaultComputeWorkers;};
 std::optional<RunSettings> run_settings(const QCommandLineParser& parser) {
     bool duration_ok=false,port_ok=false;const auto duration=parser.value("duration").toInt(&duration_ok),port=parser.value("port").toInt(&port_ok);
     if(!duration_ok || duration<1 || !port_ok || port<0 || port>65535)return {};
-    return RunSettings{duration,port};
+    bool workers_ok=false;const auto workers=parser.value("dsp-workers").toUInt(&workers_ok);
+    if(!workers_ok || !pipeline::valid_compute_workers(workers))return {};
+    return RunSettings{duration,port,workers};
+}
+ProjectSyntheticInput::Scope project_scope(const QCommandLineParser& parser,unsigned packets) {
+    const auto proof=parser.value("project-frame-proof").split(':');
+    if(proof.size()!=2)throw std::invalid_argument("Project frame proof expects node:count");
+    bool node_ok=false,count_ok=false;
+    const auto node=proof[0].toInt(&node_ok);const auto count=proof[1].toUInt(&count_ok);
+    if(!node_ok || node<0 || !count_ok || !count)throw std::invalid_argument("Project frame proof requires a node and positive frame count");
+    return {packets,node,count};
+}
+std::unique_ptr<ProjectSyntheticInput> finite_project(const QCommandLineParser& parser,const domain::NumericProcessingGraph& graph) {
+    if(!parser.isSet("project-pcm-packets"))return {};
+    bool valid=false;const auto packets=parser.value("project-pcm-packets").toUInt(&valid);
+    if(!valid || !packets)throw std::invalid_argument("Finite project input requires a positive native packet count");
+    return std::make_unique<ProjectSyntheticInput>(graph,project_scope(parser,packets));
+}
+int run_live(QCoreApplication& app,pipeline::NumericEngine& engine,const NumericExampleGraph& example,
+             const ValueProbe& probe,const RunSettings& settings,ProjectSyntheticInput* finite) {
+    pipeline::DeliveryStamp applied;apply(engine,example,app,applied);
+    pipeline::NumericControlServer server(engine);
+    if(settings.port && !server.listen(QHostAddress::LocalHost,quint16(settings.port),true)){qCritical()<<server.error_string();return 3;}
+    qInfo()<<"Research graph"<<example.id<<"port"<<server.port()<<"duration_ms"<<settings.duration;
+    if(finite)return finite->run(app,engine,probe,applied,settings.duration);
+    QTimer::singleShot(settings.duration,&app,[&]{finish(app,engine,probe,applied.graph_revision!=0);});
+    return app.exec();
 }
 int run(QCoreApplication& app,const QCommandLineParser& parser,const NumericExampleGraph& example) {
     const auto settings=run_settings(parser);if(!settings)return 2;
-    pipeline::NumericEngine engine(capture_factory(parser.isSet("synthetic")),nullptr,profile_for(example),research_local_control_envelope_bytes);
+    const auto finite=finite_project(parser,example.graph);
+    auto factory=finite?finite->factory():capture_factory(parser.isSet("synthetic"));
+    pipeline::NumericEngine engine(std::move(factory),nullptr,profile_for(example),research_local_control_envelope_bytes,settings->workers);
     control_ledger(engine,example);
-    ValueProbe probe(engine,example.graph,parser.value("observe"));
-    bool applied=false;apply(engine,example,app,applied);
-    pipeline::NumericControlServer server(engine);
-    if(settings->port && !server.listen(QHostAddress::LocalHost,quint16(settings->port),true)){qCritical()<<server.error_string();return 3;}
-    QTimer::singleShot(settings->duration,&app,[&]{finish(app,engine,probe,applied);});
-    qInfo()<<"Research graph"<<example.id<<"port"<<server.port()<<"duration_ms"<<settings->duration;
-    return app.exec();
+    ValueProbe probe(engine,example.graph,parser.value("observe"),bool(finite));
+    return run_live(app,engine,example,probe,*settings,finite.get());
 }
 std::optional<EssentiaSpectrum> spectrum_mode(const QString& mode) {
     static constexpr std::array<std::pair<const char*,EssentiaSpectrum>,9> modes{{
@@ -113,17 +145,21 @@ std::optional<EssentiaSpectrum> spectrum_mode(const QString& mode) {
     for(const auto& [name,input]:modes)if(mode==QLatin1String(name))return input;
     return {};
 }
+rhythm_replay::SpectrumBeatReplay make_spectrum_replay(EssentiaSpectrum input) {
+    const auto display=input==EssentiaSpectrum::CompactFloat || input==EssentiaSpectrum::CompactUInt8 ||
+        input==EssentiaSpectrum::CompactAubioFlux;
+    const auto history=display?49152u:0u;
+    return {numeric_essentia_spectrum_example(input).graph,attach_research_operations,40,45,46,50,61,2,480,history};
+}
 int run_spectrum_beat(const QCommandLineParser& parser) {
     const auto input=spectrum_mode(parser.value("spectrum-beat"));
     if(!input || !parser.isSet("input") || !parser.isSet("output"))return 2;
     bool valid_drop=false;const auto drop=parser.value("drop-sample").toULongLong(&valid_drop);
     if(!valid_drop)return 2;
-    const bool display=*input==EssentiaSpectrum::CompactFloat || *input==EssentiaSpectrum::CompactUInt8 ||
-        *input==EssentiaSpectrum::CompactAubioFlux;
-    const auto history=display?49152u:0u;
-    rhythm_replay::SpectrumBeatReplay replay{numeric_essentia_spectrum_example(*input).graph,
-        attach_research_operations,40,45,46,50,61,2,480,history};
-    const auto result=rhythm_replay::run_spectrum_beat({parser.value("input"),parser.value("output"),512,60,false,rhythm_replay::BeatGraph::Compact,drop},replay);
+    bool workers_ok=false;const auto workers=parser.value("dsp-workers").toUInt(&workers_ok);
+    if(!workers_ok || !pipeline::valid_compute_workers(workers))return 2;
+    const auto replay=make_spectrum_replay(*input);
+    const auto result=rhythm_replay::run_spectrum_beat({parser.value("input"),parser.value("output"),512,60,false,rhythm_replay::BeatGraph::Compact,drop,workers},replay);
     if(!result.success)qCritical().noquote()<<result.error;
     return result.success?0:2;
 }
@@ -137,6 +173,21 @@ int run_project(QCoreApplication& app,const QCommandLineParser& parser) {
 }
 }
 namespace {
+void validate_measurement_options(const QCommandLineParser& parser) {
+    if(parser.isSet("comparison-causal-metrics") && !parser.isSet("full-comparison"))
+        throw std::invalid_argument("--comparison-causal-metrics requires --full-comparison");
+    if(parser.isSet("comparison-dispatch-timing") && !parser.isSet("comparison-capacity"))
+        throw std::invalid_argument("--comparison-dispatch-timing requires --comparison-capacity");
+}
+void validate_project_options(const QCommandLineParser& parser) {
+    if(parser.isSet("project-pcm-packets")!=parser.isSet("project-frame-proof"))
+        throw std::invalid_argument("Finite PCM requires both --project-pcm-packets and --project-frame-proof");
+    if(!parser.isSet("project-pcm-packets"))return;
+    if(!parser.isSet("project") || !parser.isSet("synthetic") || parser.value("observe").isEmpty() || parser.isSet("whole-input") ||
+        parser.isSet("full-comparison") || parser.isSet("comparison-catalog") || parser.isSet("comparison-capacity") ||
+        parser.isSet("spectrum-beat") || parser.isSet("export") || parser.value("port")!="0")
+        throw std::invalid_argument("Finite PCM requires --project --synthetic --observe and no CONTROL listener");
+}
 int run_builtin(QCoreApplication& app,const QCommandLineParser& parser) {
     const auto presets=numeric_library_reference_presets();
     if(parser.isSet("export"))return export_reference_graphs(parser.value("export"),presets)?0:2;
@@ -162,8 +213,10 @@ int run_requested_mode(QCoreApplication& app,const QCommandLineParser& parser) {
 int main(int argc,char** argv) {
     qputenv("QT_FORCE_STDERR_LOGGING","1");
     QCoreApplication app(argc,argv);app.setApplicationName("rhythm_reference_runner");
-    QCommandLineParser parser;options(parser);parser.process(app);
+    QCommandLineParser parser;options(parser);add_probe_options(parser);parser.process(app);
     try {
+        validate_project_options(parser);
+        validate_measurement_options(parser);
         return run_requested_mode(app,parser);
     }catch(const std::exception& error){qCritical()<<error.what();return 2;}
 }

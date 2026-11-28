@@ -1,4 +1,5 @@
 #include <desktop/editor_project_access.h>
+#include <application/editor_session.h>
 #include <core/diagnostic_saves.h>
 #include "core_application_state.h"
 #include <core_app/main_window.h>
@@ -90,10 +91,14 @@ bool CoreApplication::_capture_autosave(AsyncSave& job) {
     if(job.project && !_capture_autosave_graph(job))return false;
     job.config=_ctx.file_configs;job.path=_config_manager.getConfigPath();
     job.project_revision=_project_save_revision;job.preferences_revision=_preferences_save_revision;
-    const auto snapshot=_presenter->client().snapshot();job.applied_epoch=snapshot.epoch;job.applied_revision=snapshot.graph_revision;
     if(job.project) {
+        // The engine can publish a revision before the presenter receives its GUI event.
+        // Capture the graph and its identity from the same engine snapshot.
+        const auto snapshot=_presenter->client().snapshot();
+        job.applied_epoch=snapshot.epoch;
+        job.applied_revision=snapshot.graph_revision;
         if(job.applied_epoch!=_saved_applied_epoch || job.applied_revision!=_saved_applied_revision)
-            job.presentation.applied_graph=_presenter->applied_numeric_graph();
+            job.presentation.applied_graph=pipeline::read_editor_graph(snapshot.processing);
         _clear_save_changes();
     }
     return true;
@@ -135,7 +140,10 @@ void CoreApplication::_finish_autosave(bool wait) {
     auto job=std::move(_async_save);
     _numeric_document=std::move(job->document);_saving_configuration=false;
     if(!job->saved){_save_graph_all=true;_report_save_failure(job->error,job->path);return;}
-    if(job->project){_saved_applied_epoch=job->applied_epoch;_saved_applied_revision=job->applied_revision;}
+    if(job->presentation.applied_graph){
+        _saved_applied_epoch=job->applied_epoch;
+        _saved_applied_revision=job->applied_revision;
+    }
     _accept_autosave(*job);
 }
 void CoreApplication::_accept_autosave(const AsyncSave& job) {

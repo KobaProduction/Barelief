@@ -60,10 +60,9 @@ config STREAMER_CONTROL_ARENA_KIB
 config STREAMER_EXTERNAL_PCM
     bool "Use explicit host I2S/Bluetooth PCM hook instead of synthetic tones"
     default n
-config STREAMER_READY_TASK_NODE
-    int "Asynchronous DSP pilot node ID (-1 disables the worker)"
-    range -1 2147483647
-    default -1
+config STREAMER_READY_WORKER
+    bool "Run the prepared graph on a FreeRTOS DSP worker"
+    default n
 config STREAMER_UART_TX
     int "UART1 TX pin"
     default 17

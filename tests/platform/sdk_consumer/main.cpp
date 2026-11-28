@@ -1,6 +1,7 @@
 #include <embedded_support/synthetic_pipeline.h>
 #include <graph_core/control_exchange.h>
 #include <dataflow_runtime/runtime.h>
+#include <dataflow_runtime/execution_capability.h>
 #include <cstdio>
 struct Clock final:graph_core::ControlClock {std::uint64_t now_ms() const noexcept override{return 1;}};
 namespace frame=graph_core::frames;
@@ -29,17 +30,36 @@ int sdk_control_session(){
     graph_core::control_exchange::Session control(config,clock);
     return control.open(1)==graph_core::frames::Status::ok?0:5;
 }
+bool installed_execution_contract(){
+    const auto capability=dataflow_runtime::execution_capability(domain::ProcessingOperation::History);
+    return capability.work==dataflow_runtime::ExecutionClass::OrderedStream &&
+        capability.read_side==dataflow_runtime::ExecutionReadSide::QuiescentExclusive &&
+        dataflow_runtime::execution_parallel_compatible(capability,1) &&
+        !dataflow_runtime::execution_parallel_compatible(capability,0);
+}
+bool sdk_profile_admitted(const embedded_support::Profile& profile) {
+    const auto admission=embedded_support::admit(profile,10);
+    if(admission.status==signal_contracts::Status::ok)return true;
+    std::fprintf(stderr,"SDK admission refused: status=%d frame=%zu wire=%zu required=%llu allowed=%llu reserved=%zu\n",
+        int(admission.status),admission.frame_bytes,admission.wire_bytes,(unsigned long long)admission.required_bytes_per_second,
+        (unsigned long long)admission.allowed_bytes_per_second,admission.reserved_bytes);
+    return false;
+}
+bool sdk_graph_running(dataflow_runtime::GraphExecutor& executor,const domain::NumericProcessingGraph& graph,
+        const dataflow_runtime::NumericRuntimeProfile& runtime) {
+    graph_core::PreparedExecution prepared;
+    const graph_core::NumericRuntimeLimits limits{runtime.admission,runtime.resources};
+    return executor.prepare_numeric(graph,limits,prepared)==signal_contracts::Status::ok &&
+        executor.apply(std::move(prepared))==signal_contracts::Status::ok && executor.running();
+}
 int main() {
+    if(!installed_execution_contract())return 6;
     const embedded_support::Profile profile{};
     const auto effective=embedded_support::device_profile(profile);
-    const auto admission=embedded_support::admit(profile,10);
-    if(admission.status!=signal_contracts::Status::ok){std::fprintf(stderr,"SDK admission refused: status=%d frame=%zu wire=%zu required=%llu allowed=%llu reserved=%zu\n",int(admission.status),admission.frame_bytes,admission.wire_bytes,(unsigned long long)admission.required_bytes_per_second,(unsigned long long)admission.allowed_bytes_per_second,admission.reserved_bytes);return 1;}
+    if(!sdk_profile_admitted(profile))return 1;
     auto graph=embedded_support::default_processing_graph(profile,"sdk-source");
     dataflow_runtime::GraphExecutor executor(effective.runtime);
-    graph_core::PreparedExecution prepared;
-    const graph_core::NumericRuntimeLimits limits{effective.runtime.admission,effective.runtime.resources};
-    if(executor.prepare_numeric(graph,limits,prepared)!=signal_contracts::Status::ok ||
-       executor.apply(std::move(prepared))!=signal_contracts::Status::ok || !executor.running())return 2;
+    if(!sdk_graph_running(executor,graph,effective.runtime))return 2;
     const auto processing=sdk_source_frames(executor,profile);if(processing)return processing;
     return sdk_control_session();
 }

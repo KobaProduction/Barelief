@@ -58,6 +58,9 @@ public:
     OwnedDataFrame(const OwnedDataFrame&)=default; OwnedDataFrame& operator=(const OwnedDataFrame&)=default;
     OwnedDataFrame(OwnedDataFrame&&) noexcept=default; OwnedDataFrame& operator=(OwnedDataFrame&&) noexcept=default;
     DataFrameView view() const noexcept;
+    std::size_t retained_payload_capacity() const noexcept {return payload_.reserved_bytes();}
+    std::size_t retained_metadata_capacity() const noexcept {return metadata_.reserved_bytes();}
+    std::size_t retained_metadata_size() const noexcept {return metadata_.bytes().size();}
     OwnedDataFrame with_discontinuity() const noexcept {auto copy=*this;copy.stamp_.discontinuity=true;return copy;}
     explicit operator bool() const noexcept {return bool(payload_) && bool(metadata_);}
 private:

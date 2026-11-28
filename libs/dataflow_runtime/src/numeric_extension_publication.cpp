@@ -24,6 +24,12 @@ Status bind_coordinates(MutableNumericView& view,const std::array<std::span<std:
     }
     return Status::ok;
 }
+void reset_output_publication(MutableNumericView& view,FrameStamp& stamp,std::array<std::size_t,2> actual) noexcept {
+    view.actual=actual;
+    view.coordinates={};
+    stamp={};
+    stamp.available=false;
+}
 }
 Status PreparedNumericExtension::Impl::validate_output_binding(std::size_t i,const State& state) noexcept {
     auto& target=outputs[i];
@@ -31,7 +37,7 @@ Status PreparedNumericExtension::Impl::validate_output_binding(std::size_t i,con
        !NumericOperationBindingAccess::valid_writer(target.coordinates,invocation,i))return Status::incompatible_contract;
     if(target.status!=Status::ok)target.value.actual={std::size_t(output_contracts[i].shape.extents[0].minimum),std::size_t(output_contracts[i].shape.extents[1].minimum)};
     if(!bounded_actual(target,output_contracts[i]))return Status::incompatible_contract;
-    raw_outputs[i].actual=target.value.actual;raw_outputs[i].coordinates={};output_stamps[i]={};output_stamps[i].available=false;
+    reset_output_publication(raw_outputs[i],output_stamps[i],target.value.actual);
     if(target.status!=Status::ok)return Status::ok;
     if(!NumericOperationBindingAccess::extent_matches(target,descriptor->policy))return Status::incompatible_contract;
     return NumericOperationBindingAccess::stamp(target.origin,output_contracts[i].clock,authority,output_stamps[i]);

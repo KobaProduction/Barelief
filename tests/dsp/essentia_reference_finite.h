@@ -5,6 +5,13 @@
 
 namespace essentia_reference {
 inline constexpr std::size_t finite_samples=9*44100+17,finite_capacity=finite_samples+4096;
+inline NumericRuntimeProfile finite_profile() {
+    auto result=profile();
+    // The longer complete batch retains extra dense matrices and in-flight
+    // copies (346,320,661 payload bytes in the finite Degara control).
+    result.resources.maximum.payload_bytes=384*1024*1024;
+    return result;
+}
 inline const ConfiguredProcessingNode& finite_node(const NumericProcessingGraph& g,NodeId id) {
     const auto found=std::find_if(g.nodes.begin(),g.nodes.end(),[=](const auto& node){return node.id==id;});
     check(found!=g.nodes.end(),"finite endpoint exists");return *found;

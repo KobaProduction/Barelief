@@ -9,8 +9,10 @@ is confined to that observer. Algorithm histories retain their own durations.
 
 Configure the desktop `release` preset with
 `-DBARELIEF_RHYTHM_REFERENCE_GUI=ON`, then explicitly build
-`rhythm_reference_runner` and `core_app`. The research target is excluded from
-the ordinary ALL build. The GUI uses the existing single analysis worker.
+`rhythm_reference_runner` and `core_app`. With `BUILD_TESTING`, research executables
+are included in ALL so their registered tests have current binaries; without
+tests, the research target remains an explicit build. The GUI uses the common
+runtime coordinator and the configurable compute pool, default4 workers.
 Its editor uses the selected research admission limits. Local cold CONTROL
 projection has an explicit8MiB envelope and16MiB additional conservative
 ownership reservation; ordinary and remote peer envelopes retain their4MiB

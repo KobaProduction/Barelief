@@ -7,9 +7,9 @@
 namespace dataflow_runtime {
 using graph_core::frames::Stamp;
 using graph_core::frames::Status;
-bool PcmPacketQueue::prepare(std::uint32_t rate,std::size_t samples,std::size_t packets){
+bool PcmPacketQueue::prepare(std::uint32_t rate,std::size_t samples,std::size_t packets,PcmQueueOverflow overflow){
     if(rate<8000 || rate>192000 || !samples || samples>192000 || !packets || packets>4096)return false;
-    samples_.assign(samples,0);packets_.assign(packets,{});rate_=rate;
+    samples_.assign(samples,0);packets_.assign(packets,{});rate_=rate;overflow_policy_=overflow;
     sample_head_=sample_count_=packet_head_=packet_count_=0;
     accepted_=overflow_=dropped_=discontinuities_=sequence_=0;last_={};marker_=false;pending_gap_=true;return true;
 }
@@ -28,17 +28,27 @@ bool PcmPacketQueue::valid_packet(std::span<const float> input,const Stamp& stam
     for(const auto value:input)if(!std::isfinite(value))return false;
     return true;
 }
+namespace {
+bool packet_discontinuous(const Stamp& last,const Stamp& current) noexcept {
+    return current.producer_epoch!=last.producer_epoch || current.generation!=last.generation ||
+        last.sample_count>std::uint64_t(INT64_MAX) || last.sample_begin>INT64_MAX-std::int64_t(last.sample_count) ||
+        current.sample_begin!=last.sample_begin+std::int64_t(last.sample_count);
+}
+}
+Status PcmPacketQueue::drop_packet(std::size_t samples) noexcept {
+    ++overflow_;dropped_+=samples;pending_gap_=true;return Status::exhausted;
+}
 Status PcmPacketQueue::push(std::span<const float> input,const Stamp& stamp) noexcept {
     if(!valid_packet(input,stamp))return Status::invalid_argument;
     if(marker_ && stamp.producer_epoch==last_.producer_epoch && stamp.generation==last_.generation && stamp.sequence<=last_.sequence)return Status::would_block;
-    const bool gap=pending_gap_ || stamp.discontinuity || (marker_ && (stamp.producer_epoch!=last_.producer_epoch || stamp.generation!=last_.generation ||
-        last_.sample_count>std::uint64_t(INT64_MAX) || last_.sample_begin>INT64_MAX-std::int64_t(last_.sample_count) || stamp.sample_begin!=last_.sample_begin+std::int64_t(last_.sample_count)));
-    // Overflow rejects the incoming packet atomically and declares a gap. The
-    // next accepted packet starts a clean queue rather than emitting stale PCM.
-    if(input.size()>samples_.size() || (!gap && (input.size()>samples_.size()-sample_count_ || packet_count_==packets_.size()))){
-        ++overflow_;dropped_+=input.size();pending_gap_=true;return Status::exhausted;
-    }
-    if(gap){dropped_+=sample_count_;sample_head_=sample_count_=packet_head_=packet_count_=0;++discontinuities_;}
+    const bool gap=pending_gap_ || stamp.discontinuity || (marker_ && packet_discontinuous(last_,stamp));
+    // A physical capture queue preserves already owned packets across loss.
+    // Other callers can start a fresh queue at a discontinuity.
+    const bool reset=gap && overflow_policy_==PcmQueueOverflow::ResetOnNextArrival;
+    if(input.size()>samples_.size() || (!reset && (input.size()>samples_.size()-sample_count_ || packet_count_==packets_.size())))
+        return drop_packet(input.size());
+    if(reset)clear();
+    if(gap)++discontinuities_;
     return retain_packet(input,stamp,gap);
 }
 void PcmPacketQueue::publish_stamp(const Packet& packet,std::size_t count,Stamp& stamp) noexcept {
@@ -61,6 +71,9 @@ Status PcmPacketQueue::pop(std::span<float> output,std::size_t& written,Stamp& s
     written=0;if(!rate_ || output.empty())return Status::invalid_argument;if(!packet_count_)return Status::would_block;
     if(sequence_==UINT64_MAX)return Status::overflow;
     written=pop_packet(output,packets_[packet_head_],stamp);return Status::ok;
+}
+bool PcmPacketQueue::front_discontinuity() const noexcept {
+    return packet_count_ && packets_[packet_head_].stamp.discontinuity && !packets_[packet_head_].consumed;
 }
 PcmPacketQueueStats PcmPacketQueue::stats() const noexcept {return {sample_count_,packet_count_,samples_.size(),packets_.size(),accepted_,overflow_,dropped_,discontinuities_};}
 std::size_t PcmPacketQueue::storage_bytes(std::size_t samples,std::size_t packets) noexcept {

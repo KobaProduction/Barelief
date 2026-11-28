@@ -38,7 +38,11 @@ NumericProcessingGraph mixer_graph(bool spectral=false,MixerMode mode=MixerMode:
 ConfiguredProcessingNode& node(NumericProcessingGraph& g,NodeId id){auto at=std::find_if(g.nodes.begin(),g.nodes.end(),[&](const auto& n){return n.id==id;});require(at!=g.nodes.end(),"fixture node exists");return *at;}
 struct Running {
  std::shared_ptr<const PreparedGraph> plan;std::unique_ptr<RuntimeContext> state;
- explicit Running(const NumericProcessingGraph& g,NumericRuntimeProfile p=profile()){require(PreparedGraph::prepare_numeric(g,p,plan,state)==Status::ok,"prepare independent graph");}
+ explicit Running(const NumericProcessingGraph& g,NumericRuntimeProfile p=profile()){
+  const auto status=PreparedGraph::prepare_numeric(g,p,plan,state);
+  if(status!=Status::ok)std::fprintf(stderr,"prepare independent graph status=%u nodes=%zu first_kind=%s\n",unsigned(status),g.nodes.size(),g.nodes.empty()?"":g.nodes.front().kind.c_str());
+  require(status==Status::ok,"prepare independent graph");
+ }
  void replace(const NumericProcessingGraph& g){std::shared_ptr<const PreparedGraph> next;std::unique_ptr<RuntimeContext> context;require(PreparedGraph::prepare_numeric(g,profile(),next,context,plan.get(),state.get())==Status::ok,"prepare compatible replacement");plan=std::move(next);state=std::move(context);}
 };
 struct Observation {
@@ -92,7 +96,7 @@ void internal_generator_oracles(){
  require(allocations==before,"internal generator timeline remains allocation-free");
  require(first.calls==1 && first.count==256,"unbound generator emits without separate clock node");
  for(std::size_t i=0;i<first.count;++i)near(first.values[i],2*std::sin(tau*1000*i/48000.),"internal timeline sine oracle");
- require(r.plan->process_clock(1,event,*r.state,{},first.callbacks())==Status::would_block,"duplicate internal tick refused");
+ require(r.plan->process_clock(1,event,*r.state,{},first.callbacks())==Status::invalid_argument,"duplicate internal tick rejected without retrying an accepted event");
  require(r.plan->process_clock(1,tick(256,256,2),*r.state,{},other.callbacks())==Status::ok,"generator sync output drives second generator");
  require(other.calls==1 && other.count==256,"explicitly synchronized generator receives internal source time");
  for(std::size_t i=0;i<other.count;++i)near(other.values[i],2*std::sin(tau*1000*(256+i)/48000.),"synchronized generator shares sample positions");
@@ -150,7 +154,7 @@ void rejection_preserves_working_graph(){
 
  struct FakeTime {
   std::uint64_t elapsed=0,delivery_delay=0;
-  static std::uint64_t read(void* p) noexcept {auto& t=*static_cast<FakeTime*>(p);const auto current=t.elapsed;t.elapsed+=3000000;return current;}
+  static std::uint64_t read(void* p) noexcept {auto& t=*static_cast<FakeTime*>(p);const auto current=t.elapsed;t.elapsed+=9000000;return current;}
   static void delivery(void* p,const NumericPortFrameView&){auto& t=*static_cast<FakeTime*>(p);t.elapsed+=t.delivery_delay;}
  };
 NumericProcessingGraph stats_graph(std::uint64_t rate,bool deep){

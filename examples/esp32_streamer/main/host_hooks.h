@@ -20,6 +20,9 @@ void streamer_host_release_socket(int descriptor);
 // and notify a task; no graph processing, allocation or transport in an ISR.
 // Enable STREAMER_EXTERNAL_PCM to select this hook. Default would_block waits
 // for device firmware; preserve metadata/source clock explicitly.
+// During cutover the hook is not called. The host owns queued capture and must
+// mark the next delivered packet discontinuous if its queue dropped samples.
+// The hook runs under the acquisition lock and must not wait for graph control.
 graph_core::frames::Status streamer_host_read_pcm(graph_core::frames::View *frame);
 // Transport task telemetry hook, at most once per second. Measured cumulative
 // processing elapsed microseconds and maximum invocation duration; no inferred CPU %.

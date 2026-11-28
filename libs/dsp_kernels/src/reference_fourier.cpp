@@ -97,6 +97,8 @@ private:
 };
 class PocketFftReferenceFactory final:public FourierBackendFactory {
 public:
+    std::size_t execution_participants() const noexcept override {return 1;}
+    bool execution_any_worker() const noexcept override {return true;}
     const char* id() const noexcept override {return "pocketfft-fftpack-f64";}
     bool query(FourierBackendRequest,FourierBackendResources&) const noexcept override {return false;}
     std::unique_ptr<FourierBackend> prepare(FourierBackendRequest) const override {return {};}

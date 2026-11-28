@@ -309,6 +309,14 @@ void raw_bandwidth(const es::Profile& profile,const NumericProcessingGraph& raw)
     const auto retagged_budget=es::graph_link_admission(profile,retagged_raw,4096);
     CHECK(retagged_budget.status==Status::ok && retagged_budget.required_bytes_per_second==raw_budget.required_bytes_per_second);
 }
+void link_does_not_admit_multiple_network_source_lanes(const es::Profile& profile,const NumericProcessingGraph& raw) {
+    auto network=raw;
+    auto& source=network.nodes.front();source.kind="NetworkInput";
+    CHECK(es::graph_link_admission(profile,network,4096).status==Status::ok);
+    auto extra=source.outputs.front();extra.id=1;
+    source.outputs.insert(source.outputs.begin()+1,std::move(extra));
+    CHECK(es::graph_link_admission(profile,network,4096).status==Status::incompatible_contract);
+}
 NumericProcessingGraph spectral_wire_graph(const es::Profile& profile) {
     auto spectral=fft_graph(512);
     CHECK(es::graph_link_admission(profile,spectral,4096).status==Status::ok);
@@ -351,6 +359,7 @@ void graph_bandwidth() {
     es::Profile profile;profile.memory_bytes=2*1024*1024;profile.task_stack_bytes=1024*1024;
     const auto raw=es::default_processing_graph(profile,"source");
     raw_bandwidth(profile,raw);
+    link_does_not_admit_multiple_network_source_lanes(profile,raw);
     spectral_bandwidth(profile);
     sink_bandwidth(profile,raw);
 }

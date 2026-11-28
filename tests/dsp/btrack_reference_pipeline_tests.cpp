@@ -23,6 +23,7 @@
 #include <fstream>
 #include <limits>
 #include <new>
+#include <utility>
 
 namespace {
 using namespace domain;using namespace signal_contracts;using namespace dataflow_runtime;
@@ -36,6 +37,7 @@ NumericRuntimeProfile profile(bool sinc=true){
     std::shared_ptr<const dsp_kernels::ResamplerBackendFactory> backend;
     if(sinc)backend={&desktop_resampling::sinc_backend_factory(),[](const auto*){}};
     result.fourier_backend={&desktop_fourier::kiss_backend_factory(),[](const auto*){}};
+    result.analysis_frame_node=3;
     return rhythm_graph_adapters::with_reference_operations(std::move(result),{},std::move(backend));
 }
 OwnedProcessingContract own(const NumericContract& contract){
@@ -96,6 +98,32 @@ struct Trace {
         if(id==34 && port==7)copy(value,std::span(probabilities).subspan(step*41,41));
     }
 };
+struct CapturedStage {
+    NodeId node=0;
+    PortId port=0;
+    std::uint64_t ticket=0;
+    NumericContract contract;
+    PlaneLayout plane;
+    std::array<std::size_t,2> extent{};
+    alignas(8) std::array<std::byte,8192> bytes{};
+    NumericView view() const {return {&contract,bytes,std::span(&plane,1),extent};}
+    void capture(const NumericPortFrameView& event) {
+        node=event.identity.node;port=event.identity.port;ticket=event.causal_ticket;
+        const auto& source=std::get<NumericView>(event.frame.payload);
+        contract=*source.contract;extent=source.actual;
+        std::size_t width=0;check(storage_width(contract,width)==Status::ok,"bounded diagnostic representation");
+        const auto stride=std::max(width,std::size_t(contract.representation.alignment));
+        check(contract.channel_order.size()==1 && extent[1]==1 && extent[0]<=bytes.size()/stride,
+            "bounded per-hop diagnostic payload");
+        plane={0,{stride,0}};
+        MutableNumericView target{&contract,bytes,std::span(&plane,1),extent};
+        for(std::size_t row=0;row<extent[0];++row) {
+            std::uint64_t value=0;const ElementIndex index{0,row,0};
+            check(load_bits(source,index,contract.dtype,value)==Status::ok && store_bits(target,index,contract.dtype,value)==Status::ok,
+                "capture exact independent-oracle input bits");
+        }
+    }
+};
 struct Observer {
     r::PreparedCombTempoTransition tempo;
     r::PreparedBeatPrediction prediction;
@@ -106,6 +134,11 @@ struct Observer {
     std::array<float,512> threshold{},acf{},resampled{};
     Trace trace;
     std::size_t hops=0,decisions=0,beats=0,markers=0;
+    // Sixteen hops per accepted 8192-sample packet, at most 32 observed
+    // publications per hop. Storage is acquired before processing.
+    static constexpr std::size_t pending_capacity=16*32;
+    std::vector<CapturedStage> pending=std::vector<CapturedStage>(pending_capacity);
+    std::size_t pending_count=0,captured_hops=0;
     bool allow_markers=false;
     explicit Observer(std::size_t count):trace(count){
         check(tempo.prepare(512) && prediction.prepare(512,43,5,.9f) && history.prepare(512),"prepare independent atomic state");
@@ -155,12 +188,30 @@ struct Observer {
         if(id==34)decision(port,value);
     }
     void observe(const NumericPortFrameView& event){
-        if(allow_markers && !hops && event.status==Status::unavailable){++markers;return;}
-        check(event.status==Status::ok,"every graph stage available");const auto& value=std::get<NumericView>(event.frame.payload);
-        const auto id=event.identity.node;const auto port=event.identity.port;
+        if(allow_markers && !captured_hops && event.status==Status::unavailable){++markers;return;}
+        check(event.status==Status::ok,"every graph stage available");
+        const auto id=event.identity.node;
+        constexpr std::array observed{3,26,30,31,32,33,34,70,83,85};
+        if(std::ranges::find(observed,id)==observed.end())return;
+        check(pending_count<pending.size() && event.causal_ticket,"bounded causally identified observer input");
+        pending[pending_count++].capture(event);
+        if(id==3)++captured_hops;
+    }
+    void replay(const CapturedStage& captured) {
+        const auto value=captured.view();const auto id=captured.node;const auto port=captured.port;
         if(id==3)hop(value);
         if(id==26 || (id>=30 && id<=34) || id==85){check(hops && hops<=trace.onset.size(),"bounded trace");trace.capture(id,port,value,hops-1);}
         stage(id,port,value);
+    }
+    void flush() {
+        std::array<std::size_t,pending_capacity> indexes;
+        const auto order=std::span(indexes).first(pending_count);
+        for(std::size_t at=0;at<order.size();++at)order[at]=at;
+        std::ranges::sort(order,[&](std::size_t left,std::size_t right){
+            return std::pair{pending[left].ticket,left}<std::pair{pending[right].ticket,right};
+        });
+        for(const auto index:order)replay(pending[index]);
+        pending_count=0;
     }
     static void output(void* user,const NumericPortFrameView& event){static_cast<Observer*>(user)->observe(event);}
 };
@@ -182,6 +233,7 @@ void feed(const NumericProcessingGraph& source,const PreparedGraph& plan,Runtime
         stamp.sample_begin=std::int64_t(at);stamp.sample_count=512;stamp.timestamp_ticks=std::int64_t(at);
         const auto frame=numeric_test_builders::frame(stamp,contract,std::as_bytes(pcm.subspan(at,512)),std::span(&plane,1),{512,1});
         check(plan.process_numeric_ports(1,0,frame,state,{},NumericRuntimeCallbacks{Observer::output,nullptr,nullptr,&observer})==Status::ok,"feed source");
+        observer.flush();
     }
     check(allocations==before,"all graph stages and reference processing allocate no C++ heap");
 }
@@ -209,7 +261,7 @@ void feed_chunks(const NumericProcessingGraph& source,const PreparedGraph& plan,
         const auto status=plan.process_numeric_ports(1,0,frame,state,{},NumericRuntimeCallbacks{Observer::output,nullptr,nullptr,&observer});
         if(status!=Status::ok)std::fprintf(stderr,"BTrack chunk status=%u epoch=%llu offset=%zu count=%zu hops=%zu decisions=%zu\n",
             unsigned(status),(unsigned long long)epoch,at,count,observer.hops,observer.decisions);
-        check(status==Status::ok,"feed partition or new epoch");at+=count;
+        check(status==Status::ok,"feed partition or new epoch");observer.flush();at+=count;
     }
     check(allocations==before,"partition/reset path has no C++ heap allocation");
 }

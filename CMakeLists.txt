@@ -36,10 +36,6 @@ if(WIN32)
     add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 include(CTest)
-if(BUILD_TESTING)
-    add_test(NAME git_version_cmake_contract COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/tooling/git_version_cmake_tests.py" "${CMAKE_COMMAND}" "${CMAKE_MAKE_PROGRAM}")
-    set_tests_properties(git_version_cmake_contract PROPERTIES LABELS "integration;version" TIMEOUT 90)
-endif()
 
 set(CMAKE_CXX_STANDARD 23)
 

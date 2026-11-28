@@ -1,4 +1,5 @@
 #include <embedded_support/profile.h>
+#include <domain/processing_contracts.h>
 #include <graph_core/data_exchange.h>
 #include <graph_core/detail/frame_bridge.h>
 #include <bdsp_protocol/stream_codec.h>
@@ -270,9 +271,9 @@ void collect_upstream(std::int32_t output,std::array<bool,512>& upstream) const 
     }
     Status check_source(const domain::ConfiguredProcessingNode& node) noexcept {
         ++sources;
-        if(node.outputs.empty() || (node.kind!="NetworkInput" && node.outputs.size()!=1))
-            return Status::incompatible_contract;
-        const auto contract=node.outputs.front().contract.view();
+        const auto outputs=node.kind=="NetworkInput"?domain::data_outputs(node):std::span<const domain::ProcessingPort>(node.outputs);
+        if(outputs.size()!=1)return Status::incompatible_contract;
+        const auto contract=outputs.front().contract.view();
         const auto* numeric=std::get_if<signal_contracts::NumericContract>(&contract);
         if(!numeric || numeric->clock.sample_rate!=profile.sample_rate ||
            numeric->shape.rank!=signal_contracts::Rank::Vector ||

@@ -28,7 +28,7 @@ void CsvFile::open_binary(const QString& path) {
     require(bool(file_),"Cannot open replay CSV");
 }
 bool CsvFile::flush() noexcept {return file_ && std::fflush(file_.get())==0;}
-void Observations::open(const QString& directory,unsigned frame_rate,bool reference_trace) {
+void Observations::open(const QString& directory,unsigned frame_rate,bool reference_trace,std::size_t maximum_windows) {
     QDir dir(directory);
     require(!dir.exists() || dir.entryList(QDir::AllEntries|QDir::Hidden|QDir::System|QDir::NoDotAndDotDot).empty(),"Replay output directory must be empty");
     require(QDir().mkpath(directory),"Cannot create replay output directory");
@@ -41,9 +41,10 @@ void Observations::open(const QString& directory,unsigned frame_rate,bool refere
     phase_file_.open(dir.filePath("fourier_phases.csv"),"window,frame,t_obs,filled,bin,hz,phase_rad");
     correlation_file_.open(dir.filePath("correlations.csv"),"window,frame,t_obs,filled,lag,seconds,coefficient");
     tempo_evidence_.open(dir.filePath("tempo_candidates.csv"),frame_rate);
-    reference_.open(directory,reference_trace);
+    reference_.open(directory,reference_trace,maximum_windows);
     prepare_probes();
 }
+void Observations::finish_packet() {check();reference_.finish_packet();}
 void Observations::prepare_probes() {
     probes_[0].configure("full_float",15,2048);
     probes_[1].configure("compact_float",1007,96);

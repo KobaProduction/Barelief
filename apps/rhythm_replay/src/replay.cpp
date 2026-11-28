@@ -1,6 +1,8 @@
 #include "support.h"
 #include "beat_comparison.h"
 #include <desktop/numeric_dsp_profile.h>
+#include <desktop/offline_execution.h>
+#include <dataflow_runtime/numeric_operation.h>
 #include <offline/audio_decoder.h>
 #include <desktop/numeric_source_format.h>
 #include <desktop/numeric_project_document.h>
@@ -39,6 +41,7 @@ NumericRuntimeProfile replay_profile() {
 void require_status(Status status,const char* operation) {
     if(status!=Status::ok)throw std::runtime_error(std::string(operation)+": status "+std::to_string(unsigned(status)));
 }
+void require_status(graph_core::frames::Status status,const char* operation) {require_status(Status(status),operation);}
 void save_bytes(const QString& path,const QByteArray& content) {
     QSaveFile file(path);require(file.open(QIODevice::WriteOnly),"Cannot open replay artifact");
     require(file.write(content)==content.size() && file.commit(),"Cannot commit replay artifact");
@@ -179,6 +182,7 @@ class Session {
     Result result_;
     desktop_analysis::offline::AudioDecoder decoder_;
     NumericRuntimeProfile profile_=replay_profile();
+    desktop::OfflineWorkers workers_;
     std::shared_ptr<const PreparedGraph> plan_;
     std::unique_ptr<RuntimeContext> state_;
     domain::OwnedProcessingContract source_;
@@ -231,13 +235,16 @@ class Session {
         buffer_.resize(source_capacity_);
     }
     void prepare() {
+        profile_.ready_task_executor=workers_.executor();profile_.ready_task_workers=options_.compute_workers;
+        profile_.ready_task_slots=std::max(profile_.ready_task_slots,std::size_t(options_.compute_workers));
+        require(numeric_operation_add_bytes(profile_.resources.retained_working_bytes,workers_.reserved_bytes()),"Replay worker reservation overflow");
         validate_options(options_);QString error;
         if(!decoder_.open(options_.input,error,application::frequency_analysis::ChannelPolicy::Mean))throw std::runtime_error(error.toStdString());
         result_.source_rate=decoder_.sample_rate();input_sha_=hash_file(options_.input);
         prepare_source_storage();
         if(options_.beat_graph==BeatGraph::Replay){
             prepare_graph();
-            observations_.open(options_.output_directory,options_.analysis_rate,options_.reference_trace);
+            observations_.open(options_.output_directory,options_.analysis_rate,options_.reference_trace,profile_.max_windows_per_ingress);
         } else prepare_beat_graph();
         save_bytes(QDir(options_.output_directory).filePath("graph.json"),graph_json_);
     }
@@ -255,8 +262,9 @@ class Session {
         }
         beat_->begin_packet(double(result_.input_samples+count)/result_.source_rate);
         const auto start=monotonic_time(nullptr);
-        const auto status=plan_->process_numeric_ports(beat_->source(),{stamp(count),view},*state_,{},
-            {detail::BeatComparison::receive,nullptr,nullptr,&*beat_});
+        const NumericRuntimeCallbacks callbacks{detail::BeatComparison::receive,nullptr,nullptr,&*beat_};
+        const auto input_stamp=stamp(count);
+        const auto status=Status(workers_.submit(*plan_,*state_,callbacks,[&]{return plan_->process_numeric_ports(beat_->source(),{input_stamp,view},*state_,{},callbacks);}));
         beat_->finish_packet(double(monotonic_time(nullptr)-start)/1000);
         require_status(status,"Beat comparison ingress");gap_=false;
     }
@@ -274,14 +282,19 @@ class Session {
     }
     void process_replay(std::size_t count,const NumericView& view) {
         observations_.available_at(double(result_.input_samples+count)/result_.source_rate);
-        const auto status=plan_->process_numeric_ports(13,{stamp(count),view},*state_,{}, {detail::Observations::receive,nullptr,nullptr,&observations_});
-        observations_.check();
+        const NumericRuntimeCallbacks callbacks{detail::Observations::receive,nullptr,nullptr,&observations_};
+        const auto input_stamp=stamp(count);
+        const auto status=Status(workers_.submit(*plan_,*state_,callbacks,[&]{return plan_->process_numeric_ports(13,{input_stamp,view},*state_,{},callbacks);}));
+        require_status(workers_.drain(*plan_,*state_,callbacks),"Replay committed ingress before cadence inspection");
+        observations_.finish_packet();
         if(status!=Status::ok)throw std::runtime_error("Replay ingress sample "+std::to_string(result_.input_samples)+" count "+std::to_string(count)+" status "+std::to_string(unsigned(status)));
     }
     void emit_cadence(const MixerInputStats& queued) {
         const auto hop=cadence_.hop();
-        require_status(plan_->process_clock(rhythm_replay_graph::pcm_clock,cadence_.tick(),*state_,{},
-            {detail::Observations::receive,nullptr,nullptr,&observations_}),"Replay PCM cadence tick");
+        const NumericRuntimeCallbacks callbacks{detail::Observations::receive,nullptr,nullptr,&observations_};
+        const auto tick=cadence_.tick();
+        require_status(workers_.submit(*plan_,*state_,callbacks,[&]{return plan_->process_clock(rhythm_replay_graph::pcm_clock,tick,*state_,{},callbacks);}),"Replay PCM cadence tick");
+        require_status(workers_.drain(*plan_,*state_,callbacks),"Replay committed cadence before queue inspection");
         observations_.check();
         const auto after=cadence_.queue(*plan_,*state_);
         require(queued.depth>=hop && after.depth==queued.depth-hop,"Replay PCM cadence consumption differs");
@@ -319,6 +332,9 @@ class Session {
         return summary;
     }
     void finish() {
+        const NumericRuntimeCallbacks callbacks=beat_?NumericRuntimeCallbacks{detail::BeatComparison::receive,nullptr,nullptr,&*beat_}:
+            NumericRuntimeCallbacks{detail::Observations::receive,nullptr,nullptr,&observations_};
+        require_status(workers_.drain(*plan_,*state_,callbacks),"Replay EOF accepted work drain");
         auto summary=finish_observations();summary["input"]=QFileInfo(options_.input).absoluteFilePath();
         summary["input_sha256"]=QString::fromLatin1(input_sha_);summary["input_samples"]=double(result_.input_samples);
         summary["source_rate"]=int(result_.source_rate);
@@ -329,7 +345,8 @@ class Session {
         result_.success=true;
     }
 public:
-    explicit Session(const Options& options,const SpectrumBeatReplay* spectrum=nullptr):options_(options),spectrum_(spectrum){}
+    explicit Session(const Options& options,const SpectrumBeatReplay* spectrum=nullptr):options_(options),spectrum_(spectrum),workers_(options.compute_workers){}
+    ~Session(){workers_.stop();}
     Result run(){prepare();read_stream();finish();return result_;}
 };
 }

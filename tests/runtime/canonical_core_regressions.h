@@ -116,7 +116,9 @@ inline void reject_mixer_metadata(const NumericProcessingGraph& g,const NumericC
  for(int mutation=0;mutation<4;++mutation){auto bad=g;node(bad,5).outputs[0].contract=own(mixer_metadata_drift(mono,mutation));ResolvedProcessingNode resolved;check(!resolve_processing_node(node(bad,5),profile().admission,resolved),"Mixer real metadata drift rejected");}
 }
 inline void check_extreme_payload(const Collected& c){for(std::size_t j=0;j<256;++j)check(c.data[j]==std::numeric_limits<float>::max(),"Mean/RMS FLT_MAX oracle");}
-inline void extreme_mixer_mode(NumericProcessingGraph& g,const NumericContract& mono,MixerMode mode,std::span<const float> data,const PlaneLayout& plane){std::get<MixerProcessingParameters>(node(g,5).parameters).mode=mode;GraphExecutor e(profile());graph_core::PreparedExecution prepared;prepare(e,g,prepared);check(e.apply(std::move(prepared))==Status::ok,"extreme Mixer Apply");Collected c;c.target=5;FrameStamp stamp;stamp.sequence=stamp.source_sequence=1;stamp.sample_count=800;stamp.has_sample_interval=true;
+inline void extreme_mixer_mode(NumericProcessingGraph& g,const NumericContract& mono,MixerMode mode,std::span<const float> data,const PlaneLayout& plane){std::get<MixerProcessingParameters>(node(g,5).parameters).mode=mode;
+  auto settings=profile();settings.max_windows_per_ingress=1;
+  GraphExecutor e(settings);graph_core::PreparedExecution prepared;prepare(e,g,prepared);check(e.apply(std::move(prepared))==Status::ok,"extreme Mixer Apply");Collected c;c.target=5;FrameStamp stamp;stamp.sequence=stamp.source_sequence=1;stamp.sample_count=800;stamp.has_sample_interval=true;
   const auto before=allocations;auto frame=DataFrameView{stamp,NumericView{&mono,std::as_bytes(std::span(data)),std::span(&plane,1),{256,1},{},{}}};
   check(e.process_numeric_ports(1,frame,{},{collect,nullptr,nullptr,&c})==Status::ok&&e.process_numeric_ports(13,frame,{},{collect,nullptr,nullptr,&c})==Status::ok&&c.count==0,"Mixer inputs queue without hidden output clock");
   check(e.process_clock(16,stamp,{},{collect,nullptr,nullptr,&c})==Status::ok&&c.count==1&&allocations==before,"clocked extreme Mixer success/noalloc");check_extreme_payload(c);
@@ -252,7 +254,22 @@ inline void wide_clock_and_expansion_bounds(){auto g=short_window();node(g,1).ki
 }
 inline void detached_initial(GraphExecutor& e,GraphExecutor& foreign,const NumericProcessingGraph& g,graph_core::PreparedExecution& pending,const NumericRuntimeProfile& p){auto empty=e.snapshot_preparation_base();check(e.prepare_numeric_detached(g,{p.admission,p.resources},empty,pending)==Status::ok,"detached empty Prepare");check(foreign.register_prepared(pending,empty)==Status::invalid_argument&&bool(pending),"foreign detached registration refused atomically");check(e.register_prepared(pending,empty)==Status::ok&&e.apply(std::move(pending))==Status::ok,"detached owner Apply");
 }
-inline void detached_refresh(GraphExecutor& e,NumericProcessingGraph& g,graph_core::PreparedExecution& pending,const NumericRuntimeProfile& p){ Pcm pcm(g);Collected out;out.target=6;check(pcm.send(e,1600,out)==Status::ok,"detached base accumulation");auto base=e.snapshot_preparation_base();node(g,9).enabled=false;check(e.prepare_numeric_detached(g,{p.admission,p.resources},base,pending)==Status::ok,"owning detached snapshot preparation");check(pcm.send(e,1600,out)==Status::ok,"processing continues after detached snapshot");const auto latest=rows(e);check(e.register_prepared(pending,base)==Status::ok&&e.apply(std::move(pending))==Status::ok&&rows(e)==latest,"detached Apply refreshes latest compatible history");
+inline void detached_refresh(GraphExecutor& e,NumericProcessingGraph& g,graph_core::PreparedExecution& pending,const NumericRuntimeProfile& p){
+ Pcm pcm(g);Collected out;out.target=6;
+ check(pcm.send(e,1600,out)==Status::ok,"detached base accumulation");
+ const auto earlier=rows(e);
+ {
+  auto base=e.snapshot_preparation_base();node(g,9).enabled=false;
+  check(e.prepare_numeric_detached(g,{p.admission,p.resources},base,pending)==Status::ok,"owning detached snapshot preparation");
+  check(pcm.send(e,1600,out)==Status::ok,"processing continues after detached snapshot");
+  check(e.register_prepared(pending,base)==Status::ok,"register the prepared candidate from the completed cold snapshot");
+ }
+ const auto latest=rows(e);
+ check(latest>earlier,"live History advanced while the detached candidate used its earlier snapshot");
+ const auto expected=history_oracle(e);
+ check(e.apply(std::move(pending))==Status::ok,"detached Apply refreshes the stale candidate within the peak budget");
+ check(rows(e)==latest,"detached Apply retains the latest compatible History count");
+ compare_retained_history(e,expected);
 }
 inline void detached_stale(GraphExecutor& e,const NumericProcessingGraph& g,graph_core::PreparedExecution& pending,const NumericRuntimeProfile& p){ auto stale=e.snapshot_preparation_base();graph_core::PreparedExecution old;check(e.prepare_numeric_detached(g,{p.admission,p.resources},stale,old)==Status::ok,"stale candidate prepared");prepare(e,g,pending);check(e.apply(std::move(pending))==Status::ok,"intervening owner Apply");check(e.register_prepared(old,stale)==Status::would_block&&bool(old)&&e.running(),"stale detached base refused without consumption");
 }

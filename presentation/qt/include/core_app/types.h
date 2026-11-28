@@ -8,6 +8,7 @@
 #include "barelief/camera_controls.h"
 
 #include "pipeline/engine_models.h"
+#include <application/compute_settings.h>
 
 
 using node_delegate_model_registry_t = std::shared_ptr<QtNodes::NodeDelegateModelRegistry>;
@@ -31,6 +32,7 @@ struct UIApplicationConfig {
     QJsonObject editor_view;
     bool show_data_flow = true;
     bool pipeline_auto_apply = true;
+    unsigned compute_workers = pipeline::DefaultComputeWorkers;
     bool show_fps = true;
     QJsonArray pipeline_presets;
     QJsonObject camera;

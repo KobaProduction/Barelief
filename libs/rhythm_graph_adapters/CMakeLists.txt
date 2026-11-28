@@ -1,5 +1,6 @@
 # Optional AGPL composition. Main application and SDK do not link/install it.
 add_library(rhythm_graph_adapters STATIC
+    src/execution_policy.cpp
     src/host_providers.cpp
     src/preset_geometry.cpp
     src/preset_stage.cpp

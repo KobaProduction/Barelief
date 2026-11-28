@@ -1957,6 +1957,60 @@ NumericDocumentResult validate_preset_replacement(const Source& source,Handle ar
 }
 }
 namespace {
+struct SettingsDecimal {
+    std::size_t digits=0,fraction=0,trailing=0;
+    unsigned head=0;
+    bool point=false;
+};
+void settings_decimal_digit(SettingsDecimal& value,char digit) {
+    if(digit=='.'){value.point=true;return;}
+    if(value.point)++value.fraction;
+    if(!value.digits && digit=='0')return;
+    if(value.digits<2)value.head=value.head*10+unsigned(digit-'0');
+    ++value.digits;value.trailing=digit=='0'?value.trailing+1:0;
+}
+std::int64_t settings_decimal_exponent(std::string_view text,std::int64_t cap) {
+    const bool negative=text.starts_with('-');
+    if(text.starts_with('-') || text.starts_with('+'))text.remove_prefix(1);
+    std::int64_t exponent=0;
+    for(const auto digit:text)exponent=std::min(cap,exponent*10+(digit-'0'));
+    return negative?-exponent:exponent;
+}
+std::int64_t settings_decimal_scale(std::string_view token,std::size_t split,const SettingsDecimal& value) {
+    // A larger exponent cannot cancel this token's finite mantissa into 1..16.
+    const auto cap=std::int64_t(std::min(token.size(),std::size_t(std::numeric_limits<std::int64_t>::max()/16)))+3;
+    const auto exponent=split==std::string_view::npos?0:settings_decimal_exponent(token.substr(split+1),cap);
+    return exponent-std::int64_t(value.fraction)+std::int64_t(value.trailing);
+}
+bool valid_compute_decimal(SettingsDecimal value,std::string_view token,std::size_t split) {
+    const auto significant=value.digits-value.trailing;
+    if(!significant || significant>2)return false;
+    if(significant==1 && value.digits>1)value.head/=10;
+    const auto scale=settings_decimal_scale(token,split,value);
+    if(scale==1 && significant==1)value.head*=10;
+    else if(scale!=0)return false;
+    return value.head>=1 && value.head<=16;
+}
+bool exact_compute_count(std::string_view token) {
+    if(token.empty() || token.front()=='-')return false;
+    const auto split=token.find_first_of("eE");
+    SettingsDecimal value;
+    for(const auto digit:token.substr(0,split))settings_decimal_digit(value,digit);
+    return valid_compute_decimal(value,token,split);
+}
+NumericDocumentResult validate_compute_setting(const Source& source) {
+    Handle ui,workers;
+    auto found=find_unique_member(source,source.root(),"ui",ui);
+    if(found.code==Error::AmbiguousKey)return source_error(found,"ui");
+    if(!ui.source)return {};
+    found=find_unique_member(source,ui,"compute_workers",workers);
+    if(found.code==Error::AmbiguousKey)return source_error(found,"ui.compute_workers");
+    if(!workers.source)return {};
+    const auto value=node(source,workers);
+    if(value.kind!=NodeKind::Number || !exact_compute_count(value.raw))
+        return failure("Compute worker count must be an integer1..16","ui.compute_workers");
+    return {};
+}
 NumericDocumentResult application_settings_section(const Source& source,const char* key,QJsonObject& out) {
     Handle handle;
     const auto found=find_unique_member(source,source.root(),key,handle);
@@ -1979,6 +2033,7 @@ NumericDocumentResult read_numeric_application_settings(const NumericProjectDocu
     std::uint32_t schema=0;
     auto result=check_project(NumericProjectSourceAccess::source(source),schema);
     if(!result)return result;
+    result=validate_compute_setting(NumericProjectSourceAccess::source(source));if(!result)return result;
     QJsonObject candidate;
     for(auto key:{"core","ui","wled_ar_server"}) {
         result=application_settings_section(NumericProjectSourceAccess::source(source),key,candidate);

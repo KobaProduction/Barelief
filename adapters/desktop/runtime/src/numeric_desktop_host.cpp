@@ -9,20 +9,25 @@
 #include <QThread>
 #include <QPointer>
 #include <QElapsedTimer>
+#include <QTimer>
+#include <QSemaphore>
 #include <QUuid>
 #include <mutex>
 #include <algorithm>
 #include <atomic>
+#include <stdexcept>
 namespace pipeline {
 struct NumericDesktopHost::Impl {
  desktop::ProcessingTimerPolicy timer_policy;
- NumericDesktopHost& owner;QThread thread;QObject* worker=new QObject;
+ NumericDesktopHost& owner;QThread thread;QPointer<QObject> worker=new QObject;QSemaphore started;
  std::unique_ptr<EnginePort> endpoint;NumericEngine* local=nullptr;
  NumericRoutingAdapter* routing=nullptr;std::unique_ptr<AggregatorClient> registry;
  std::unique_ptr<NumericControlServer> server;
  mutable std::mutex mutex;EngineSnapshot cache;QString cached_network_warning;bool pending=false,retired=false,snapshot_dirty=true;
  struct SubmittedRequest {quint64 endpoint_id=0,public_id=0;};
  std::size_t outstanding=0;std::array<SubmittedRequest,128> submitted{};quint64 next_public_id=0;
+ struct ComputeCompletion {quint64 id=0;std::function<void(const EngineReply&)> callback;};
+ std::array<ComputeCompletion,128> compute_completions;
  std::uint64_t data_generation=0;
  std::atomic<PortDeliveryMode> delivery_mode{PortDeliveryMode::Unsupported};
  NumericDeliveryMailbox<EngineReply,128> replies;
@@ -41,14 +46,21 @@ struct NumericDesktopHost::Impl {
  std::vector<ResumeBaseline> resumed_ordinals;
  bool history_resync=false,resync_inflight=false,resync_all=false;quint64 resync_request=0;
  std::vector<EndpointIdentity> resync_endpoints;
- struct LocalSnapshotQuery {std::vector<EndpointIdentity> endpoints;std::uint64_t generation;std::size_t next=0;};
+ struct LocalSnapshotQuery {std::vector<EndpointIdentity> endpoints;std::uint64_t generation;NumericEngine::QueryIdentity identity;std::size_t next=0;bool waiting_for_compute=false;};
+ std::uint64_t next_local_snapshot=0;
  std::shared_ptr<LocalSnapshotQuery> local_query;bool local_query_ready=false;
  std::uint64_t resumed_generation=0;
  std::uint64_t snapshot_generation=0,reply_generation=0,frame_generation=0,history_generation=0;
  std::function<void(EngineSnapshot)> snapshot_handler;std::function<void(EngineReply)> reply_handler;
  std::function<void(DeliveredNumericFrame)> frame_handler;std::function<void(DeliveredNumericHistoryRow)> history_handler;
  std::function<void(DeliveredNumericFrame,std::uint64_t,std::uint64_t)> history_snapshot_handler;std::uint64_t history_snapshot_generation=0;
- explicit Impl(NumericDesktopHost& target):owner(target){worker->moveToThread(&thread);QObject::connect(&thread,&QThread::finished,worker,&QObject::deleteLater);thread.start();}
+ explicit Impl(NumericDesktopHost& target):owner(target){
+  worker->moveToThread(&thread);
+  QObject::connect(&thread,&QThread::finished,worker,&QObject::deleteLater);
+  QObject::connect(&thread,&QThread::started,worker,[this]{started.release();},Qt::DirectConnection);
+  thread.setStackSize(2*1024*1024);thread.start();
+  if(!started.tryAcquire(1,5000)){thread.quit();thread.wait();if(worker)delete worker.data();throw std::runtime_error("Coordinator startup timed out");}
+ }
  template<class F> void call(F&& f)const{if(QThread::currentThread()==&thread)f();else QMetaObject::invokeMethod(worker,std::forward<F>(f),Qt::BlockingQueuedConnection);}
  void schedule_locked(){if(pending||retired)return;pending=true;QMetaObject::invokeMethod(&owner,[this]{drain();},Qt::QueuedConnection);}
  void fence_pending_graph() {
@@ -135,33 +147,44 @@ struct NumericDesktopHost::Impl {
  bool collect_local_snapshot(LocalSnapshotQuery& query) {
     const auto& selectedEndpoint=query.endpoints[query.next];
     DeliveredNumericFrame full;std::uint64_t ordinal=0,filled_count=0;bool explicit_history=false;
-    const auto status=local->query_numeric(selectedEndpoint,full,&ordinal,&filled_count,&explicit_history);
+    const auto status=local->query_numeric(selectedEndpoint,full,&ordinal,&filled_count,&explicit_history,query.identity);
+    query.waiting_for_compute=status==SessionStatus::would_block;
+    if(query.waiting_for_compute)return false;
     if(status!=SessionStatus::ok&&status!=SessionStatus::unavailable)return true;
+    return publish_local_snapshot(query,{std::move(full),ordinal,filled_count,explicit_history});
+ }
+ bool publish_local_snapshot(const LocalSnapshotQuery& query,HistorySnapshot snapshot) {
     std::lock_guard lock(mutex);
     if(retired||query.generation!=data_generation)return false;
-    if(!history_snapshots.push({std::move(full),ordinal,filled_count,explicit_history}))return false;
+    if(!history_snapshots.push(std::move(snapshot)))return false;
     schedule_locked();
     return true;
  }
  void finish_local_snapshot_batch(std::shared_ptr<LocalSnapshotQuery> query,bool cancelled) {
+   if(cancelled && local)local->cancel_numeric_queries(query->identity);
    std::lock_guard lock(mutex);
    if(cancelled)query->next=query->endpoints.size();
    local_query=query;local_query_ready=true;
    if(!retired)schedule_locked();
  }
+ enum class SnapshotTurn {Ready,Full,Cancelled};
+ SnapshotTurn local_snapshot_turn(const LocalSnapshotQuery& query) {
+   std::lock_guard lock(mutex);
+   if(retired||query.generation!=data_generation)return SnapshotTurn::Cancelled;
+   return history_snapshots.size()==8?SnapshotTurn::Full:SnapshotTurn::Ready;
+ }
+ void retry_local_snapshot(const std::shared_ptr<LocalSnapshotQuery>& query) {
+   QTimer::singleShot(8,worker,[this,query]{run_local_snapshot_batch(query);});
+ }
  void run_local_snapshot_batch(std::shared_ptr<LocalSnapshotQuery> query) {
    bool cancelled=false;
    for(std::size_t batch=0;batch<8&&query->next<query->endpoints.size();++batch){
-    {std::lock_guard lock(mutex);
-     if(retired||query->generation!=data_generation){cancelled=true;break;}
-     if(history_snapshots.size()==8)break;
-    }
-    if(!collect_local_snapshot(*query)){
-     std::lock_guard lock(mutex);
-     cancelled=retired||query->generation!=data_generation;
-     break;
-    }
-    ++query->next;
+    const auto turn=local_snapshot_turn(*query);
+    if(turn!=SnapshotTurn::Ready){cancelled=turn==SnapshotTurn::Cancelled;break;}
+    if(collect_local_snapshot(*query)){++query->next;continue;}
+    if(query->waiting_for_compute)return retry_local_snapshot(query);
+    cancelled=local_snapshot_turn(*query)==SnapshotTurn::Cancelled;
+    break;
    }
    finish_local_snapshot_batch(std::move(query),cancelled);
  }
@@ -217,7 +240,7 @@ struct NumericDesktopHost::Impl {
    resync_all=false;resync_endpoints.clear();}
  }
  void request_history_resync(bool resume,std::vector<EndpointIdentity> endpoints,std::uint64_t generation) {
-  if(resume&&local)query_local_snapshots(std::make_shared<LocalSnapshotQuery>(LocalSnapshotQuery{std::move(endpoints),generation}));
+  if(resume&&local)query_local_snapshots(std::make_shared<LocalSnapshotQuery>(LocalSnapshotQuery{std::move(endpoints),generation,{{},++next_local_snapshot}}));
   else if(resume)QMetaObject::invokeMethod(worker,[this,endpoints=std::move(endpoints)]() mutable {
    EngineCommand command;command.snapshot_endpoints=std::move(endpoints);
    const auto id=endpoint->submit(std::move(command));std::lock_guard lock(mutex);
@@ -244,6 +267,11 @@ struct NumericDesktopHost::Impl {
   if(batch.frame)mark_preview_serviced(*batch.frame);
   return batch;
  }
+ void deliver_compute_reply(const EngineReply& reply) {
+  const auto found=std::find_if(compute_completions.begin(),compute_completions.end(),[&](const auto& value){return value.id==reply.request_id;});
+  if(found==compute_completions.end())return;
+  auto callback=std::move(found->callback);*found={};if(callback)callback(reply);
+ }
  void deliver_history_row(DeliveredNumericHistoryRow history,const DrainHandlers& handlers) {
   auto prior=std::find_if(resumed_ordinals.begin(),resumed_ordinals.end(),[&](const auto& item){return history.compact.context&&item.endpoint==history.compact.context->endpoint;});
   bool changed=history.event!=NumericHistoryEvent::Row;
@@ -254,7 +282,7 @@ struct NumericDesktopHost::Impl {
    handlers.history(std::move(history));
  }
  bool deliver_batch(DeliveryBatch batch,const DrainHandlers& handlers,QPointer<NumericDesktopHost> guard) {
-  if(batch.reply&&handlers.reply&&handlers.reply_version==reply_generation)handlers.reply(std::move(*batch.reply));
+  deliver_batch_reply(batch,handlers,guard);
   if(!guard)return false;
   if(batch.frame&&handlers.frame&&handlers.frame_version==frame_generation&&current_delivery(batch.generation,batch.frame->delivery))
    handlers.frame(std::move(*batch.frame));
@@ -262,6 +290,11 @@ struct NumericDesktopHost::Impl {
   if(batch.history&&handlers.history&&handlers.history_version==history_generation&&
      current_delivery(batch.generation,batch.history->compact.delivery))deliver_history_row(std::move(*batch.history),handlers);
   return bool(guard);
+ }
+ void deliver_batch_reply(DeliveryBatch& batch,const DrainHandlers& handlers,const QPointer<NumericDesktopHost>& guard) {
+  if(!batch.reply)return;
+  deliver_compute_reply(*batch.reply);
+  if(guard&&handlers.reply&&handlers.reply_version==reply_generation)handlers.reply(std::move(*batch.reply));
  }
  void continue_local_query() {
   std::shared_ptr<LocalSnapshotQuery> continuation;
@@ -322,9 +355,9 @@ struct NumericDesktopHost::Impl {
   static_cast<NumericRemoteEndpoint*>(endpoint.get())->set_numeric_history_snapshot_handler(
    [this](auto frame,std::uint64_t ordinal,std::uint64_t filled_count){publish_history_snapshot(std::move(frame),ordinal,filled_count);});
  }
- void initialize_local(AudioSourceFactory factory,LocalEngineFactory local_engine_factory) {
-  auto engine=local_engine_factory?local_engine_factory(std::move(factory)):
-      std::make_unique<NumericEngine>(std::move(factory));
+ void initialize_local(AudioSourceFactory factory,LocalEngineFactory local_engine_factory,unsigned workers) {
+  auto engine=local_engine_factory?local_engine_factory(std::move(factory),workers):
+      std::make_unique<NumericEngine>(std::move(factory),nullptr,NumericEngine::ProfileDecorator{},4*1024*1024,workers);
   local=engine.get();
   registry=std::make_unique<AggregatorClient>(AggregatorClientConfig{QUuid::createUuid(),ComponentType::data_sink,0});
   auto next_routing=std::make_unique<NumericRoutingAdapter>(*engine,registry.get());
@@ -355,11 +388,11 @@ struct NumericDesktopHost::Impl {
  ~Impl(){ {std::lock_guard lock(mutex);retired=true;}call([this]{server.reset();endpoint.reset();registry.reset();routing=nullptr;local=nullptr;});thread.quit();thread.wait();}
 };
 NumericDesktopHost::NumericDesktopHost(AudioSourceFactory factory,QString host,quint16 port,
- std::optional<desktop::SerialEndpoint> serial,QObject* parent,LocalEngineFactory local_engine_factory)
+ std::optional<desktop::SerialEndpoint> serial,QObject* parent,LocalEngineFactory local_engine_factory,unsigned compute_workers)
  :QObject(parent),impl_(std::make_unique<Impl>(*this)){
  impl_->call([&,factory=std::move(factory),host=std::move(host),serial=std::move(serial)]()mutable{
   if(!host.isEmpty())impl_->initialize_remote(std::move(host),port,serial);
-  else impl_->initialize_local(std::move(factory),local_engine_factory);
+  else impl_->initialize_local(std::move(factory),local_engine_factory,compute_workers);
   impl_->bind_endpoint_handlers();
  });
 }
@@ -393,6 +426,12 @@ quint64 NumericDesktopHost::submit(EngineCommand command){
 void NumericDesktopHost::set_snapshot_handler(std::function<void(EngineSnapshot)> f){
  ++impl_->snapshot_generation;impl_->snapshot_handler=std::move(f);
  std::lock_guard lock(impl_->mutex);impl_->snapshot_dirty=true;impl_->schedule_locked();
+}
+quint64 NumericDesktopHost::request_compute_workers(unsigned count,std::function<void(const EngineReply&)> completion){
+ const auto slot=std::find_if(impl_->compute_completions.begin(),impl_->compute_completions.end(),[](const auto& value){return !value.id;});
+ if(slot==impl_->compute_completions.end())return 0;
+ EngineCommand command;command.kind=EngineCommand::ConfigureComputeWorkers;command.compute_workers=count;
+ const auto id=submit(std::move(command));if(id)*slot={id,std::move(completion)};return id;
 }
 void NumericDesktopHost::set_reply_handler(std::function<void(EngineReply)> f){++impl_->reply_generation;impl_->reply_handler=std::move(f);}
 void NumericDesktopHost::set_numeric_frame_handler(std::function<void(DeliveredNumericFrame)> f){++impl_->frame_generation;impl_->frame_handler=std::move(f);}
@@ -439,18 +478,21 @@ void NumericDesktopHost::configure_registry(QHostAddress address,quint16 port,in
 void NumericDesktopHost::disconnect_registry(){impl_->call([&]{if(impl_->registry)impl_->registry->disconnect_from_aggregator_server();});}
 void NumericDesktopHost::set_registry_capabilities(QJsonObject capabilities){impl_->call([&]{if(impl_->registry)impl_->registry->set_capabilities(std::move(capabilities));});}
 void NumericDesktopHost::set_registry_identity(QUuid uuid){impl_->call([&]{if(!impl_->local||uuid.isNull())return;auto old=std::move(impl_->registry);impl_->registry=std::make_unique<AggregatorClient>(AggregatorClientConfig{uuid,ComponentType::core,impl_->server?impl_->server->port():quint16(0)});impl_->routing->set_registry(impl_->registry.get());});}
-graph_core::frames::Status NumericDesktopHost::feed_frame(std::int32_t node,const graph_core::frames::View& frame){
- return impl_->local?impl_->local->feed_frame(node,frame):graph_core::frames::Status::unavailable;
+graph_core::frames::Status NumericDesktopHost::feed_frame(std::int32_t node,const graph_core::frames::View& frame,std::uint16_t port){
+ return impl_->local?impl_->local->feed_frame(node,frame,port):graph_core::frames::Status::unavailable;
 }
 graph_core::frames::Status NumericDesktopHost::feed_owned_frame(std::int32_t node,const graph_core::frames::OwnedFrame& frame,
- std::optional<std::uint64_t> ordinal,std::shared_ptr<const void> owner,std::optional<std::uint64_t> filled_count){
- return impl_->local?impl_->local->feed_owned_frame(node,frame,ordinal,std::move(owner),filled_count):graph_core::frames::Status::unavailable;
+ std::optional<std::uint64_t> ordinal,std::shared_ptr<const void> owner,std::optional<std::uint64_t> filled_count,std::uint16_t port){
+ return impl_->local?impl_->local->feed_owned_frame(node,frame,ordinal,std::move(owner),filled_count,port):graph_core::frames::Status::unavailable;
 }
 SessionStatus NumericDesktopHost::query_numeric(const EndpointIdentity& endpoint,DeliveredNumericFrame& frame,std::uint64_t* ordinal,std::uint64_t* filled_count){
- return impl_->local?impl_->local->query_numeric(endpoint,frame,ordinal,filled_count):SessionStatus::unavailable;
+ auto status=SessionStatus::unavailable;
+ impl_->call([&]{if(impl_->local)status=impl_->local->query_numeric(endpoint,frame,ordinal,filled_count);});
+ return status;
 }
 bool NumericDesktopHost::listen(QHostAddress address,quint16 port,bool mutations){bool ok=false;impl_->call([&]{if(impl_->local){if(!impl_->server)impl_->server=std::make_unique<NumericControlServer>(*impl_->local);ok=impl_->server->listen(address,port,mutations);}});return ok;}
 quint16 NumericDesktopHost::server_port()const{quint16 port=0;impl_->call([&]{if(impl_->server)port=impl_->server->port();});return port;}
 void NumericDesktopHost::close_server(){impl_->call([&]{if(impl_->server)impl_->server->close();});}
 QJsonObject NumericDesktopHost::routing_diagnostics()const{QJsonObject result;impl_->call([&]{if(impl_->routing)result=impl_->routing->diagnostics();});return result;}
+QJsonObject NumericDesktopHost::control_diagnostics()const{QJsonObject result;impl_->call([&]{if(impl_->server)result=impl_->server->diagnostics();});return result;}
 }

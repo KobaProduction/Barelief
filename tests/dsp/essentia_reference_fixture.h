@@ -22,8 +22,11 @@ inline void check(bool value,const char* message) {
 }
 inline NumericRuntimeProfile profile() {
     constexpr FrameLimits frames{8,2097152,8388608,65536,4096,65536};
+    // The executable graph, including bounded in-flight dense matrices,
+    // needs about 292 MiB of payload. Keep the existing 512 MiB peak.
+    constexpr std::size_t payload_budget=320*1024*1024;
     NumericRuntimeProfile p{{256,512,16,64,1048576,16777216,frames},
-        {{33554432,268435456,134217728,1048576},0,536870912},
+        {{33554432,payload_budget,134217728,1048576},0,536870912},
         {2097152,8,8388608,8388608,16777216},{true,true,true}};
     p.fourier_backend={&desktop_fourier::kiss_backend_factory(),[](const auto*){}};
     p.music_enabled=true;return rhythm_graph_adapters::with_reference_operations(std::move(p));

@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <new>
 #include <source_location>
+#include <vector>
 
 namespace {
 using namespace signal_contracts;using namespace domain;using namespace dataflow_runtime;
@@ -26,6 +27,7 @@ NumericRuntimeProfile profile() {
         {1048576,8,4194304,4194304,4194304},{true,true,true}};
     p.music_enabled=true;p.experimental_resampling_enabled=true;
     p.resampler_backend=&desktop_resampling::speex_backend_factory();
+    p.analysis_frame_node=10002;
     return dsp_graph_adapters::with_dsp_operations(std::move(p));
 }
 float value(const NumericView& view,std::size_t index) {
@@ -52,24 +54,19 @@ template<std::size_t count> void read(const NumericView& view,std::array<float,c
     check(view.actual[0]==count,"exact vector extent");
     for(std::size_t i=0;i<count;++i)output[i]=value(view,i);
 }
-struct Observed {
+struct WindowEvidence {
+    std::uint64_t ticket=0;
     std::array<float,n> pcm{},windowed{};
     std::array<float,bins> re{},im{},magnitude{},power{},phase{},amplitude{};
-    std::array<std::uint64_t,128> signatures{};
-    std::array<FrameStamp,128> stamps{};
-    std::size_t frames=0,compact=0,pcm_samples=0;std::int64_t expected_origin=0;
-    void raw(const NumericView& v,const FrameStamp& stamp) {
-        read(v,magnitude);check(frames<stamps.size(),"bounded evidence");
-        check(stamp.has_sample_interval && stamp.sample_count==n,"complete frame interval");
-        check(stamp.timestamp_ticks==stamp.sample_begin,"Q15 Int16 frame timestamp is first sample");
-        if(frames && !stamp.discontinuity)check(stamp.sample_begin-stamps[frames-1].sample_begin==600,"exact hop600");
+    std::uint64_t raw(const NumericView& v) {
+        read(v,magnitude);
         std::uint64_t hash=1469598103934665603ull;
         for(std::size_t k=0;k<bins;++k){
             const auto expected=std::hypot(double(re[k]),double(im[k]));
             check(std::abs(magnitude[k]-expected)<2e-5*std::max(1.,expected),"raw unnormalised magnitude oracle");
             hash=(hash^std::bit_cast<std::uint32_t>(magnitude[k]))*1099511628211ull;
         }
-        signatures[frames]=hash;stamps[frames++]=stamp;
+        return hash;
     }
     void power_oracle(const NumericView& v) {
         read(v,power);
@@ -87,14 +84,15 @@ struct Observed {
     void calibrated(const NumericView& v) {
         read(v,amplitude);
         for(std::size_t k=0;k<bins;++k){
-            const auto expected=double(magnitude[k])*(k && k!=bins-1?2.:1.)/(n/2.);
+            const auto norm=std::hypot(double(re[k]),double(im[k]));
+            const auto expected=norm*(k && k!=bins-1?2.:1.)/(n/2.);
             check(std::abs(amplitude[k]-expected)<2e-6,"calibration uses periodic Hann sum and real endpoints");
         }
     }
     void phase_oracle(const NumericView& v) {
         read(v,phase);
         for(std::size_t k=0;k<bins;++k){
-            const auto expected=magnitude[k]==0?0.:std::atan2(double(im[k]),double(re[k]));
+            const auto expected=re[k]==0 && im[k]==0?0.:std::atan2(double(im[k]),double(re[k]));
             check(std::abs(phase[k]-expected)<2e-6,"raw phase atan2 oracle including endpoints");
         }
     }
@@ -104,7 +102,7 @@ struct Observed {
         case 10003:if(!port)read(v,pcm);break;
         case 10006:if(!port)read(v,windowed);break;
         case 10007:if(!port)read(v,re);else if(port==1)read(v,im);break;
-        case 10008:if(!port)raw(v,event.frame.stamp);else if(port==1)phase_oracle(v);else check(value(v,0)==re[0],"signed raw DC matches Re[0]");break;
+        case 10008:if(port==1)phase_oracle(v);else if(port==2)check(value(v,0)==re[0],"signed raw DC matches Re[0]");break;
         case 10009:if(!port)power_oracle(v);break;
         case 10010:if(!port)calibrated(v);break;
         }
@@ -119,12 +117,40 @@ struct Observed {
         case 10020:useful(v,amplitude);break;
         }
     }
+};
+struct Observed {
+    // One inline ingress drains before the next starts. A 4096-sample packet
+    // in the exercised rates emits fewer than sixteen 600-sample hops.
+    std::vector<WindowEvidence> windows=std::vector<WindowEvidence>(16);
+    std::array<std::uint64_t,128> signatures{};
+    std::array<FrameStamp,128> stamps{};
+    std::size_t frames=0,compact=0,pcm_samples=0;std::int64_t expected_origin=0;
+    std::uint64_t last_ticket=0;
+    const WindowEvidence& last_window() const {return windows[last_ticket%windows.size()];}
+    void record_raw(WindowEvidence& window,const NumericPortFrameView& event,const NumericView& value) {
+        const auto& stamp=event.frame.stamp;
+        check(frames<stamps.size(),"bounded evidence");
+        check(stamp.has_sample_interval && stamp.sample_count==n,"complete frame interval");
+        check(stamp.timestamp_ticks==stamp.sample_begin,"Q15 Int16 frame timestamp is first sample");
+        if(frames && !stamp.discontinuity)check(stamp.sample_begin-stamps[frames-1].sample_begin==600,"exact hop600");
+        last_ticket=event.causal_ticket;signatures[frames]=window.raw(value);stamps[frames++]=stamp;
+    }
+    void record_spectrum(const NumericPortFrameView& event,const NumericView& value) {
+        const auto node=event.identity.node;
+        if(node<10003 || node>10020 || node==10004 || node==10005 || (node>10010 && node<10015))return;
+        auto& window=windows[event.causal_ticket%windows.size()];
+        if(node==10003 && !event.identity.port)window.ticket=event.causal_ticket;
+        check(window.ticket==event.causal_ticket,"spectrum refers to its own bounded PCM window");
+        if(node==10008 && !event.identity.port)record_raw(window,event,value);
+        else window.spectral_output(event,value);
+        window.useful_output(event,value);
+    }
     static void output(void* user,const NumericPortFrameView& event) {
         if(event.direction!=PortDirection::Output || !event.frame.stamp.available)return;
         check(event.status==Status::ok,"available output has successful status");
         auto& self=*static_cast<Observed*>(user);const auto& v=std::get<NumericView>(event.frame.payload);
         if(event.identity.node==endpoints.pcm.node && event.identity.port==endpoints.pcm.port)self.pcm_samples+=v.actual[0];
-        self.spectral_output(event,v);self.useful_output(event,v);
+        self.record_spectrum(event,v);
         if(event.identity.node==11006){check(v.actual[0]==96 && v.contract->dtype==DType::UInt8,"compact96 codes");++self.compact;}
     }
 };
@@ -190,15 +216,16 @@ void partition_invariance(std::uint32_t rate) {
 }
 void oracle() {
     Fixture f;stream(f,n,4096);check(f.seen.frames==1,"first complete frame");
+    const auto& window=f.seen.last_window();
     for(const std::size_t k:{0u,1u,16u,2048u}){
         double re=0,im=0;
-        for(std::size_t i=0;i<n;++i){const auto angle=6.283185307179586*double(k)*double(i)/n;re+=f.seen.windowed[i]*std::cos(angle);im-=f.seen.windowed[i]*std::sin(angle);}
-        check(std::abs(re-f.seen.re[k])<.003 && std::abs(im-f.seen.im[k])<.003,"independent selected-bin DFT oracle including DC/Nyquist");
+        for(std::size_t i=0;i<n;++i){const auto angle=6.283185307179586*double(k)*double(i)/n;re+=window.windowed[i]*std::cos(angle);im-=window.windowed[i]*std::sin(angle);}
+        check(std::abs(re-window.re[k])<.003 && std::abs(im-window.im[k])<.003,"independent selected-bin DFT oracle including DC/Nyquist");
     }
     check(f.seen.stamps[0].sample_begin==0 && f.seen.stamps[0].timestamp_ticks==0,"Int16 first window origin");
     for(std::size_t i=0;i<n;++i){
-        const auto expected=f.seen.pcm[i]*.5*(1-std::cos(6.283185307179586*i/n));
-        check(std::abs(f.seen.windowed[i]-expected)<1e-7,"unwindowed PCM and periodic Hann remain separately available");
+        const auto expected=window.pcm[i]*.5*(1-std::cos(6.283185307179586*i/n));
+        check(std::abs(window.windowed[i]-expected)<1e-7,"unwindowed PCM and periodic Hann remain separately available");
     }
 }
 void boundaries() {
@@ -207,7 +234,8 @@ void boundaries() {
     check(f.seen.frames==0,"gap drops partial old window");
     std::array<float,1096> tail{};f.feed(tail);check(f.seen.frames==1,"gap restarts with exactly4096 samples");
     check(f.seen.stamps[0].discontinuity && f.seen.stamps[0].sample_begin==20000,"first post-gap frame has new origin");
-    check(std::all_of(f.seen.magnitude.begin(),f.seen.magnitude.end(),[](float x){return x==0;}),"silent frame remains valid zeros");
+    const auto& magnitude=f.seen.last_window().magnitude;
+    check(std::all_of(magnitude.begin(),magnitude.end(),[](float x){return x==0;}),"silent frame remains valid zeros");
     const auto before=f.seen.frames;f.epoch=2;f.position=0;f.feed(silence);
     check(f.seen.frames==before,"new epoch never joins old history");f.feed(tail);
     check(f.seen.frames==before+1 && f.seen.stamps[before].producer_epoch==2 && f.seen.stamps[before].discontinuity,"new epoch origin and boundary");
@@ -485,13 +513,13 @@ void typed_sources(){
         check(f.advance(1,1,17)==Status::ok && f.last.sequence==27 && f.last.producer_epoch==7 && f.last.generation==3,"local sequence offset never replaces provider provenance");
         check(f.advance(97,2)==Status::ok && f.last.sequence==11,"consecutive local interval still references actual provider sequence");
         check(f.real(1,99,11)==Status::ok,"next actual provider sequence is accepted after a larger synthetic sequence");
-        const auto before=f.calls;check(f.real(1,100,11)==Status::would_block && f.calls==before,"duplicate actual provider remains rejected after local clock progress");
+        const auto before=f.calls;check(f.real(1,100,11)==Status::invalid_argument && f.calls==before,"duplicate actual provider remains rejected after local clock progress");
         check(f.advance(4095,100)==Status::ok && f.advance(4096,4195)==Status::ok,"typed valid bound views cover every requested element");
         const auto calls=f.calls;check(f.advance(0,8291)==Status::invalid_argument && f.advance(4097,8291)==Status::invalid_argument && f.calls==calls,"invalid count bounds produce no output or watermark mutation");
         check(f.real(1,8291,12)==Status::ok,"provider recovers after rejected synthetic intervals");
         f.provider_epoch=8;f.provider_generation=4;check(f.real(1,0,1)==Status::ok,"actual producer epoch resets its own sequence");
         check(f.advance(1,1)==Status::ok && f.last.producer_epoch==8 && f.last.generation==4,"local recovery uses the new actual producer");
-        f.provider_epoch=7;f.provider_generation=3;check(f.real(1,2,13)==Status::would_block,"synthetic intervals do not unretire an actual old producer");
+        f.provider_epoch=7;f.provider_generation=3;check(f.real(1,2,13)==Status::invalid_argument,"synthetic intervals do not unretire an actual old producer");
         f.provider_epoch=8;f.provider_generation=4;check(f.real(1,2,2)==Status::ok,"current producer continues after a rejected retired packet");
     }
     TypedSource fixed(DType::Float32,Normalization::FloatUnit,true,true,true);
@@ -514,7 +542,8 @@ void local_real_data(std::uint32_t rate,std::size_t packet) {
     check(local_silence(f,4096)==Status::ok,"local silence is a real processed interval");feed_zero(reference,4096,packet);
     std::array<float,4096> signal;signal.fill(.125f);
     for(std::size_t remaining=4096;remaining;){const auto take=std::min(remaining,packet);f.feed(std::span(signal).first(take));reference.feed(std::span(signal).first(take));remaining-=take;}
-    compare_local(f,reference);check(*std::max_element(f.seen.magnitude.begin(),f.seen.magnitude.end())>1,"available real data replaces local zero payload rather than retaining silence");
+    compare_local(f,reference);const auto& magnitude=f.seen.last_window().magnitude;
+    check(*std::max_element(magnitude.begin(),magnitude.end())>1,"available real data replaces local zero payload rather than retaining silence");
 }
 void local_apply(std::uint32_t rate) {
     Fixture f(rate,true);feed_to_grid(f,n,97);check(local_silence(f,97)==Status::ok,"local progress before compatible Apply");

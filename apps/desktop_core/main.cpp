@@ -34,8 +34,7 @@ void project_options(QCommandLineParser& parser) {
     parser.addOption({"synthetic","Use eight silent changing tones instead of physical capture"});
     parser.addOption({"analysis-interval-ms","Analysis interval in milliseconds (1..60000)","ms"});
     parser.addOption({"analysis-rate","Analysis results per second (positive integer or numerator/denominator)","Hz"});
-    parser.addOption({"dsp-workers","DSP thread budget including the owner (1, 2 or 4)","count","1"});
-    parser.addOption({"ready-task-node","Stable node ID for the asynchronous branch pilot","id","-1"});
+    parser.addOption({"dsp-workers","Compute workers, excluding the coordinator (1..16)","count","4"});
 }
 void network_options(QCommandLineParser& parser) {
     parser.addOption({"server","Enable the numeric CONTROL/DATA server"});
@@ -48,16 +47,15 @@ void network_options(QCommandLineParser& parser) {
     parser.addOption({"uuid","Stable registry identity","uuid"});
     pipeline::add_serial_options(parser);
 }
-struct LaunchOptions {int duration=0;quint16 port=0;unsigned dsp_workers=1;int ready_task_node=-1;};
+struct LaunchOptions {int duration=0;quint16 port=0;unsigned dsp_workers=pipeline::DefaultComputeWorkers;};
 bool read_launch_options(const QCommandLineParser& parser,LaunchOptions& out) {
-    bool duration_ok=false,port_ok=false,workers_ok=false,node_ok=false;
+    bool duration_ok=false,port_ok=false,workers_ok=false;
     const auto duration=parser.value("duration").toInt(&duration_ok);
     const auto port=parser.value("port").toUInt(&port_ok);
     if(!duration_ok || duration<0 || !port_ok || !port || port>65535)return false;
     const auto workers=parser.value("dsp-workers").toUInt(&workers_ok);
-    const auto node=parser.value("ready-task-node").toInt(&node_ok);
-    if(!workers_ok || (workers!=1 && workers!=2 && workers!=4) || !node_ok || node<-1 || (workers>1 && node<0))return false;
-    out={duration,quint16(port),workers,node};return true;
+    if(!workers_ok || !pipeline::valid_compute_workers(workers))return false;
+    out={duration,quint16(port),workers};return true;
 }
 std::optional<graph_core::frames::Ratio> analysis_rate(const QString& text) {
     const auto parts=text.split('/');
@@ -194,10 +192,10 @@ class CliRuntime {
     std::unique_ptr<pipeline::NumericControlServer> server;
     QTimer exit_timer;
     void create_local_engine() {
+        const auto configured=project.runtime_config.value("ui").toObject().value("compute_workers").toInt(pipeline::DefaultComputeWorkers);
+        const auto workers=parser.isSet("dsp-workers")?options.dsp_workers:unsigned(configured);
         engine=std::make_unique<pipeline::NumericEngine>(capture_factory(parser.isSet("synthetic")),nullptr,
-            [node=options.ready_task_node](auto profile){
-                profile.ready_task_node=node;profile.drop_packet_on_ready_task_overload=true;return profile;
-            },4*1024*1024,options.dsp_workers);
+            pipeline::NumericEngine::ProfileDecorator{},4*1024*1024,workers);
     }
     bool create_engine() {
         network=project.runtime_config;QString error;

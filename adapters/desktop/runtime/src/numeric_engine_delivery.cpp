@@ -12,7 +12,12 @@ frames::Callbacks DeliveryHub::callbacks() noexcept {
             [](void* p,const auto& f){static_cast<DeliveryHub*>(p)->history(f);},this};
 }
 static std::uint64_t milliseconds_now() noexcept {return steady_ns()/1000000;}
-DeliveryHub::DeliveryHub(ExecutionBoundary& boundary):execution(boundary),owner(boundary.owner),mutex(boundary.mutex),state(boundary.state) {
+DeliveryHub::DeliveryHub(ExecutionBoundary& boundary,NumericEngine::ProjectionHooks hooks):execution(boundary),owner(boundary.owner),mutex(boundary.mutex),state(boundary.state) {
+    projections->small=arena;projections->large=history_snapshot_arena;projections->hooks=std::move(hooks);
+    for(auto& slot:projections->entries){slot.hub=this;slot.state=projections.get();}
+    configure_publication_timers();
+}
+void DeliveryHub::configure_publication_timers() {
     preview_timer.setTimerType(Qt::PreciseTimer);
     preview_timer.setSingleShot(true);preview_timer.setInterval(16);
     QObject::connect(&preview_timer,&QTimer::timeout,&owner,[this]{
@@ -24,11 +29,11 @@ DeliveryHub::DeliveryHub(ExecutionBoundary& boundary):execution(boundary),owner(
 }
 bool DeliveryHub::tap_selected(const EndpointIdentity& endpoint) const {
         for(const auto& [id,tap]:taps)if(tap.endpoints.empty() ||
-            std::find(tap.endpoints.begin(),tap.endpoints.end(),endpoint)!=tap.endpoints.end())return true;
+            std::binary_search(tap.endpoints.begin(),tap.endpoints.end(),endpoint))return true;
         return false;
     }
 bool DeliveryHub::selected(const EndpointIdentity& endpoint) const {
-        return tap_selected(endpoint)||std::find(subscriptions.begin(),subscriptions.end(),endpoint)!=subscriptions.end();
+        return tap_selected(endpoint)||std::binary_search(subscriptions.begin(),subscriptions.end(),endpoint);
     }
 void DeliveryHub::output(const frames::PortFrame& borrowed) {
         auto found=find_context(borrowed);
@@ -44,14 +49,10 @@ void DeliveryHub::output(const frames::PortFrame& borrowed) {
         // exhaustion stays bounded and cannot permanently pin all prior values.
         if(cached!=latest_matrices.end())cached->second={};
         update_wled_input(borrowed);
-        if(std::find(subscriptions.begin(),subscriptions.end(),found->first)!=subscriptions.end())queue_preview(found,cached,borrowed);
-        if(tap_selected(found->first))queue_tap_frame(found,cached,borrowed);
+        if(selected(found->first))publish_frame(found,borrowed);
     }
 DeliveryHub::ContextIterator DeliveryHub::find_context(const frames::PortFrame& borrowed) {
-    return std::find_if(contexts.begin(),contexts.end(),[&](const auto& entry) {
-        const auto& key=entry.first;return key.node==borrowed.node && key.port==borrowed.port &&
-            key.direction==pipeline::PortDirection(borrowed.direction) && key.graph_id==borrowed.graph_id;
-    });
+    return contexts.find(EndpointView{borrowed.graph_id,borrowed.node,pipeline::PortDirection(borrowed.direction),borrowed.port});
 }
 void DeliveryHub::update_wled_input(const frames::PortFrame& borrowed) {
     if(borrowed.direction!=frames::Direction::Input)return;
@@ -91,29 +92,9 @@ void DeliveryHub::coalesce_preview_frames(const EndpointIdentity& endpoint,const
         else previews.push(std::move(*old));
     }
 }
-frames::Status DeliveryHub::retain_delivery(ContextIterator found,const frames::PortFrame& borrowed,
-    const frames::View& frame,DeliveryArena& preferred,DeliveredNumericFrame& retained) {
-    const auto* numeric=std::get_if<frames::NumericView>(&frame.payload);
-    const auto bytes=numeric?numeric->storage.size():std::get<frames::StructuredView>(frame.payload).bytes.size();
-    const bool large=bytes>DeliveryArena::payload_bytes;
-    auto& pool=large?history_snapshot_arena->pool:preferred.pool;
-    return retain_numeric_delivery(found->second,{borrowed.delivery.graph_revision,borrowed.delivery.epoch},
-        frame,borrowed.status,pool,retained);
-}
-void DeliveryHub::queue_preview(ContextIterator found,LatestIterator cached,const frames::PortFrame& borrowed) {
-    core::perf::Scope preview_produce(core::perf::Stage::NumericPreviewProduce);
-    coalesce_preview_frames(found->first,borrowed.frame.stamp,borrowed.status);
-    if(previews.size()==128)previews.pop();
-    DeliveredNumericFrame preview;
-    const auto status=retain_delivery(found,borrowed,borrowed.frame,*preview_arena,preview);
-    if(status!=frames::Status::ok)preview={found->second,{borrowed.delivery.graph_revision,borrowed.delivery.epoch},{},SessionStatus(status)};
-    if(cached!=latest_matrices.end())cached->second=preview;
-    previews.push(std::move(preview));
-    schedule_preview_locked();
-}
 void DeliveryHub::record_transport_drop(ContextIterator found) {
     ++transport_frame_drops;
-    if(auto gap=delivery_gaps.find(found->first);gap!=delivery_gaps.end())gap->second=true;
+    delivery_gaps.find(found->first)->second.tap_pending=true;
 }
 void DeliveryHub::update_tap_budget() {
     std::size_t demanded=0;
@@ -133,25 +114,6 @@ std::size_t DeliveryHub::queued_tap_frames(const EndpointIdentity& endpoint) {
     }
     return matching;
 }
-void DeliveryHub::commit_tap_frame(ContextIterator found,LatestIterator cached,const frames::PortFrame& borrowed,DeliveredNumericFrame retained,frames::Status status) {
-    auto pending_gap=delivery_gaps.find(found->first);
-    if(pending_gap!=delivery_gaps.end())pending_gap->second=status!=frames::Status::ok;
-    if(status!=frames::Status::ok)retained={found->second,{borrowed.delivery.graph_revision,borrowed.delivery.epoch},{},SessionStatus(status)};
-    if(cached!=latest_matrices.end())cached->second=retained;
-    // Explicit latest-value queries must stay current even when observation
-    // delivery is backpressured. Only enqueueing consumes the FIFO quota.
-    if(frames.size()==128 || queued_tap_frames(found->first)>=tap_queue_depth){record_transport_drop(found);return;}
-    if(!frames.push(std::move(retained)))record_transport_drop(found);
-}
-void DeliveryHub::queue_tap_frame(ContextIterator found,LatestIterator cached,const frames::PortFrame& borrowed) {
-    auto pending_gap=delivery_gaps.find(found->first);
-    auto delivered_frame=borrowed.frame;
-    delivered_frame.stamp.discontinuity|=(pending_gap!=delivery_gaps.end()&&pending_gap->second);
-    DeliveredNumericFrame retained;
-    const auto status=retain_delivery(found,borrowed,delivered_frame,*arena,retained);
-    if(status==frames::Status::exhausted){record_transport_drop(found);return;}
-    commit_tap_frame(found,cached,borrowed,std::move(retained),status);
-}
 NumericHistoryEvent DeliveryHub::history_event(frames::HistoryEvent event) {
     switch(event){
     case frames::HistoryEvent::Row:return NumericHistoryEvent::Row;
@@ -162,52 +124,15 @@ NumericHistoryEvent DeliveryHub::history_event(frames::HistoryEvent event) {
     return NumericHistoryEvent::Unavailable;
 }
 DeliveryHub::ContextIterator DeliveryHub::history_context(const frames::HistoryRow& borrowed) {
-        const auto& endpoint=borrowed.endpoint;
-        auto found=std::find_if(contexts.begin(),contexts.end(),[&](const auto& entry) {
-            const auto& key=entry.first;return key.node==endpoint.node && key.port==endpoint.port &&
-                key.direction==pipeline::PortDirection(endpoint.direction) && key.graph_id==endpoint.graph_id;
-        });
-    return found;
+    return find_context(borrowed.endpoint);
 }
 void DeliveryHub::history(const frames::HistoryRow& borrowed) {
         auto found=history_context(borrowed);
         if(found==contexts.end())return;
         if(auto ordinal=history_ordinals.find(found->first);ordinal!=history_ordinals.end())ordinal->second=borrowed.accepted_row_ordinal;
         if(!selected(found->first))return;
-        const auto event=history_event(borrowed.event);
-        if(std::find(subscriptions.begin(),subscriptions.end(),found->first)!=subscriptions.end())
-            queue_preview_row(found,borrowed,event);
-        if(tap_selected(found->first))queue_transport_row(found,borrowed,event);
+        publish_history(found,borrowed);
     }
-DeliveredNumericHistoryRow DeliveryHub::retain_history_row(ContextIterator found,
-    const frames::HistoryRow& borrowed,NumericHistoryEvent event,DeliveryArena& storage) {
-    const auto& endpoint=borrowed.endpoint;
-    DeliveredNumericHistoryRow retained;
-    const auto status=retain_numeric_history_row(found->second,{endpoint.delivery.graph_revision,endpoint.delivery.epoch},event,
-        borrowed,storage.pool,retained);
-    if(status!=frames::Status::ok){retained={};retained.event=NumericHistoryEvent::Unavailable;
-        retained.compact={found->second,{endpoint.delivery.graph_revision,endpoint.delivery.epoch},{},SessionStatus(status)};
-        retained.capacity=borrowed.capacity;retained.filled_count=borrowed.filled_count;}
-    return retained;
-}
-void DeliveryHub::queue_preview_row(ContextIterator found,const frames::HistoryRow& borrowed,
-                                    NumericHistoryEvent event) {
-    if(preview_rows.size()<128)preview_rows.push(retain_history_row(found,borrowed,event,*preview_arena));
-    else{
-        ++preview_row_drops;preview_rows.pop();DeliveredNumericHistoryRow marker;marker.event=NumericHistoryEvent::Unavailable;
-        marker.compact={found->second,{borrowed.endpoint.delivery.graph_revision,borrowed.endpoint.delivery.epoch},{},SessionStatus::exhausted};
-        marker.capacity=borrowed.capacity;preview_rows.push(std::move(marker));
-    }
-    schedule_preview_locked();
-}
-void DeliveryHub::queue_transport_row(ContextIterator found,const frames::HistoryRow& borrowed,
-                                      NumericHistoryEvent event) {
-    if(rows.push(retain_history_row(found,borrowed,event,*arena)))return;
-    ++transport_row_drops;
-    rows.pop();DeliveredNumericHistoryRow marker;marker.event=NumericHistoryEvent::Unavailable;
-    marker.compact={found->second,{borrowed.endpoint.delivery.graph_revision,borrowed.endpoint.delivery.epoch},{},SessionStatus::exhausted};
-    marker.capacity=borrowed.capacity;rows.push(std::move(marker));
-}
 std::size_t DeliveryHub::preview_depth_locked() const {
         if(subscriptions.empty())return 1;
         return std::max(std::size_t{1},std::min({std::size_t{4},
@@ -262,12 +187,18 @@ bool DeliveryHub::begin_preview_flush() {
     std::lock_guard lock(mutex);
     if(!preview_scheduled||preview_flushing)return false;
     if(!previews.size()&&!preview_rows.size()){preview_scheduled=false;return false;}
+    const auto& hooks=projections->hooks;
+    if(hooks.preview_ready && !hooks.preview_ready(hooks.user))return false;
+    if(!preview_cadence_ready())return false;
+    preview_flushing=true;
+    return true;
+}
+bool DeliveryHub::preview_cadence_ready() {
     const auto now=steady_ns();
     const auto interval=std::uint64_t(preview_interval_ms)*1000000;
     const auto deadline=preview_last_flush_ns+interval;
     if(now<deadline){preview_timer_armed_ns=now;preview_timer.start(int((deadline-now+999999)/1000000));return false;}
     preview_last_flush_ns=preview_last_flush_ns && now<deadline+interval?deadline:now;
-    preview_flushing=true;
     return true;
 }
 void DeliveryHub::drain_previews() {
@@ -279,18 +210,18 @@ void DeliveryHub::drain_previews() {
     }
 bool DeliveryHub::preview_subscribed(const NumericDeliveryContext* context,const DeliveryStamp& delivery) const {
     return context && delivery.epoch==state.epoch && delivery.graph_revision==state.graph_revision &&
-        std::find(subscriptions.begin(),subscriptions.end(),context->endpoint)!=subscriptions.end();
+        std::binary_search(subscriptions.begin(),subscriptions.end(),context->endpoint);
 }
-DeliveryHub::PreviewFrameDispatch DeliveryHub::pop_preview_frame(std::array<EndpointIdentity,128>& delivered,std::size_t& count) {
+DeliveryHub::PreviewFrameDispatch DeliveryHub::pop_preview_frame(PreviewContexts& delivered,std::size_t& count) {
     std::lock_guard lock(mutex);
     PreviewFrameDispatch dispatch;
     dispatch.next=previews.pop();dispatch.generation=delivery_generation;
     if(!dispatch.next || !dispatch.next->context)return dispatch;
     const auto& endpoint=dispatch.next->context->endpoint;
-    if(std::find(delivered.begin(),delivered.begin()+count,endpoint)!=delivered.begin()+count){
+    if(std::any_of(delivered.begin(),delivered.begin()+count,[&](const auto& context){return context->endpoint==endpoint;})){
         previews.push(std::move(*dispatch.next));dispatch.duplicate=true;return dispatch;
     }
-    delivered[count++]=endpoint;
+    delivered[count++]=dispatch.next->context;
     if(preview_subscribed(dispatch.next->context.get(),dispatch.next->delivery))dispatch.handler={frame_handler,frame_active};
     return dispatch;
 }
@@ -304,13 +235,13 @@ DeliveryHub::PreviewRowDispatch DeliveryHub::pop_preview_row() {
 }
 bool DeliveryHub::dispatch_preview_frame(const PreviewFrameDispatch& dispatch,QPointer<NumericEngine> lifetime) {
         if(!delivery_current(dispatch.generation,dispatch.next->delivery))return false;
-        if(dispatch.handler.callback && dispatch.handler.active->load(std::memory_order_acquire))dispatch.handler.callback(*dispatch.next);
+        if(dispatch.handler.callback && dispatch.handler.active->load(std::memory_order_acquire))(*dispatch.handler.callback)(*dispatch.next);
         if(!lifetime)return false;
         if(!generation_current(dispatch.generation))return false;
     return true;
 }
 void DeliveryHub::drain_preview_frames(QPointer<NumericEngine> lifetime) {
-    std::array<EndpointIdentity,128> delivered;
+    PreviewContexts delivered;
     std::size_t delivered_count=0,frame_count=0;
     {std::lock_guard lock(mutex);frame_count=previews.size();}
     for(std::size_t index=0;index<frame_count;++index){
@@ -325,7 +256,7 @@ void DeliveryHub::drain_preview_rows(QPointer<NumericEngine> lifetime) {
         auto dispatch=pop_preview_row();
         if(!dispatch.next)break;
         if(!generation_current(dispatch.generation))break;
-        if(dispatch.handler.callback && dispatch.handler.active->load(std::memory_order_acquire))dispatch.handler.callback(*dispatch.next);
+        if(dispatch.handler.callback && dispatch.handler.active->load(std::memory_order_acquire))(*dispatch.handler.callback)(*dispatch.next);
         if(!lifetime)return;
     }
 }
@@ -347,14 +278,14 @@ std::size_t DeliveryHub::select_frame_callbacks(const DeliveredNumericFrame& nex
     std::size_t count=0;
     const auto& endpoint=next.context->endpoint;
     for(const auto& [id,tap]:taps)
-        if(tap.frame && (tap.endpoints.empty() || std::find(tap.endpoints.begin(),tap.endpoints.end(),endpoint)!=tap.endpoints.end()))
+        if(tap.frame && (tap.endpoints.empty() || std::binary_search(tap.endpoints.begin(),tap.endpoints.end(),endpoint)))
             handlers[count++]={tap.frame,tap.active};
     return count;
 }
 bool DeliveryHub::dispatch_frame_callbacks(const DeliveredNumericFrame& next,const FrameCallbacks& handlers,std::size_t count,std::uint64_t generation,QPointer<NumericEngine> lifetime) {
     for(std::size_t index=0;index<count;++index){
         if(!delivery_current(generation,next.delivery))break;
-        if(handlers[index].active->load(std::memory_order_acquire))handlers[index].callback(next);
+        if(handlers[index].active->load(std::memory_order_acquire))(*handlers[index].callback)(next);
         if(!lifetime)return false;
     }
     return true;
@@ -377,14 +308,14 @@ std::size_t DeliveryHub::select_row_callbacks(const DeliveredNumericHistoryRow& 
     std::size_t count=0;
     const auto& endpoint=next.compact.context->endpoint;
     for(const auto& [id,tap]:taps)
-        if(tap.history && (tap.endpoints.empty() || std::find(tap.endpoints.begin(),tap.endpoints.end(),endpoint)!=tap.endpoints.end()))
+        if(tap.history && (tap.endpoints.empty() || std::binary_search(tap.endpoints.begin(),tap.endpoints.end(),endpoint)))
             handlers[count++]={tap.history,tap.active};
     return count;
 }
 bool DeliveryHub::dispatch_row_callbacks(const DeliveredNumericHistoryRow& next,const RowCallbacks& handlers,std::size_t count,std::uint64_t generation,QPointer<NumericEngine> lifetime) {
     for(std::size_t index=0;index<count;++index){
         if(!delivery_current(generation,next.compact.delivery))break;
-        if(handlers[index].active->load(std::memory_order_acquire))handlers[index].callback(next);
+        if(handlers[index].active->load(std::memory_order_acquire))(*handlers[index].callback)(next);
         if(!lifetime)return false;
     }
     return true;

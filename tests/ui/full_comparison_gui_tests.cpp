@@ -3,8 +3,10 @@
 #include <pipeline/graph_editor_access.h>
 #include "editor_ui_test_fixture.h"
 #include "isolated_gui_platform.h"
-#include "../support/synthetic_capture.h"
+#include "rhythm_capture_fixture.h"
 #include <core_app/core_application.h>
+#include <QElapsedTimer>
+#include <QThread>
 #include <core_app/numeric_full_comparison.h>
 #include <core_app/rhythm_comparison_view.h>
 #include <core_app/scheme_editor/numeric_editor_model.h>
@@ -14,6 +16,7 @@
 #include <QTreeWidget>
 #include <QPlainTextEdit>
 #include <QImage>
+#include <QJsonArray>
 #include <QRawFont>
 #include <QDir>
 #include <QTemporaryDir>
@@ -21,6 +24,7 @@
 #include <QtTest/QSignalSpy>
 #include <array>
 #include <cstdio>
+#include <set>
 #include <stdexcept>
 
 namespace {
@@ -113,8 +117,7 @@ void verify_snapshot_pair_ordering() {
     require(!pairing.take(location) && published->stamp.sequence==36,"Late older anchor/result deliveries must not republish a stale window");
 }
 
-void verify_catalog_rows(core_app::RhythmComparisonView& view) {
-    const auto catalog=full_comparison::make();
+void verify_catalog_rows(core_app::RhythmComparisonView& view,const full_comparison::Composition& catalog) {
     auto* tree=view.findChild<QTreeWidget*>("rhythmComparisonMethods");
     require(tree && std::size_t(tree->topLevelItemCount())==catalog.methods.size(),"Every FullComparison method must have a persistent row");
     for(std::size_t i=0;i<catalog.methods.size();++i) {
@@ -148,10 +151,73 @@ QStringList pending_methods(core_app::RhythmComparisonView& view) {
         if(!view.method_received(i))pending.push_back(tree->topLevelItem(int(i))->text(1));
     return pending;
 }
-void verify_method_receipts(core_app::RhythmComparisonView& view) {
-    const bool complete=editor_ui_test_fixture::wait_until([&]{return pending_methods(view).isEmpty();},10000);
+std::size_t method_receipts(const core_app::RhythmComparisonView& view) {
+    std::size_t count=0;
+    for(std::size_t i=0;i<view.method_count();++i)count+=view.method_received(i);
+    return count;
+}
+std::set<domain::NodeId> receipt_stages(const full_comparison::Composition& catalog) {
+    std::set<domain::NodeId> nodes{catalog.analysis_frame.node};
+    for(const auto& method:catalog.methods)for(const auto& output:method.outputs)nodes.insert(output.port.node);
+    return nodes;
+}
+std::uint64_t produced_at(const pipeline::NumericEngine& engine,const std::set<domain::NodeId>& nodes) {
+    std::uint64_t result=0;
+    const auto stages=engine.snapshot().diagnostics.value("node_stats").toArray();
+    for(const auto value:stages){
+        const auto stage=value.toObject();
+        if(nodes.contains(stage.value("node").toInt()))result+=rhythm_capture_fixture::counter(stage,"produced");
+    }
+    return result;
+}
+void verify_method_receipts(core_app::RhythmComparisonView& view,const pipeline::NumericEngine& engine,
+                            const full_comparison::Composition& catalog,const rhythm_capture_fixture::PacketBudget& budget) {
+    // At 36 kHz, frames 12 and 24 need 10696 and 17896 analysis samples.
+    // The C13 worker receipt covers the second refresh at native packet 7
+    // (28672 samples), including native packet rounding and Speex startup.
+    constexpr unsigned warmup_packets=7;
+    const auto nodes=receipt_stages(catalog);
+    auto settled=rhythm_capture_fixture::counter(engine.scheduler_diagnostics(),"pcm_settled_packets");
+    const auto expected=settled+warmup_packets;
+    auto received=method_receipts(view);auto produced=produced_at(engine,nodes);
+    bool complete=false;
+    QElapsedTimer progress,sampling;progress.start();sampling.start();
+    budget->store(warmup_packets);
+    bool gui_turn=false;
+    QTimer event_probe;event_probe.setSingleShot(true);
+    QObject::connect(&event_probe,&QTimer::timeout,&view,[&]{gui_turn=true;});
+    event_probe.start(0);
+    const bool responsive=editor_ui_test_fixture::wait_until([&]{return gui_turn;},10000);
+    if(!responsive)budget->store(0);
+    require(responsive,"FullComparison remains responsive while its finite PCM is admitted");
+    // C15's roughly 0.7-second worker scenarios averaged 23 seconds with
+    // startup. This finite CPU phase uses progress and a separate watchdog.
+    editor_ui_test_fixture::wait_until([&]{
+        const auto scheduler=engine.scheduler_diagnostics();
+        const auto pcm=rhythm_capture_fixture::counter(scheduler,"pcm_settled_packets");
+        const auto methods=method_receipts(view);
+        if(pcm>settled || methods>received){settled=pcm;received=methods;progress.restart();}
+        if(sampling.elapsed()>=100){
+            const auto total=produced_at(engine,nodes);sampling.restart();
+            if(total>produced){produced=total;progress.restart();}
+        }
+        complete=methods==view.method_count() && pcm==expected && !budget->load() &&
+            !rhythm_capture_fixture::counter(scheduler,"pcm_pending_packets");
+        return complete || progress.elapsed()>=15000 || rhythm_capture_fixture::counter(scheduler,"failed") ||
+            rhythm_capture_fixture::counter(scheduler,"pcm_dropped_samples");
+    },60000);
+    budget->store(0);
     if(!complete)std::fprintf(stderr,"Methods without actual GUI output receipt: %s\n",qPrintable(pending_methods(view).join(", ")));
+    if(!complete){
+        std::fprintf(stderr,"Finite PCM phase settled=%llu expected=%llu stage_outputs=%llu no_progress_ms=%lld\n",
+            static_cast<unsigned long long>(settled),static_cast<unsigned long long>(expected),
+            static_cast<unsigned long long>(produced),static_cast<long long>(progress.elapsed()));
+        rhythm_capture_fixture::report_delivery(engine);
+    }
     require(complete,"Every catalog method must receive an actual output/status publication");
+    const auto scheduler=engine.scheduler_diagnostics();
+    require(!rhythm_capture_fixture::counter(scheduler,"pcm_dropped_samples") && !rhythm_capture_fixture::counter(scheduler,"failed"),
+        "Paced GUI acceptance receives a continuous real PCM prefix and no failed work");
 }
 
 void render_theme(core_app::RhythmComparisonView& view,const QString& theme,const QString& directory) {
@@ -183,11 +249,13 @@ core_app::RhythmComparisonView* activate_comparison(CoreApplication& app,MainWin
     require(view && view->isVisible(),"FullComparison view missing");return view;
 }
 
-void verify_live_view(CoreApplication& app) {
+domain::NodeId verify_live_view(CoreApplication& app,const rhythm_capture_fixture::PacketBudget& budget) {
     auto* window=editor_ui_test_fixture::main_window(require);auto* view=activate_comparison(app,*window);
-    verify_catalog_rows(*view);
+    const auto catalog=full_comparison::make();verify_catalog_rows(*view,catalog);
     auto* tree=view->findChild<QTreeWidget*>("rhythmComparisonMethods");
-    verify_method_receipts(*view);
+    auto& host=dynamic_cast<pipeline::NumericDesktopHost&>(app.presenter().client());
+    require(host.local_engine(),"FullComparison requires the local processing engine");
+    verify_method_receipts(*view,*host.local_engine(),catalog,budget);
     require(editor_ui_test_fixture::wait_until([&]{return view->observer_received();},10000),"Compact observer must receive a real512-row-capacity96-columnUInt8 history row");
     std::printf("GUI catalog receipts: methods=%zu comparison_demand=%zu compact_observer=512x96/UInt8 actual_row\n",view->method_count(),view->demanded_endpoint_count());
     const auto directory=qEnvironmentVariable("BARELIEF_COMPARISON_RENDER_DIR");
@@ -195,18 +263,45 @@ void verify_live_view(CoreApplication& app) {
     for(const auto& theme:{QStringLiteral("light"),QStringLiteral("dark")})render_theme(*view,theme,directory);
     const auto rows=tree->topLevelItemCount();view->hide();QCoreApplication::processEvents();view->show();
     require(tree->topLevelItemCount()==rows,"Visibility must preserve every method row");
-    view->clear_values();verify_catalog_rows(*view);view->close();QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
+    view->clear_values();verify_catalog_rows(*view,catalog);view->close();QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
+    return catalog.analysis_frame.node;
 }
 }
 
+static void hidden_gui_keeps_computing(CoreApplication& app,domain::NodeId marker,const rhythm_capture_fixture::PacketBudget& budget) {
+    auto& host=dynamic_cast<pipeline::NumericDesktopHost&>(app.presenter().client());
+    auto* window=editor_ui_test_fixture::main_window(require);auto* engine=host.local_engine();
+    const auto revision=host.snapshot().graph_revision;
+    window->hide();QCoreApplication::processEvents();
+    const auto initial=engine->scheduler_diagnostics();
+    const auto before=rhythm_capture_fixture::counter(initial,"terminal");
+    const auto pcm_before=rhythm_capture_fixture::counter(initial,"pcm_settled_packets");
+    const std::set markers{marker};const auto frames_before=produced_at(*engine,markers);
+    QElapsedTimer deadline;deadline.start();
+    budget->store(1);
+    const auto progressed=[&](const QJsonObject& diagnostics){return rhythm_capture_fixture::counter(diagnostics,"terminal")>before &&
+        rhythm_capture_fixture::counter(diagnostics,"pcm_settled_packets")>pcm_before && produced_at(*engine,markers)>frames_before;};
+    while(!progressed(engine->scheduler_diagnostics()) && deadline.elapsed()<10000)QThread::msleep(5);
+    const auto final=engine->scheduler_diagnostics();const auto after=rhythm_capture_fixture::counter(final,"terminal");
+    budget->store(0);
+    if(!progressed(final))rhythm_capture_fixture::report_delivery(*engine);
+    require(progressed(final) && !rhythm_capture_fixture::counter(final,"pcm_dropped_samples") && engine->snapshot().graph_revision==revision,
+        "hidden and paused GUI cannot stop actual PCM or committed graph processing");
+    std::printf("HIDDEN_GUI_DSP terminal_before=%llu terminal_after=%llu gui_event_turns=0 compute_workers=%u\n",static_cast<unsigned long long>(before),static_cast<unsigned long long>(after),host.snapshot().compute_workers);
+    window->show();
+}
 int main() {
     if(!test_fixture::isolated_gui_platform())return 2;
     try {
         QTemporaryDir directory;require(directory.isValid(),"Isolated comparison project directory");
         auto path=directory.filePath("project.json").toLocal8Bit();char name[]="full_comparison_gui_tests",option[]="--config";
         char* argv[]={name,option,path.data(),nullptr};int argc=3;
-        CoreApplication app(argc,argv,test_fixture::synthetic_capture_factory(true));
+        const auto capture=std::make_shared<std::atomic<pipeline::NumericEngine*>>(nullptr);
+        const auto budget=std::make_shared<std::atomic_uint>(0);
+        CoreApplication app(argc,argv,rhythm_capture_fixture::factory(capture,full_comparison::Config{}.packet_samples,budget));
+        auto& host=dynamic_cast<pipeline::NumericDesktopHost&>(app.presenter().client());capture->store(host.local_engine());
         require(test_fixture::isolated_gui_platform(),"Comparison smoke requires the isolated offscreen platform");
-        verify_value_states();verify_snapshot_pairing();verify_snapshot_source_fence();verify_snapshot_pair_ordering();verify_selected_editor_profile(app);verify_live_view(app);return 0;
+        verify_value_states();verify_snapshot_pairing();verify_snapshot_source_fence();verify_snapshot_pair_ordering();verify_selected_editor_profile(app);
+        const auto marker=verify_live_view(app,budget);hidden_gui_keeps_computing(app,marker,budget);return 0;
     }catch(const std::exception& error){std::fprintf(stderr,"%s\n",error.what());return 1;}
 }

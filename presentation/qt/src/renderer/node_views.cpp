@@ -98,11 +98,20 @@ QString MainWindow::install_new_node_view(NodeView view,const QString& key,const
     place_new_node_view(dock, key, view.device, view.graph, view.node, kind, open, preferences);
     return key;
 }
+static void retire_incompatible_renderer_preferences(QJsonObject& preferences,const QString& kind,const QStringList& modes) {
+    const auto previous = preferences.value("kind").toString();
+    if(previous.isEmpty() || previous==kind || numeric_editor::plot_descriptor_for_kind(previous).modes==modes)return;
+    preferences.remove("plot_modes");
+    preferences.remove("plot_specialization");
+    preferences.remove("plot_category_path");
+    if(!modes.contains(preferences.value("display_mode").toString()))preferences.remove("display_mode");
+}
 QJsonObject MainWindow::prepare_node_view_preferences(const QString& key,const QString& kind,int instance) {
     auto preferences = _application.state().file_configs.ui.graph_views.value(key).toObject();
+    const auto catalogue = numeric_editor::plot_descriptor_for_kind(kind);
+    retire_incompatible_renderer_preferences(preferences,kind,catalogue.modes);
     preferences["kind"] = kind;
     preferences["instance"] = instance;
-    const auto catalogue = numeric_editor::plot_descriptor_for_kind(kind);
     auto descriptor = presentation::plot_descriptor_from_preferences(preferences, catalogue);
     if (!preferences.contains("plot_category_path") && descriptor.audio_scales && !catalogue.audio_scales)
         descriptor.category_path = {"Graphs", "Audio", "Signals"};

@@ -280,7 +280,7 @@ void observer_producer_boundary() {
     check(empty_status==Status::ok && filled==0 && ordinal==0 &&
         history.stamp.available && history.stamp.producer_epoch==2,"producer_epoch clears observer before first new full frame");
     empty_compact_history(history);
-    stream(f,4096-97,97,true);
+    f.seen.phase="producer reset";stream(f,4096-97,97,true);
     check(f.plan->history(11007,0,*f.context,history,&filled,&ordinal)==Status::ok && filled==1 && history.stamp.producer_epoch==2,
         "one new observer row has new producer provenance");
     check(f.seen.onset_hash[f.seen.onsets-1]==0 && !f.seen.context_ready,"family histories share the producer reset without stale tempo readiness");
@@ -389,27 +389,41 @@ void context_geometry_contracts() {
     c.preferred_bpm=3601;check(!tracker.prepare(c),"unrepresentable subframe preferred period rejected cold");
 }
 struct SnapshotProbe {
-    std::array<float,1200> odf{},scores{};std::size_t count=0,score_count=0,snapshots=0,score_snapshots=0;
-    float raw=0;
-    template<class View,std::size_t N> static void verify(const View& view,const std::array<float,N>& expected,std::size_t count) {
-        check(view.actual[0]==expected.size(),"full configured snapshot");
-        for(std::size_t i=0;i<expected.size();++i){
-            const auto value=count+i<expected.size()?0.f:expected[(count+i)%expected.size()];
+    static constexpr std::size_t history_capacity=1200;
+    const Seen& source;
+    std::array<float,2048> odf{},scores{};
+    std::size_t count=0,score_count=0,snapshots=0,score_snapshots=0;
+    float raw=0;std::uint64_t raw_ticket=0;
+    template<class View>
+    static void verify(const View& view,std::span<const float> expected,std::size_t capacity) {
+        check(view.actual[0]==capacity,"full configured snapshot");
+        for(std::size_t i=0;i<capacity;++i){
+            const auto value=expected.size()+i<capacity?0.f:expected[expected.size()+i-capacity];
             check(number(view,i)==value,"snapshot contains every accumulated sample, oldest first, including wraparound");
         }
     }
+    void append(const NumericPortFrameView& e,const NumericView& view,std::span<float> values,std::size_t& size) const {
+        check(size<values.size() && source.source_frame(e)==size,"record each source frame in cadence order");
+        values[size++]=number(view);
+    }
+    void snapshot(const NumericPortFrameView& e,const NumericView& view,std::span<const float> values) const {
+        const auto frame=source.source_frame(e);
+        check(frame<values.size() && !view.ring.capacity && frame%12==0,"materialize only at declared refresh cadence");
+        verify(view,values.first(frame+1),history_capacity);
+    }
     void record(const NumericPortFrameView& e,const NumericView& view) {
-        if(e.identity.node==13000 && !e.identity.port)raw=number(view);
+        if(e.identity.node==13000 && !e.identity.port){raw=number(view);raw_ticket=e.causal_ticket;}
         if(e.identity.node==13000 && e.identity.port==2){
-            check(number(view)==std::abs(raw)+.0001f,"explicit adjusted ODF scalar");odf[count++%odf.size()]=number(view);
+            check(e.causal_ticket==raw_ticket && number(view)==std::abs(raw)+.0001f,"explicit adjusted ODF scalar in the same frame");
+            append(e,view,odf,count);
         }
-        if(e.identity.node==13001 && !e.identity.port)check(view.ring.capacity==odf.size(),"per-frame history is borrowed generic ring storage");
+        if(e.identity.node==13001 && !e.identity.port)check(view.ring.capacity==history_capacity,"per-frame history is borrowed generic ring storage");
         if(e.identity.node==13002 && !e.identity.port){
-            check(!view.ring.capacity && (count-1)%12==0,"ODF materializes only at declared refresh cadence");verify(view,odf,count);++snapshots;
+            snapshot(e,view,std::span<const float>(odf).first(count));++snapshots;
         }
-        if(e.identity.node==13005 && e.identity.port==3)scores[score_count++%scores.size()]=number(view);
+        if(e.identity.node==13005 && e.identity.port==3)append(e,view,scores,score_count);
         if(e.identity.node==13005 && e.identity.port==4){
-            check((score_count-1)%12==0,"score-history diagnostics use explicit refresh cadence");verify(view,scores,score_count);++score_snapshots;
+            snapshot(e,view,std::span<const float>(scores).first(score_count));++score_snapshots;
         }
     }
     static void output(void* user,const NumericPortFrameView& e) {
@@ -419,9 +433,9 @@ struct SnapshotProbe {
 };
 void snapshot_contracts() {
     btrack_adapted::Config c;c.context_seconds=20;Fixture f(btrack_adapted::make({},c,36000).finish());
-    SnapshotProbe probe;f.observer=SnapshotProbe::output;f.observer_user=&probe;stream(f,36000*21,4096);
+    SnapshotProbe probe{f.seen};f.observer=SnapshotProbe::output;f.observer_user=&probe;stream(f,36000*21,4096);
     auto retained=std::move(f.context);f.context=std::make_unique<RuntimeContext>(*retained);const auto prefix=probe.count;
-    stream(f,7200,97);DataFrameView old;std::uint64_t filled=0,ordinal=0;
+    f.seen.phase="cloned context";stream(f,7200,97);DataFrameView old;std::uint64_t filled=0,ordinal=0;
     check(f.plan->history(13001,0,*retained,old,&filled,&ordinal)==Status::ok && filled==1200 && ordinal==prefix,"cloned context owns ring and snapshots without mutating retained context");
     check(probe.count==f.seen.frames && probe.score_count==probe.count && probe.count>1200,"all ODF/predictor frames survive snapshot decimation");
     check(probe.snapshots==(probe.count+11)/12 && probe.score_snapshots==probe.snapshots,"snapshot counts follow explicit cadence");
@@ -439,7 +453,7 @@ void compatible_apply_availability() {
     std::shared_ptr<const PreparedGraph> next;std::unique_ptr<RuntimeContext> state;
     check(PreparedGraph::prepare_numeric(f.graph,profile(),next,state,f.plan.get(),f.context.get())==Status::ok,"compatible Apply prepares owned history/snapshot state");
     auto prior_plan=f.plan;auto prior_state=std::move(f.context);f.plan=std::move(next);f.context=std::move(state);
-    stream(f,7200,97);
+    f.seen.phase="compatible Apply";stream(f,7200,97);
     check(f.seen.frames>prefix && f.seen.onsets==f.seen.frames && f.seen.decisions==f.seen.frames,"Apply preserves per-frame available detectors and predictors");
     DataFrameView old;std::uint64_t filled=0,ordinal=0;
     check(prior_plan->history(13001,0,*prior_state,old,&filled,&ordinal)==Status::ok && ordinal==prefix,"Apply never mutates a retained previous history owner");
@@ -462,7 +476,8 @@ void manual_history_snapshots() {
         check(c.processor->process({&input,1},std::span(c.outputs).first(2),{})==Status::ok && allocations==before,"manual history ingests every frame without allocation");
         check(number(c.outputs[0].value.view())==expected[i],"manual history scalar remains per frame");
         if(i%3==0){
-            check(c.outputs[1].status==Status::ok,"manual history publishes at declared refresh");SnapshotProbe::verify(c.outputs[1].value.view(),expected,i+1);
+            check(c.outputs[1].status==Status::ok,"manual history publishes at declared refresh");
+            SnapshotProbe::verify(c.outputs[1].value.view(),std::span<const float>(expected).first(i+1),expected.size());
         }else{
             check(c.outputs[1].status==Status::unavailable,"manual history snapshot is unavailable between refreshes");
             check(std::all_of(c.buffers[1].bytes.begin(),c.buffers[1].bytes.end(),[](auto x){return x==std::byte{0x5a};}),"manual history never writes its full output between refreshes");

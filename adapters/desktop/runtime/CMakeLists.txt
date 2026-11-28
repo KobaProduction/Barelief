@@ -1,11 +1,17 @@
 set(desktop_pipeline_sources ${CMAKE_SOURCE_DIR}/adapters/desktop/platform/pipeline/src)
 set(desktop_runtime_sources ${CMAKE_SOURCE_DIR}/adapters/desktop/runtime/src)
+add_library(desktop_compute_workers STATIC ${desktop_runtime_sources}/compute_workers.cpp)
+set_target_properties(desktop_compute_workers PROPERTIES AUTOMOC OFF)
+target_include_directories(desktop_compute_workers PUBLIC ${CMAKE_SOURCE_DIR}/adapters/desktop/include)
+target_link_libraries(desktop_compute_workers PUBLIC dataflow_runtime qt_engine_ports Qt6::Core)
+target_compile_features(desktop_compute_workers PUBLIC cxx_std_20)
 add_library(desktop_numeric_dsp STATIC ${desktop_runtime_sources}/numeric_dsp_profile.cpp)
 set_target_properties(desktop_numeric_dsp PROPERTIES AUTOMOC OFF)
 target_include_directories(desktop_numeric_dsp PUBLIC ${CMAKE_SOURCE_DIR}/adapters/desktop/include)
 target_link_libraries(desktop_numeric_dsp PUBLIC dataflow_runtime PRIVATE BareliefCore::HostDspProfile)
 add_library(audio_pipeline STATIC ${desktop_runtime_sources}/numeric_engine.cpp ${desktop_pipeline_sources}/audio_source.cpp
     ${desktop_runtime_sources}/numeric_engine_delivery.cpp
+    ${desktop_runtime_sources}/numeric_engine_projection.cpp
     ${desktop_runtime_sources}/numeric_engine_ingress.cpp
     ${desktop_runtime_sources}/numeric_engine_staging.cpp
     ${CMAKE_SOURCE_DIR}/adapters/desktop/include/pipeline/audio_source.h
@@ -33,6 +39,12 @@ endif()
 target_include_directories(audio_pipeline PUBLIC ${CMAKE_SOURCE_DIR}/adapters/desktop/include)
 target_link_libraries(audio_pipeline PUBLIC qt_engine_ports core Qt6::Core Qt6::Network graph_document_adapter dataflow_runtime portable_control_mapper)
 target_link_libraries(audio_pipeline PUBLIC aggregator-library)
+if(BUILD_QUALITY_HEADER_AUDIT)
+    add_library(quality_runtime_headers OBJECT ${CMAKE_SOURCE_DIR}/tools/quality/runtime_headers.cpp)
+    target_include_directories(quality_runtime_headers PRIVATE ${desktop_runtime_sources})
+    target_link_libraries(quality_runtime_headers PRIVATE audio_pipeline desktop_compute_workers)
+    set_target_properties(quality_runtime_headers PROPERTIES AUTOMOC OFF CXX_STANDARD 20)
+endif()
 add_library(desktop_numeric_remote STATIC ${desktop_runtime_sources}/numeric_remote_endpoint.cpp
     ${desktop_runtime_sources}/numeric_control_server.cpp
     ${CMAKE_SOURCE_DIR}/adapters/desktop/include/control/numeric_remote_endpoint.h

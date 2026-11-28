@@ -182,11 +182,6 @@ sc::Status read_numeric(const sc::NumericView& view,sc::ElementIndex index,Numbe
     return sc::Status::malformed;
 }
 constexpr std::size_t maximum_plane_layouts=128;
-std::size_t block_size(std::size_t bytes) noexcept {
-    constexpr auto alignment=alignof(std::max_align_t);
-    if(bytes>SIZE_MAX-alignment)return 0;
-    return (bytes+alignment-1)/alignment*alignment;
-}
 std::size_t pool_size(std::size_t block,std::size_t slots) noexcept {
     return slots && block<=SIZE_MAX/slots?block*slots:0;
 }
@@ -213,8 +208,8 @@ struct Pool::Impl {
     std::vector<sc::BufferSlot> payload_slots,metadata_slots;
     sc::BufferPool payload_pool,metadata_pool;
     Impl(std::size_t slots,Limits value,std::size_t payload_capacity,std::size_t metadata_capacity)
-        :limits(detail::wire_limits(value)),payload_block(block_size(payload_capacity)),
-         metadata_block(block_size(metadata_capacity)),payload(pool_size(payload_block,slots)),
+        :limits(detail::wire_limits(value)),payload_block(sc::aligned_frame_slot_bytes(payload_capacity)),
+         metadata_block(sc::aligned_frame_slot_bytes(metadata_capacity)),payload(pool_size(payload_block,slots)),
          metadata(pool_size(metadata_block,slots)),payload_slots(slots),metadata_slots(slots),
          payload_pool(payload,payload_slots,payload_block),metadata_pool(metadata,metadata_slots,metadata_block){}
 };
@@ -224,8 +219,8 @@ Pool::Pool(std::size_t slots,Limits limits,std::size_t payload_capacity,std::siz
     :impl_(new Impl(slots,limits,payload_capacity,metadata_capacity)){}
 Pool::~Pool() {delete impl_;}
 std::optional<std::size_t> Pool::reservation_bytes(std::size_t slots,Limits limits) noexcept {
-    const auto payload=block_size(limits.max_payload_bytes);
-    const auto metadata=block_size(limits.max_metadata_bytes);
+    const auto payload=sc::aligned_frame_slot_bytes(limits.max_payload_bytes);
+    const auto metadata=sc::aligned_frame_slot_bytes(limits.max_metadata_bytes);
     constexpr auto descriptors=2*sizeof(sc::BufferSlot);
     if((limits.max_payload_bytes && !payload) || (limits.max_metadata_bytes && !metadata) ||
        payload>SIZE_MAX-descriptors || metadata>SIZE_MAX-payload-descriptors)

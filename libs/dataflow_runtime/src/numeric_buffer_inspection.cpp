@@ -41,7 +41,7 @@ public:
 };
 }
 void PreparedGraph::inspect_numeric_buffers(const RuntimeContext& context,NumericBufferAllocationCallback callback,void* user) const {
-    if(!callback || !impl_ || !context.impl_ || context.impl_->plan!=this)return;
+    if(!callback || !impl_ || !context.impl_ || context.impl_->plan!=this || context.has_pending_tasks())return;
     for(std::size_t i=0;i<impl_->nodes.size();++i)Buffers(callback,user,impl_->nodes[i].node.id).state(context.impl_->states[i]);
 }
 }

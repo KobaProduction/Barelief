@@ -6,10 +6,22 @@
 
 class ValueProbe {
 public:
-    ValueProbe(pipeline::NumericEngine&,const domain::NumericProcessingGraph&,const QString& endpoint);
+    struct Lineage {
+        std::uint64_t count=0;
+        pipeline::DeliveryStamp fence;
+        pipeline::SessionFrameStamp first,last;
+        std::uint64_t sample_step=0;
+        bool continuous=true;
+        QJsonObject report() const;
+        void observe(const pipeline::DeliveredNumericFrame&) noexcept;
+    };
+    ValueProbe(pipeline::NumericEngine&,const domain::NumericProcessingGraph&,const QString& endpoint,bool capture_lineage=false);
+    ValueProbe(pipeline::NumericEngine&,pipeline::EndpointIdentity,bool capture_lineage);
     ~ValueProbe();
     bool satisfied() const;
-    QJsonObject report() const;
+    domain::NodeId node() const;
+    Lineage lineage() const;
+    QJsonObject report(bool with_lineage=false) const;
 private:
     struct State;
     pipeline::NumericEngine& engine_;

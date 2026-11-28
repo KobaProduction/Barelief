@@ -6,8 +6,12 @@
 #include "../support/numeric_transport_fixture.h"
 #include <core_app/numeric_default_graph.h>
 #include <desktop/numeric_frame_budget.h>
+#include <dataflow_runtime/runtime.h>
 #include <bit>
 #include <array>
+#include <QEvent>
+#include <QEventLoop>
+#include <QTimer>
 #include <cstdlib>
 #include <new>
 #include <cstdio>
@@ -60,24 +64,109 @@ static void verify_cold_snapshot(NumericEngine& engine,const DeliveredNumericFra
  if(columns==220)require(view.storage.size()>262144,"wide History did not cross old 256KiB snapshot limit");
 
 }
+struct HistoryStorage {
+    const void* identity=nullptr;
+    std::size_t bytes=0,count=0;
+    static void observe(void* target,const dataflow_runtime::NumericBufferAllocation& allocation) {
+        if(allocation.node!=7 || allocation.port!=0 || !allocation.owned ||
+            (allocation.role!="output-bytes" && allocation.role!="output-floats"))return;
+        auto& storage=*static_cast<HistoryStorage*>(target);
+        storage.identity=allocation.storage_identity;storage.bytes+=allocation.bytes;++storage.count;
+    }
+    bool operator==(const HistoryStorage&) const=default;
+};
+static HistoryStorage history_storage(NumericEngine& engine,std::uint64_t terminal) {
+    await_terminal(engine,terminal);
+    HistoryStorage result;
+    require(wait([&]{return engine.inspect_numeric_buffers(HistoryStorage::observe,&result);}),"inspect the idle prepared History operation");
+    return result;
+}
+struct RowProjectionAllocations {
+    std::size_t payload=0;
+    std::atomic_bool armed{false};
+    std::atomic_size_t copies{0},failures{0},heap_allocations{0};
+    static void before(void* user,std::size_t bytes) noexcept {
+        auto& probe=*static_cast<RowProjectionAllocations*>(user);
+        if(probe.armed && probe.payload==bytes){allocations=allocation_bytes=0;measuring=true;}
+    }
+    static void after(void* user,std::size_t,graph_core::frames::Status status) noexcept {
+        if(!measuring)return;
+        measuring=false;auto& probe=*static_cast<RowProjectionAllocations*>(user);
+        probe.heap_allocations+=allocations;++probe.copies;
+        if(status!=graph_core::frames::Status::ok)++probe.failures;
+    }
+};
+static void seed_history_rows(const auto& process) {
+    for(std::uint64_t sequence=1;sequence<=400;++sequence){
+        process(sequence);
+        if(sequence%32==0)QCoreApplication::processEvents();
+    }
+}
+struct HistoryIngressWait {
+    NumericEngine& engine;
+    QEventLoop events;
+    QTimer deadline;
+    explicit HistoryIngressWait(NumericEngine& owner):engine(owner){deadline.setSingleShot(true);}
+    template<class Attempt>
+    Status ready_turn(Attempt& attempt) {
+        QCoreApplication::sendPostedEvents(&engine,QEvent::MetaCall);
+        return attempt();
+    }
+    template<class Attempt>
+    Status until_ready(Attempt&& attempt) {
+        auto status=attempt();
+        if(status!=Status::would_block)return status;
+        status=ready_turn(attempt);
+        if(status!=Status::would_block)return status;
+        deadline.start(3000);
+        while(status==Status::would_block && deadline.isActive()){
+            events.processEvents(QEventLoop::WaitForMoreEvents);
+            status=ready_turn(attempt);
+        }
+        deadline.stop();return status;
+    }
+};
 static void measure(std::uint64_t capacity,bool subscribe,std::size_t columns=50){
+ std::fprintf(stderr,"History demand begin capacity=%llu columns=%zu subscribed=%d\n",
+     (unsigned long long)capacity,columns,int(subscribe));
  auto graph=demand_graph(capacity,columns);
  auto c=std::get<NumericContract>(graph.nodes[0].outputs[0].contract.view());
- NumericEngine engine;Replies replies(engine);replies.accepted(apply(graph));
+ auto projection=std::make_shared<RowProjectionAllocations>();projection->payload=columns*sizeof(float);
+ NumericEngine engine({},nullptr,{},4*1024*1024,DefaultComputeWorkers,
+     {RowProjectionAllocations::before,projection.get(),projection,RowProjectionAllocations::after});
+ Replies replies(engine);replies.accepted(apply(graph));
+ std::fputs("History demand applied; seeding 400 rows\n",stderr);
+ HistoryIngressWait ingress_wait(engine);
  const EndpointIdentity output{"main",8,pipeline::PortDirection::Input,0},source{"main",1,pipeline::PortDirection::Output,0};
  if(subscribe)require(engine.subscribe_numeric_frames({source}),"selected source subscription");
  std::vector<std::byte> frequencyBytes(columns*8);
  frequency_coordinates(columns,frequencyBytes);
  std::vector<float> values(columns);PlaneLayout plane{0,{4,0}};FrameStamp stamp;stamp.epoch=700;stamp.graph_revision=800;stamp.producer_epoch=701;stamp.generation=9;
- auto process=[&](std::uint64_t sequence){stamp.sequence=stamp.source_sequence=sequence;stamp.timestamp_ticks=std::int64_t(sequence);std::fill(values.begin(),values.end(),float(sequence));require(desktop_frame_fixture::feed(engine,1,{stamp,NumericView{&c,std::as_bytes(std::span(values)),std::span(&plane,1),{columns,1},{},CoordinateView{{std::span<const std::byte>(frequencyBytes),{}}}}})==Status::ok,"canonical Mel ingress");};
- for(std::uint64_t sequence=1;sequence<=400;++sequence){process(sequence);if(sequence%32==0)QCoreApplication::processEvents();}
+ auto process=[&](std::uint64_t sequence,bool countAllocations=false){
+  stamp.sequence=stamp.source_sequence=sequence;stamp.timestamp_ticks=std::int64_t(sequence);std::fill(values.begin(),values.end(),float(sequence));
+  const DataFrameView frame{stamp,NumericView{&c,std::as_bytes(std::span(values)),std::span(&plane,1),{columns,1},{},CoordinateView{{std::span<const std::byte>(frequencyBytes),{}}}}};
+  const auto status=ingress_wait.until_ready([&]{
+   measuring=countAllocations;const auto result=desktop_frame_fixture::feed(engine,1,frame);measuring=false;return result;
+  });
+  require(status==Status::ok,"canonical Mel ingress");
+ };
+ seed_history_rows(process);
+ const auto before=history_storage(engine,400);
+ std::fputs("History demand seed terminal; checking retention and measured appends\n",stderr);
+ require(before.count==1 && before.bytes==capacity*columns*sizeof(float),"exactly one prepared History ring owns the declared payload");
  auto retained=query(engine,output);const auto old=std::get<NumericView>(pipeline::frame_view(retained.frame).payload);float oldest=0;require(load_element(old,{0,0,0},oldest)==Status::ok,"retained oldest row");
  const auto oldOrdinal=std::uint64_t{400};std::uint64_t ordinal=0;
- allocations=allocation_bytes=0;measuring=true;for(std::uint64_t sequence=401;sequence<=412;++sequence)process(sequence);measuring=false;
- require(allocations==0,"adapter processing allocated/copied growing History");
- auto current=query(engine,output);require(desktop_frame_fixture::query(engine,output,current,&ordinal)==Status::ok&&ordinal>oldOrdinal,"unsubscribed History stopped");
+ allocations=allocation_bytes=0;projection->armed=true;
+ for(std::uint64_t sequence=401;sequence<=412;++sequence)process(sequence,true);
+ const auto after=history_storage(engine,412);projection->armed=false;
+ require(allocations==0 && allocation_bytes==0,"offline ingress admission performs no heap allocation");
+ require(before==after,"committed History appends reuse the same exactly sized prepared ring");
+ require(projection->copies==(subscribe?12u:0u) && projection->failures==0 && projection->heap_allocations==0,
+     "selected worker row projections are exact and allocate no heap storage");
+ auto current=query(engine,output);require(desktop_frame_fixture::query_until_ready(engine,output,current,&ordinal)==Status::ok&&ordinal>oldOrdinal,"unsubscribed History stopped");
  verify_cold_snapshot(engine,current,retained,values,capacity,columns,oldest);
- std::printf("capacity=%llu columns=%zu subscribed=%d hot_allocations=%zu hot_bytes=%zu ordinal=%llu owned_snapshot_preserved\n",(unsigned long long)capacity,columns,int(subscribe),allocations,allocation_bytes,(unsigned long long)ordinal);
+ std::printf("capacity=%llu columns=%zu subscribed=%d ingress_allocations=%zu worker_row_allocations=%zu ring_bytes=%zu ordinal=%llu owned_snapshot_preserved\n",
+     (unsigned long long)capacity,columns,int(subscribe),allocations,projection->heap_allocations.load(),after.bytes,(unsigned long long)ordinal);
 }
 static void large_snapshot_lifetime_and_bound(){
  constexpr std::size_t rows=400,columns=220;constexpr FrameLimits limits{8,131072,524288,16384,256,8192};
@@ -90,11 +179,11 @@ static void large_snapshot_lifetime_and_bound(){
   FrameStamp stamp;stamp.sequence=stamp.source_sequence=1;stamp.producer_epoch=19;stamp.generation=1;stamp.timestamp_ticks=1;
   require(desktop_frame_fixture::feed(engine,1,{stamp,NumericView{&input,std::as_bytes(std::span(values)),std::span(&plane,1),{columns,1},{},{}}})==Status::ok,"feed large cold History");
   const EndpointIdentity endpoint{graph.graph_id,7,pipeline::PortDirection::Output,0};std::array<DeliveredNumericFrame,8> snapshots;
-  for(auto& snapshot:snapshots){require(desktop_frame_fixture::query(engine,endpoint,snapshot)==Status::ok,"all eight cold snapshot leases available");const auto view=std::get<NumericView>(pipeline::frame_view(snapshot.frame).payload);require(view.storage.size()==rows*columns*sizeof(float),"full large History bytes preserved");}
+  for(auto& snapshot:snapshots){require(desktop_frame_fixture::query_until_ready(engine,endpoint,snapshot)==Status::ok,"all eight cold snapshot leases available");const auto view=std::get<NumericView>(pipeline::frame_view(snapshot.frame).payload);require(view.storage.size()==rows*columns*sizeof(float),"full large History bytes preserved");}
   auto rejected=snapshots[0];const auto oldData=std::get<NumericView>(pipeline::frame_view(rejected.frame).payload).storage.data();
-  require(desktop_frame_fixture::query(engine,endpoint,rejected)==Status::exhausted,"ninth cold snapshot bounded instead of fallback allocation");
+  require(desktop_frame_fixture::query_until_ready(engine,endpoint,rejected)==Status::exhausted,"ninth cold snapshot bounded instead of fallback allocation");
   require(std::get<NumericView>(pipeline::frame_view(rejected.frame).payload).storage.data()==oldData,"exhausted query does not replace caller-owned output");
-  snapshots[3]={};require(desktop_frame_fixture::query(engine,endpoint,snapshots[3])==Status::ok,"released cold snapshot slot reusable");
+  snapshots[3]={};require(desktop_frame_fixture::query_until_ready(engine,endpoint,snapshots[3])==Status::ok,"released cold snapshot slot reusable");
   survivor=snapshots[3];retainedOwner=survivor.context->retention_owner;require(!retainedOwner.expired(),"snapshot pins owning arena");
  }
  require(!retainedOwner.expired(),"cold snapshot arena survives NumericEngine teardown");
@@ -148,14 +237,14 @@ static void verify_long_frame(const DeliveredNumericFrame& frame,bool transposed
 static void bounded_long_snapshots(NumericEngine& engine,const EndpointIdentity& endpoint,std::array<DeliveredNumericFrame,8>& snapshots,pipeline::DeliveryStamp expected) {
     std::uint64_t ordinal=0,filled=0;
     for(auto& frame:snapshots){
-        require(desktop_frame_fixture::query(engine,endpoint,frame,&ordinal,&filled)==Status::ok,"eight long coordinate snapshot leases");
+        require(desktop_frame_fixture::query_until_ready(engine,endpoint,frame,&ordinal,&filled)==Status::ok,"eight long coordinate snapshot leases");
         require(ordinal==1&&filled==1,"partial History needs no 4096-row warmup");
         verify_long_frame(frame,false,.75f,1,expected);
     }
     auto rejected=snapshots[0];const auto prior=std::get<NumericView>(pipeline::frame_view(rejected.frame).payload).storage.data();
-    require(desktop_frame_fixture::query(engine,endpoint,rejected)==Status::exhausted,"ninth long snapshot remains bounded");
+    require(desktop_frame_fixture::query_until_ready(engine,endpoint,rejected)==Status::exhausted,"ninth long snapshot remains bounded");
     require(std::get<NumericView>(pipeline::frame_view(rejected.frame).payload).storage.data()==prior,"exhausted long query retains caller output");
-    snapshots[3]={};require(desktop_frame_fixture::query(engine,endpoint,snapshots[3])==Status::ok,"released long coordinate lease reusable");
+    snapshots[3]={};require(desktop_frame_fixture::query_until_ready(engine,endpoint,snapshots[3])==Status::ok,"released long coordinate lease reusable");
 }
 static void advance_long_delivery(NumericEngine& engine,const NumericContract& input,DeliveredNumericFrame& tap,DeliveredNumericFrame& preview,DeliveredNumericFrame& rearmedTap,
                                   const DeliveredNumericFrame& retainedTap,const DeliveredNumericFrame& retainedPreview,double before,pipeline::DeliveryStamp expected) {
@@ -204,28 +293,56 @@ static void verify_spectrogram_resize(NumericEngine& engine,const NumericContrac
     replies.accepted(apply(large_history_graph(input,capacity,2048)));
     DeliveredNumericFrame snapshot;std::uint64_t count=0;
     const EndpointIdentity output{"large-history-leases",7,pipeline::PortDirection::Output,0};
-    require(desktop_frame_fixture::query(engine,output,snapshot,nullptr,&count)==Status::ok && count==filled,"resized history preserves occupancy");
+    require(desktop_frame_fixture::query_until_ready(engine,output,snapshot,nullptr,&count)==Status::ok && count==filled,"resized history preserves occupancy");
     const auto view=std::get<NumericView>(pipeline::frame_view(snapshot.frame).payload);std::uint8_t last=0;
     require(view.actual==std::array<std::size_t,2>{capacity,2048} && load_element(view,{0,capacity-1,2047},last)==Status::ok && last==std::uint8_t(8200%256),"resized history preserves newest UInt8 row");
 }
+static void spectrogram_phase(const NumericEngine& engine,const QElapsedTimer& elapsed,const char* phase,std::uint64_t sequence=0) {
+    const auto count=engine.scheduler_diagnostics();
+    std::fprintf(stderr,"spectrogram History phase=%s ms=%lld sequence=%llu accepted=%llu terminal=%llu active=%llu ready=%llu failed=%llu\n",
+        phase,(long long)elapsed.elapsed(),(unsigned long long)sequence,count.value("accepted").toString().toULongLong(),
+        count.value("terminal").toString().toULongLong(),count.value("active_ingress").toString().toULongLong(),
+        count.value("ready").toString().toULongLong(),count.value("failed").toString().toULongLong());
+}
 static void spectrogram_history_resize() {
+    QElapsedTimer elapsed;elapsed.start();
     auto input=contract(2048);input.dtype=DType::UInt8;input.representation.alignment=1;input.shape.axes[0]=Axis::Band;input.clock.tick_seconds={1,60};
-    NumericEngine engine;Replies replies(engine);replies.accepted(apply(large_history_graph(input,8193,2048)));
+    NumericEngine engine;Replies replies(engine);spectrogram_phase(engine,elapsed,"prepare");replies.accepted(apply(large_history_graph(input,8193,2048)));
+    const auto applied=engine.snapshot();HistoryIngressWait ingress_wait(engine);spectrogram_phase(engine,elapsed,"applied");
     std::array<std::uint8_t,2048> values{};const PlaneLayout plane{0,{1,0}};
     for(std::uint64_t sequence=1;sequence<=8200;++sequence) {
-        values.fill(std::uint8_t(sequence%256));auto stamp=feed_stamp(engine.snapshot(),sequence);
-        require(desktop_frame_fixture::feed(engine,1,{stamp,NumericView{&input,std::as_bytes(std::span(values)),{&plane,1},{2048,1}}})==Status::ok,"feed full-width spectrogram row");
+        values.fill(std::uint8_t(sequence%256));const auto stamp=feed_stamp(applied,sequence);
+        const DataFrameView frame{stamp,NumericView{&input,std::as_bytes(std::span(values)),{&plane,1},{2048,1}}};
+        const auto status=ingress_wait.until_ready([&]{return desktop_frame_fixture::feed(engine,1,frame);});
+        if(status!=Status::ok || sequence%1024==0)spectrogram_phase(engine,elapsed,"feed",sequence);
+        require(status==Status::ok,"feed full-width spectrogram row");
     }
+    spectrogram_phase(engine,elapsed,"drain",8200);await_terminal(engine,8200);
     DeliveredNumericFrame snapshot;std::uint64_t filled=0;
     const EndpointIdentity output{"large-history-leases",7,pipeline::PortDirection::Output,0};
-    require(desktop_frame_fixture::query(engine,output,snapshot,nullptr,&filled)==Status::ok && filled==8193,"deliver full 8193x2048 history");
+    spectrogram_phase(engine,elapsed,"snapshot");
+    require(desktop_frame_fixture::query_until_ready(engine,output,snapshot,nullptr,&filled)==Status::ok && filled==8193,"deliver full 8193x2048 history");
     const auto view=std::get<NumericView>(pipeline::frame_view(snapshot.frame).payload);
     require(view.storage.size()==8193u*2048 && view.contract->dtype==DType::UInt8,"user-sized processing history stays UInt8");
     for(size_t row=0;row<8193;++row)for(const size_t column:{0u,2047u}) {
         std::uint8_t code=0;require(load_element(view,{0,row,column},code)==Status::ok && code==std::uint8_t((8+row)%256),"wrapped rows retain chronological order");
     }
-    verify_spectrogram_resize(engine,input,replies,128,128);verify_spectrogram_resize(engine,input,replies,256,128);
+    spectrogram_phase(engine,elapsed,"shrink");verify_spectrogram_resize(engine,input,replies,128,128);
+    spectrogram_phase(engine,elapsed,"grow");verify_spectrogram_resize(engine,input,replies,256,128);
     std::uint8_t retained=0;require(load_element(view,{0,8192,2047},retained)==Status::ok && retained==std::uint8_t(8200%256),"leased history survives graph resize");
     std::puts("SPECTROGRAM_HISTORY_PASS 8193x2048 UInt8, ring order, shrink/grow continuity and owned delivery");
 }
-int main(int argc,char**argv){QCoreApplication app(argc,argv);try{if(argc==2 && QString::fromLocal8Bit(argv[1])=="--spectrogram-history"){spectrogram_history_resize();return 0;}spectrogram_history_resize();measure(8,false);measure(400,false);measure(8,true);measure(400,true);measure(400,false,220);measure(400,true,220);large_snapshot_lifetime_and_bound();long_coordinate_delivery_and_snapshot();return 0;}catch(const std::exception&e){measuring=false;std::fprintf(stderr,"%s\n",e.what());return 1;}}
+int main(int argc,char**argv){
+    std::setvbuf(stdout,nullptr,_IONBF,0);
+    std::setvbuf(stderr,nullptr,_IONBF,0);
+    std::fputs("desktop History demand: entering Qt setup\n",stderr);
+    QCoreApplication app(argc,argv);
+    try {
+        spectrogram_history_resize();
+        if(argc==2 && QString::fromLocal8Bit(argv[1])=="--spectrogram-history")return 0;
+        measure(8,false);measure(400,false);measure(8,true);measure(400,true);
+        measure(400,false,220);measure(400,true,220);
+        large_snapshot_lifetime_and_bound();long_coordinate_delivery_and_snapshot();
+        return 0;
+    }catch(const std::exception&e){measuring=false;std::fprintf(stderr,"%s\n",e.what());return 1;}
+}

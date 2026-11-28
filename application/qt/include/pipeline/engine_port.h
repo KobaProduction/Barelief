@@ -1,5 +1,6 @@
 #pragma once
 #include "pipeline/engine_models.h"
+#include <application/compute_settings.h>
 #include <pipeline/session_graph.h>
 #include <optional>
 #include <QJsonObject>
@@ -22,8 +23,10 @@ struct EngineCommand {
         ValidateGraph,
         PrepareGraph,
         ApplyPrepared,
-        ReleasePrepared
+        ReleasePrepared,
+        ConfigureComputeWorkers
     } kind = Snapshot;
+    unsigned compute_workers=DefaultComputeWorkers;
     GraphSubmission processing;
     // A cold resync can address a subset of existing port subscriptions.
     std::vector<EndpointIdentity> snapshot_endpoints;
@@ -48,6 +51,7 @@ struct SessionCapabilities {
     std::shared_ptr<const std::vector<SessionCapabilityRow>> advertised_combinations;
 };
 struct EngineSnapshot {
+    unsigned compute_workers=0; // Zero when the local pool is unavailable or a peer does not advertise it.
     quint64 epoch = 0, revision = 0, graph_revision = 0;
     SessionGraph processing;
     QMap<std::int32_t,QString> capture_devices;

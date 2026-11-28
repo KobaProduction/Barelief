@@ -203,6 +203,18 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual(result["timing_status"], "unavailable")
         self.assertIsNone(result["memory"]["owned_prepared_bytes"])
 
+    def test_analysis_frame_kernel_sum_is_graph_only_and_never_added_to_self(self):
+        data = measurement()
+        timing = {"epoch": 0, "sequence": 0, "stage_id": "analysis-frame", "scope": "graph",
+                  "kind": "kernel_elapsed_sum", "cost_us": 15000}
+        data["timings"] = [timing, {**timing, "stage_id": "fft", "kind": "self", "cost_us": 10}]
+        profiling = report(data)["profiling"]
+        self.assertEqual(profiling["recorded_self_cost_per_frame_us"]["max"], 10)
+        self.assertTrue(any(row["kind"] == "kernel_elapsed_sum" for row in profiling["stages"]))
+        for changes in ({"stage_id": "fft"}, {"scope": "shared_frontend"}, {"kind": "worker_time"}):
+            with self.subTest(changes=changes), self.assertRaises(MeasurementError):
+                load_measurement({**data, "timings": [{**timing, **changes}]})
+
     def test_same_physical_stage_cannot_be_recharged_under_family_scope(self):
         data = measurement()
         base = {"epoch": 0, "sequence": 0, "stage_id": "physical-fft", "kind": "self", "cost_us": 1}

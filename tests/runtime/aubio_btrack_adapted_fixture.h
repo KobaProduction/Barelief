@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <source_location>
+#include <string_view>
 
 namespace adapted_test {
 using namespace signal_contracts;using namespace domain;using namespace dataflow_runtime;
@@ -26,6 +27,7 @@ inline NumericRuntimeProfile profile() {
     NumericRuntimeProfile p{{256,1024,64,128,4194304,16777216,frames},
         {{33554432,67108864,67108864,1048576},0,268435456},{1048576,8,4194304,4194304,4194304},{true,true,true}};
     p.music_enabled=true;p.experimental_resampling_enabled=true;p.resampler_backend=&desktop_resampling::speex_backend_factory();
+    p.analysis_frame_node=10002;
     return rhythm_graph_adapters::with_reference_operations(std::move(p),{},
         {&desktop_resampling::sinc_backend_factory(),[](const auto*){}});
 }
@@ -47,16 +49,35 @@ inline std::uint64_t scalar_bits(const NumericView& v) {
 struct Seen {
     std::array<std::uint64_t,2048> onset_hash{},aubio_hash{},tracker_hash{},event_hash{};
     std::array<FrameStamp,2048> stamps{};
+    std::array<std::uint64_t,2048> frame_tickets{};
+    std::array<float,2048> pcm_energy{};
     std::size_t frames=0,onsets=0,aubio_frames=0,decisions=0,comb=0,schedules=0,tatums=0;
-    float last_bpm=0,last_confidence=0,pcm_energy=0,last_aubio_bpm=0,previous_pcm_energy=0;
+    std::string_view phase="initial";
+    float last_bpm=0,last_confidence=0,last_aubio_bpm=0,previous_pcm_energy=0;
     bool energy=false,positive_energy=false,expect_aubio_extent=true,context_ready=false;
     void pcm(const NumericView& v) {
         float sum=0;for(std::size_t i=0;i<v.actual[0];++i){const auto x=number(v,i);sum+=x*x;}
-        pcm_energy=positive_energy?std::max(0.f,sum-previous_pcm_energy):sum;previous_pcm_energy=sum;
+        pcm_energy[frames]=positive_energy?std::max(0.f,sum-previous_pcm_energy):sum;previous_pcm_energy=sum;
+    }
+    void report_causal(const NumericPortFrameView& event) const {
+        std::fprintf(stderr,"phase=%.*s callback=%d/%u ticket=%llu last_pcm_ticket=%llu pcm_frames=%zu causal_sequence=%llu producer=%llu sample=%lld\n",
+            int(phase.size()),phase.data(),int(event.identity.node),unsigned(event.identity.port),
+            static_cast<unsigned long long>(event.causal_ticket),static_cast<unsigned long long>(frames?frame_tickets[frames-1]:0),frames,
+            static_cast<unsigned long long>(event.causal_frame.sequence),static_cast<unsigned long long>(event.causal_frame.producer_epoch),
+            static_cast<long long>(event.causal_frame.sample_begin));
+    }
+    std::size_t source_frame(const NumericPortFrameView& event) const {
+        const auto end=frame_tickets.begin()+frames;
+        const auto ticket=std::lower_bound(frame_tickets.begin(),end,event.causal_ticket);
+        const bool matched=ticket!=end && *ticket==event.causal_ticket;
+        if(!matched)report_causal(event);
+        check(matched,"family publication matches its own PCM frame");
+        return std::size_t(ticket-frame_tickets.begin());
     }
     void onset(const NumericPortFrameView& e,const NumericView& v) {
         check(onsets<onset_hash.size(),"bounded evidence");const auto x=number(v);
-        if(energy)check(std::abs(x-pcm_energy)<=1e-4f*std::max(1.f,pcm_energy),"BTrack energy/positive difference uses UNWINDOWED PCM");
+        if(energy){const auto expected=pcm_energy[source_frame(e)];
+            check(std::abs(x-expected)<=1e-4f*std::max(1.f,expected),"BTrack energy/positive difference uses UNWINDOWED PCM");}
         onset_hash[onsets++]=std::bit_cast<std::uint32_t>(x);check(e.frame.stamp.has_sample_interval,"ODF preserves source extent");
     }
     void scalar(const NumericPortFrameView& e,const NumericView& v) {
@@ -76,11 +97,16 @@ struct Seen {
     void event(const NumericPortFrameView& e,const NumericView& v) {
         if(e.identity.node!=12004 && e.identity.node!=12009 && e.identity.node!=13005)return;
         check(e.frame.stamp.has_sample_interval==(e.identity.node==13005 || expect_aubio_extent),"family event optional source extent");
-        event_hash[frames-1]=(event_hash[frames-1]^scalar_bits(v))*1099511628211ull;
+        const auto key=(std::uint64_t(e.identity.node)<<16)|e.identity.port;
+        event_hash[source_frame(e)]+=((key*1099511628211ull)^scalar_bits(v))*1099511628211ull;
     }
     void record_pcm(const NumericPortFrameView& e,const NumericView& v) {
         if(e.frame.stamp.discontinuity)previous_pcm_energy=0;
-        pcm(v);check(frames<stamps.size(),"bounded frames");stamps[frames++]=e.frame.stamp;
+        check(frames<stamps.size(),"bounded frames");
+        const bool increasing=e.causal_ticket && (!frames || e.causal_ticket>frame_tickets[frames-1]);
+        if(!increasing)report_causal(e);
+        check(increasing,"PCM causal tickets remain strictly increasing through lifecycle changes");
+        pcm(v);frame_tickets[frames]=e.causal_ticket;stamps[frames++]=e.frame.stamp;
     }
     void restarted_history(const NumericPortFrameView& e,const NumericView& v) {
         if(!e.frame.stamp.discontinuity)return;

@@ -172,6 +172,8 @@ bool Backend<Interface>::execute(std::span<const float> input,std::span<float> o
 class FiniteFactory final:public FourierBackendFactory {
     static constexpr auto maximum=std::min(max_fft_samples,std::size_t(16384));
 public:
+    std::size_t execution_participants() const noexcept override {return 1;}
+    bool execution_any_worker() const noexcept override {return true;}
     const char* id() const noexcept override {return "aubio_ooura_fft8g_float32";}
     bool query(FourierBackendRequest request,FourierBackendResources& output) const noexcept override {
         return Backend<FourierBackend>::storage(request,maximum,output);

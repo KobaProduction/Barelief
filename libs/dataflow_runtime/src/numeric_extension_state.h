@@ -48,6 +48,7 @@ struct PreparedNumericExtension::Impl {
     std::vector<FrameStamp> output_stamps;
     std::vector<Status> output_statuses;
     bool triggered=false;
+    bool recovered_failure=false;
     NumericOperationControl control;
     Impl()=default;
     ~Impl();

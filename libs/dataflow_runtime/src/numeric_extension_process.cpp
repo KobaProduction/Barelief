@@ -19,7 +19,7 @@ template<class Extension> Status invoke_processor(Extension& extension,const Sta
 }
 template<class Extension> Status recover_failure(Extension& extension,State& state,Status status) noexcept {
     if(extension.descriptor->policy.arithmetic_failure==NumericOperationFailure::ResetState)extension.reset();else extension.consume();
-    extension.invalidate(state,status);return status;
+    extension.invalidate(state,status);extension.recovered_failure=true;return status;
 }
 template<class Extension> void commit_overlap(Extension& state) noexcept {
     if(!state.descriptor->policy.prove_snapshot_overlap)return;

@@ -9,6 +9,7 @@
 #include <desktop/numeric_project_document.h>
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QEvent>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QThread>
@@ -21,9 +22,15 @@ namespace transport_fixture {
 using namespace pipeline;
 using namespace signal_contracts;
 inline void require(bool value,const char* message){if(!value)throw std::runtime_error(message);}
-inline bool wait(const std::function<bool()>& predicate,int ms=3000){
+inline bool wait(const std::function<bool()>& predicate,int ms=3000,QObject* coordinator=nullptr,bool process_events=true){
     QElapsedTimer timer;timer.start();
-    for(;;){if(predicate())return true;if(timer.elapsed()>=ms)return false;QCoreApplication::processEvents();QThread::msleep(1);}
+    for(;;){
+        if(predicate())return true;
+        if(timer.elapsed()>=ms)return false;
+        if(coordinator)QCoreApplication::sendPostedEvents(coordinator,QEvent::MetaCall);
+        else if(process_events)QCoreApplication::processEvents();
+        QThread::msleep(1);
+    }
 }
 inline void settle(int ms=60){QElapsedTimer timer;timer.start();wait([&]{return timer.elapsed()>=ms;},ms+100);}
 inline NumericContract contract(std::size_t elements=1){
@@ -69,15 +76,29 @@ template<class State> inline FrameStamp feed_stamp(const State& state,std::uint6
     stamp.producer_epoch=state.epoch;stamp.generation=1;stamp.sequence=stamp.source_sequence=sequence;
     stamp.stream_id="fixture";stamp.timestamp_ticks=std::int64_t(sequence);return stamp;
 }
-template<class Engine> inline void feed(Engine& engine,std::size_t elements,std::uint64_t sequence,std::uint64_t value,int node=0){
+template<class Engine> inline void feed(Engine& engine,std::size_t elements,std::uint64_t sequence,std::uint64_t value,int node=0,QObject* coordinator=nullptr,bool process_events=true){
     auto c=contract(elements);std::vector<std::uint64_t> values(elements,value);
     for(std::size_t i=0;i<elements;++i)values[i]+=i;
     PlaneLayout plane{0,{8,0}};
     const auto stamp=feed_stamp(engine.snapshot(),sequence);
     DataFrameView frame{stamp,NumericView{&c,std::as_bytes(std::span(values)),std::span(&plane,1),{elements,1}}};
-    const auto status=desktop_frame_fixture::feed(engine,node,frame);
+    auto status=desktop_frame_fixture::feed(engine,node,frame);
+    if(status==Status::would_block)require(wait([&]{status=desktop_frame_fixture::feed(engine,node,frame);return status!=Status::would_block;},3000,coordinator,process_events),"offline fixture waits for retryable NotAccepted capacity");
     if(status!=Status::ok)std::fprintf(stderr,"canonical ingress node=%d sequence=%llu status=%d\n",node,(unsigned long long)sequence,int(status));
     require(status==Status::ok,"canonical ingress feed");
+}
+inline void await_terminal(NumericEngine& engine,std::uint64_t packets,QObject* coordinator=nullptr) {
+    require(wait([&]{return engine.scheduler_diagnostics().value("terminal").toString().toULongLong()>=packets;},3000,coordinator),
+        "all accepted fixture packets reach terminal acknowledgement");
+}
+inline void commit_ingress_without_tap_drain(NumericEngine& engine,int node,const DataFrameView& frame) {
+    auto status=Status::would_block;
+    require(wait([&]{status=desktop_frame_fixture::feed(engine,node,frame);return status!=Status::would_block;},3000,&engine) && status==Status::ok,
+        "retry the identical offline frame until accepted");
+    const auto accepted=engine.scheduler_diagnostics().value("accepted").toString().toULongLong();
+    await_terminal(engine,accepted,&engine);
+    require(wait([&]{return engine.scheduler_diagnostics().value("active_projections").toString().toULongLong()==0;},3000,&engine),
+        "accepted observation reaches the sender FIFO without draining its timer");
 }
 
 inline std::uint64_t value(const DeliveredNumericFrame& frame,std::size_t index=0){
@@ -106,5 +127,5 @@ struct FrameProbe {
     bool available()const{auto f=latest();return f.status==Status::ok&&f.frame&&f.frame.stamp().available;}
     bool equals(std::uint64_t expected)const{auto f=latest();return f.status==Status::ok&&f.frame&&f.frame.stamp().available&&value(f)==expected;}
 };
-template<class Engine> inline DeliveredNumericFrame query(Engine& engine,const EndpointIdentity& endpoint){DeliveredNumericFrame result;require(desktop_frame_fixture::query(engine,endpoint,result)==Status::ok,"cold numeric query");return result;}
+template<class Engine> inline DeliveredNumericFrame query(Engine& engine,const EndpointIdentity& endpoint){DeliveredNumericFrame result;require(desktop_frame_fixture::query_until_ready(engine,endpoint,result)==Status::ok,"cold numeric query");return result;}
 }

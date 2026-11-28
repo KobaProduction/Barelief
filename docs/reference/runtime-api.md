@@ -21,9 +21,51 @@
 [CONTROL](../../core/include/graph_core/control_exchange.h) и
 [DATA](../../core/include/graph_core/frame_exchange.h) используют типы Core,
 а независимые SDK API находятся под этой границей.
-Необязательная очередь ready tasks не означает параллельность всего графа:
-текущий пилот и последовательный fallback описаны в
+Подготовленное расписание ready tasks охватывает все узлы схемы; конкретный
+профиль предоставляет вычисляющих worker через переносимый `ReadyTaskExecutor`.
+Потоки, Qt и средства пробуждения принадлежат адаптеру. Полное сравнение описано в
 [FullComparison](../guides/full-rhythm-comparison.md).
+
+`submit_numeric_ports` возвращает `Accepted` с ненулевым ticket, `NotAccepted`
+без ticket при временном отсутствии кредита либо `Rejected` для некорректного
+входа. `NotAccepted` не изменяет состояние обработки. Каждый принятый корневой
+пакет имеет ровно один `NumericTerminalEvent`, включая отсутствие результата,
+ошибку и отмену. После `Accepted` ошибки вычисления приходят через terminal ack.
+`has_pending_tasks` учитывает продолжения всего DAG; пустой ready queue ещё
+не означает завершение обработки. Владелец вызывает `commit_ready_tasks`,
+worker вызывает `ReadyTaskQueue::run_one` без обработки GUI.
+
+Prepare/Apply/shutdown при незавершённых принятых задачах возвращают
+`would_block`; отмена тоже требует run/commit drain до подтверждения.
+History query при активном писателе возвращает `would_block` и устанавливает
+барьер чтения. Повторный успешный запрос выдаёт quiescent snapshot;
+`release_read_barriers` освобождает оставленные запросы. Асинхронные публикации
+несут `causal_ticket` и `causal_frame`; время прихода callback не заменяет
+исходное сигнальное время. [Capabilities](execution-capabilities.md) задают
+владение состоянием, scratch, affinity и участников backend.
+
+`pin_preparation_base` удерживает quiescent committed state: адаптер закрывает
+ingress, дренирует задачи и сохраняет состояние неизменным до cold-job ack.
+`snapshot_preparation_base` создаёт отдельный owning clone в cold path с учётом
+retired/peak бюджета. Подготовленный кандидат не может откатить более новое
+continuing state: stale Apply возвращает `would_block`, затем
+`pin_prepared_refresh` → `refresh_prepared_detached` →
+`register_prepared_refresh` обновляет совместимое состояние перед Apply.
+Lease удерживает память даже после Release; generation check запрещает
+повторную регистрацию освобождённого кандидата. `maximum_retired_generations`
+и общий peak budget ограничивают удерживаемые предыдущие поколения.
+Admission учитывает любой pending candidate и payload после обычного Release
+до его последнего cold destructor acknowledgement. Исчерпанный ledger может
+вернуть `exhausted` уже из Prepare/register, до Apply. Рабочая схема и её state
+revision сохраняются. Не зарегистрированный owning результат не становится
+дополнительным свободным слотом: пока он жив, новая detached Prepare получает
+`would_block`. После освобождения удерживаемого поколения и cold disposal
+ошибочного кандидата выполняется новая Prepare/register/Apply.
+
+Persist сохраняет owning DTO применённого графа и его revision; он не читает
+mutable DSP state работающего kernel. Raw numeric collectors не допускают
+исключений и reentrant processing. Пользовательские reentrant команды идут
+через ограниченную очередь Application, где их проверяет адаптер.
 
 ## Модель и подготовка
 
@@ -108,6 +150,22 @@ revision через отдельно подключаемый `ProcessingPersist
 | Локальная синхронизация и внутреннее время генераторов | `process_clock` |
 | Недоступный источник | `advance_unavailable_source`: известный contract/clock позволяет typed silence |
 
+При перегрузке вызов по умолчанию позволяет повторить то же входное событие
+без разрыва. Только адаптер физического захвата передаёт
+`IngressDelivery::RealtimeDropNew` при подаче PCM-пакета через `submit_frame`.
+Заполненный известными нулями интервал продвигает локальные часы отдельно от
+sequence провайдера.
+
+Подготовка резервирует один удерживаемый блок на порт внешнего History и
+один блок на каждый незавершённый вход источника. Профиль с явным
+`owned_history_ingress_budget` использует указанные минимумы, увеличенные до
+объявленного размера данных и метаданных конкретного порта в пределах
+`FrameLimits`. Без явного бюджета резервируются полные пределы профиля.
+Расчёт округляет оба слота с тем же выравниванием, что и `frames::Pool`.
+Проверка при приёме сравнивает с этим бюджетом ёмкости реально удерживаемых
+слотов payload и metadata. Для заимствованной плотной матрицы используется
+подготовленный буфер её контракта.
+
 `NumericRuntimeCallbacks` отдельно публикует результаты выходных портов и входов потребителей с
 точной identity, contract, FrameStamp, status и DeliveryStamp. Все callback views
 заимствованы только до возврата. Асинхронные очереди приобретают ограниченного
@@ -130,9 +188,118 @@ Prepared processing не читает JSON, не выполняет transport I/
 `NumericHistoryRowView` передаёт выбранную компактную строку, событие,
 `filled_count`, capacity и `accepted_row_ordinal`. Полный `history(...)` —
 сериализованный borrowed snapshot ring; удержание полного снимка выполняет адаптер.
+Compact callback использует заранее подготовленный owning ROW TaskFrame slot
+конкретного endpoint: только строка payload, planes/coordinates, stamp,
+time coordinate8 и mask1. Полное кольцо на каждом callback не копируется.
+Source получает row через общий SDK `history_row` своего порта, без общего
+gather плана port0.
+Крупное owning-представление публикации запрашивается из текущего serialized
+callback через нейтральные `PublicationToken`, `ProjectionRequest` и
+`Runtime::defer_projection`. Request сохраняет неизменённый callback source и
+owning lifetime подготовленного projector slot. После `ok` Core удерживает
+ограниченную publication lease; копирование выполняется тем же computing budget,
+завершение доставляется владельцу после worker acknowledgement. Callback не
+должен выполнять полный memcpy History на coordinator. Portable profile по
+умолчанию не резервирует projection slots; desktop резервирует16, с отдельными
+active/peak/capacity diagnostics. Исчерпание возвращает `would_block`.
+Копии могут вычисляться параллельно; owning completions публикуются через
+ограниченный local frontier точного endpoint. Завершившаяся второй копия не
+обгоняет первую в tap/frame/History row delivery, а независимый endpoint
+продолжает работу. Source lineage сохраняется до освобождения parent lease и
+проверяется на frontier по фактическому root/source origin и incarnation;
+одного context/delivery generation недостаточно после producer restart.
+`ProjectionResult` содержит status и `ProjectionDisposition::Publish/Discard`.
+Discard выполняет только cleanup: старый payload либо Unavailable не может
+перезаписать публикацию нового источника. Старые cancelled/stale записи не
+блокируют публикацию нового поколения, а их worker acknowledgement освобождает
+удерживаемые ресурсы. Frontier и owning result storage имеют prepared bounds.
+Application observation admission имеет собственный version cutoff. Если новая
+публикация уже дала Unavailable из-за исчерпания App slots либо Core defer
+вернул NotAccepted, более старые accepted projection results очищаются до
+cache/fan-out без старых payload и retention-error markers. Свежая успешная
+публикация восстанавливает owning data с явной discontinuity; DSP completion
+сохраняет свой исходный результат.
+Token связан weak owner identity своего runtime context: совпадения slot/index/
+generation после замены context недостаточно, чтобы признать старую публикацию
+валидной. Он не удерживает старый context сильной циклической ссылкой.
+
+Отдельный cold History запрос использует `GraphExecutor::pinned_history_frame`
+с owning `PreparationBase`. Сначала владелец приостанавливает admission и
+дожидается всех numeric и projection acknowledgements; один cold computing
+participant читает точный port и выполняет `frames::Pool::retain` в заранее
+подготовленный pool, пока остальные P workers idle. Base и admission pause
+живут до cold acknowledgement. Facade читает committed state без live readfence,
+pin/diagnostic writes и без полного State clone; пустая либо устаревшая base
+отвергается. Borrowed view не передаётся в очередь вместо owning результата.
 Полная capacity существует с нулевым старым хвостом, occupancy и ordinal не
 выводятся из размеров матрицы. Resize сохраняет новейшие реальные кадры и не
 создаёт новые timestamps/ordinal.
+
+`history(node, port, ...)` и нейтральный `Runtime::history_frame` читают
+committed-публикацию конкретного endpoint, включая его geometry, ring layout,
+stamp, filled count и ordinal. Source хранит owning History и metadata отдельно
+для каждого выходного порта. Для внешнего History используйте port-aware
+`process_numeric_owned_ports(node, port, ...)` либо
+`Runtime::process_owned_port_frame`: ordinal и filled count относятся именно
+к этому порту; старая форма без port означает port0.
+Локальное missing событие направляется через
+`Runtime::advance_missing_port_frame(node, port, ...)`; форма без port сохраняет
+default0. Оно публикует zero либо unavailable только для выбранного output и
+не продвигает actual provider watermark или его accepted History ordinal/filled.
+После локального события actual provider продолжает собственную последовательность.
+Missing History использует geometry последней принятой публикации этого порта;
+clock sample_count не становится новым числом History rows. Provenance различает
+external owning cache и подготовленный локальный zero buffer, чтобы query не
+выдал старый cache payload вместо опубликованного typed zero. Собственные
+History counters cache при missing остаются прежними.
+Неизвестный port отклоняется до изменения processing state. Временный `would_block`
+разрешает повторить только ещё не принятый целый event; успешный `ok` не повторяется.
+
+При занятом writer запрос возвращает `would_block`. Ограниченный endpoint read
+fence сначала дожидается уже принятых влияющих publications, включая routing и
+NoResult, затем закрепляет точные версии payload, coordinates и silence mask.
+До этого момента writer pins не должны мешать завершению Accepted promises.
+Один RuntimeContext обслуживает один активный endpoint query; перекрывающийся
+запрос другого endpoint получает `would_block`. После успешного чтения скопируйте
+borrowed snapshot в owning storage и вызовите `release_read_barriers`; этот же
+вызов отменяет оставленный запрос. Loan также заканчивается при следующем
+serialized mutator: owning copy нужно завершить до него. Независимые branches и root ports не обязаны
+ждать чтения чужого endpoint. Публичного DTO для произвольной старой версии нет:
+запрошенная версия определяется committed endpoint record и causal watermark fence.
+
+History provenance описывает фактический storage origin опубликованного кадра,
+а не текущий static upstream и не последний изменённый State узла. Selector
+читает реально выбранный origin. Если cadence alias больше не владеет доступной
+версией payload/coordinates/mask, query возвращает `unavailable` с исходными
+stamp, geometry и counters и пустыми spans; он не помечает новые значения старым
+stamp. Явно materialized owning snapshot сохраняет свою версию независимо от
+следующих публикаций origin. Исключение для explicit reset: alias фактически
+ссылающегося на сброшенный History storage возвращает fresh Empty с текущей
+lineage и нулевыми filled/ordinal, без старой mask. Обычная перезапись реальными
+строками остаётся stale/unavailable. Внешний History с explicit time axis при
+missing marker остаётся unavailable со своими известными counters; правило
+known-clock typed PCM silence не создаёт для него временные координаты.
+
+Compatible cold refresh переносит per-port owning source snapshots, counters,
+retired-provider archive и publication metadata, глубоко копируя stream/plane
+descriptors. Ссылки на storage owners задаются стабильными NodeId/PortId.
+Перенос route mask при resize использует frozen counters/oldest/geometry именно
+записанной endpoint publication, без чтения текущего upstream State. При resize
+собственного History buffer новый record описывает новую capacity/layout и
+сохранённые новейшие строки, сохраняя committed stamp/ordinal. Новая generation
+storage исключает повторное признание старых alias references валидными.
+Reset и несовместимая замена тоже продвигают generation от старого значения;
+неизменённые совместимые owners сохраняют generation/version. Переполнение
+generation не оборачивается и отклоняется при подготовке.
+
+Assessment Source проверяет все numeric output ports, включая случай, когда
+port0 — обычный PCM, а History находится на другом порту. Каждый History-capable
+output получает отдельные `2*rows` mask bytes и retention bound для полного
+разрешённого profile payload/metadata: внешний owning кадр может содержать
+валидный padding сверх плотной geometry. Общие row-plane descriptors резервируются
+по максимальному числу planes один раз. Это консервативный cold budget, а не
+измерение фактически занятой памяти; owning input packets, ещё выполняемые
+scheduler, учитываются его отдельными ограниченными credits.
 
 `signal_contracts::history_row` возвращает заимствованную строку без копирования
 payload: для матрицы — вектор, для векторной истории скаляров — скаляр.

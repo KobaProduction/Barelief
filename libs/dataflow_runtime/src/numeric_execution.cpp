@@ -10,6 +10,7 @@
 #include "conversion_execution.h"
 #include "ingress_acceptance.h"
 #include "port_delivery.h"
+#include "graph_tasks.h"
 #include <wled_protocol/wled_packet.h>
 #include <algorithm>
 #include <cmath>
@@ -25,13 +26,19 @@ Status PreparedGraph::process_numeric_ports(NodeId ingress,const DataFrameView& 
 Status PreparedGraph::process_numeric_ports(NodeId ingress,PortId port,const DataFrameView& input,RuntimeContext& c,DeliveryStamp delivery,NumericRuntimeCallbacks callbacks) const noexcept {
     return process_numeric_impl(ingress,input,c,delivery,callbacks,nullptr,{},{},{},port);
 }
+NumericSubmission PreparedGraph::submit_numeric_ports(NodeId ingress,PortId port,const DataFrameView& input,
+    RuntimeContext& context,DeliveryStamp delivery,NumericRuntimeCallbacks callbacks,IngressDelivery ingress_delivery) const noexcept {
+    const auto status=process_numeric_impl(ingress,input,context,delivery,callbacks,nullptr,{},{},{},port,false,ingress_delivery);
+    if(status==Status::would_block)return {NumericAdmission::NotAccepted,0,status};
+    if(status!=Status::ok)return {NumericAdmission::Rejected,0,status};
+    return {NumericAdmission::Accepted,context.impl_->tasks?context.impl_->tasks->last_ticket():0,Status::ok};
+}
 namespace {
 struct RuntimeDispatch {
     std::span<const PlanNode> nodes;
     std::span<State> states;
     const NumericProcessingGraph& graph;
     const NumericRuntimeProfile& profile;
-    std::span<const RoutingAlias> aliases;
     DeliveryStamp delivery;
     NumericRuntimeCallbacks callbacks;
     const DataFrameView& input;
@@ -42,7 +49,7 @@ struct RuntimeDispatch {
     const std::optional<std::uint64_t> history_ordinal;
     const std::uint64_t real_filled;
     Status result=Status::ok;
-    RuntimeReadyTasks* ready=nullptr;
+    GraphTask* task=nullptr;
     NumericPortFrameView endpoint(const PlanNode& n,PortDirection direction,PortId port,const DataFrameView& frame,Status s) const noexcept {
         const auto& cn=graph.nodes[n.configured];
         const DataContract* contract=direction==PortDirection::Input?&n.numeric_input:&n.numeric_outputs[port];
@@ -58,15 +65,14 @@ struct RuntimeDispatch {
 
     }
     std::size_t history_producer(std::size_t at) const noexcept {
-        while(at!=absent && nodes[at].operation!=ProcessingOperation::History && nodes[at].operation!=ProcessingOperation::Source &&
-            (nodes[at].operation!=ProcessingOperation::Converter || nodes[at].identity_bypass)){
-            const auto& parent=nodes[at];at=parent.parent!=absent?parent.parent:parent.numeric_clock_parent;}
-        return at;
+        if(task && task->input_history.known)return index(nodes,task->input_history.origin.node);
+        return at==source_index && external_history?source_index:absent;
     }
     std::uint64_t history_ordinal_for(std::size_t producer) const noexcept {
-        return producer==source_index && external_history?*history_ordinal:
-            producer==absent?0:states[producer].row_ordinal;
+        if(task && task->input_history.known)return task->input_history.row_ordinal;
+        return producer==source_index && external_history?history_ordinal.value_or(0):0;
     }
+    std::uint64_t history_filled() const noexcept {return task && task->input_history.known?task->input_history.filled:external_history?real_filled:0;}
     void update_history_mask(std::span<std::byte> mirror,const NumericView& source,bool silence,
                              std::size_t changed) const noexcept {
         const auto capacity=source.ring.capacity;
@@ -78,41 +84,23 @@ struct RuntimeDispatch {
         }
     }
     NumericView history_route(State& state,const NumericView& source,std::size_t port,bool silence,bool seed,std::size_t producer,const FrameStamp& stamp) const noexcept {
+        if(!stamp.available)return without_numeric_payload(source);
         auto view=source;auto& mirror=state.route_masks[port];const auto capacity=source.ring.capacity;
-        if(!capacity || mirror.size()!=capacity*2)return view;
+        if(!capacity || capacity>mirror.size()/2)return view;
         auto& continuity=state.route_state[port];
         const auto producer_id=producer==absent?NodeId{-1}:nodes[producer].node.id;
         const auto ordinal=history_ordinal_for(producer);
-        seed=seed || !continuity.valid || continuity.producer!=producer_id || continuity.epoch!=stamp.producer_epoch ||
+        const auto producer_port=task && task->input_history.known?task->input_history.origin.port:ingress_port;
+        seed=seed || !continuity.valid || continuity.producer!=producer_id || continuity.producer_port!=producer_port || continuity.epoch!=stamp.producer_epoch ||
             continuity.generation!=stamp.generation || stamp.discontinuity || ordinal<continuity.ordinal;
         const auto changed=seed?source.actual[0]:std::size_t(std::min(std::uint64_t(source.actual[0]),ordinal-continuity.ordinal));
         // Mirrored physical metadata publishes a contiguous logical mask without
         // shifting/copying the history payload or the mask on every row.
         update_history_mask(mirror,source,silence,changed);
-        continuity={producer_id,ordinal,stamp.producer_epoch,stamp.generation,true};
-        view.ring.silence_mask={mirror.data()+source.ring.oldest,capacity};view.semantic_silence=false;return view;
+        continuity={producer_id,ordinal,stamp.producer_epoch,stamp.generation,true,producer_port};
+        view.ring.silence_mask={mirror.data()+source.ring.oldest,capacity};view.semantic_silence=source.semantic_silence;return view;
 
     }
-    Status run(std::size_t,const DataFrameView&,Status=Status::ok,std::size_t=0) noexcept;
-    bool needs_clock_update(const PlanNode& node) const noexcept {
-        return node.operation!=ProcessingOperation::Clock && node.operation!=ProcessingOperation::Mixer && node.operation!=ProcessingOperation::ChannelComparison && !node.scalar_view() && node.operation!=ProcessingOperation::Source && node.parent==absent && node.numeric_clock_parent==absent && (node.clock==source_index || node.clock==absent);
-    }
-    Status process_disconnected(std::size_t at) noexcept {
-        const auto& node=nodes[at];DataFrameView frame{input.stamp,zero_value(node.numeric_input,states[at].numeric_zero)};
-        if(node.clock==absent || node.operation==ProcessingOperation::InputSelector){
-            frame.stamp.available=false;
-            if(auto* value=std::get_if<NumericView>(&frame.payload)){value->storage={};if(value->ring.capacity)value->actual[0]=0;}
-            else std::get<StructuredView>(frame.payload).bytes={};
-        }
-        return run(at,frame);
-    }
-    Status process() noexcept {
-        auto& source=states[source_index];source.source_stamps[ingress_port]=input.stamp;source.source_stamps[ingress_port].stream_id={};source.source_markers[ingress_port]=true;
-        {const auto status=run(source_index,input);if(status!=Status::ok)return status;}
-        for(std::size_t at=0;at<nodes.size();++at)if(needs_clock_update(nodes[at])){const auto status=process_disconnected(at);if(status!=Status::ok)return status;}
-        return result;
-    }
-
 };
 class NodeRun {
     RuntimeDispatch& runtime;
@@ -182,30 +170,6 @@ class NodeRun {
             runtime.graph.nodes[sink.configured].kind,input.contract,delivered,
             delivered.stamp.available?Status::ok:Status::unavailable,delivery});
     }
-    void deliver_scalar_views(PortId p,const DataFrameView& frame) noexcept {
-        for(const auto& sink:runtime.nodes)if(sink.operation==ProcessingOperation::Sink && sink.endpoint_plan)for(const auto& input:sink.endpoint_plan->inputs)
-            if((input.parent==i && input.parent_port==p) || (input.parent==absent && input.clock==i && p==0))deliver_scalar_input(sink,input,frame);
-    }
-    void deliver_mixers(PortId p,const DataFrameView& frame) noexcept {
-            for(const auto& route:n.mixer_destinations)if(route.output==p){
-                auto send_consumer=[&](const DataFrameView& produced,Status status){return runtime.run(route.node,produced,status);};
-                MixerDelivery delivery{&send_consumer,[](void* user,const DataFrameView& produced,Status status){
-                    return (*static_cast<decltype(send_consumer)*>(user))(produced,status);
-                },child_time};
-                const auto accepted=accept_mixer_contribution(runtime.nodes[route.node],runtime.states[route.node],route.input,frame,runtime.graph,profile,delivery);
-                if(accepted!=Status::ok)result=accepted;
-            }
-    }
-    void send_child(std::size_t child,const DataFrameView& frame,Status status,std::size_t lane=0) noexcept {
-        const auto begin=now();const auto sent=runtime.run(child,frame,status,lane);const auto end=now();
-        if(end>=begin)child_time+=end-begin;
-        if(sent!=Status::ok)result=sent;
-    }
-    void deliver_children(PortId port,const DataFrameView& frame) noexcept {
-        const auto status=frame.stamp.available?Status::ok:Status::unavailable;
-        for(auto child:n.children)if(!runtime.nodes[child].scalar_view() && runtime.nodes[child].parent_port==port)send_child(child,frame,status);
-        for(const auto& route:n.selector_destinations)if(route.output==port)send_child(route.node,frame,status,route.input);
-    }
     Status frame_status(PortId port,const DataFrameView& frame) const noexcept {
         if(state.extension)return state.extension->output_status(port);
         return frame.stamp.available?Status::ok:downstream_status==Status::ok?Status::unavailable:downstream_status;
@@ -216,8 +180,8 @@ class NodeRun {
         auto& frame=state.numeric_frames[port];++state.stats.produced;selector_storage(frame,port);
         if(auto* numeric=std::get_if<NumericView>(&frame.payload))numeric->contract=&std::get<NumericContract>(n.numeric_outputs[port]);
         stamp_state(state,frame.stamp);
-        if(callbacks.output || callbacks.sink_input)port_delivery.output(endpoint(n,PortDirection::Output,port,frame,frame_status(port,frame)),n.internal_conversion);
-        deliver_scalar_views(port,frame);deliver_mixers(port,frame);deliver_children(port,frame);
+        const auto captured=runtime.task->capture(i,port,frame,frame_status(port,frame));
+        if(captured!=Status::ok){runtime.task->failure_recovered=false;result=captured;}
         if(measured)profile.execution_sample(profile.execution_sample_user,{n.node.id,frame.stamp,0,now()-began,true});
     }
     bool sequence_marker() noexcept {
@@ -233,8 +197,9 @@ class NodeRun {
     }
     void emit_unavailable_frames() noexcept {
         for(std::size_t port=0;port<state.numeric_frames.size();++port) {
+            if(n.operation==ProcessingOperation::Source && port!=ingress_port)continue;
             auto& frame=state.numeric_frames[port];frame.stamp=marker_stamp;frame.stamp.available=false;
-            if(auto* numeric=std::get_if<NumericView>(&frame.payload))numeric->storage={};
+            if(auto* numeric=std::get_if<NumericView>(&frame.payload))*numeric=without_numeric_payload(*numeric);
             else std::get<StructuredView>(frame.payload).bytes={};
             emit(PortId(port));
         }
@@ -251,17 +216,20 @@ class NodeRun {
         return Status::ok;
     }
     std::optional<Status> process_unavailable() noexcept {
-            if(!sequence_marker())return Status::overflow;
-            if(n.operation==ProcessingOperation::History && callbacks.history){auto dst=mutable_output(n,state,0);dst.actual={state.frames,dst.actual[1]};dst.ring={state.numeric_outputs[0].actual[0],state.oldest,{}};
-                auto unavailable=dst.view();unavailable.storage={};state.numeric_frames[0].payload=unavailable;
-                port_delivery.history({NumericHistoryEventKind::Unavailable,endpoint(n,PortDirection::Output,0,state.numeric_frames[0],downstream_status==Status::ok?Status::unavailable:downstream_status),std::get<NumericContract>(n.numeric_outputs[0]),{},std::uint64_t(state.progress),std::uint64_t(dst.ring.capacity),state.row_ordinal});}
-
+        if(!sequence_marker())return Status::overflow;
+        if(n.operation==ProcessingOperation::History && callbacks.history) {
+            const auto& frame=state.numeric_frames[0];
+            const auto& value=std::get<NumericView>(frame.payload);
+            const auto status=downstream_status==Status::ok?Status::unavailable:downstream_status;
+            port_delivery.history({NumericHistoryEventKind::Unavailable,endpoint(n,PortDirection::Output,0,frame,status),
+                *value.contract,{},state.progress,value.ring.capacity,state.row_ordinal});
+        }
         return {};
     }
     std::optional<Status> process_bypass() noexcept {
             state.numeric_frames[0]=current;
             if(n.operation==ProcessingOperation::Converter && n.gather && std::get<NumericView>(current.payload).ring.capacity){const auto producer=history_producer(n.parent!=absent?n.parent:n.numeric_clock_parent);
-                if(producer!=absent){state.row_ordinal=runtime.states[producer].row_ordinal;state.progress=runtime.states[producer].progress;}
+                if(producer!=absent){state.row_ordinal=runtime.history_ordinal_for(producer);state.progress=std::size_t(runtime.history_filled());}
                 const auto& view=std::get<NumericView>(current.payload);state.frames=view.actual[0];state.oldest=view.ring.oldest;}
 
         return {};
@@ -270,23 +238,10 @@ class NodeRun {
 
         return {};
     }
-    std::optional<Status> schedule_extension() noexcept {
-        if(runtime.ready && runtime.ready->node==i &&
-           runtime.ready->source_matches(runtime.source_index,runtime.ingress_port)) {
-            if(current.stamp.available) {
-                if(runtime.ready->submit(n,current,limits,delivery))return Status::ok;
-                return reject(Status::exhausted);
-            }
-            // A marker retires older unpublished work before the owner emits
-            // it. Repeated auxiliary errors never take computation slots.
-            ++runtime.ready->generation;
-        }
-        return {};
-    }
     std::optional<Status> process_extension() noexcept {
         if(!state.extension)return reject(Status::unavailable);
-        if(const auto scheduled=schedule_extension())return scheduled;
         status=state.extension->accept(n,state,selector_lane,current,limits);
+        if(runtime.task && status!=Status::ok){runtime.task->failure_recovered=state.extension->failure_recovered();runtime.task->recovered_status=status;}
         if(status==Status::would_block)return Status::ok;
         if(status==Status::unavailable)marker_stamp.discontinuity=true;
         if(status!=Status::ok)return reject(status,status==Status::unavailable);
@@ -296,11 +251,21 @@ class NodeRun {
         if(n.node.id!=runtime.profile.ready_task_trace_fft_node)return {};
         auto stamp=current.stamp;
         stamp.stream_id={};
-        return {runtime.profile.ready_task_executor,{n.node.id,0,stamp,delivery.graph_revision,delivery.epoch}};
+        ReadyTaskIdentity identity{n.node.id,0,stamp,delivery.graph_revision,delivery.epoch};
+        if(runtime.task){identity.ticket=runtime.task->execution_ticket;identity.causal_ticket=runtime.task->causal_ticket;identity.causal_frame=runtime.task->causal_frame;}
+        identity.workspace=i+1;
+        identity.causal_frame.stream_id={};
+        return {runtime.profile.ready_task_executor,identity};
     }
     std::optional<Status> process_paired() noexcept {
             status=accept_paired_operation(n,state,selector_lane,current,limits,fourier_trace());
             if(status==Status::would_block)return Status::ok;
+            // ArrayProduct invalidates the failed lane/pending result itself.
+            // Its other validated held inputs belong to subsequent invocations.
+            if(status!=Status::ok && n.operation==ProcessingOperation::ArrayProduct && runtime.task) {
+                runtime.task->failure_recovered=true;
+                runtime.task->recovered_status=status;
+            }
             if(status!=Status::ok)return reject(status,status==Status::unavailable);
 
         return {};
@@ -366,7 +331,7 @@ auto& out=state.numeric_frames[p];out=current;
         std::optional<ConversionHistoryOrigin> origin;
         if(std::get<NumericView>(current.payload).ring.capacity){
             const auto producer=history_producer(n.parent!=absent?n.parent:n.numeric_clock_parent);
-            if(producer!=absent)origin=ConversionHistoryOrigin{runtime.nodes[producer].node.id,runtime.states[producer].row_ordinal,runtime.states[producer].progress};
+            if(producer!=absent)origin=ConversionHistoryOrigin{runtime.nodes[producer].node.id,runtime.history_ordinal_for(producer),std::size_t(runtime.history_filled()),runtime.task->input_history.origin.port};
         }
         const auto converted=execute_conversion(n,state,current,limits,origin);
         if(converted.status!=Status::ok){if(converted.reject)return reject(converted.status);++state.stats.errors;result=downstream_status=converted.status;}
@@ -463,15 +428,17 @@ std::optional<Status> publish_wled_ready() noexcept {
             compact.frame={state.numeric_frames[0].stamp,
                 n.node.enabled?current.payload:zero_value(n.numeric_input,state.numeric_zero)};
             const auto capacity=state.numeric_outputs[0].actual[0];
+            const auto& view=std::get<NumericView>(state.numeric_frames[0].payload);
+            const auto newest=view.actual[0]-1;
             compact.row.history=true;
             compact.row.silenced=!n.node.enabled || std::get<NumericView>(compact.frame.payload).semantic_silence;
-            compact.row.logical_row=capacity-1;
-            compact.row.physical_row=(state.oldest+capacity-1)%capacity;
-            compact.row.filled_rows=capacity;
+            compact.row.logical_row=newest;
+            compact.row.physical_row=(view.ring.oldest+newest)%capacity;
+            compact.row.filled_rows=view.actual[0];
             compact.row.capacity=capacity;
             compact.row.time_axis=history.coordinates[0];
-            const auto time=std::get<NumericView>(state.numeric_frames[0].payload).coordinates.axes[0];
-            if(!time.empty())compact.row.time_coordinate=time.subspan((capacity-1)*sizeof(double),sizeof(double));
+            const auto time=view.coordinates.axes[0];
+            if(!time.empty())compact.row.time_coordinate=time.subspan(newest*sizeof(double),sizeof(double));
     }
     std::optional<Status> process_history() noexcept {
         const auto appended=append_history(n,state,current,limits);
@@ -501,7 +468,8 @@ std::optional<Status> publish_wled_ready() noexcept {
         const bool lane_input=(paired_processing(n.operation) ||
             n.operation==ProcessingOperation::WLEDEncoder) && n.endpoint_plan;
         if(lane_input)return n.endpoint_plan->inputs[selector_lane].contract;
-        if(n.operation==ProcessingOperation::Source || n.operation==ProcessingOperation::Mixer ||
+        if(n.operation==ProcessingOperation::Source)return n.numeric_outputs[ingress_port];
+        if(n.operation==ProcessingOperation::Mixer ||
            n.operation==ProcessingOperation::ChannelComparison)return n.numeric_outputs[0];
         return n.numeric_input;
     }
@@ -513,7 +481,7 @@ std::optional<Status> publish_wled_ready() noexcept {
             if(const auto* physical=std::get_if<NumericContract>(&declared_contract()))numeric->contract=physical;
         if(n.operation==ProcessingOperation::Source && external_history && !current.stamp.available){
             numeric->actual[0]=history_input->shape.extents[0].maximum;
-            numeric->ring={numeric->actual[0],state.oldest,{}};
+            numeric->ring={numeric->actual[0],state.source_histories[ingress_port].oldest,{}};
         }
     }
     void selector_continuity() noexcept {
@@ -568,9 +536,19 @@ std::optional<Status> publish_wled_ready() noexcept {
     void route_disconnected() noexcept {
         if(n.operation==ProcessingOperation::WLEDEncoder && selector_lane!=0)return;
         disconnected=n.parent==absent && n.numeric_clock_parent!=absent;
-        if(disconnected){const auto* history=std::get_if<NumericView>(&current.payload);
-            if(!history || !history->ring.capacity)current.payload=zero_value(n.numeric_input,state.numeric_zero);
+        if(!current.stamp.available) {
+            if(auto* numeric=std::get_if<NumericView>(&current.payload))*numeric=without_numeric_payload(*numeric);
+            else std::get<StructuredView>(current.payload).bytes={};
+            return;
         }
+        if(disconnected)use_disconnected_value();
+        route_history_input();
+    }
+    void use_disconnected_value() noexcept {
+        const auto* history=std::get_if<NumericView>(&current.payload);
+        if(!history || !history->ring.capacity)current.payload=zero_value(n.numeric_input,state.numeric_zero);
+    }
+    void route_history_input() noexcept {
         if(!state.route_masks.empty() && std::get<NumericView>(current.payload).ring.capacity && (n.operation==ProcessingOperation::Sink || n.operation==ProcessingOperation::Reduce || n.operation==ProcessingOperation::Converter || matrix_processing(n.operation) || n.operation==ProcessingOperation::MatrixRow)){
             auto& value=std::get<NumericView>(current.payload);value=history_route(state,value,0,disconnected || (!n.node.enabled && !n.identity_bypass),first,
                 history_producer(n.parent!=absent?n.parent:n.numeric_clock_parent),current.stamp);
@@ -617,8 +595,8 @@ std::optional<Status> publish_wled_ready() noexcept {
     Status deliver_sink_history(const NumericPortFrameView& ep) noexcept {
         if(!((n.gather || !state.row_planes.empty()) && callbacks.history && std::get<NumericView>(current.payload).ring.capacity))return Status::ok;
 const auto& source=std::get<NumericView>(current.payload);const auto producer=history_producer(n.parent!=absent?n.parent:n.numeric_clock_parent);
-                const auto ordinal=producer==absent?std::uint64_t{0}:runtime.states[producer].row_ordinal;
-                const auto filled=producer==absent?std::uint64_t{0}:std::uint64_t(runtime.states[producer].progress);
+                const auto ordinal=runtime.history_ordinal_for(producer);
+                const auto filled=runtime.history_filled();
                 const auto capacity=std::uint64_t(source.ring.capacity?source.ring.capacity:source.contract->shape.extents[0].maximum);
                 auto event=!current.stamp.available?NumericHistoryEventKind::Unavailable:filled?NumericHistoryEventKind::Row:NumericHistoryEventKind::Empty;
                 NumericGatherOutput compact;NumericContract row_contract;
@@ -672,13 +650,18 @@ const auto& source=std::get<NumericView>(current.payload);const auto producer=hi
     Status process_selector_group() noexcept {
         forward_selector_lane(selector_lane,n.endpoint_plan->inputs[selector_lane].parent==absent);forward_missing_lanes(false);return Status::ok;
     }
+    void mark_unavailable_history(PortId port,MutableNumericView& output) noexcept {
+        if(n.operation==ProcessingOperation::Source && external_history) {
+            const auto& history=state.source_histories[port];output.ring={output.actual[0],history.oldest,{}};output.actual[0]=history.frames;
+        }else if(n.operation==ProcessingOperation::History || state.history_origin_valid){output.ring={output.actual[0],state.oldest,{}};output.actual[0]=state.frames;}
+    }
     void initialize_marker(PortId port) noexcept {
         auto& frame=state.numeric_frames[port];frame.stamp=marker_stamp;frame.stamp.available=false;
         if(const auto* structured=std::get_if<StructuredContract>(&n.numeric_outputs[port])){frame.payload=StructuredView{structured,{}};return;}
         auto output=mutable_output(n,state,port);
-        if(n.operation==ProcessingOperation::History || state.history_origin_valid){output.ring={output.actual[0],state.oldest,{}};output.actual[0]=state.frames;}
+        mark_unavailable_history(port,output);
         auto unavailable=output.view();if(n.operation==ProcessingOperation::History && port==0)select_filled_history(n,state,unavailable);
-        unavailable.storage={};frame.payload=unavailable;
+        frame.payload=without_numeric_payload(unavailable);
     }
     void initialize_markers() noexcept {
         marker_stamp=current.stamp;
@@ -689,20 +672,40 @@ const auto& source=std::get<NumericView>(current.payload);const auto producer=hi
         for(std::size_t port=0;port<state.numeric_frames.size();++port)initialize_marker(PortId(port));
     }
     void retain_source_history() noexcept {
-        if(!(n.operation==ProcessingOperation::Source && n.gather && current.stamp.available && external_history))return;
-
-            const auto& value=std::get<NumericView>(state.numeric_frames[0].payload);
-            state.row_ordinal=*history_ordinal;state.frames=value.actual[0];state.progress=std::size_t(real_filled);state.oldest=value.ring.oldest;
-            }
+        if(n.operation!=ProcessingOperation::Source || !external_history || !current.stamp.available)return;
+        auto& history=state.source_histories[ingress_port];
+        const auto& value=std::get<NumericView>(state.numeric_frames[ingress_port].payload);
+        history.row_ordinal=history_ordinal.value_or(0);history.frames=value.actual[0];
+        history.progress=std::size_t(real_filled);history.oldest=value.ring.oldest;
+    }
     Status publish_existing_history() noexcept {
-        if(!(n.gather && !n.internal_conversion && (n.operation==ProcessingOperation::Source || n.operation==ProcessingOperation::Converter) && callbacks.history && std::get<NumericView>(state.numeric_frames[0].payload).ring.capacity))return Status::ok;
-
-            const auto& frame=state.numeric_frames[0];const auto& value=std::get<NumericView>(frame.payload);
-            auto event=!frame.stamp.available?NumericHistoryEventKind::Unavailable:state.progress?NumericHistoryEventKind::Row:NumericHistoryEventKind::Empty;
-            NumericGatherOutput compact;
-            if(event==NumericHistoryEventKind::Row){status=gather(n,state,frame,compact);if(status!=Status::ok)return status;}
-            port_delivery.history({event,endpoint(n,PortDirection::Output,0,frame,frame.stamp.available?Status::ok:Status::unavailable),*value.contract,compact,std::uint64_t(state.progress),std::uint64_t(value.ring.capacity),state.row_ordinal});
-                return Status::ok;
+        const auto port=n.operation==ProcessingOperation::Source?ingress_port:PortId{0};
+        if(!((n.operation==ProcessingOperation::Source || (n.operation==ProcessingOperation::Converter && n.gather)) && !n.internal_conversion && callbacks.history))return Status::ok;
+        const auto* numeric=std::get_if<NumericView>(&state.numeric_frames[port].payload);
+        if(!numeric || !numeric->ring.capacity)return Status::ok;
+        const auto filled=n.operation==ProcessingOperation::Source?state.source_histories[port].progress:state.progress;
+        const auto ordinal=n.operation==ProcessingOperation::Source?state.source_histories[port].row_ordinal:state.row_ordinal;
+        return publish_history_frame(port,state.numeric_frames[port],filled,ordinal);
+    }
+    Status publish_history_frame(PortId port,const DataFrameView& frame,std::uint64_t filled,std::uint64_t ordinal) noexcept {
+        const auto& value=std::get<NumericView>(frame.payload);
+        const auto event=!frame.stamp.available?NumericHistoryEventKind::Unavailable:filled?NumericHistoryEventKind::Row:NumericHistoryEventKind::Empty;
+        NumericGatherOutput compact;NumericContract row_contract;
+        if(event==NumericHistoryEventKind::Row){
+            const auto status=n.operation==ProcessingOperation::Source?source_history_row(frame,compact,row_contract):gather(n,state,frame,compact);
+            if(status!=Status::ok)return status;
+        }
+        port_delivery.history({event,endpoint(n,PortDirection::Output,port,frame,frame.stamp.available?Status::ok:Status::unavailable),*value.contract,compact,filled,std::uint64_t(value.ring.capacity),ordinal});
+        return Status::ok;
+    }
+    Status source_history_row(const DataFrameView& frame,NumericGatherOutput& compact,NumericContract& contract) noexcept {
+        const auto& source=std::get<NumericView>(frame.payload);NumericView row;
+        const auto status=history_row(source,source.actual[0]-1,row,contract,state.row_planes);if(status!=Status::ok)return status;
+        compact.frame={frame.stamp,row};scalar_sink_row_info(source,compact);
+        if(!source.ring.silence_mask.empty()) {
+            compact.row.mask_present=true;compact.row.selected_mask=source.ring.silence_mask.subspan(source.actual[0]-1,1);
+        }
+        return Status::ok;
     }
     Status finalize() noexcept {
         retain_source_history();const auto status=publish_existing_history();if(status!=Status::ok)return status;
@@ -769,15 +772,10 @@ const auto& source=std::get<NumericView>(current.payload);const auto producer=hi
     }
 public:
     NodeRun(RuntimeDispatch& execution,std::size_t node,const DataFrameView& frame,Status input_status,std::size_t lane,State* publication=nullptr) noexcept
-        :runtime(execution),i(node),n(runtime.nodes[i]),state(publication?*publication:runtime.states[i]),profile(runtime.profile),limits(profile.admission.frame),callbacks(runtime.callbacks),delivery(runtime.delivery),result(runtime.result),ingress_port(runtime.ingress_port),history_input(runtime.history_input),external_history(runtime.external_history),history_ordinal(runtime.history_ordinal),real_filled(runtime.real_filled),incoming(frame),selector_lane(lane),first(!state.numeric_marker),current(incoming),downstream_status(input_status),port_delivery(profile,runtime.aliases,callbacks,child_time){}
-    Status complete_extension(Status completed) noexcept {
-        auto& live=runtime.states[i];
-        state.stats=live.stats;
-        marker_stamp=incoming.stamp;
-        if(completed==Status::unavailable)marker_stamp.discontinuity=true;
-        const auto applied=completed==Status::ok?finalize():reject(completed,completed==Status::unavailable);
-        live.stats=state.stats;
-        return applied;
+        :runtime(execution),i(node),n(runtime.nodes[i]),state(publication?*publication:runtime.states[i]),profile(runtime.profile),limits(profile.admission.frame),callbacks(runtime.callbacks),delivery(runtime.delivery),result(runtime.result),ingress_port(runtime.ingress_port),history_input(runtime.history_input),external_history(runtime.external_history),history_ordinal(runtime.history_ordinal),real_filled(runtime.real_filled),incoming(frame),selector_lane(lane),first(!state.numeric_marker),current(incoming),downstream_status(input_status),port_delivery(profile,{},callbacks,child_time){}
+    Status process_scalar_sink() noexcept {
+        deliver_scalar_input(n,n.endpoint_plan->inputs[selector_lane],incoming);
+        return runtime.result;
     }
     Status process() noexcept {
         // Auxiliary factors cannot change or invalidate an identity bypass.
@@ -788,9 +786,6 @@ public:
         return dispatch_prepared();
     }
 };
-Status RuntimeDispatch::run(std::size_t index,const DataFrameView& frame,Status status,std::size_t lane) noexcept {
-    return NodeRun(*this,index,frame,status,lane).process();
-}
 bool valid_source_ingress(std::span<const PlanNode> nodes,std::size_t source_index,
                           PortId port) noexcept {
     if(source_index==absent)return false;
@@ -806,76 +801,113 @@ void advance_source_watermark(State& source,const FrameStamp& stamp) noexcept {
     source.last_sequence=std::max(source.last_sequence,stamp.sequence);
 }
 
-void accept_ready_ingress(RuntimeReadyTasks* ready,std::size_t source,PortId port,DataFrameView& input,DeliveryStamp delivery) noexcept {
-    if(!ready || !ready->source_matches(source,port))return;
-    ready->accept_lineage(input.stamp,delivery);
-    ready->discontinuity=false;
-}
-bool ready_task_current(const RuntimeReadyTasks& ready,std::size_t slot,DeliveryStamp delivery) noexcept {
-    const auto& task=ready.work->slots[slot];
-    const auto& identity=ready.queue->identity(slot);
-    return ready.generation==task.generation && delivery.graph_revision==identity.delivery_revision &&
-        delivery.epoch==identity.delivery_epoch;
-}
 }
 Status PreparedGraph::process_numeric_impl(NodeId ingress,const DataFrameView& supplied,RuntimeContext& c,DeliveryStamp delivery,NumericRuntimeCallbacks callbacks,
-    const OwnedDataFrame* owned,std::optional<std::uint64_t> history_ordinal,std::shared_ptr<const void> retention_owner,std::optional<std::uint64_t> history_filled_count,PortId ingress_port) const noexcept {
+    const OwnedDataFrame* owned,std::optional<std::uint64_t> history_ordinal,std::shared_ptr<const void> retention_owner,std::optional<std::uint64_t> history_filled_count,PortId ingress_port,bool report_terminal,IngressDelivery ingress_delivery) const noexcept {
     auto input=supplied; // Stamp may acquire a detected packet discontinuity; payload stays borrowed.
     if(!impl_ || !impl_->numeric_graph || !c.impl_ || c.impl_->plan!=this)return Status::invalid_argument;
     const auto source_index=index(impl_->nodes,ingress);
     if(!valid_source_ingress(impl_->nodes,source_index,ingress_port))return Status::invalid_argument;
-    return process_numeric_source(source_index,input,c,delivery,callbacks,owned,history_ordinal,retention_owner,history_filled_count,ingress_port);
+    return process_numeric_source(source_index,input,c,delivery,callbacks,owned,history_ordinal,retention_owner,history_filled_count,ingress_port,report_terminal,ingress_delivery);
 }
 Status PreparedGraph::process_numeric_source(std::size_t source_index,DataFrameView& input,RuntimeContext& c,
     DeliveryStamp delivery,NumericRuntimeCallbacks callbacks,const OwnedDataFrame* owned,
     std::optional<std::uint64_t> history_ordinal,std::shared_ptr<const void>& retention_owner,
-    std::optional<std::uint64_t> history_filled_count,PortId ingress_port) const noexcept {
-    auto* ready=c.impl_->ready.get();
-    if(ready && !ready->accepts_ingress(source_index,ingress_port,impl_->numeric_profile.drop_packet_on_ready_task_overload))return Status::would_block;
-    if(ready && ready->source_matches(source_index,ingress_port))input.stamp.discontinuity|=ready->discontinuity;
-    const auto& limits=impl_->numeric_profile.admission.frame;
-    IngressAcceptance acceptance{impl_->nodes,c.impl_->states,source_index,ingress_port,input,limits,owned,history_ordinal,retention_owner,history_filled_count};
-    auto status=acceptance.accept();if(status!=Status::ok)return status;
-    accept_ready_ingress(ready,source_index,ingress_port,input,delivery);
-    advance_source_watermark(c.impl_->states[source_index],input.stamp);
-    RuntimeDispatch dispatch{impl_->nodes,c.impl_->states,*impl_->numeric_graph,impl_->numeric_profile,impl_->routing_aliases,delivery,callbacks,input,source_index,ingress_port,acceptance.history_input,acceptance.external_history,history_ordinal,acceptance.real_filled};
-    dispatch.ready=ready;
-    return dispatch.process();
-}
-Status PreparedGraph::publish_ready_task(RuntimeContext& context,std::size_t slot,DeliveryStamp delivery,
-    NumericRuntimeCallbacks callbacks) const noexcept {
-    auto& ready=*context.impl_->ready;
-    auto& task=ready.work->slots[slot];
-    const DataFrameView input{task.state.numeric_stamp,{}};
-    RuntimeDispatch dispatch{impl_->nodes,context.impl_->states,*impl_->numeric_graph,impl_->numeric_profile,
-        impl_->routing_aliases,delivery,callbacks,input,absent,0,nullptr,false,{},0};
-    const auto applied=NodeRun(dispatch,ready.node,input,task.status,0,&task.state).complete_extension(task.status);
-    const auto result=applied==Status::ok?dispatch.result:applied;
-    if(result!=Status::ok)ready.note_failed_commit(result);
-    return result;
+    std::optional<std::uint64_t> history_filled_count,PortId ingress_port,bool report_terminal,IngressDelivery ingress_delivery) const noexcept {
+    if(!c.impl_->tasks)return Status::invalid_argument;
+    if(c.impl_->mutation_revision==UINT64_MAX)return Status::exhausted;
+    const auto accepted=c.impl_->tasks->accept(source_index,ingress_port,input,delivery,owned,history_ordinal,retention_owner,history_filled_count,ingress_delivery);
+    if(accepted==Status::ok)++c.impl_->mutation_revision;
+    if(accepted!=Status::ok || impl_->numeric_profile.ready_task_executor)return accepted;
+    const auto completed=c.impl_->tasks->drain_inline(delivery,callbacks,&input);
+    return report_terminal?completed:accepted;
 }
 Status PreparedGraph::commit_ready_tasks(RuntimeContext& context,DeliveryStamp delivery,NumericRuntimeCallbacks callbacks) const noexcept {
-    if(!context.impl_ || context.impl_->plan!=this)return Status::invalid_argument;
-    auto* ready=context.impl_->ready.get();
-    if(!ready)return Status::ok;
-    Status result=Status::ok;
-    while(const auto slot=ready->queue->next_completed()) {
-        const bool current=ready_task_current(*ready,*slot,delivery);
-        if(current) {
-            const auto committed=publish_ready_task(context,*slot,delivery,callbacks);
-            if(committed!=Status::ok) {
-                result=committed;
-            }
-        }
-        ready->queue->release(*slot,current);
-    }
-    return result;
+    if(!context.impl_ || context.impl_->plan!=this || !context.impl_->tasks)return Status::invalid_argument;
+    return context.impl_->tasks->commit(delivery,callbacks);
 }
 Status PreparedGraph::process_numeric_owned_ports(NodeId ingress,const OwnedDataFrame& owned,RuntimeContext& context,DeliveryStamp delivery,NumericRuntimeCallbacks callbacks,
     std::optional<std::uint64_t> history_ordinal,std::shared_ptr<const void> retention_owner,std::optional<std::uint64_t> history_filled_count) const noexcept {
+    return process_numeric_owned_ports(ingress,0,owned,context,delivery,callbacks,history_ordinal,std::move(retention_owner),history_filled_count);
+}
+Status PreparedGraph::process_numeric_owned_ports(NodeId ingress,PortId port,const OwnedDataFrame& owned,RuntimeContext& context,DeliveryStamp delivery,NumericRuntimeCallbacks callbacks,
+    std::optional<std::uint64_t> history_ordinal,std::shared_ptr<const void> retention_owner,std::optional<std::uint64_t> history_filled_count) const noexcept {
     if(!owned || !context.impl_ || context.impl_->plan!=this)return Status::invalid_argument;
     const auto at=index(impl_->nodes,ingress);if(at==absent || impl_->nodes[at].operation!=ProcessingOperation::Source)return Status::invalid_argument;
-    return process_numeric_impl(ingress,owned.view(),context,delivery,callbacks,&owned,history_ordinal,std::move(retention_owner),history_filled_count);
+    return process_numeric_impl(ingress,owned.view(),context,delivery,callbacks,&owned,history_ordinal,std::move(retention_owner),history_filled_count,port);
+}
+
+namespace detail {
+namespace {
+Status publish_source_frame(GraphTask& task,std::size_t source,const DataFrameView& input,const NumericContract* history_input,
+    bool external_history,std::optional<std::uint64_t> ordinal,std::uint64_t filled) noexcept {
+    auto& state=task.states[source];
+    advance_source_watermark(state,input.stamp);
+    auto& local=state.source_histories[task.ingress_port].local_stamp.emplace(input.stamp);
+    local.stream_id={};
+    RuntimeDispatch dispatch{task.nodes,task.states,*task.graph,task.profile,task.delivery,
+        task.collectors(),input,source,task.ingress_port,history_input,external_history,ordinal,filled};
+    dispatch.task=&task;
+    const auto status=NodeRun(dispatch,source,input,Status::ok,0).process();
+    return status!=Status::ok?status:dispatch.result!=Status::ok?dispatch.result:task.status;
+}
+}
+Status execute_graph_source(GraphTask& task,std::size_t source,const DataFrameView& supplied) noexcept {
+    auto input=supplied;const bool external=source==task.node && bool(task.owned);
+    const auto& history=task.states[source].source_histories[task.ingress_port];
+    if(task.mode==GraphTaskMode::Missing && history.history_origin_valid)
+        return publish_source_frame(task,source,input,std::get_if<NumericContract>(&task.nodes[source].numeric_outputs[task.ingress_port]),
+            true,history.row_ordinal,history.progress);
+    auto retention=external?task.retention:std::shared_ptr<const void>{};
+    IngressAcceptance acceptance{task.nodes,task.states,source,task.ingress_port,input,task.profile.admission.frame,
+        external?&task.owned:nullptr,external?task.history_ordinal:std::optional<std::uint64_t>{},retention,
+        external?task.history_filled:std::optional<std::uint64_t>{}};
+    {const auto accepted=acceptance.accept();if(accepted!=Status::ok)return accepted;}
+    auto& state=task.states[source];
+    state.source_stamps[task.ingress_port]=input.stamp;state.source_stamps[task.ingress_port].stream_id={};
+    state.source_markers[task.ingress_port]=true;
+    return publish_source_frame(task,source,input,acceptance.history_input,acceptance.external_history,
+        external?task.history_ordinal:std::optional<std::uint64_t>{},acceptance.real_filled);
+}
+namespace {
+Status reset_graph_task(GraphTask& task) noexcept {
+    if(task.nodes[task.node].operation==ProcessingOperation::Source)clear_source_port_state(task.nodes[task.node],task.states[task.node],task.ingress_port);
+    else clear_node_state(task.nodes[task.node],task.states[task.node]);
+    if(task.reset_mode==GraphTaskMode::Clock)for(const auto target:task.clock_targets)
+        if(target!=task.node)clear_node_state(task.nodes[target],task.states[target]);
+    return Status::ok;
+}
+Status execute_mixer_task(GraphTask& task,RuntimeDispatch& dispatch) noexcept {
+    std::uint64_t elapsed=0;
+    MixerDelivery delivery{&dispatch,[](void* raw,const DataFrameView& frame,Status status) {
+        auto& run=*static_cast<RuntimeDispatch*>(raw);
+        return NodeRun(run,run.task->node,frame,status,0).process();
+    },elapsed};
+    return accept_mixer_contribution(task.nodes[task.node],task.states[task.node],task.lane,task.input,*task.graph,task.profile,delivery);
+}
+Status execute_node_task(GraphTask& task) noexcept {
+    RuntimeDispatch dispatch{task.nodes,task.states,*task.graph,task.profile,task.delivery,
+        task.collectors(),task.input,task.source,task.ingress_port,nullptr,false,{},0};
+    dispatch.task=&task;Status result=Status::ok;
+    if(task.mode==GraphTaskMode::ScalarSink)result=NodeRun(dispatch,task.node,task.input,task.input_status,task.lane,task.working_state).process_scalar_sink();
+    else if(task.mode==GraphTaskMode::Mixer)result=execute_mixer_task(task,dispatch);
+    else result=NodeRun(dispatch,task.node,task.input,task.input_status,task.lane,task.working_state).process();
+    if(result==Status::ok)result=dispatch.result;
+    if(result==Status::ok)result=task.status;
+    return result;
+}
+TaskResult task_result(const GraphTask& task,Status status) noexcept {
+    return {status!=Status::ok?TaskTerminal::Failed:task.output_count?TaskTerminal::Succeeded:TaskTerminal::NoResult,status};
+}
+}
+TaskResult execute_graph_task(GraphTask& task) noexcept {
+    if(task.working_state) {task.stats_before=task.working_state->stats;task.working_state->pending_discontinuity=false;}
+    if(task.mode==GraphTaskMode::Reset)return {TaskTerminal::NoResult,reset_graph_task(task)};
+    if(task.mode==GraphTaskMode::Missing)return task_result(task,execute_graph_missing(task));
+    if(task.mode==GraphTaskMode::Clock)return task_result(task,execute_graph_clock(task));
+    if(task.nodes[task.node].operation==ProcessingOperation::Source)return task_result(task,execute_graph_source(task,task.node,task.input));
+    return task_result(task,execute_node_task(task));
+}
 }
 
 } // namespace dataflow_runtime

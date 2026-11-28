@@ -36,9 +36,10 @@ double coordinate(std::span<const std::byte> bytes,std::size_t i){
     return std::bit_cast<double>(bits);
 }
 struct Seen {
-    std::uint64_t epoch=1,generation=1;std::int64_t origin=rate;std::size_t frames=0,refreshes=0;float sample=1;bool known=true;
+    std::uint64_t epoch=1,generation=1;std::int64_t origin=rate;std::size_t frames=0,history_rows=0,refreshes=0;float sample=1;bool known=true;
     void history(const NumericView& view,const FrameStamp& stamp,bool refresh){
-        const auto rows=std::min(frames,capacity),first=frames-rows;
+        const auto published=refresh?1+12*refreshes:history_rows+1;
+        const auto rows=std::min(published,capacity),first=published-rows;
         check(view.actual[0]==rows,"history contains only the current session rows");
         check(stamp.producer_epoch==epoch && stamp.generation==generation && stamp.epoch==epoch+100 && stamp.graph_revision==generation+900,"history session stamp");
         rhythm_frontend::SnapshotExtent extent;
@@ -48,7 +49,11 @@ struct Seen {
             check(!known || std::abs(coordinate(view.coordinates.axes[0],i)-expected)<1e-12,"uniform current-session time coordinates");
             float value=0;check(load_element(view,{0,i,0},value)==Status::ok && value==sample,"no payload from the previous session");
         }
-        if(refresh){check((frames-1)%12==0,"refresh cadence restarts at the session boundary");++refreshes;}
+        if(refresh)++refreshes;else ++history_rows;
+    }
+    void verify_packet(){
+        check(history_rows==frames,"every completed window publishes exactly one History row before the packet terminal");
+        check(refreshes==(frames+11)/12,"refresh cadence restarts at the session boundary");
     }
     static void output(void* user,const NumericPortFrameView& event){
         if(event.direction!=PortDirection::Output || event.identity.port || !event.frame.stamp.available)return;
@@ -73,11 +78,11 @@ struct Fixture {
         const auto status=plan->process_numeric_ports(1,{stamp,view},*state,{}, {Seen::output,nullptr,nullptr,&seen});
         if(status!=Status::ok)std::fprintf(stderr,"ingress position=%lld count=%zu epoch=%llu status=%u\n",static_cast<long long>(position),count,static_cast<unsigned long long>(seen.epoch),unsigned(status));
         check(status==Status::ok,"process source packet");
-        check(allocations==before,"boundary/refresh processing allocates no C++ memory");position+=std::int64_t(count);
+        check(allocations==before,"boundary/refresh processing allocates no C++ memory");seen.verify_packet();position+=std::int64_t(count);
     }
     void stream(std::size_t samples,std::size_t packet){while(samples){const auto count=std::min(samples,packet);feed(count);samples-=count;}}
     void session(std::uint64_t epoch,std::uint64_t generation,std::int64_t origin){
-        seen.epoch=epoch;seen.generation=generation;seen.origin=position=origin;seen.frames=seen.refreshes=0;seen.sample+=1;
+        seen.epoch=epoch;seen.generation=generation;seen.origin=position=origin;seen.frames=seen.history_rows=seen.refreshes=0;seen.sample+=1;
     }
     void empty_history(){
         for(const auto id:{3,9}){
@@ -101,7 +106,7 @@ void epoch_case(bool scalar,std::size_t packet,bool selector,bool known){
     f.session(2,2,4*rate);f.feed(97,true);f.empty_history();f.stream(16000-97,packet);
     check(f.seen.frames==20 && f.seen.refreshes==2,"explicit PCM gap resets retained rows");
     (void)f.plan->clear_ingress(1,*f.state);f.empty_history();
-    f.seen.frames=f.seen.refreshes=0;f.seen.origin=f.position;f.feed(97);f.empty_history();f.stream(16000-97,packet);
+    f.seen.frames=f.seen.history_rows=f.seen.refreshes=0;f.seen.origin=f.position;f.feed(97);f.empty_history();f.stream(16000-97,packet);
     check(f.seen.frames==20 && f.seen.refreshes==2,"explicit clear restarts first and subsequent refresh without older rows");
 }
 void snapshot_contracts(){

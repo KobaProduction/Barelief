@@ -37,8 +37,11 @@ void check(bool value,const char* message) {
     if(!value){std::fprintf(stderr,"FAIL madmom combined pipeline: %s\n",message);std::exit(1);}
 }
 NumericRuntimeProfile profile() {
+    // The full 8192-sample ingress graph retains in-flight dense output blocks.
+    // Its measured payload ledger is 161,114,918 bytes under the existing 512 MiB peak.
+    constexpr std::size_t payload_budget=160*1024*1024;
     NumericRuntimeProfile p{{128,256,16,128,1048576,16777216,bounds},
-        {{33554432,134217728,134217728,1048576},0,536870912},
+        {{33554432,payload_budget,134217728,1048576},0,536870912},
         {2000000,8,16000000,16000000,16777216},{true,true,true}};
     return dsp_graph_adapters::with_dsp_operations(std::move(p));
 }
@@ -86,6 +89,13 @@ template<typename T> void append(const NumericView& value,std::vector<T>& output
     }
 }
 template<typename T> void replace(const NumericView& value,std::vector<T>& output) {output.clear();append(value,output);}
+using ActivationKey=std::array<std::uint64_t,6>;
+ActivationKey activation_key(const FrameStamp& stamp) noexcept {
+    // History owns its local sequence. The source lineage and signal time are
+    // preserved from the activation that caused the snapshot.
+    return {stamp.producer_epoch,stamp.generation,stamp.epoch,stamp.graph_revision,stamp.source_sequence,
+        std::uint64_t(stamp.timestamp_ticks)};
+}
 struct Beats {
     std::vector<float> times,scores;std::vector<std::uint64_t> positions,trials,offsets{0},trial_offsets{0};
     std::array<std::size_t,4> publications{},rejections{};std::vector<std::uint8_t> outcomes;
@@ -112,6 +122,8 @@ struct Observation {
     std::vector<float> magnitude,filtered,logarithmic,onset,snapshots,fixed_activation,fixed_raw,fixed_smoothed,fixed_intervals,local_intervals,decoder_activation;
     std::vector<double> crf_activation,crf_raw,crf_smoothed;
     std::vector<std::uint64_t> ends,supplied_trials,supplied_offsets{0},snapshot_offsets{0},fixed_offsets{0},crf_offsets{0};
+    std::vector<ActivationKey> activation_keys;
+    std::vector<std::int64_t> snapshot_ticks;
     std::array<Beats,3> beats;
     std::array<std::array<std::size_t,4>,125> publications{};
     std::size_t frames=0,bands=0,boundaries=0,rejected=0;
@@ -119,6 +131,7 @@ struct Observation {
     void reserve(std::size_t maximum_frames) {
         const auto count=1+(maximum_frames-1)/stride;
         magnitude.reserve(maximum_frames*1024);filtered.reserve(maximum_frames*137);logarithmic.reserve(maximum_frames*137);onset.reserve(maximum_frames);
+        activation_keys.reserve(maximum_frames);snapshot_ticks.reserve(count);
         for(auto* values:{&snapshots,&fixed_activation,&local_intervals,&decoder_activation})values->reserve(count*history);
         fixed_raw.reserve(count*253);fixed_smoothed.reserve(count*253);fixed_intervals.reserve(count);
         crf_activation.reserve(count*history);crf_raw.reserve(count*551);crf_smoothed.reserve(count*551);
@@ -126,16 +139,43 @@ struct Observation {
         for(auto* offsets:{&supplied_offsets,&snapshot_offsets,&fixed_offsets,&crf_offsets})offsets->reserve(count+1);
         for(auto& trace:beats)trace.reserve(count);
     }
-    void frontend(NodeId id,const NumericView& value) {
+    void frontend(NodeId id,const NumericView& value,const FrameStamp& stamp) {
         if(id==20){check(value.actual[0]==2048,"complete fixed PCM frame");++frames;}
         if(id==25)append(value,magnitude);
         if(id==26){bands=value.actual[0];append(value,filtered);}
         if(id==29)append(value,logarithmic);
-        if(id==3)append(value,onset);
+        if(id==3){append(value,onset);activation_keys.push_back(activation_key(stamp));}
     }
-    void temporal(NodeId id,const NumericView& value) {
+    std::size_t snapshot_end(const NumericView& value,const FrameStamp& stamp) const {
+        const auto found=std::ranges::find(activation_keys,activation_key(stamp));
+        const auto end=found==activation_keys.end()?0:std::size_t(found-activation_keys.begin())+1;
+        const auto expected=1+ends.size()*stride;
+        const auto filled=std::min(history,end);
+        if(end!=expected || value.actual[0]!=filled)
+            std::fprintf(stderr,"madmom snapshot=%zu stamp=(producer%llu generation%llu epoch%llu revision%llu source%llu ticks%lld) callback_prefix=%zu matched_end=%zu expected_end=%zu rows=%zu expected_rows=%zu\n",
+                ends.size(),(unsigned long long)stamp.producer_epoch,(unsigned long long)stamp.generation,(unsigned long long)stamp.epoch,
+                (unsigned long long)stamp.graph_revision,(unsigned long long)stamp.source_sequence,(long long)stamp.timestamp_ticks,
+                onset.size(),end,expected,value.actual[0],filled);
+        check(end==expected && value.actual[0]==filled,"snapshot stamp identifies the last activation at the exact 40-frame cadence");
+        return end;
+    }
+    void snapshot(const NumericView& value,const FrameStamp& stamp) {
+        check(value.actual[0]<=history,"bounded filled rolling context");
+        const auto end=snapshot_end(value,stamp),first=snapshots.size();
+        append(value,snapshots);
+        for(std::size_t row=0;row<value.actual[0];++row){
+            const auto actual=snapshots[first+row],expected=onset[end-value.actual[0]+row];
+            if(std::bit_cast<std::uint32_t>(actual)==std::bit_cast<std::uint32_t>(expected))continue;
+            std::fprintf(stderr,"madmom snapshot=%zu ticks=%lld end=%zu filled=%zu row=%zu expected=%08x actual=%08x\n",
+                ends.size(),(long long)stamp.timestamp_ticks,end,value.actual[0],row,
+                unsigned(std::bit_cast<std::uint32_t>(expected)),unsigned(std::bit_cast<std::uint32_t>(actual)));
+            check(false,"filled context retains exact activation bits through its causal endpoint");
+        }
+        snapshot_offsets.push_back(snapshots.size());ends.push_back(end);snapshot_ticks.push_back(stamp.timestamp_ticks);
+    }
+    void temporal(NodeId id,const NumericView& value,const FrameStamp& stamp) {
         switch(id){
-        case 31:check(value.actual[0]<=history,"bounded filled rolling context");append(value,snapshots);snapshot_offsets.push_back(snapshots.size());ends.push_back(onset.size());break;
+        case 31:snapshot(value,stamp);break;
         case 92:append(value,fixed_activation);fixed_offsets.push_back(fixed_activation.size());break;
         case 122:append(value,fixed_raw);break;
         case 96:append(value,fixed_smoothed);break;
@@ -168,7 +208,7 @@ struct Observation {
         check(event.status==Status::ok && event.frame.stamp.available,"all subscribed live stages available");
         const auto& value=std::get<NumericView>(event.frame.payload);++self.publications[std::size_t(id)][port];
         if(decoder)self.beats[id==80?0:id==81?1:2].capture(port,value);
-        else {self.frontend(id,value);self.temporal(id,value);}
+        else {self.frontend(id,value,event.frame.stamp);self.temporal(id,value,event.frame.stamp);}
     }
 };
 // A named provider delegates only the transform to the portable mathematical
@@ -242,7 +282,8 @@ struct Execution {
 void equal(const Observation& a,const Observation& b) {
     check(a.publications==b.publications && a.frames==b.frames && a.rejected==b.rejected,"packet invariant publication/rejection counts");
     check(a.magnitude==b.magnitude && a.filtered==b.filtered && a.logarithmic==b.logarithmic && a.onset==b.onset,"packet invariant complete frontend");
-    check(a.snapshots==b.snapshots && a.ends==b.ends && a.snapshot_offsets==b.snapshot_offsets,"packet invariant chronological filled contexts");
+    check(a.snapshots==b.snapshots && a.ends==b.ends && a.snapshot_offsets==b.snapshot_offsets && a.snapshot_ticks==b.snapshot_ticks,
+        "packet invariant chronological filled contexts and exact endpoint time");
     check(a.fixed_offsets==b.fixed_offsets && a.crf_offsets==b.crf_offsets,"packet invariant smoothing lengths during warmup");
     check(a.fixed_activation==b.fixed_activation && a.fixed_raw==b.fixed_raw && a.fixed_smoothed==b.fixed_smoothed,"packet invariant Fixed preprocessing");
     check(a.fixed_intervals==b.fixed_intervals && a.local_intervals==b.local_intervals,"packet invariant supplied Fixed/Local intervals");

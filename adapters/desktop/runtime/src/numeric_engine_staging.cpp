@@ -136,20 +136,56 @@ void SourceIngress::configure_external_cadence(ExternalInput& input,const frames
                 input.stamp.sample_count=input.block;input.stamp.has_sample_interval=true;
             }
 }
-void SourceIngress::stage_external_node(const domain::NumericProcessingGraph& graph,const domain::ConfiguredProcessingNode& node,Staged& staged) {
-            const auto view=frames::describe(node.outputs[0].contract);const auto* numeric=std::get_if<frames::NumericContract>(&view);
-            if(!numeric || !numeric->clock.sample_rate || numeric->clock.tick_seconds.numerator<=0)return;
-            ExternalInput input;input.contract=node.outputs[0].contract;input.rate=numeric->clock.sample_rate;
-            input.cadence=graph_core::processing_values::execution_interval(graph);input.origin_ns=steady_ns();
-            configure_external_cadence(input,*numeric);
-            input.stamp.producer_epoch=state.epoch;input.stamp.discontinuity=true;
-            const auto prior=external_inputs.find(node.id);
-            if(prior!=external_inputs.end() && frames::same_contract(frames::describe(prior->second.contract),view) && prior->second.cadence==input.cadence)input=prior->second;
-            staged.external_inputs_candidate.emplace(node.id,std::move(input));
+void SourceIngress::stage_external_node(const domain::NumericProcessingGraph& graph,const domain::ConfiguredProcessingNode& node,
+    const domain::ProcessingPort& output,Staged& staged,bool compatible) {
+    const auto view=frames::describe(output.contract);
+    const auto* numeric=std::get_if<frames::NumericContract>(&view);
+    if(!numeric || !numeric->clock.sample_rate || numeric->clock.tick_seconds.numerator<=0)return;
+    auto input=make_external_lane(node.id,output,*numeric,graph,compatible);
+    staged.external_inputs_candidate.emplace(std::make_pair(node.id,output.id),std::move(input));
+    staged.external_admission_candidate.try_emplace(node.id);
+}
+SourceIngress::ExternalInput SourceIngress::make_external_lane(domain::NodeId node,const domain::ProcessingPort& output,
+    const frames::NumericContract& numeric,const domain::NumericProcessingGraph& graph,bool compatible) {
+    ExternalInput input;
+    input.port=output.id;
+    input.contract=output.contract;
+    input.rate=numeric.clock.sample_rate;
+    input.cadence=graph_core::processing_values::execution_interval(graph);
+    input.origin_ns=steady_ns();
+    configure_external_cadence(input,numeric);
+    input.stamp.producer_epoch=state.epoch;
+    input.stamp.discontinuity=true;
+    const auto prior=external_inputs.find({node,output.id});
+    if(compatible && prior!=external_inputs.end() && prior->second.cadence==input.cadence)input=prior->second;
+    input.yield_missing=false;
+    return input;
+}
+static const domain::ConfiguredProcessingNode* old_external_node(const domain::NumericProcessingGraph* prior,
+    const domain::NumericProcessingGraph& graph,domain::NodeId node) {
+    if(!prior || prior->graph_id!=graph.graph_id)return nullptr;
+    const auto found=std::find_if(prior->nodes.begin(),prior->nodes.end(),[&](const auto& old){return old.id==node && old.kind=="NetworkInput";});
+    return found==prior->nodes.end()?nullptr:&*found;
+}
+static bool external_outputs_compatible(const domain::ConfiguredProcessingNode& current,const domain::ConfiguredProcessingNode& prior) {
+    const auto outputs=domain::data_outputs(prior), next=domain::data_outputs(current);
+    return std::all_of(next.begin(),next.end(),[&](const auto& output){
+        return output.id>=outputs.size() || frames::same_contract(frames::describe(output.contract),frames::describe(outputs[output.id].contract));
+    });
+}
+bool SourceIngress::stage_external_receipts(const domain::NumericProcessingGraph& graph,const domain::ConfiguredProcessingNode& node,Staged& staged) {
+    const auto* prior=old_external_node(executor.plan()?executor.plan()->numeric_definition():nullptr,graph,node.id);
+    const bool compatible=prior && external_outputs_compatible(node,*prior);
+    for(const auto& output:domain::data_outputs(node)){
+        const auto key=std::make_pair(node.id,output.id);const auto receipt=external_receipts.find(key);
+        staged.external_receipts_candidate.emplace(key,compatible && receipt!=external_receipts.end()?receipt->second:0);
+    }
+    return compatible;
 }
 void SourceIngress::stage_external_inputs(const domain::NumericProcessingGraph& graph,Staged& staged) {
-        for(const auto& node:graph.nodes)if(node.kind=="NetworkInput" && !node.outputs.empty()) {
-            stage_external_node(graph,node,staged);
+        for(const auto& node:graph.nodes)if(node.kind=="NetworkInput") {
+            const auto compatible=stage_external_receipts(graph,node,staged);
+            for(const auto& output:domain::data_outputs(node))stage_external_node(graph,node,output,staged,compatible);
         }
 }
 Status SourceIngress::limit_clock_block(const domain::NumericProcessingGraph& graph,const domain::ConfiguredProcessingNode& node,ClockInput& input) {
@@ -232,7 +268,8 @@ Status SourceIngress::prepare_capture_storage(CaptureInput& input,std::uint32_t 
     const auto queue=capture_queue_bounds(rate,input.block);
     input.bytes.resize(input.block*sizeof(float));input.planes[0]={0,{sizeof(float),0}};
     input.packet_scratch.resize(input.block);
-    if(!queue.samples || !input.packets.prepare(rate,queue.samples,queue.packets))return Status::incompatible_contract;
+    if(!queue.samples || !input.packets.prepare(rate,queue.samples,queue.packets,
+        dataflow_runtime::PcmQueueOverflow::PreserveQueued))return Status::incompatible_contract;
     return Status::ok;
 }
 Status SourceIngress::configure_capture_input(const domain::ConfiguredProcessingNode& node,
@@ -309,6 +346,8 @@ void SourceIngress::retain_capture_state(CaptureInput& input) {
 void SourceIngress::commit(Staged&& staged) {
     working_capture_bytes=staged.capture_bytes;
     inputs.swap(staged.inputs_candidate);clocks.swap(staged.clocks_candidate);external_inputs.swap(staged.external_inputs_candidate);
+    external_admission.swap(staged.external_admission_candidate);++external_generation;
+    external_receipts.swap(staged.external_receipts_candidate);
 }
 void DeliveryHub::stage_node_ports(const domain::NumericProcessingGraph& graph,const domain::ConfiguredProcessingNode& node,domain::NodeRole role,Staged& staged) {
             for(const auto& port:node.outputs)stage_port(graph,node,port,staged);
@@ -352,8 +391,8 @@ void DeliveryHub::stage_port(const domain::NumericProcessingGraph& graph,const d
     stage_history_port(context,data,staged);
     const auto pending=delivery_gaps.find(context->endpoint);
     const auto old_context=contexts.find(context->endpoint);
-    staged.delivery_gaps_candidate.emplace(context->endpoint,pending!=delivery_gaps.end()&&pending->second&&
-        old_context!=contexts.end()&&old_context->second->contract.matches(context->contract));
+    const bool compatible=pending!=delivery_gaps.end() && old_context!=contexts.end() && old_context->second->contract.matches(context->contract);
+    staged.delivery_gaps_candidate.emplace(context->endpoint,compatible?pending->second:Gap{});
     staged.contexts_candidate.emplace(context->endpoint,std::move(context));
 }
 Status DeliveryHub::assign_wled_address(domain::NodeId id,const char* key,std::string_view text,WledOutput& output) {

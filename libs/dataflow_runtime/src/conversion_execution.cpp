@@ -36,7 +36,7 @@ class ConversionExecution {
     }
     void retain_history() noexcept {
         state.frames=source.actual[0];state.oldest=source.ring.oldest;state.row_ordinal=origin->ordinal;state.progress=origin->progress;
-        state.history_origin=origin->node;state.history_origin_valid=true;
+        state.history_origin=origin->node;state.history_origin_port=origin->port;state.history_origin_valid=true;
     }
     ConversionExecutionResult convert_changed_rows(std::size_t changed) noexcept {
         ConversionExecutionResult result;
@@ -45,7 +45,7 @@ class ConversionExecution {
     }
     ConversionExecutionResult convert_history() noexcept {
         if(!origin)return {Status::unavailable,true};
-        const bool rebase=!state.history_origin_valid || state.history_origin!=origin->node || current.stamp.discontinuity || origin->ordinal<state.row_ordinal;
+        const bool rebase=!state.history_origin_valid || state.history_origin!=origin->node || state.history_origin_port!=origin->port || current.stamp.discontinuity || origin->ordinal<state.row_ordinal;
         const auto changed=rebase?source.actual[0]:std::size_t(std::min(std::uint64_t(source.actual[0]),origin->ordinal-state.row_ordinal));
         const auto result=convert_changed_rows(changed);
         if(result.reject)return result;

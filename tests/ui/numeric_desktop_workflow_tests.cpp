@@ -104,7 +104,7 @@ static signal_contracts::Status fill_workflow_history(CoreApplication& app,const
     signal_contracts::Status status=signal_contracts::Status::unavailable;int blocks=0;
     while(blocks<1400 && !(status==signal_contracts::Status::ok && filled==400 && ordinal>400)) {
         full={};feed(probes[0],100);blocks+=100;
-        status=desktop_frame_fixture::query(app.pipeline(),history,full,&ordinal,&filled);
+        status=desktop_frame_fixture::query_until_ready(app.pipeline(),history,full,&ordinal,&filled);
     }
     std::printf("History fill: PCM blocks=%d ordinal=%llu filled=%llu status=%d\n",blocks,
         (unsigned long long)ordinal,(unsigned long long)filled,int(status));
@@ -141,7 +141,7 @@ static void full_history_workflow(CoreApplication& app,const EndpointIdentity& h
         const auto fullRevision=surface.history_projection_revision();full={};
         feed(probes[0],24);
         DeliveredNumericFrame rolling;std::uint64_t rollingOrdinal=0,rollingFilled=0;
-        require(desktop_frame_fixture::query(app.pipeline(),history,rolling,&rollingOrdinal,&rollingFilled)==signal_contracts::Status::ok && rollingOrdinal>fullOrdinal && rollingFilled==400,"History stopped replacing rows after capacity");
+        require(desktop_frame_fixture::query_until_ready(app.pipeline(),history,rolling,&rollingOrdinal,&rollingFilled)==signal_contracts::Status::ok && rollingOrdinal>fullOrdinal && rollingFilled==400,"History stopped replacing rows after capacity");
         require(historyDisplay.accept_history_snapshot(rolling,rollingOrdinal,rollingFilled)==pipeline::SessionStatus::ok && historyDisplay.render(history,0,render_fixture::Target{nullptr,&surface,nullptr,true})==pipeline::SessionStatus::ok,"rolling History render failed");
         require(surface.projected_history_frames()==400 && surface.history_projection_revision()>fullRevision,"full graph froze after History filled");rolling={};
 }
@@ -183,10 +183,16 @@ static AudioFrame workflow_pcm_frame(const AudioSourceDiagnostics& format,std::u
     }
     return frame;
 }
-static void feed_workflow_pcm(const std::shared_ptr<Probe>& probe,int blocks,std::uint64_t& sequence) {
+static void feed_workflow_pcm(pipeline::NumericEngine& engine,const std::shared_ptr<Probe>& probe,int blocks,std::uint64_t& sequence) {
     gui_fixture::phase_trace::Scope trace("numeric_desktop.feed",blocks);
-    for(int block=0;block<blocks;++block)probe->audio(workflow_pcm_frame(probe->negotiated,++sequence));
-    QCoreApplication::processEvents();
+    const auto terminal=[&]{return engine.scheduler_diagnostics().value("terminal").toString().toULongLong();};
+    const auto before=terminal();
+    constexpr int capture_batch=8;
+    for(int sent=0;sent<blocks;){
+        const auto end=std::min(sent+capture_batch,blocks);
+        while(sent<end){probe->audio(workflow_pcm_frame(probe->negotiated,++sequence));++sent;}
+        require(wait_for([&]{return terminal()==before+std::uint64_t(sent);}),"paced GUI workflow capture reaches every terminal");
+    }
 }
 
 static void render_cold_workflow(const NumericView& coldView,DeliveredNumericFrame& cold,const EndpointIdentity& history,presentation::NumericViewAdapter& historyDisplay,SpectrogramGraph& surface) {
@@ -198,7 +204,7 @@ static void render_cold_workflow(const NumericView& coldView,DeliveredNumericFra
 }
 static void prepare_cold_history(CoreApplication& app,const EndpointIdentity& history,presentation::NumericViewAdapter& historyDisplay,SpectrogramGraph& surface) {
         DeliveredNumericFrame cold;std::uint64_t coldOrdinal=99,coldFilled=99;
-        require(desktop_frame_fixture::query(app.pipeline(),history,cold,&coldOrdinal,&coldFilled)==signal_contracts::Status::ok,"cold History is not immediately available");
+        require(desktop_frame_fixture::query_until_ready(app.pipeline(),history,cold,&coldOrdinal,&coldFilled)==signal_contracts::Status::ok,"cold History query did not complete");
         const auto coldView=std::get<NumericView>(pipeline::frame_view(cold.frame).payload);
         require(coldView.actual[0]==400 && coldView.actual[1]==50 && coldOrdinal==0 && coldFilled==0,"cold History must expose 400 prepared rows without advancing");
         render_cold_workflow(coldView,cold,history,historyDisplay,surface);
@@ -208,7 +214,7 @@ static void history_workflow(CoreApplication& app,const auto& probes) {
     presentation::NumericViewAdapter historyDisplay({1,{400,50,1048576,{true,32768}},{true,32768}});SpectrogramGraph surface;
     prepare_cold_history(app,history,historyDisplay,surface);
     std::uint64_t sequence=0;
-    const auto feed=[&](const std::shared_ptr<Probe>& probe,int blocks){feed_workflow_pcm(probe,blocks,sequence);};
+    const auto feed=[&](const std::shared_ptr<Probe>& probe,int blocks){feed_workflow_pcm(app.pipeline(),probe,blocks,sequence);};
     full_history_workflow(app,history,historyDisplay,surface,feed,probes);
     std::puts("full/rolling History, physical coordinates and renderer axis selectors PASS");
 }
@@ -224,17 +230,17 @@ static void runtime_workflow(CoreApplication& app,SchemeEditorWidget* editor,aut
         const auto observation=QObject::connect(&app.presenter(),&GuiPresenter::numeric_frame_ready,&app,[&](const DeliveredNumericFrame& frame){observe_workflow_pcm(frame,sourcePcm,pcm);
         });
         ScopeExit detachObservation{[&]{QObject::disconnect(observation);}};
-        auto feed=[&](const std::shared_ptr<Probe>& probe,int blocks){feed_workflow_pcm(probe,blocks,sequence);};
+        auto feed=[&](const std::shared_ptr<Probe>& probe,int blocks){feed_workflow_pcm(app.pipeline(),probe,blocks,sequence);};
         feed(probes[0],80);
         const bool presented=wait_for([&]{return pcm>0 && sourcePcm>0;});
         if(!presented)report_stalled_capture(app,"Loopback delivery");
         require(presented,"loopback source and routed PCM never delivered to presenter");
         DeliveredNumericFrame before;std::uint64_t ordinal=0,filled=0;
-        require(desktop_frame_fixture::query(app.pipeline(),history,before,&ordinal,&filled)==signal_contracts::Status::ok&&ordinal>=25,"loopback full graph History absent");
+        require(desktop_frame_fixture::query_until_ready(app.pipeline(),history,before,&ordinal,&filled)==signal_contracts::Status::ok&&ordinal>=25,"loopback full graph History absent");
         std::array<float,50> first{};const auto initial=std::get<NumericView>(pipeline::frame_view(before.frame).payload);for(std::size_t band=0;band<50;++band)require(load_element(initial,{0,initial.actual[0]-filled,band},first[band])==signal_contracts::Status::ok,"old History row");before={};
         std::find_if(graph.nodes.begin(),graph.nodes.end(),[](const auto& n){return n.id==9;})->enabled=false;require(editor->load_numeric_draft(pipeline::editor_graph(graph)),"compatible sink edit");apply();
         require(probes.size()==1&&probes[0]->stops==0,"compatible edit recreated capture resource");feed(probes[0],32);
-        DeliveredNumericFrame after;std::uint64_t next=0,nextFilled=0;require(desktop_frame_fixture::query(app.pipeline(),history,after,&next,&nextFilled)==signal_contracts::Status::ok&&next>ordinal,"compatible Apply reset or stalled History");
+        DeliveredNumericFrame after;std::uint64_t next=0,nextFilled=0;require(desktop_frame_fixture::query_until_ready(app.pipeline(),history,after,&next,&nextFilled)==signal_contracts::Status::ok&&next>ordinal,"compatible Apply reset or stalled History");
         const auto retained=std::get<NumericView>(pipeline::frame_view(after.frame).payload);for(std::size_t band=0;band<50;++band){float value=0;require(load_element(retained,{0,retained.actual[0]-nextFilled,band},value)==signal_contracts::Status::ok&&value==first[band],"compatible Apply overwrote earlier rows");}after={};
         source_replacement_workflow(app,editor,apply,probes);
         std::printf("actual preset/Apply/Run/Stop workflow PCM=%llu History=%llu->%llu capture resources retained; source replacement/error fences PASS\n",(unsigned long long)pcm,(unsigned long long)ordinal,(unsigned long long)next);}

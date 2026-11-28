@@ -201,8 +201,15 @@ bool mixer_parameters_valid(const MixerProcessingParameters& parameters,std::siz
 bool mixer_spectral(const NumericContract& input) noexcept {
     return input.shape.axes[0]==Axis::Bin || input.shape.axes[0]==Axis::Band || input.coordinates[0].unit==NumericUnit::Hertz;
 }
-bool mixer_geometry(const NumericContract& input,const NumericContract& lane) noexcept {
-    return lane.dtype==input.dtype && lane.shape.rank==Rank::Vector && lane.shape.axes==input.shape.axes && lane.representation==input.representation && clock_equal(lane.clock,input.clock) && lane.coordinates==input.coordinates && (!mixer_spectral(input) || lane.shape==input.shape);
+bool mixer_clock_compatible(const NumericContract& input,const NumericContract& lane,MixerConsumption consumption) noexcept {
+    if(consumption!=MixerConsumption::ClockedFifo || input.shape.axes[0]!=Axis::Sample || mixer_spectral(input))return clock_equal(lane.clock,input.clock);
+    // PCM FIFO contributions are consumed in arrival order on the declared output clock.
+    return !input.clock.domain.empty() && !lane.clock.domain.empty() && input.clock.sample_rate &&
+        lane.clock.sample_rate==input.clock.sample_rate && lane.clock.tick_seconds==input.clock.tick_seconds;
+}
+bool mixer_geometry(const NumericContract& input,const NumericContract& lane,MixerConsumption consumption) noexcept {
+    return lane.dtype==input.dtype && lane.shape.rank==Rank::Vector && lane.shape.axes==input.shape.axes && lane.representation==input.representation &&
+        mixer_clock_compatible(input,lane,consumption) && lane.coordinates==input.coordinates && (!mixer_spectral(input) || lane.shape==input.shape);
 }
 bool mixer_weight_valid(const MixerProcessingParameters& parameters,PortId port) noexcept {
     std::size_t found=0;
@@ -223,7 +230,7 @@ ProcessingDiagnostic mixer_primary_contract(const OperationValidation& context,c
 ProcessingDiagnostic mixer_input_contracts(const OperationValidation& context,const MixerProcessingParameters& parameters) noexcept {
     for(const auto& port:context.node.inputs) {
         const auto contract=port.contract.view();const auto* input=std::get_if<NumericContract>(&contract);
-        if(!input || input->channel_order.size()!=1 || !mixer_geometry(*context.input,*input))return context.error(ProcessingError::IncompatiblePorts,port.id);
+        if(!input || input->channel_order.size()!=1 || !mixer_geometry(*context.input,*input,parameters.consumption))return context.error(ProcessingError::IncompatiblePorts,port.id);
         if(!mixer_weight_valid(parameters,port.id))return context.error(ProcessingError::InvalidParameters,port.id);
     }
     return {};
@@ -233,7 +240,7 @@ ProcessingDiagnostic validate_mixer(const OperationValidation& context) noexcept
     if(!parameters || !mixer_parameters_valid(*parameters,context.input_count))return context.error(ProcessingError::InvalidParameters);
     auto valid=mixer_primary_contract(context,*parameters);if(!valid)return valid;
     valid=mixer_input_contracts(context,*parameters);if(!valid)return valid;
-    return mixer_geometry(*context.input,*context.output)?ProcessingDiagnostic{}:context.error(ProcessingError::IncompatiblePorts);
+    return mixer_geometry(*context.input,*context.output,parameters->consumption)?ProcessingDiagnostic{}:context.error(ProcessingError::IncompatiblePorts);
 }
 ProcessingDiagnostic validate_channelcomparison(const OperationValidation& context) noexcept {
     const auto& [configured,limits,n,k,role,op,input_count,output_count,in,result,input,output]=context;
@@ -278,15 +285,31 @@ ProcessingDiagnostic validate_capture_lanes(const OperationValidation& context) 
     }
     return {};
 }
-ProcessingDiagnostic validate_declared_source_rate(const OperationValidation& context) {
-    if(!context.output || !context.output->clock.sample_rate)return {};
-    const bool auxiliary=context.configured.outputs.size()!=context.node.outputs.size();
-    if(context.kind!=NodeKind::TestSignal && (!auxiliary || (context.kind!=NodeKind::AudioSource && context.kind!=NodeKind::NetworkInput)))return {};
+ProcessingDiagnostic validate_network_rate_metadata(const OperationValidation& context) {
+    if(!context.output || !context.output->clock.sample_rate)return context.error(ProcessingError::InvalidContract,sample_rate_output);
+    OwnedProcessingContract expected;
+    const auto status=numeric_metadata_output_contract(*context.output,true,expected);
+    const auto& advertised=context.configured.outputs.back().contract;
+    if(status!=Status::ok || !same_contract(expected.view(),advertised.view()))
+        return context.error(ProcessingError::InvalidContract,sample_rate_output);
+    return {};
+}
+ProcessingDiagnostic validate_source_rate_literal(const OperationValidation& context) {
     ProcessingParameterView value;
     if(resolve_processing_parameter(context.resolved(),"sample_rate",value)!=Status::ok)return context.error(ProcessingError::InvalidParameters);
     const auto* literal=std::get_if<NumericLiteral>(&value);
     if(!literal || std::visit([](auto v){return double(v);},*literal)!=context.output->clock.sample_rate)return context.error(ProcessingError::IncompatiblePorts);
     return {};
+}
+ProcessingDiagnostic validate_declared_source_rate(const OperationValidation& context) {
+    const bool auxiliary=context.configured.outputs.size()!=context.node.outputs.size();
+    const bool rate_known=context.output && context.output->clock.sample_rate;
+    if(context.kind==NodeKind::NetworkInput && context.output_count>1 && auxiliary) {
+        const auto metadata=validate_network_rate_metadata(context);if(!metadata)return metadata;
+    }
+    if(!rate_known)return {};
+    if(context.kind!=NodeKind::TestSignal && (!auxiliary || (context.kind!=NodeKind::AudioSource && context.kind!=NodeKind::NetworkInput)))return {};
+    return validate_source_rate_literal(context);
 }
 ProcessingDiagnostic validate_endpoint_contract(const OperationValidation& context) noexcept {
     if(numeric_constant_kind(context.node.kind))return validate_numeric_constant(context);

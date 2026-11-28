@@ -21,6 +21,7 @@ struct HistoryRouteState {
     NodeId producer=-1;
     std::uint64_t ordinal=0,epoch=0,generation=0;
     bool valid=false;
+    PortId producer_port=0;
 };
 // Cold-owned optional operation: adding a resampler must not inflate every
 // existing node's inline state on memory-constrained targets. Context snapshots
@@ -93,6 +94,39 @@ struct WledInputState {
     }
 };
 
+struct IngressHistoryProgress {
+    std::uint64_t ordinal=0,filled=0;
+    std::size_t capacity=0,write_cursor=0;
+    bool known=false,cursor_known=false;
+};
+struct SourceHistoryState {
+    std::shared_ptr<const void> ingress_owner;
+    OwnedDataFrame owned_ingress;
+    std::size_t frames=0,oldest=0,progress=0;
+    std::uint64_t row_ordinal=0;
+    bool history_origin_valid=false;
+    IngressHistoryProgress provider;
+    // The last processed local interval includes synthetic silence. Unlike
+    // the provider watermark, it advances across accepted missing input.
+    std::optional<FrameStamp> local_stamp;
+    std::array<std::uint64_t,16> retired{};
+    std::size_t retired_count=0,retired_next=0;
+    void clear() noexcept {owned_ingress={};ingress_owner.reset();frames=oldest=progress=0;row_ordinal=0;history_origin_valid=false;provider={};local_stamp.reset();}
+};
+struct HistoryPublication {
+    PortIdentity origin{-1,0},storage{-1,0},mask{-1,0};
+    std::array<PortIdentity,2> coordinates{PortIdentity{-1,0},PortIdentity{-1,0}};
+    std::uint64_t storage_generation=0,storage_version=0,mask_generation=0,mask_version=0;
+    std::array<std::uint64_t,2> coordinate_generations{},coordinate_versions{};
+    std::uint64_t row_ordinal=0,filled=0;
+    FrameStamp stamp;
+    DeliveryStamp delivery;
+    std::uint64_t causal_ticket=0;
+    std::array<std::size_t,2> actual{0,1},coordinate_sizes{0,0},coordinate_offsets{0,0};
+    std::size_t capacity=0,oldest=0,storage_offset=0,storage_size=0,mask_offset=0,mask_size=0;
+    std::size_t plane_count=0;
+    bool known=false,dense=false,semantic_silence=false,source_mask=false,source_storage=false;
+};
 struct State {
     std::optional<PreparedNumericExtension> extension;
     // A node owns only its prepared numerical operation; contexts copy independently.
@@ -124,9 +158,17 @@ struct State {
     FrameStamp numeric_stamp;
     std::vector<FrameStamp> source_stamps;
     std::vector<bool> source_markers;
+    std::vector<SourceHistoryState> source_histories;
+    std::vector<HistoryPublication> history_sources;
+    std::vector<std::uint64_t> history_versions;
+    std::vector<std::uint64_t> history_generations;
+    std::vector<std::vector<char>> history_streams;
+    std::vector<std::vector<PlaneLayout>> history_planes;
+    std::vector<std::size_t> history_stream_sizes;
     std::uint64_t last_sequence=0;
     std::uint64_t row_ordinal=0;
     NodeId history_origin=-1;
+    PortId history_origin_port=0;
     bool history_origin_valid=false;
     bool numeric_marker=false;
     // Allocated only by WLED preparation; context snapshots deep-copy the latch.
@@ -146,6 +188,11 @@ struct State {
         for(auto& route:route_state)route={};
         for(auto& mask:route_masks)std::fill(mask.begin(),mask.end(),std::byte{0});
     }
+    void clear_history_publications() noexcept {
+        for(auto& history:source_histories)history.clear();
+        for(auto& history:history_sources)history={};
+        for(auto& generation:history_generations)if(generation!=UINT64_MAX)++generation;
+    }
 
     void clear() noexcept {
         clear_history_state();
@@ -154,9 +201,11 @@ struct State {
         std::fill(pcm16.begin(),pcm16.end(),0);
         pending_discontinuity=true;numeric_marker=false;owned_ingress={};ingress_owner.reset();
         clear_operation_inputs();
+        clear_history_publications();
     }
 };
 void clear_node_state(const PlanNode&,State&) noexcept;
+void clear_source_port_state(const PlanNode&,State&,PortId) noexcept;
 void stamp_state(State&,const FrameStamp&) noexcept;
 FrameStamp empty_history_stamp(const FrameStamp&,bool available=false) noexcept;
 }

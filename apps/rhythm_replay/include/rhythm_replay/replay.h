@@ -12,6 +12,7 @@ struct Options {
     bool reference_trace=false;
     BeatGraph beat_graph=BeatGraph::Replay;
     std::uint64_t drop_sample=0;
+    unsigned compute_workers=4;
 
 };
 struct Result {

@@ -78,27 +78,42 @@ const char* trace_value_error(const NumericView& view,ElementIndex index,float& 
     return std::isfinite(value)?nullptr:"trace_nonfinite";
 }
 }
-void ReferenceRecorder::open(const QString& directory,bool trace) {
+void ReferenceRecorder::open(const QString& directory,bool trace,std::size_t maximum_windows) {
     static_assert(std::endian::native==std::endian::little,"PC reference artifacts are Float32 LE");
     static_assert(sizeof(float)==4);
     const QDir dir(directory);tracing_=trace;
     envelopes_.open(dir.filePath("reference_envelopes.csv"),"method,frame,sample_rate,window_begin,window_samples,t_start,t_center,t_end,t_ready,upstream_latency_s,value");
     diagnostic_.open(dir.filePath("reference_diagnostic.csv"),diagnostic_header);
     if(tracing_)for(std::size_t i=0;i<trace_.size();++i)trace_[i].open_binary(dir.filePath(trace_names[i]));
+    for(auto& method:methods_)method.packet.resize(maximum_windows);
 }
 bool ReferenceRecorder::write_method(Method& method,const dataflow_runtime::NumericPortFrameView& event,double available) noexcept {
     active_stage_=method.name;active_method_frames_=method.frames;
     if(const auto* reason=reference_stamp_error(event.frame))return reject(reason);
     const auto& view=std::get<NumericView>(event.frame.payload);float value=0;
     if(const auto* reason=method_value_error(view,value))return reject(reason);
-    const auto& stamp=event.frame.stamp;
+    return retain_method(method,event.frame.stamp,available,value);
+}
+bool ReferenceRecorder::retain_method(Method& method,const FrameStamp& stamp,double available,float value) noexcept {
     if(stamp.sample_begin!=pcm_begin_+std::int64_t(method.frames*512))return reject("method_window_begin");
-    const double start=double(stamp.sample_begin)/44100.,end=(double(stamp.sample_begin)+2047.)/44100.;
-    const double center=(double(stamp.sample_begin)+1023.5)/44100.;
+    const auto slot=method.frames-written_frames_;
+    if(slot>=method.packet.size())return reject("method_packet_window_bound");
     const double latency=double(stamp.latency_seconds.numerator)/double(stamp.latency_seconds.denominator);
-    return std::fprintf(envelopes_.get(),"%s,%llu,44100,%lld,2048,%.17g,%.17g,%.17g,%.17g,%.17g,%.9g\n",
-        method.name,static_cast<unsigned long long>(++method.frames),static_cast<long long>(stamp.sample_begin),
-        start,center,end,std::max(end,available),latency,double(value))>0 || reject("method_csv_write");
+    method.packet[slot]={stamp.sample_begin,available,latency,value};++method.frames;return true;
+}
+void ReferenceRecorder::write_envelope(const Method& method,std::size_t slot) {
+    const auto& row=method.packet[slot];
+    const double start=double(row.begin)/44100.,end=(double(row.begin)+2047.)/44100.;
+    const double center=(double(row.begin)+1023.5)/44100.;
+    require(std::fprintf(envelopes_.get(),"%s,%llu,44100,%lld,2048,%.17g,%.17g,%.17g,%.17g,%.17g,%.9g\n",
+        method.name,static_cast<unsigned long long>(written_frames_+slot+1),static_cast<long long>(row.begin),
+        start,center,end,std::max(end,row.ready),row.latency,double(row.value))>0,"Cannot write reference envelope CSV");
+}
+void ReferenceRecorder::finish_packet() {
+    for(const auto& method:methods_)require(method.frames==spectral_frames_,"Reference packet did not drain every descriptor");
+    const auto count=std::size_t(spectral_frames_-written_frames_);
+    for(std::size_t slot=0;slot<count;++slot)for(const auto& method:methods_)write_envelope(method,slot);
+    written_frames_=spectral_frames_;
 }
 bool ReferenceRecorder::write_values(const NumericView& view,std::FILE* file,bool last_row) noexcept {
     const bool matrix=view.contract->shape.rank==Rank::Matrix;
@@ -181,6 +196,7 @@ QJsonArray ReferenceRecorder::trace_summary() {
     return stages;
 }
 QJsonObject ReferenceRecorder::finish() {
+    finish_packet();
     require(envelopes_.flush(),"Cannot flush reference envelopes");
     const auto expected=pcm_samples_<2048?0:1+(pcm_samples_-2048)/512;
     require(spectral_frames_==expected,"Reference framing differs from complete causal STFT windows");

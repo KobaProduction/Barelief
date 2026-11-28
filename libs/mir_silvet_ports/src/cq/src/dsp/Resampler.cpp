@@ -233,6 +233,8 @@ bool Polyphase::process_stream64(std::span<const double> input,std::span<double>
 class Factory final:public ResamplerBackendFactory {
     double snr_,bandwidth_;
 public:
+    std::size_t execution_participants() const noexcept override {return 1;}
+    bool execution_any_worker() const noexcept override {return true;}
     Factory(double snr,double bandwidth):snr_(snr),bandwidth_(bandwidth) {}
     std::unique_ptr<ResamplerBackend> prepare(const ResamplerConfig&) const override {return {};}
     bool query_stream64(const ResamplerStream64Config& rates,ResamplerResources& output) const noexcept override {

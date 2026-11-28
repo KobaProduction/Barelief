@@ -183,6 +183,11 @@ def _observation(row: dict, extents: dict[int, Extent]) -> Observation:
     obs, ready = number(row["t_obs_s"], "t_obs_s"), number(row["t_available_s"], "t_available_s")
     if not (extent.start_s <= obs <= ready <= extent.end_s):
         raise MeasurementError("Observation must satisfy epoch start <= observation <= availability <= end")
+    publication_ready = row.get("t_publication_available_s")
+    if publication_ready is not None:
+        publication_ready = number(publication_ready, "t_publication_available_s")
+        if not extent.start_s <= publication_ready <= ready or (row.get("published_this_frame") and publication_ready < obs):
+            raise MeasurementError("Actual publication availability is outside the observation frontier")
     status = row["status"]
     if status not in ("available", "no_result", "unavailable", "error"):
         raise MeasurementError(f"Unknown observation status {status}")
@@ -229,7 +234,9 @@ def _stream(row: dict, extents: dict[int, Extent]) -> Stream:
         old = previous.get(f.epoch)
         if old and (f.sequence <= old.sequence or f.t_obs_s < old.t_obs_s
                     or f.t_available_s < old.t_available_s):
-            raise MeasurementError("Frames must be unique and monotone within each epoch")
+            raise MeasurementError(f"Frames must be unique and monotone within each epoch: {row['family']}/{row['variant']} "
+                                   f"epoch {f.epoch}, sequence {old.sequence} to {f.sequence}, observation {old.t_obs_s} to {f.t_obs_s}, "
+                                   f"availability {old.t_available_s} to {f.t_available_s}")
         for kind in ("onsets", "beats"):
             if policy[kind] == "unsupported" and getattr(f, kind) is not None:
                 raise MeasurementError(f"Unsupported {kind} published a list")
@@ -250,13 +257,15 @@ def _timing(row: dict, extents: dict[int, Extent], streams: set) -> Timing:
     epoch, sequence = integer(row["epoch"], "epoch"), integer(row["sequence"], "sequence")
     scope, kind = row["scope"], row["kind"]
     family, variant = row.get("family"), row.get("variant")
-    if epoch not in extents or scope not in ("shared_frontend", "family", "graph") or kind not in ("self", "inclusive"):
+    stage = identifier(row["stage_id"], "stage_id")
+    kernel_sum = kind == "kernel_elapsed_sum" and scope == "graph" and stage == "analysis-frame"
+    if epoch not in extents or scope not in ("shared_frontend", "family", "graph") or not (kernel_sum or kind in ("self", "inclusive")):
         raise MeasurementError("Timing has invalid epoch/scope/kind")
     if scope == "family" and (family, variant) not in streams:
         raise MeasurementError("Family timing has undeclared family/variant")
     if scope != "family" and (family is not None or variant is not None):
         raise MeasurementError("Shared/graph timing must not be repeated under a family")
-    return Timing(epoch, sequence, identifier(row["stage_id"], "stage_id"), scope, kind,
+    return Timing(epoch, sequence, stage, scope, kind,
                   number(row["cost_us"], "cost_us", 0), family, variant)
 
 

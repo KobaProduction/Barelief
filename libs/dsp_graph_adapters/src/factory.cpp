@@ -1,6 +1,7 @@
 #include <dsp_graph_adapters/factory.h>
 #include <dsp_kernels/spectral_novelty.h>
 #include "common_operations.h"
+#include "execution_policy.h"
 #include "operation_support.h"
 #include "operation_constraints.h"
 
@@ -61,7 +62,8 @@ NumericOperationPolicy policy(const dataflow_runtime::NumericOperationNodeView& 
     for(const auto& i:n.inputs)p.inputs.push_back({i.id,NumericInputUse::Frame,required(n,i.id),input_domain(n.kind,i.id)});
     for(std::size_t i=0;i<n.outputs.size();++i)p.output_values.push_back(output_domain(n.kind,domain::PortId(i)));
     p.offload_independent_batch=n.kind=="TempogramSequence" && !has_row_executor;
-    detail::sequence_constraints(n,p);return p;
+    detail::sequence_constraints(n,p);
+    detail::sequence_execution_policy(n,p,has_row_executor && n.kind=="TempogramSequence");return p;
 }
 domain::ProcessingSupport assess_sequence_family(const NumericOperationNodeView& n,const NumericOperationProfile& p,const ClassicalModel* model,F family) noexcept {
     if(family==F::Tempo)return detail::assess_tempo(n,p);

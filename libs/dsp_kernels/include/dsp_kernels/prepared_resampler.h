@@ -48,6 +48,10 @@ public:
 };
 class ResamplerBackendFactory {
 public:
+    // Includes the calling worker. Zero/false leave external providers unknown
+    // to bounded parallel compositions until their implementation opts in.
+    virtual std::size_t execution_participants() const noexcept {return 0;}
+    virtual bool execution_any_worker() const noexcept {return false;}
     virtual ~ResamplerBackendFactory()=default;
     virtual std::unique_ptr<ResamplerBackend> prepare(const ResamplerConfig&) const=0;
     virtual bool query(const ResamplerConfig&,ResamplerResources&) const noexcept {return false;}

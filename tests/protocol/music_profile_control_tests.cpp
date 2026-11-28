@@ -6,9 +6,15 @@
 #include <project_storage/numeric_array_codec.h>
 #include <bit>
 #include <vector>
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
 
 namespace {
 using namespace transport_fixture;namespace nc=bdsp_protocol::numeric_control;
+namespace control_session=remote_numeric::nc;
 constexpr std::size_t OneMiB=1024*1024;
 domain::NumericProcessingGraph profile_graph(){
     static constexpr std::array<std::uint32_t,1> mono{0};NumericContract c;c.channel_order=mono;c.dtype=DType::Float32;
@@ -79,12 +85,131 @@ void dump_remote(const char* phase,const NumericRemoteEndpoint& remote,const Num
         phase,static_cast<unsigned long long>(snapshot.epoch),static_cast<unsigned long long>(snapshot.graph_revision),static_cast<unsigned long long>(engine.snapshot().graph_revision),!snapshot.processing,
         qPrintable(remote.network_warning()),qPrintable(server.error_string()),QJsonDocument(snapshot.diagnostics).toJson(QJsonDocument::Compact).constData());
 }
-EngineReply profile_apply(Replies& replies,NumericRemoteEndpoint& remote,NumericEngine& engine,const NumericControlServer& server,EngineCommand command){
+struct ProfileDrainGate {
+    std::atomic_bool armed=false,entered=false,timed_out=false;
+    std::mutex mutex;
+    std::condition_variable released;
+    bool open=false;
+    void arm(){std::lock_guard lock(mutex);open=false;entered=false;timed_out=false;armed=true;}
+    void unblock(){std::lock_guard lock(mutex);open=true;released.notify_all();}
+    void pause() {
+        std::unique_lock lock(mutex);entered=true;
+        timed_out=!released.wait_for(lock,std::chrono::seconds(5),[this]{return open;});
+    }
+    static void before_copy(void* user,std::size_t bytes) noexcept {
+        auto& fixture=*static_cast<ProfileDrainGate*>(user);
+        if(bytes==2049*sizeof(float) && fixture.armed.exchange(false))fixture.pause();
+    }
+};
+void hold_working_profile(NumericEngine& engine,const domain::NumericProcessingGraph& graph,ProfileDrainGate& gate,std::uint64_t sequence=1){
+    const auto tap=engine.subscribe_numeric_tap({{graph.graph_id,1,PortDirection::Output,0}},[](auto){},{});
+    require(tap!=0,"observe real uncommitted profile output");
+    auto contract=std::get<NumericContract>(graph.nodes.front().outputs.front().contract.view());
+    std::vector<float> values(2049,1.f);const PlaneLayout plane{0,{4,0}};
+    auto stamp=feed_stamp(engine.snapshot(),sequence);++stamp.producer_epoch;
+    const DataFrameView frame{stamp,NumericView{&contract,std::as_bytes(std::span(values)),{&plane,1},{2049,1}}};
+    gate.arm();
+    require(desktop_frame_fixture::await_ready([&]{return desktop_frame_fixture::feed(engine,0,frame);})==Status::ok,"seed finite working profile DATA");
+    require(wait([&]{return gate.entered.load();}),"working profile's real observation has an outstanding scheduler participant");
+    require(!engine.scheduler_diagnostics().value("admission_closed").toBool(),"working admission is open before the remote command");
+}
+class ProfilePeer {
+    QTcpSocket socket;
+    desktop::QtTcpByteTransport transport{socket};
+    remote_numeric::Clock clock;
+    control_session::Session session;
+public:
+    struct Result {control_session::Error error;std::uint64_t revision,graph_revision,token;};
+private:
+    std::optional<std::pair<std::uint64_t,Result>> reply;
+    static control_session::SessionConfig config() {
+        auto value=remote_numeric::desktop_session_config();
+        value.endpoint_authorized=true;value.device_identity="numeric-desktop";return value;
+    }
+    static void receive(const control_session::Message& message,void* context) {
+        auto& peer=*static_cast<ProfilePeer*>(context);
+        const auto& value=std::get<control_session::Reply>(message.body);
+        peer.reply.emplace(message.request,Result{value.error,value.state.revision,message.graph_revision,value.state.token});
+    }
+    void poll() {
+        const auto status=session.poll(transport,socket.bytesToWrite());
+        require(status==graph_core::frames::Status::ok || status==graph_core::frames::Status::would_block,"profile contender CONTROL poll");
+    }
+public:
+    ProfilePeer(quint16 port,std::uint64_t nonce):session(config(),clock) {
+        socket.connectToHost(QHostAddress::LocalHost,port);
+        require(wait([&]{return socket.state()==QAbstractSocket::ConnectedState;}),"profile contender TCP connection");
+        session.set_reply_handler(receive,this);
+        require(session.open(nonce)==graph_core::frames::Status::ok,"profile contender HELLO");
+        require(wait([&]{poll();return session.state()==control_session::SessionState::Ready;}),"profile contender negotiation");
+    }
+    Result exchange(const control_session::Command& command,std::uint64_t id,std::uint64_t revision) {
+        reply.reset();
+        auto status=graph_core::frames::Status::would_block;
+        require(wait([&]{poll();status=session.send(command,id,revision);return status!=graph_core::frames::Status::would_block;}) &&
+            status==graph_core::frames::Status::ok,"send exact profile CONTROL request");
+        require(wait([&]{poll();return reply.has_value();}),"profile contender reply deadline");
+        require(reply->first==id,"profile contender reply retains wire request identity");return reply->second;
+    }
+};
+std::uint64_t prepare_for_owner(ProfilePeer& owner,ProfilePeer& contender,NumericEngine& engine,
+    const domain::NumericProcessingGraph& candidate,ProfileDrainGate& gate) {
+    const auto prior=engine.snapshot();
+    const control_session::Command prepare{control_session::CommandId::Prepare,&candidate};
+    const auto busy=owner.exchange(prepare,1,prior.revision);
+    require(busy.error==control_session::Error::Busy && !busy.token && engine.scheduler_diagnostics().value("admission_closed").toBool(),
+        "owner Prepare reached CONTROL while a real participant was held");
+    require(!gate.timed_out,"owner Prepare did not wait for the held worker on the coordinator");
+    gate.unblock();
+    require(wait([&]{return !engine.scheduler_diagnostics().value("admission_closed").toBool();}),"owner cold stage finished before any peer consumes it");
+    const auto same=contender.exchange(prepare,1,prior.revision);
+    require(same.error==control_session::Error::Busy && !same.token,"foreign same-graph Prepare cannot consume the owner cold result");
+    auto different=candidate;different.graph_id+="-contender";
+    const auto distinct=contender.exchange({control_session::CommandId::Prepare,&different},2,prior.revision);
+    require(distinct.error==control_session::Error::Busy && !distinct.token,"foreign distinct Prepare cannot discard the owner cold result");
+    const auto prepared=owner.exchange(prepare,1,prior.revision);
+    require(prepared.error==control_session::Error::None && prepared.token && prepared.graph_revision==prior.graph_revision,
+        "the original session and request consume exactly one staged result without applying it");
+    return prepared.token;
+}
+void apply_under_held_load(ProfilePeer& owner,ProfilePeer& contender,NumericEngine& engine,
+    const domain::NumericProcessingGraph& graph,std::uint64_t token,ProfileDrainGate& gate) {
+    const auto prior=engine.snapshot();
+    control_session::Command command;command.id=control_session::CommandId::Apply;command.graph_id=graph.graph_id;command.token=token;
+    const auto foreign=contender.exchange(command,3,prior.revision);
+    require(foreign.error==control_session::Error::Foreign && foreign.graph_revision==prior.graph_revision,"foreign Apply cannot use owner's credit");
+    const auto busy=owner.exchange(command,2,prior.revision);
+    require(busy.error==control_session::Error::Busy && busy.token==token && !gate.timed_out && engine.scheduler_diagnostics().value("admission_closed").toBool(),
+        "the rightful Apply arrived while an accepted projection still held admission");
+    gate.unblock();
+    std::uint64_t request=2;
+    require(wait([&]{
+        const auto result=owner.exchange(command,++request,prior.revision);
+        if(result.error==control_session::Error::Busy)return false;
+        require(result.error==control_session::Error::None && !result.token && result.graph_revision==prior.graph_revision+1,
+            "rightful Apply advances the graph once and releases its exact credit");return true;
+    }),"rightful Apply completes after real work acknowledges");
+}
+void verify_control_ownership(NumericEngine& engine,const NumericControlServer& server,
+    const domain::NumericProcessingGraph& working,const domain::NumericProcessingGraph& candidate,ProfileDrainGate& gate) {
+    ProfilePeer owner(server.port(),9171),contender(server.port(),9172);
+    hold_working_profile(engine,working,gate,2);
+    const auto token=prepare_for_owner(owner,contender,engine,candidate,gate);
+    hold_working_profile(engine,working,gate,3);
+    apply_under_held_load(owner,contender,engine,candidate,token,gate);
+    require(profile_values(decoded_graph(engine.snapshot()))==profile_values(candidate),"rightful Apply installs the exact owning candidate");
+}
+EngineReply profile_apply(Replies& replies,NumericRemoteEndpoint& remote,NumericEngine& engine,const NumericControlServer& server,
+    EngineCommand command,ProfileDrainGate& gate){
     const auto request=remote.submit(std::move(command));
     // Public ApplyGraph can queue behind one in-flight State request, then
     // completes Prepare and Apply. Each retains the SessionConfig deadline.
     const auto deadline=int(3*remote_numeric::desktop_session_config().timeout_ms);
-    const bool ready=wait([&]{return replies.values.contains(request);},deadline);
+    QElapsedTimer timer;timer.start();
+    require(wait([&]{return engine.scheduler_diagnostics().value("admission_closed").toBool();}),"remote Prepare fences live working admission while accepted work drains");
+    require(!replies.values.contains(request) && !gate.timed_out,"remote command remains correlated while real work is held");
+    gate.unblock();
+    const bool ready=wait([&]{return replies.values.contains(request);},std::max(0,deadline-int(timer.elapsed())));
     if(!ready)dump_remote("queued State+Prepare+Apply deadline",remote,engine,server);
     require(ready,"large profile Prepare+Apply reply deadline");auto reply=std::move(replies.values.at(request));replies.values.erase(request);return reply;
 }
@@ -116,7 +241,10 @@ void application_bounds(NumericEngine& engine,const domain::NumericProcessingGra
 }
 }
 int main(int argc,char** argv){QCoreApplication app(argc,argv);try{
-    auto graph=profile_graph();NumericEngine engine;Replies local(engine);local.accepted(apply(graph));
+    auto graph=profile_graph();ProfileDrainGate gate;
+    NumericEngine engine({},nullptr,{},4*1024*1024,DefaultComputeWorkers,{ProfileDrainGate::before_copy,&gate});
+    struct Release {ProfileDrainGate& gate;~Release(){gate.unblock();}} release{gate};
+    Replies local(engine);local.accepted(apply(graph));
     require(profile_values(decoded_graph(engine.snapshot()))==profile_values(graph),"local Apply supports typed profile");codec_envelope(graph,engine.capabilities());application_bounds(engine,graph);global_peer_bound(engine);
     NumericControlServer server(engine);require(server.listen(QHostAddress::LocalHost,0),"bounded desktop CONTROL server");NumericRemoteEndpoint remote("127.0.0.1",server.port());Replies replies(remote);
     remote.connect_remote();const auto boot_deadline=int(2*remote_numeric::desktop_session_config().timeout_ms);
@@ -127,8 +255,14 @@ int main(int argc,char** argv){QCoreApplication app(argc,argv);try{
     auto changed=graph;
     auto& gains=std::get<domain::NumericArray>(std::get<domain::TransformProcessingParameters>(changed.nodes[1].parameters).values[1].value).values;
     gains[2]=std::bit_cast<float>(std::uint32_t{0x3f800001});
-    const auto reply=profile_apply(replies,remote,engine,server,apply(changed));if(!reply.accepted)std::fprintf(stderr,"remote typed profile rejected: %s\n",qPrintable(reply.error));require(reply.accepted,"remote typed profile Apply");
+    hold_working_profile(engine,graph,gate);
+    const auto reply=profile_apply(replies,remote,engine,server,apply(changed),gate);if(!reply.accepted)std::fprintf(stderr,"remote typed profile rejected: %s\n",qPrintable(reply.error));require(reply.accepted,"remote typed profile Apply");
     require(wait([&]{return profile_values(decoded_graph(remote.snapshot()))==profile_values(changed);},10000),"remote large reply preserved mutated bytes");
     require(profile_values(decoded_graph(engine.snapshot()))==profile_values(changed),"server working profile exact after remote Apply");
+    auto second=changed;
+    auto& next_values=std::get<domain::NumericArray>(std::get<domain::TransformProcessingParameters>(second.nodes[1].parameters).values[1].value).values;
+    next_values[3]=std::bit_cast<float>(std::uint32_t{0x3f800002});
+    verify_control_ownership(engine,server,changed,second,gate);
+    require(wait([&]{return profile_values(decoded_graph(remote.snapshot()))==profile_values(second);},10000),"independent observer receives the rightful owner's exact committed profile");
     remote.disconnect_remote();server.close();std::puts("music_profile_control_tests PASS: typed coefficient local/TCP Apply+State, CBOR/Protobuf full envelope, atomic overlimit rejection");return 0;
 }catch(const std::exception& error){std::fprintf(stderr,"FAIL profile CONTROL: %s\n",error.what());return 1;}}

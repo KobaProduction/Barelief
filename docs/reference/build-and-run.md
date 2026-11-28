@@ -119,6 +119,63 @@ ctest --preset release-smoke
 Метки уровня `unit` и `integration`, назначения `smoke` и `regression`,
 и отбора `quick` и `long` описывают разные свойства. Все сценарии остаются
 доступны для адресного запуска по имени после сборки соответствующей цели.
+
+В Core `execution_capability_tests` проверяет декларации и отказ неизвестного
+backend; `task_scheduler_tests` — credits, strands, tickets и terminal bookkeeping;
+target `graph_scheduler_tests` регистрирует отдельные CTest `graph_scheduler_g1`
+… `graph_scheduler_g7`, каждый с метками `core;integration;scheduler` и timeout120.
+Они исполняют настоящий GraphExecutor: общий FFT, независимые
+Projection/Convolution, bounded reverse finish/reorder, малые численные oracles,
+serial/1/2/4 parity, partial windows, held diamond, SRC/clock Mixer/EOF,
+отказ admission и pressure всех credit ledgers, Persist, state refresh,
+retired-generation admission, отмену, read barrier и running-worker teardown.
+G1 имеет RUN_SERIAL; natural overlap probe
+показывает наблюдаемые интервалы, не задаёт порог ускорения. В Desktop
+`qt_compute_workers_tests` проверяет публичный бюджет, reentrant delivery и
+отдельную cold preparation; `compute_worker_settings_tests` — настройки и
+атомарное чтение проекта. `qt_cold_retirement_tests` проверяет два reaper credits,
+Busy до третьего owning job, slow destructor на cold thread и повторное
+использование только после полного ack. Полный `full_comparison_pipeline_tests` относится
+к research composition и проверяет все методы; маленький Core graph его
+не заменяет. Helpers сохраняют строгие20/15, `*_tests.cpp` — scenario60/25.
+Его `ready_tempogram_equivalence` обрабатывает12 секунд actual input для всех73
+методов, public numeric data outputs и Sink inputs в serial/1/2/4. Проверка включает
+payload, dtype/full contract/layout, coordinates, status/source time/lineage,
+порядок по port, History counters и ring metadata. Machine receipt
+`MATURE_ALL_PORT_PARITY` сообщает actual input samples/rate и ненулевые
+FourierTempogram outputs/calls каждого режима. Короткий startup parity и
+prediction-only сравнение имеют отдельный scope. Для G1 подтверждение natural
+overlap использует реальные интервалы разных workers с положительными CPU cycles
+для Projection/Convolution и FFT(n+1)/previous-heavy, с учётом compute budget.
+`qt_compute_workers_tests`, `qt_owned_ingress_tests` и `qt_sourcefix_tests`
+подключают `desktop_wire_bridge` как закрытую тестовую зависимость. Общий
+transport fixture через неё получает доступ к внутренним заголовкам Application
+и Desktop для проверки кадров и транспорта.
+`qt_sourcefix_tests` (90s) содержит реальные CONTROL/DATA admission-pause и
+disconnect-marker маршруты, router retry,1MiB worker projection с shared preview /
+tap fan-out и независимой ветвью, bounded cold History query.
+Пятый сценарий удерживает девять независимых1MiB observations при восьми slots:
+отказ observation pool явно виден, DSP failed остаётся0; после release leases
+проверяются точные данные и discontinuity восстановленной публикации.
+`qt_compute_workers_tests::cold_refresh_retries_after_retirement_credit_ack`
+покрывает возобновление после retirement credit acknowledgement.
+UI worker settings target подключён к реальному host для отказа bounded budget.
+`projection_frontier_tests` (60s, Core) проверяет bounded endpoint order,
+parallel reverse-copy finish, independent progress, stale/cancel cleanup и
+source incarnation. В том же единственном запуске `qt_sourcefix_tests` actual
+App сценарии `same_endpoint_projection_frontier_preserves_order` и
+`source_restart_discards_late_projection` покрывают matrix и History с двумя
+compute workers. Их `APP_PROJECTION_FRONTIER_PROOF` и
+`APP_PROJECTION_RESTART_PROOF` markers учитываются только вместе с passed
+compiled CTest case и точными JUnit/source/binary/helper hashes. Это controlled
+correctness stimulus; natural capacity speedup измеряется отдельно.
+Третий actual App сценарий `projection_pressure_cutoff_retires_older_results`
+проверяет matrix и History/P2 при16 занятых slots:17-я DSP публикация даёт
+новый observation Unavailable до старого ack; старые результаты не меняют
+latest/cache/fan-out, затем fresh frame восстанавливает данные и discontinuity.
+Его `APP_PROJECTION_PRESSURE_PROOF` обрабатывается тем же passed-case/provenance
+путём в единственном full CTest запуске, без повторного запуска сценария.
+
 Для более широких проверок сначала соберите соответствующий SDK, Core или desktop:
 
 ```powershell
@@ -138,15 +195,16 @@ ctest --preset release-validation   # все Desktop CTest перед релиз
 
 Для характеристики полного исследовательского графа соберите
 `rhythm_reference_runner` в Release с `BARELIEF_MIR_NATIVE_REFERENCES=ON`.
-Запускайте 1/2/4 потока на одинаковом входе, длительности и конфигурации,
+Запускайте serial oracle и 1/2/4 вычисляющих worker на одинаковом входе, длительности и конфигурации,
 используя отдельный новый каталог вывода для каждого запуска:
 
 ```powershell
-./cmake-build-release/bin/rhythm_reference_runner.exe --full-comparison --synthetic --duration 12000 --comparison-threads 1 --output <fresh-directory>
-./cmake-build-release/bin/rhythm_reference_runner.exe --comparison-capacity --synthetic --duration 12000 --comparison-threads 1 --output <another-fresh-directory>
+./cmake-build-release/bin/rhythm_reference_runner.exe --full-comparison --synthetic --duration 12000 --comparison-serial --output <fresh-directory>
+./cmake-build-release/bin/rhythm_reference_runner.exe --comparison-capacity --synthetic --duration 12000 --comparison-workers 4 --output <another-fresh-directory>
 ```
 
-Повторите обе команды с `--comparison-threads 2` и `4`. Сверьте хеши PCM,
+Чередуйте повторения обоих режимов с `--comparison-serial` и
+`--comparison-workers 1`, `2`, `4`. Сверьте хеши PCM,
 графа и executable, настройки профиля, полноту обработки и ошибки узлов.
 `measurements.json` содержит наблюдения всех методов и стоимость публикации
 кадров. Отдельный `capacity.json` измеряет ту же обработку без сбора выходных
@@ -156,12 +214,30 @@ ctest --preset release-validation   # все Desktop CTest перед релиз
 порядок запусков, фактическое время обработки, стоимость входных пакетов,
 резервы памяти и ожидания очереди вместе с исходными JSON.
 
-Количество потоков включает диспетчер. Дополнительные потоки исполняют
-выбранную независимую темпограмму, остальные части полного графа сохраняют
-свой порядок исполнения. Измерение характеризует эту конфигурацию и не
-задаёт обязательной частоты кадров или задержки. Контракты режимов и
-управляемого доказательства перекрытия описаны в
+Бюджет означает только вычисляющих worker; диспетчер и GUI работают отдельно.
+Default 4 применяется ко всему prepared graph, включая общий FFT, тяжёлые
+независимые ветви, joins и ordered stream. Внутренние участники backend входят
+в тот же CPU budget; текущая реализация допускает только явно объявленный
+однопоточный backend. Сначала сравните короткий 4 s и зрелый 12 s matched-input
+capacity, затем отдельные инструментированные повторы, long-run plateau и
+realtime overload/recovery. Замораживайте точные inputs, binary/package/source
+identity и состав скомпилированных тестов; не запускайте compilation/CTest
+параллельно измерениям. Реальное перекрытие тяжёлых kernels подтверждайте
+интервалами и CPU worker evidence отдельно от controlled rendezvous.
+Измерение не задаёт обязательной частоты кадров или задержки. Контракты описаны в
 [руководстве полного сравнения](../guides/full-rhythm-comparison.md).
+
+Для проверки сохранённого проекта используйте `--project`, `--synthetic`,
+`--observe <node:port>`, `--project-pcm-packets <count>` и
+`--project-frame-proof <FrameBuffer-ID:count>`. Один монофонический
+источник подаёт заданное число непрерывных пакетов нативного размера через
+обычный `NumericEngine`. Частота подачи следует доступности входной очереди.
+Процесс завершает проверку после подтверждения всего PCM-входа, точного числа
+кадров и фактической доставки непустых выходов от того же источника. Счётчики
+PCM, FrameBuffer и наблюдаемого узла проверяются по применённой редакции. Граф
+может продолжать работу по независимым часам. `--duration` ограничивает общее время проверки
+и здесь не задаёт длительность PCM. Отчёт `Finite project PCM` содержит счётчики
+входа и планировщика. Для этого режима CONTROL-порт должен быть отключён.
 
 Для `RhythmAnalyzer` выбирайте проверку по изменённой границе.
 `rhythm_kernel_tests` проверяет алгоритм с входными данными в памяти.
@@ -315,8 +391,7 @@ admission. Успешный Apply меняет рабочую схему; Persis
 | `--duration MS` | Завершает после MS; 0 означает непрерывную работу |
 | `--analysis-rate N[/D]` | Положительная частота анализа, например `120` или `30000/1001` |
 | `--analysis-interval-ms MS` | Интервал 1…60000 мс; несовместим с `--analysis-rate` |
-| `--dsp-workers N` | Бюджет исполнения 1, 2 или 4, включая поток-владелец. По умолчанию 1 |
-| `--ready-task-node ID` | Стабильный ID узла пилотной фоновой обработки. Обязателен при `--dsp-workers` больше 1 |
+| `--dsp-workers N` | 1…16 вычисляющих worker для всего prepared graph, default 4; диспетчер отдельно |
 | `--server` | Открывает CONTROL/DATA server только для локального engine |
 | `--listen ADDRESS`, `--port PORT` | Адрес и порт сервера ядра; defaults `127.0.0.1`, `8213` |
 | `--allow-mutations` | Разрешает удалённые processing-команды server |

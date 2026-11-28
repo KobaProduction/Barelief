@@ -4,6 +4,13 @@
 #include <utility>
 
 namespace signal_contracts {
+// Owning frame pools round both slot types to native maximum alignment.
+// Zero denotes zero bytes or overflow.
+inline std::size_t aligned_frame_slot_bytes(std::size_t bytes) noexcept {
+    constexpr auto alignment=alignof(std::max_align_t);
+    const auto padding=(alignment-bytes%alignment)%alignment;
+    return bytes>SIZE_MAX-padding?0:bytes+padding;
+}
 struct BufferSlot { std::atomic<std::size_t> references{0}; };
 class BufferPool;
 // The pool, slots and storage must outlive every handle. A published buffer is immutable.
@@ -22,6 +29,7 @@ public:
     explicit operator bool() const noexcept { return pool_ != nullptr; }
     std::span<std::byte> bytes() noexcept;
     std::span<const std::byte> bytes() const noexcept;
+    std::size_t reserved_bytes() const noexcept;
 private:
     friend class BufferPool;
     BufferPool *pool_ = nullptr;
@@ -43,6 +51,9 @@ private:
     std::span<BufferSlot> slots_;
     std::size_t block_bytes_;
 };
+inline std::size_t BufferHandle::reserved_bytes() const noexcept {
+    return pool_?pool_->block_bytes_:0;
+}
 struct RetainedFrame {
     BufferHandle buffer;
     FrameView view;

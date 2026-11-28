@@ -4,6 +4,7 @@
 #include <rhythm_reference_ports/uniform_noise.h>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 namespace rhythm_reference_ports {
@@ -11,6 +12,9 @@ struct PeriodPathConfig {
     float frame_rate=44100.f/512.f,frame_duration_s=5.944308390022676f,min_bpm=40,max_bpm=208,noise_amount=.0001f;
     std::size_t frame_length=0,hop=0;
     UniformNoisePort noise;
+    // For independent prepared batches, the same seed recreates the same
+    // perturbations on every call. An explicitly supplied noise port takes precedence.
+    std::optional<std::uint32_t> noise_seed;
 };
 class PreparedPeriodPath {
 public:

@@ -18,35 +18,53 @@ struct CadenceObservation {
 };
 struct CadenceScenario {
  NumericDesktopHost host;domain::NumericProcessingGraph graph=transport_fixture::graph();
- std::atomic_size_t calls{0},supplies{0},taps{0};std::atomic_bool stop{false},bad_feed{false};
+ std::atomic_size_t calls{0},accepted{0},taps{0};std::atomic_bool stop{false};
  CadenceObservation engine_clock,baseline_clock;bool recording=false;QTimer* baseline=nullptr;
  std::uint64_t sample_start=0,sample_end=0,tap=0;int slow_interval=0,fast_interval=0;
- std::uint64_t epoch=0;std::size_t slow=0,slow_taps=0,slow_supplies=0;std::thread producer;
+ std::size_t slow=0,slow_taps=0,slow_accepted=0,attempts=0,retries=0;
+ std::uint64_t first_retry=0,failed_sequence=0,producer_epoch=0,graph_revision=0;
+ Status failure=Status::ok;std::thread producer;
+ void install_loss_sensitive_tap(){
+  tap=host.local_engine()->subscribe_numeric_tap({sink(graph)},[&](const auto& f){
+   if(f.status!=Status::ok||!f.frame||!f.frame.stamp().available)return;
+   const auto payload=f.frame.number(0,0);
+   const auto* pulse=payload?std::get_if<std::uint64_t>(&*payload):nullptr;
+   if(pulse&&*pulse&&*pulse==f.frame.stamp().source_sequence)++taps;
+  },{});
+  require(tap!=0,"cadence independent tap subscription");
+ }
  void prepare(){
   {Replies replies(host);replies.accepted(apply(graph));}
   require(host.subscribe_numeric_frames({sink(graph)}),"cadence subscription");settle();
-  tap=host.local_engine()->subscribe_numeric_tap({sink(graph)},[&](const auto&){++taps;},{});
-  require(tap!=0,"cadence independent tap subscription");
+  install_loss_sensitive_tap();
   host.local_engine()->set_numeric_frame_handler([&](const auto& f){if(f.frame&&pipeline::frame_view(f.frame).stamp.available){++calls;if(recording)engine_clock.tick();}});
   host.set_numeric_preview_cadence_hz(20);
   QMetaObject::invokeMethod(host.local_engine(),[&]{slow_interval=host.local_engine()->numeric_preview_interval_ms();},Qt::BlockingQueuedConnection);
-  epoch=host.snapshot().epoch;
  }
- void supply(const NumericContract& c,const PlaneLayout& plane,FrameStamp& stamp,std::uint64_t sequence){
-  stamp.sequence=stamp.source_sequence=sequence;
+ bool supply(const NumericContract& c,const PlaneLayout& plane,const auto& state,std::uint64_t& sequence){
+  const auto stamp=feed_stamp(state,sequence);
+  ++attempts;
   const auto status=desktop_frame_fixture::feed(*host.local_engine(),0,{stamp,NumericView{&c,std::as_bytes(std::span(&sequence,1)),std::span(&plane,1),{1,1}}});
-  if(status!=Status::ok)bad_feed=true;
-  ++supplies;
+  if(status==Status::would_block){
+   if(retries++==0)first_retry=sequence;
+   return true;
+  }
+  if(status!=Status::ok){failure=status;failed_sequence=sequence;return false;}
+  ++accepted;
+  ++sequence;
+  return true;
  }
  void produce(){
-  auto c=contract();PlaneLayout plane{0,{8,0}};FrameStamp stamp;stamp.producer_epoch=epoch;stamp.generation=1;
-  std::uint64_t sequence=0;auto deadline=std::chrono::steady_clock::now();
+  const auto c=contract();const PlaneLayout plane{0,{8,0}};const auto state=host.snapshot();
+  producer_epoch=state.epoch;graph_revision=state.graph_revision;
+  std::uint64_t sequence=1;auto deadline=std::chrono::steady_clock::now();
   while(!stop.load()){
-   supply(c,plane,stamp,++sequence);deadline+=std::chrono::milliseconds(2);
+   if(!supply(c,plane,state,sequence))return;
+   deadline=std::max(deadline+std::chrono::milliseconds(2),std::chrono::steady_clock::now());
    while(!stop.load()&&std::chrono::steady_clock::now()<deadline)std::this_thread::yield();
   }
  }
- void start(){producer=std::thread([&]{produce();});settle(500);slow=calls.load();slow_taps=taps.load();slow_supplies=supplies.load();}
+ void start(){producer=std::thread([&]{produce();});settle(500);slow=calls.load();slow_taps=taps.load();slow_accepted=accepted.load();}
  void start_baseline(){
   fast_interval=host.local_engine()->numeric_preview_interval_ms();
   baseline=new QTimer(host.local_engine());baseline->setTimerType(Qt::PreciseTimer);baseline->setInterval(8);
@@ -60,14 +78,18 @@ struct CadenceScenario {
   require(QMetaObject::invokeMethod(host.local_engine(),[&]{finish_worker();},Qt::BlockingQueuedConnection),"cadence callback teardown worker barrier");
  }
  void report(bool require_native_target,double seconds,double engine_hz,double baseline_hz){
-  std::fprintf(stderr,"preview cadence scope=%s policy20ms=%d policy120ms=%d sample_s=%.6f slow500ms=%zu engine_count=%zu engine_hz=%.3f engine_gap_p99_ms=%.3f baseline8_count=%zu baseline8_hz=%.3f baseline8_gap_p99_ms=%.3f supplies=%zu/%zu supply_hz=%.3f\n",
-   require_native_target?"native120":"functional-clock-comparison",slow_interval,fast_interval,seconds,slow,engine_clock.count,engine_hz,engine_clock.p99_gap(),baseline_clock.count,baseline_hz,baseline_clock.p99_gap(),slow_supplies,supplies.load()-slow_supplies,(supplies.load()-slow_supplies)/seconds);
+  std::fprintf(stderr,"preview cadence scope=%s policy20ms=%d policy120ms=%d sample_s=%.6f slow500ms=%zu engine_count=%zu engine_hz=%.3f engine_gap_p99_ms=%.3f baseline8_count=%zu baseline8_hz=%.3f baseline8_gap_p99_ms=%.3f accepted=%zu/%zu accepted_hz=%.3f slow_taps=%zu\n",
+   require_native_target?"native120":"functional-clock-comparison",slow_interval,fast_interval,seconds,slow,engine_clock.count,engine_hz,engine_clock.p99_gap(),baseline_clock.count,baseline_hz,baseline_clock.p99_gap(),slow_accepted,accepted.load()-slow_accepted,(accepted.load()-slow_accepted)/seconds,slow_taps);
+  std::fprintf(stderr,"cadence ingress attempts=%zu would_block=%zu first_retry_sequence=%llu terminal_status=%d failed_sequence=%llu producer_epoch=%llu graph_revision=%llu generation=1\n",
+   attempts,retries,static_cast<unsigned long long>(first_retry),int(failure),static_cast<unsigned long long>(failed_sequence),
+   static_cast<unsigned long long>(producer_epoch),static_cast<unsigned long long>(graph_revision));
  }
  void verify(bool require_native_target){
   const double seconds=double(sample_end-sample_start)/1e9;
   const double engine_hz=engine_clock.count/seconds,baseline_hz=baseline_clock.count/seconds;
   report(require_native_target,seconds,engine_hz,baseline_hz);
-  require(!bad_feed&&slow_supplies>100&&supplies.load()-slow_supplies>200,"preview cadence producer was not admitted above requested rate");
+  require(failure==Status::ok,"preview cadence ingress refused the retained producer frame");
+  require(slow_accepted>100&&accepted.load()-slow_accepted>200,"preview cadence producer was not admitted above requested rate");
   require(slow>=5&&slow<=15,"preview cadence ignored cold20Hz policy");
   require(slow_taps>2*slow,"GUI cadence throttled loss-sensitive tap delivery");
   require(slow_interval==50&&fast_interval==8,"typed cadence did not configure requested Qt timer policy");

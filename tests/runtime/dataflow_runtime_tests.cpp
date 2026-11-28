@@ -166,20 +166,20 @@ struct SourceFenceFixture {
  }
  void generation_transition(){auto before=retained_history(executor);
   check(send(17,1,1)==Status::ok,"generation transition sequence restart");current_session_history(before,executor);
-  check(send(17,0,102)==Status::would_block&&rows(executor)==1,"old generation accepted");}
+  check(send(17,0,102)==Status::invalid_argument&&rows(executor)==1,"old generation accepted");}
  void producer_transition(){auto before=retained_history(executor);
   check(send(99,1,1)==Status::ok,"new producer sequence restart");current_session_history(before,executor);
-  check(send(17,1,103)==Status::would_block&&rows(executor)==1,"retired producer accepted");}
+  check(send(17,1,103)==Status::invalid_argument&&rows(executor)==1,"retired producer accepted");}
  void discontinuity(){auto before=retained_history(executor);
   check(send(99,1,2,true)==Status::ok,"explicit discontinuity");
   const auto after=retained_history(executor);
   check(after.filled==before.filled+1&&after.ordinal==before.ordinal+1,"same-session gap appends one retained History row");
   check(std::equal(before.bits.begin(),before.bits.end(),after.bits.begin()) &&
         std::equal(before.times.begin(),before.times.end(),after.times.begin()),"same-session gap preserves retained bits and clocks");
-  check(send(99,1,2,true)==Status::would_block&&rows(executor)==2,"duplicate discontinuity mutates History");}
+  check(send(99,1,2,true)==Status::invalid_argument&&rows(executor)==2,"duplicate discontinuity mutates History");}
  void unavailable_marker(){auto before=retained_history(executor);
   check(send(99,2,0,false,false)==Status::ok,"unavailable generation marker");
-  check(send(99,1,3)==Status::would_block,"old data revived marker");
+  check(send(99,1,3)==Status::invalid_argument,"old data revived marker");
   check(send(99,2,3)==Status::ok,"current generation recovery");current_session_history(before,executor);}
 };
 static void source_fences(){SourceFenceFixture fixture;

@@ -23,7 +23,21 @@ dsp_kernels::SpectralAutocorrelationConfig observation_config() noexcept {
     result.transform=AutocorrelationTransform::Complex;
     return result;
 }
-
+bool resampling_storage(AdaptedBTrackPlan& plan,const dsp_kernels::ResamplerBackendFactory* provider) noexcept {
+    dsp_kernels::ResamplerResources resources;
+    if(!provider || !dsp_kernels::PreparedResampler::window_resource_requirements(adapted_btrack_sinc(plan),provider,resources))return false;
+    plan.bytes=resources.owned_bytes;
+    return true;
+}
+void require_adapted_btrack_clocks(NumericOperationPolicy& policy,NumericOperationPorts inputs,const AdaptedBTrackPlan& plan) {
+    const auto direction=domain::PortDirection::Input;
+    policy.clocks.push_back({direction,0,0,NumericOperationClockKind::SampleRate,double(plan.sample_rate),false});
+    for(const auto& input:inputs){
+        if(input.id!=1)continue;
+        policy.clocks.push_back({direction,1,0,NumericOperationClockKind::MatchInput,0,false});
+        if(plan.kind==AdaptedBTrackKind::Onset)policy.axis_matches.push_back({direction,1,0,0,0,true,true});
+    }
+}
 }
 dsp_kernels::ResamplingWindowConfig adapted_btrack_sinc(const AdaptedBTrackPlan& p) noexcept {
     return {p.history,512,1,dsp_kernels::ResamplingWindowMode::SincBestQuality,1,dsp_kernels::NumericalPrecision::DesktopReference};
@@ -32,11 +46,7 @@ bool adapted_btrack_storage(AdaptedBTrackPlan& p,const dsp_kernels::ResamplerBac
     std::size_t extra=0;
     if(p.kind==AdaptedBTrackKind::Onset)return p.energy || dsp_kernels::PreparedSpectralDescriptor::storage_bytes(p.frame/2+1,p.bytes);
     if(p.kind==AdaptedBTrackKind::History)return ScalarHistory::storage_bytes(p.history,p.bytes);
-    if(p.kind==AdaptedBTrackKind::Resample){
-        dsp_kernels::ResamplerResources r;
-        if(!provider || !dsp_kernels::PreparedResampler::window_resource_requirements(adapted_btrack_sinc(p),provider,r))return false;
-        p.bytes=r.owned_bytes;return true;
-    }
+    if(p.kind==AdaptedBTrackKind::Resample)return resampling_storage(p,provider);
     if(p.kind==AdaptedBTrackKind::Comb)
         return dsp_kernels::PreparedSpectralAutocorrelation::storage_bytes(512,observation_config(),p.bytes);
     if(!PreparedCombTempoTransition::storage_bytes(p.tempo,p.bytes))return false;
@@ -50,14 +60,8 @@ NumericOperationPolicy adapted_btrack_policy(const dataflow_runtime::NumericOper
         const bool held=n.kind=="AdaptedBTrackBeatDecision" && input.id;
         p.inputs.push_back({input.id,held?NumericInputUse::HeldValue:NumericInputUse::Frame,!held,ValueDomain::FiniteOnly});
     }
-    const auto direction=domain::PortDirection::Input;
     AdaptedBTrackPlan plan;if(!adapted_btrack_settings(n,plan))return {};
-    p.clocks.push_back({direction,0,0,NumericOperationClockKind::SampleRate,double(plan.sample_rate),false});
-    for(const auto& input:n.inputs){
-        if(input.id!=1)continue;
-        p.clocks.push_back({direction,1,0,NumericOperationClockKind::MatchInput,0,false});
-        if(plan.kind==AdaptedBTrackKind::Onset)p.axis_matches.push_back({direction,1,0,0,0,true,true});
-    }
+    require_adapted_btrack_clocks(p,n.inputs,plan);
     p.output_values.assign(n.outputs.size(),ValueDomain::FiniteOnly);return p;
 }
 domain::ProcessingSupport assess_adapted_btrack(const dataflow_runtime::NumericOperationNodeView& n,const NumericOperationProfile& profile,
@@ -106,6 +110,9 @@ void AdaptedBTrackOperation::copy_numeric_state(AdaptedBTrackOperation& next) co
     next.prediction_=prediction_;next.prediction_result_=prediction_result_;next.resampled_=resampled_;
     next.applied_tempo_=applied_tempo_;next.applied_fixed_=applied_fixed_;next.scalar_=scalar_;next.adjusted_=adjusted_;next.observed_=observed_;next.frames_=frames_;next.silent_frames_=silent_frames_;
     next.session_begin_=session_begin_;next.discarded_observation_=discarded_observation_;next.snapshot_phase_=snapshot_phase_;
+    copy_comb_observation_state(next);
+}
+void AdaptedBTrackOperation::copy_comb_observation_state(AdaptedBTrackOperation& next) const {
     next.autocorrelation_=autocorrelation_;next.response_kernel_=response_kernel_;
     next.threshold_=threshold_;next.balanced_=balanced_;next.observations_=observations_;
     next.response_=response_;next.filtered_response_=filtered_response_;

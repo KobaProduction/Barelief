@@ -22,11 +22,11 @@ struct NumericRemoteEndpoint::Impl {
     std::function<void(DeliveredNumericHistoryRow)> history_handler;
     std::function<void(DeliveredNumericFrame,std::uint64_t,std::uint64_t)> history_snapshot_handler;
     struct HistorySnapshot {DeliveredNumericFrame frame;std::uint64_t ordinal,filled_count;};
-    std::deque<HistorySnapshot> history_snapshots;
+    using Received=std::variant<DeliveredNumericFrame,DeliveredNumericHistoryRow,HistorySnapshot>;
     std::vector<EndpointIdentity> desired;std::deque<Binding> bindings;
     struct Ingress {EndpointIdentity endpoint;DeliveredNumericFrame frame;std::optional<std::uint64_t> history_ordinal;std::uint64_t filled_count=0;};
     std::deque<Ingress> ingress;
-    std::deque<Queued> received;
+    std::deque<Received> received;
     struct Work {quint64 id;EngineCommand command;};std::deque<Work> work;
     std::optional<Work> active;
     struct PublicPreparation {std::uint64_t token;std::string graph;};
@@ -36,7 +36,9 @@ struct NumericRemoteEndpoint::Impl {
     bool cold_snapshot=false,cold_selected=false;std::uint64_t cold_started=0,next_query=1;
     DeliveryLosses receive_losses,ingress_losses;
     bool discard_data=false;
-    std::optional<nc::Command> unsent;std::uint64_t unsent_expected=0;
+    std::optional<nc::Command> unsent;std::uint64_t unsent_expected=0,unsent_request=0;
+    std::optional<nc::Command> last_cold_command,cold_retry;
+    std::uint64_t cold_expected=0,cold_request=0,cold_retry_at=0,cold_deadline=0;
     std::uint64_t nonce=0,next_request=1,next_public=1,waiting=0,token=0,next_binding=1,sequence=0,received_sequence=0,last_state=0,snapshot_generation=0;
     std::uint64_t selection_generation=0;
     std::uint64_t snapshot_handler_generation=0,reply_handler_generation=0,frame_handler_generation=0,history_handler_generation=0;
@@ -69,14 +71,16 @@ struct NumericRemoteEndpoint::Impl {
         },Qt::QueuedConnection);
     }
     void finish(bool accepted,QString error={},std::optional<EngineDiagnostic> diagnostic={},std::uint64_t prepared_token=0) {
+        cold_retry.reset();last_cold_command.reset();cold_deadline=0;
         if(active)emit_reply({active->id,accepted,std::move(error),state,std::move(diagnostic),prepared_token,
             accepted?probe_resources:std::nullopt});
         active.reset();apply_next=release_next=false;probe_resources.reset();
         cold_snapshot=cold_selected=false;queries.clear();
     }
-    void retire_selection() {
-        bindings.clear();staged_arena.reset();ingress.clear();received.clear();
-        receive_losses.clear();ingress_losses.clear();history_snapshots.clear();queries.clear();cold_selected=false;
+    void retire_selection(bool retire_ingress=true) {
+        bindings.clear();staged_arena.reset();received.clear();
+        if(retire_ingress){ingress.clear();ingress_losses.clear();}
+        receive_losses.clear();queries.clear();cold_selected=false;
     }
     void fence() {retire_selection();codec.reset();discard_data=true;}
     void retire(QString error={}) {
@@ -217,11 +221,18 @@ struct NumericRemoteEndpoint::Impl {
     void complete_control_reply(const nc::Reply& reply) {
         if(phase==nc::CommandId::Capabilities) {complete_capabilities(reply);return;}
         if(!active)return;
+        if(schedule_cold_retry(reply))return;
         if(reply.error!=nc::Error::None) {finish_rejected(reply);return;}
         if(phase==nc::CommandId::State && active->command.kind==EngineCommand::Snapshot) {
             begin_cold_snapshot();return;
         }
         complete_active_command(reply);
+    }
+    bool schedule_cold_retry(const nc::Reply& reply) {
+        if(reply.error!=nc::Error::Busy || !last_cold_command || clock.now_ms()>=cold_deadline)return false;
+        cold_retry=std::move(last_cold_command);
+        cold_retry_at=clock.now_ms()+10;
+        return true;
     }
     void update_reply_state(const nc::Message& m,const nc::Reply& value) {
         const auto* r=&value;
@@ -247,30 +258,61 @@ struct NumericRemoteEndpoint::Impl {
         emit_snapshot();
         complete_control_reply(reply);
     }
-    bool send(nc::Command command,std::uint64_t expected) {
-        const auto request=next_request;
+    bool send(nc::Command command,std::uint64_t expected,std::uint64_t retry_request=0) {
+        const auto request=retry_request?retry_request:next_request;
         auto result=control->send(command,request,expected);
-        if(result==Status::would_block){unsent=command;unsent_expected=expected;return false;}
+        if(result==Status::would_block){remember_unsent(command,expected,retry_request);return false;}
         if(result!=Status::ok) {warning=QStringLiteral("Remote CONTROL2 send failed");finish(false,warning);return false;}
-        unsent.reset();++next_request;waiting=request;phase=command.id;return true;
+        remember_sent(command,expected,request);
+        if(!retry_request)++next_request;
+        return true;
+    }
+    void remember_unsent(const nc::Command& command,std::uint64_t expected,std::uint64_t retry_request) {
+        unsent=command;
+        unsent_expected=expected;
+        unsent_request=retry_request;
+    }
+    void remember_sent(const nc::Command& command,std::uint64_t expected,std::uint64_t request) {
+        if(active && (command.id==nc::CommandId::Prepare || command.id==nc::CommandId::Apply)){
+            last_cold_command=command;cold_expected=expected;cold_request=command.id==nc::CommandId::Prepare?request:0;
+        }else last_cold_command.reset();
+        unsent.reset();
+        waiting=request;
+        phase=command.id;
     }
     void replace_bindings(const std::vector<EndpointIdentity>& selected,std::shared_ptr<Arena> next_arena) {
         std::deque<Binding> next;
         auto next_id=next_binding;
         if(selection_generation==UINT64_MAX){warning=QStringLiteral("Remote selection generation exhausted");return;}
         if(!prepare_bindings(selected,next_arena,next,next_id))return;
-        retire_selection();++selection_generation;
+        retire_selection(false);++selection_generation;
         arena=std::move(next_arena);bindings=std::move(next);next_binding=next_id;
+    }
+    void preserve_ingress_bindings(std::vector<EndpointIdentity>& selected) const {
+        for(const auto& item:ingress)
+            if(std::find(selected.begin(),selected.end(),item.endpoint)==selected.end())selected.push_back(item.endpoint);
     }
     void select_bindings() {
         rebind=false;
         if(!capabilities||graph.nodes.empty())return;
         auto selected=desired.empty()?default_endpoints(graph):desired;
+        preserve_ingress_bindings(selected);
         if(selected.size()>MaxBindings){warning=QStringLiteral("Too many remote numeric ports");return;}
         if(selected.empty()){fence();return;}
-        auto next_arena=staged_arena?staged_arena:Arena::prepare_rebind(nd::desktop_limits().frame,selected.size(),arena_budget,arena);
-        if(!next_arena){warning=QStringLiteral("Remote numeric retention budget exhausted");rebind=true;return;}
+        rebind_selected_endpoints(selected);
+    }
+    void rebind_selected_endpoints(const std::vector<EndpointIdentity>& selected) {
+        auto next_arena=select_binding_arena(selected.size());
+        if(!next_arena){
+            warning=QStringLiteral("Remote numeric retention budget exhausted");
+            rebind=true;
+            return;
+        }
         replace_bindings(selected,std::move(next_arena));
+    }
+    std::shared_ptr<Arena> select_binding_arena(std::size_t count) {
+        if(staged_arena && staged_arena->slot_count>=Arena::DeliveryReserve+count)return staged_arena;
+        return Arena::prepare_rebind(nd::desktop_limits().frame,count,arena_budget,arena);
     }
     bool prepare_binding(const EndpointIdentity& endpoint,const domain::ProcessingPort& port,
                          const std::shared_ptr<Arena>& next_arena,std::uint64_t& next_id,Binding& binding) {
@@ -325,16 +367,34 @@ struct NumericRemoteEndpoint::Impl {
            m.delivery.delivery_generation==selection_generation&&!m.frame.stamp.generation&&m.delivery.request==binding.id&&m.frame.stamp.stream_id==binding.stream&&
            frames::same_contract(m.contract,frames::describe(binding.wire_owner)))binding.acknowledged=true;
     }
+    template<class T>
+    void enqueue_received(T&& value,DeliveredNumericFrame& frame) {
+        using Event=std::decay_t<T>;
+        constexpr auto capacity=std::is_same_v<Event,DeliveredNumericFrame>?OrdinaryQueueSize:QueueSize;
+        const auto same_kind=[](const Received& entry){return std::holds_alternative<Event>(entry);};
+        const auto& endpoint=frame.context->endpoint;
+        if(std::count_if(received.begin(),received.end(),same_kind)>=capacity){
+            receive_losses.insert(endpoint);warning=QStringLiteral("Remote numeric delivery mailbox overflow");return;
+        }
+        if(receive_losses.erase(endpoint) && frame.frame)frame.frame=frame.frame.with_discontinuity();
+        received.emplace_back(std::move(value));
+    }
+    void enqueue_snapshot(const nd::Message& m,const DeliveredNumericFrame& retained) {
+        if(m.kind==nd::Kind::Frame || (m.kind==nd::Kind::Unavailable && !m.history.capacity)){
+            auto ordinary=retained;
+            enqueue_received(std::move(ordinary),ordinary);
+        }else if(history_snapshot_handler){
+            HistorySnapshot history{retained,m.history.ordinal,m.history.filled};
+            enqueue_received(std::move(history),history.frame);
+        }
+    }
     void receive_snapshot(nd::Message& m,Binding& binding) {
         auto query=std::find_if(queries.begin(),queries.end(),[&](const auto& pending){
             return pending.sent&&pending.request==m.delivery.request&&pending.endpoint==binding.context->endpoint;});
         if(query==queries.end())return;
         DeliveredNumericFrame retained;if(retain_snapshot(m,binding,codec,arena,retained)!=Status::ok)return;
         binding.ring=m.history.capacity!=0;
-        if(m.kind==nd::Kind::Frame || (m.kind==nd::Kind::Unavailable && !m.history.capacity)){
-            Queued ordinary=retained;enqueue_delivery(received,ordinary,receive_losses);
-        }else if(history_snapshot_handler&&history_snapshots.size()<QueueSize)
-            history_snapshots.push_back({retained,m.history.ordinal,m.history.filled});
+        enqueue_snapshot(m,retained);
         received_sequence=m.delivery.delivery_sequence;
         state.numeric_frames.push_back(std::move(retained));queries.erase(query);
     }
@@ -344,8 +404,11 @@ struct NumericRemoteEndpoint::Impl {
             receive_losses.insert(binding.context->endpoint);warning=QStringLiteral("Remote numeric delivery refused");return;}
         binding.ring=m.history.capacity!=0;
         received_sequence=m.delivery.delivery_sequence;
-        if(enqueue_delivery(received,retained,receive_losses)==EnqueueResult::Overflow)
-            warning=QStringLiteral("Remote numeric delivery mailbox overflow");
+        if(auto* frame=std::get_if<DeliveredNumericFrame>(&retained))enqueue_received(std::move(*frame),*frame);
+        else {
+            auto& row=std::get<DeliveredNumericHistoryRow>(retained);
+            enqueue_received(std::move(row),row.compact);
+        }
     }
     void discard_outbound_if_ready() {
         if(discard_data&&control->state()==nc::SessionState::Ready)
@@ -356,7 +419,7 @@ struct NumericRemoteEndpoint::Impl {
         QPointer<NumericRemoteEndpoint> lifetime(&owner);
         if(!poll_control())return;
         discard_outbound_if_ready();
-        if(!drain_received(lifetime)||!drain_history_snapshots(lifetime))return;
+        if(!drain_received(lifetime))return;
         if(control->state()!=nc::SessionState::Ready||waiting){pumping=false;return;}
         process_ready();
         if(lifetime)pumping=false;
@@ -375,28 +438,27 @@ struct NumericRemoteEndpoint::Impl {
         pumping=false;retire(timeout?QStringLiteral("Remote control timed out"):QStringLiteral("Remote session failed"));
         return false;
     }
-    void dispatch_received(Queued value) {
-            if(auto* f=std::get_if<DeliveredNumericFrame>(&value)){if(frame_handler)frame_handler(std::move(*f));}
-            else if(history_handler)history_handler(std::move(std::get<DeliveredNumericHistoryRow>(value)));
+    void dispatch_received(DeliveredNumericFrame value) {
+        if(frame_handler)frame_handler(std::move(value));
+    }
+    void dispatch_received(DeliveredNumericHistoryRow value) {
+        if(history_handler)history_handler(std::move(value));
+    }
+    void dispatch_received(HistorySnapshot value) {
+        if(value.frame.delivery.epoch==state.epoch && value.frame.delivery.graph_revision==state.graph_revision && history_snapshot_handler)
+            history_snapshot_handler(std::move(value.frame),value.ordinal,value.filled_count);
     }
     bool drain_received(QPointer<NumericRemoteEndpoint> lifetime) {
         while(!received.empty()) {
             auto value=std::move(received.front());received.pop_front();
-            dispatch_received(std::move(value));
+            std::visit([this](auto&& event){dispatch_received(std::move(event));},std::move(value));
             if(!lifetime)return false;
             if(!control||!connected){pumping=false;return false;}
         }
         return true;
     }
-    bool drain_history_snapshots(QPointer<NumericRemoteEndpoint> lifetime) {
-        while(!history_snapshots.empty()) {
-            auto next=std::move(history_snapshots.front());history_snapshots.pop_front();
-            if(next.frame.delivery.epoch==state.epoch&&next.frame.delivery.graph_revision==state.graph_revision&&history_snapshot_handler)
-                history_snapshot_handler(std::move(next.frame),next.ordinal,next.filled_count);
-            if(!lifetime)return false;
-            if(!control||!connected){pumping=false;return false;}
-        }
-        return true;
+    void clear_history_snapshots() {
+        std::erase_if(received,[](const Received& value){return std::holds_alternative<HistorySnapshot>(value);});
     }
     void send_capabilities_request() {
         nc::Command c;c.id=nc::CommandId::Capabilities;send(c,state.revision);
@@ -412,12 +474,19 @@ struct NumericRemoteEndpoint::Impl {
             if(send(command,state.revision))last_state=clock.now_ms();
     }
     bool process_control_work() {
-        if(unsent) {auto command=*unsent;send(command,unsent_expected);}
+        if(cold_retry){send_cold_retry();return true;}
+        if(unsent) {auto command=*unsent;send(command,unsent_expected,unsent_request);}
         else if(!bootstrapped)send_capabilities_request();
         else if(active && release_next)send_validation_release();
         else if(active && apply_next)send_prepared_apply();
         else return false;
         return true;
+    }
+    void send_cold_retry() {
+        const auto now=clock.now_ms();
+        if(now>=cold_deadline){finish(false,QStringLiteral("Remote cold preparation remained busy"));return;}
+        if(now<cold_retry_at)return;
+        auto retry=std::move(*cold_retry);cold_retry.reset();send(std::move(retry),cold_expected,cold_request);
     }
     void process_ready() {
         if(process_control_work())return;
@@ -486,6 +555,7 @@ struct NumericRemoteEndpoint::Impl {
     }
     void start_work() {
         active=std::move(work.front());work.pop_front();
+        cold_deadline=clock.now_ms()+30000;
         nc::Command command;
         const auto expected=state.revision;
         if(select_work_command(command))send(command,expected);
@@ -538,17 +608,21 @@ struct NumericRemoteEndpoint::Impl {
         send_cold_query();
     }
     void send_ingress() {
+        const auto& next=ingress.front();
+        auto binding=std::find_if(bindings.begin(),bindings.end(),[&](const auto& value){return value.context->endpoint==next.endpoint;});
+        if(binding==bindings.end()){rebind=true;return;}
+        if(!binding->acknowledged)return;
         auto item=std::move(ingress.front());ingress.pop_front();
-        auto binding=std::find_if(bindings.begin(),bindings.end(),[&](const auto& value){return value.context->endpoint==item.endpoint;});
-        if(binding==bindings.end()||!binding->acknowledged)return;
-        const auto delivery_sequence=++sequence;
-        Status encoded;
-        if(item.history_ordinal)encoded=encode_snapshot(codec,item.frame,*binding,nonce,control->identity().session,
-            state.graph_revision,delivery_sequence,delivery_sequence,state.epoch,*item.history_ordinal,item.filled_count,nd::EventsId);
-        else {Queued value=std::move(item.frame);encoded=encode_delivery(codec,value,*binding,nonce,
-            control->identity().session,state.graph_revision,delivery_sequence,false,state.epoch);}
+        const auto encoded=encode_ingress(item,*binding,++sequence);
         if(encoded==Status::ok)codec.flush(*control);
         else warning=QStringLiteral("Remote numeric ingress exceeds DATA4 contract or limits");
+    }
+    Status encode_ingress(Ingress& item,const Binding& binding,std::uint64_t delivery_sequence) {
+        const auto session=control->identity().session;
+        if(item.history_ordinal)return encode_snapshot(codec,item.frame,binding,nonce,session,
+            state.graph_revision,delivery_sequence,delivery_sequence,state.epoch,*item.history_ordinal,item.filled_count,nd::EventsId);
+        Queued value=std::move(item.frame);
+        return encode_delivery(codec,value,binding,nonce,session,state.graph_revision,delivery_sequence,false,state.epoch);
     }
     void schedule_data() {
         if(rebind)select_bindings();
@@ -560,8 +634,9 @@ struct NumericRemoteEndpoint::Impl {
     }
     bool reserve_subscription_arena(const std::vector<EndpointIdentity>& endpoints,QString* error) {
         if(capabilities&&!graph.nodes.empty()) {
-            const auto count=endpoints.empty()?default_endpoints(graph).size():endpoints.size();
-            auto prepared=Arena::prepare_rebind(nd::desktop_limits().frame,count,arena_budget,arena);
+            auto selected=endpoints.empty()?default_endpoints(graph):endpoints;
+            preserve_ingress_bindings(selected);
+            auto prepared=Arena::prepare_rebind(nd::desktop_limits().frame,selected.size(),arena_budget,arena);
             if(!prepared){if(error)*error=QStringLiteral("Remote numeric retention budget exhausted");return false;}
             staged_arena=std::move(prepared);
         }
@@ -607,7 +682,13 @@ struct NumericRemoteEndpoint::Impl {
                                  const domain::ProcessingPort* port) {
         if(ingress.size()>=QueueSize && port)ingress_losses.insert(endpoint);
         return connected&&port&&frame.context&&frame.frame&&ingress.size()<QueueSize&&
+               ingress_binding_available(endpoint)&&
                frames::same_contract(frames::describe(port->contract),FrameLeaseAccess::contract(frame.context->contract));
+    }
+    bool ingress_binding_available(const EndpointIdentity& endpoint) const {
+        if(std::any_of(bindings.begin(),bindings.end(),[&](const auto& binding){return binding.context->endpoint==endpoint;}))return true;
+        if(std::find(desired.begin(),desired.end(),endpoint)!=desired.end())return true;
+        return std::max(bindings.size(),desired.size())+ingress.size()<MaxBindings;
     }
     static bool is_history_payload(const DeliveredNumericFrame& frame) {
         const auto incoming=FrameLeaseAccess::lease(frame.frame).view();
@@ -665,7 +746,7 @@ bool NumericRemoteEndpoint::subscribe_numeric_frames(std::vector<EndpointIdentit
 }
 void NumericRemoteEndpoint::set_numeric_frame_handler(std::function<void(DeliveredNumericFrame)> f){++impl_->frame_handler_generation;impl_->frame_handler=std::move(f);}
 void NumericRemoteEndpoint::set_numeric_history_handler(std::function<void(DeliveredNumericHistoryRow)> f){++impl_->history_handler_generation;impl_->history_handler=std::move(f);}
-void NumericRemoteEndpoint::set_numeric_history_snapshot_handler(std::function<void(DeliveredNumericFrame,std::uint64_t,std::uint64_t)> f){impl_->history_snapshots.clear();impl_->history_snapshot_handler=std::move(f);}
+void NumericRemoteEndpoint::set_numeric_history_snapshot_handler(std::function<void(DeliveredNumericFrame,std::uint64_t,std::uint64_t)> f){impl_->clear_history_snapshots();impl_->history_snapshot_handler=std::move(f);}
 quint64 NumericRemoteEndpoint::submit(EngineCommand command) {
     auto& d=*impl_;const auto id=d.next_public++;
     if((!d.connected&&d.socket.state()==QAbstractSocket::UnconnectedState)||d.work.size()>=QueueSize) {

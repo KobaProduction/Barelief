@@ -1,4 +1,5 @@
 add_library(dsp_graph_adapters STATIC
+    src/execution_policy.cpp
     src/factory.cpp src/operation_support.cpp src/operation_constraints.cpp src/absolute_value.cpp
     src/onset_bindings.cpp src/tempo_bindings.cpp src/beat_pulse_bindings.cpp
     src/histogram_bindings.cpp src/adapted_histogram_bindings.cpp src/state_bindings.cpp

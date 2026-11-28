@@ -7,12 +7,13 @@ enum class OriginKind { Unavailable,Silence,Preparation,Producer };
 struct ClockOrigin {
     OriginKind kind=OriginKind::Unavailable;
     NodeId producer=-1;
-    static ClockOrigin produced(NodeId id) noexcept {return {OriginKind::Producer,id};}
+    PortId lane=0;
+    static ClockOrigin produced(NodeId id,PortId lane=0) noexcept {return {OriginKind::Producer,id,lane};}
 };
 bool combine(ClockOrigin& current,ClockOrigin next) noexcept {
     if(next.kind==OriginKind::Silence || next.kind==OriginKind::Preparation)return true;
     if(next.kind==OriginKind::Unavailable)return false;
-    if(current.kind==OriginKind::Producer && current.producer!=next.producer)return false;
+    if(current.kind==OriginKind::Producer && (current.producer!=next.producer || current.lane!=next.lane))return false;
     current=next;return true;
 }
 struct ClockProvenance {
@@ -21,8 +22,9 @@ struct ClockProvenance {
         for(const auto& edge:graph.edges)if(edge.to==target && edge.input_port==input)return &edge;
         return nullptr;
     }
-    ClockOrigin source(const ConfiguredProcessingNode& node) const noexcept {
-        if(node.kind=="AudioSource" || node.kind=="NetworkInput" || node.kind=="TestSignal")return ClockOrigin::produced(node.id);
+    ClockOrigin source(const ConfiguredProcessingNode& node,PortId port) const noexcept {
+        if(node.kind=="NetworkInput")return ClockOrigin::produced(node.id,port);
+        if(node.kind=="AudioSource" || node.kind=="TestSignal")return ClockOrigin::produced(node.id);
         if(node.kind!="SignalGenerator")return {};
         for(const auto& binding:graph.configuration_bindings)if(binding.to==node.id && binding.input==ConfigurationRole::SampleClock)return ClockOrigin::produced(binding.from);
         return ClockOrigin::produced(node.id);
@@ -86,7 +88,7 @@ struct ClockProvenance {
     }
     ClockOrigin endpoint_origin(const ConfiguredProcessingNode& node,const ProcessingPort& endpoint,PortId output,std::size_t depth) const noexcept {
         if(preparation(node,endpoint))return {OriginKind::Preparation};
-        const auto own=source(node);if(own.kind==OriginKind::Producer)return own;
+        const auto own=source(node,output);if(own.kind==OriginKind::Producer)return own;
         if(node.kind=="InputSelector")return selector(node,depth);
         return routed_origin(node,endpoint,output,depth);
     }

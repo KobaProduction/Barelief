@@ -50,6 +50,7 @@ public:
 private:
     bool prepare_kernel();
     void copy_numeric_state(AdaptedBTrackOperation&) const;
+    void copy_comb_observation_state(AdaptedBTrackOperation&) const;
     bool calculate_onset(std::span<const dataflow_runtime::NumericOperationInput>) noexcept;
     bool push_history(const dataflow_runtime::NumericOperationInput&) noexcept;
     bool analyze_observations(std::span<const float>) noexcept;

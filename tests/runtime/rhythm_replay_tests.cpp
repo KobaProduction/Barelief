@@ -7,6 +7,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <numbers>
@@ -49,10 +51,15 @@ QByteArray event_observations(const QString& root) {
 }
 QByteArray reference_observations(const QString& root,bool silent=false) {
     QByteArray result;
+    constexpr std::array methods{"spectral_flux","complex_difference","phase_deviation","high_frequency_content","mel_flux","max_filter_flux"};
+    std::uint64_t ordinal=0;
     const auto lines=contents(root+"/reference_envelopes.csv").split('\n');
     for(const auto& line:lines){
         if(line.isEmpty() || line.startsWith("method,"))continue;
         auto fields=line.split(',');require(fields.size()==11,"Reference envelope CSV schema");
+        require(fields[0]==methods[ordinal%methods.size()] && fields[1].toULongLong()==ordinal/methods.size()+1,
+            "Reference envelopes use source-window and declared method order");
+        ++ordinal;
         require(fields[2].toUInt()==44100 && fields[4].toUInt()==2048,"Reference sample clock and complete FFT window");
         require(fields[3].toLongLong()==qint64(fields[1].toULongLong()-1)*512,"Fixed hop is independent of packet and baseline cadence");
         require(fields[8].toDouble()>=fields[7].toDouble(),"Source readiness never precedes window end");
@@ -60,6 +67,17 @@ QByteArray reference_observations(const QString& root,bool silent=false) {
         fields.removeAt(8);result+=fields.join(',')+'\n';
     }
     return result;
+}
+void equal_reference_observations(const QString& first,const QString& second) {
+    const auto expected=reference_observations(first),actual=reference_observations(second);
+    if(expected==actual)return;
+    const auto a=expected.split('\n'),b=actual.split('\n');
+    for(qsizetype row=0;row<std::min(a.size(),b.size());++row)if(a[row]!=b[row]){
+        std::fprintf(stderr,"Reference envelope mismatch row=%lld\nexpected=%s\nactual=%s\n",
+            static_cast<long long>(row),a[row].constData(),b[row].constData());break;
+    }
+    std::fprintf(stderr,"Reference envelope line counts: %lld/%lld\n",static_cast<long long>(a.size()),static_cast<long long>(b.size()));
+    require(false,"Native descriptors and source times are packet invariant");
 }
 void verify_reference_trace(const QString& first,const QString& second) {
     const auto summary=QJsonDocument::fromJson(contents(first+"/summary.json")).object().value("reference").toObject();
@@ -73,7 +91,7 @@ void verify_reference_trace(const QString& first,const QString& second) {
         require(data.size()==stage.value("frames").toInteger()*stage.value("width").toInteger()*4,"Binary Float32 dimensions and no text header");
         require(data==contents(second+'/'+name),"Complete reference PCM/FFT/Mel/dB is invariant to packet partitions");
     }
-    require(reference_observations(first)==reference_observations(second),"Native descriptors and source times are packet invariant");
+    equal_reference_observations(first,second);
 }
 void verify_fourier_phases(const QString& directory,bool silent=false) {
     const auto magnitudes=contents(directory+"/tempograms.csv").split('\n');

@@ -21,7 +21,7 @@
 #include <mutex>
 #include <numeric>
 #include <utility>
-#if defined(CONFIG_STREAMER_READY_TASK_NODE) && CONFIG_STREAMER_READY_TASK_NODE >= 0
+#if defined(CONFIG_STREAMER_READY_WORKER) && CONFIG_STREAMER_READY_WORKER
 #include "ready_worker.h"
 #define BARELIEF_STREAMER_READY_WORKER 1
 #endif
@@ -365,9 +365,7 @@ struct Device final : graph_core::NumericGraphPreparationPort {
     void configure_runtime() {
         auto &r = effective.runtime;
 #ifdef BARELIEF_STREAMER_READY_WORKER
-        r.ready_task_node=CONFIG_STREAMER_READY_TASK_NODE;
         r.ready_task_executor=&ready_worker;
-        r.drop_packet_on_ready_task_overload=true;
 #endif
         r.admission.max_text_bytes = 64;
         r.admission.max_owned_metadata_bytes=std::min(r.admission.max_owned_metadata_bytes,graph_metadata_ceiling);
@@ -491,9 +489,9 @@ struct Device final : graph_core::NumericGraphPreparationPort {
         }
         return reply;
     }
-    dataflow_runtime::GraphExecutor::PreparationBase snapshot_base() {
+    Status snapshot_base(dataflow_runtime::GraphExecutor::PreparationBase& base) {
         std::lock_guard lock(processing_mutex);
-        return executor->snapshot_preparation_base();
+        return executor->snapshot_preparation_base(base);
     }
     Status register_candidate(const graph_core::PreparedExecution &prepared,
                               const dataflow_runtime::GraphExecutor::PreparationBase &base) {
@@ -511,7 +509,8 @@ struct Device final : graph_core::NumericGraphPreparationPort {
         const auto admission = admit_candidate_link(definition.configured());
         if (admission != Status::ok)
             return admission;
-        const auto base = snapshot_base();
+        dataflow_runtime::GraphExecutor::PreparationBase base;
+        if(const auto snapshot=snapshot_base(base);snapshot!=Status::ok)return snapshot;
         const auto status = executor->prepare_resolved_detached(definition, limits, base, prepared);
         if (status != Status::ok)
             return status;
@@ -896,11 +895,9 @@ struct Device final : graph_core::NumericGraphPreparationPort {
         }
     }
     void drain_ready(std::unique_lock<std::mutex>& lock) {
-        auto* context=executor->context();
-        auto* queue=context?context->ready_task_queue():nullptr;
-        while(queue && !queue->empty()) {
+        while(executor->has_pending_tasks()) {
             commit_ready_locked();
-            if(queue->empty())return;
+            if(!executor->has_pending_tasks())return;
             lock.unlock();
             vTaskDelay(1);
             lock.lock();
@@ -910,23 +907,39 @@ struct Device final : graph_core::NumericGraphPreparationPort {
         return {delivery_revision.load(std::memory_order_relaxed),delivery_epoch.load(std::memory_order_relaxed)};
     }
     frames::Callbacks frame_callbacks() noexcept {return {nullptr,enqueue_frame,nullptr,this};}
-    void process(const frames::View &input) noexcept {
-        std::lock_guard lock(processing_mutex);
-        if (admission_closed || !executor->running())
-            return;
+    bool pcm_admission_open() const noexcept {
+        if(admission_closed || !executor->running())return false;
         const auto *graph = executor->plan()->numeric_definition();
-        if (!graph || std::none_of(graph->nodes.begin(), graph->nodes.end(),
-                                   [](const auto &node) { return node.id == 0 && node.kind == "AudioSource"; }))
-            return;
+        return graph && std::ranges::any_of(graph->nodes,
+            [](const auto& node){return node.id==0 && node.kind=="AudioSource";});
+    }
+    void process(const frames::View& input) noexcept {
+        std::lock_guard lock(processing_mutex);
+        if(pcm_admission_open())process_timed_pcm(input,frames::IngressDelivery::Retryable);
+    }
+    template<class Read> std::optional<frames::Status> acquire_external_pcm(Read read) noexcept {
+        std::lock_guard lock(processing_mutex);
+        if(!pcm_admission_open())return std::nullopt;
+        frames::View input;
+        const auto received=read(&input);
+        if(received==frames::Status::ok)process_timed_pcm(input,frames::IngressDelivery::RealtimeDropNew);
+        return received;
+    }
+    void process_timed_pcm(const frames::View& input,frames::IngressDelivery policy) noexcept {
         const auto began = esp_timer_get_time();
-        process_pcm(input);
+        process_pcm(input,policy);
         const auto elapsed = std::uint64_t(esp_timer_get_time() - began);
         record_processing_time(elapsed);
     }
-    void process_pcm(const frames::View& input) noexcept {
+    void process_pcm(const frames::View& input,frames::IngressDelivery policy) noexcept {
+        if(!effective.runtime.ready_task_executor) {
+            record_processing_status(executor->process_frame(0,domain::processing_output,input,frame_delivery(),frame_callbacks()));
+            return;
+        }
         const auto before=ready_pcm_drops();
-        const auto status=executor->process_frame(0,domain::processing_output,input,frame_delivery(),frame_callbacks());
-        if(!record_ready_pcm_drops(before))record_processing_status(status);
+        const auto submitted=executor->submit_frame(0,domain::processing_output,input,frame_delivery(),frame_callbacks(),policy);
+        if(submitted.admission!=frames::Admission::NotAccepted || !record_ready_pcm_drops(before))
+            record_processing_status(submitted.status);
     }
     std::uint64_t ready_pcm_drops() const noexcept {
         const auto* context=executor->context();
@@ -977,12 +990,6 @@ struct Device final : graph_core::NumericGraphPreparationPort {
         if(owner.selected_endpoint.load(std::memory_order_acquire)==selected)
             owner.output_queue.push(out.frame,out.node,out.port,out.delivery);
     }
-    frames::Status advance_missing_pcm(domain::NodeId node,const frames::Stamp& event,const frames::Delivery& delivery,
-                                       const frames::Callbacks& callbacks) noexcept {
-        const auto before=ready_pcm_drops();
-        const auto status=executor->advance_missing_frame(node,event,delivery,callbacks);
-        return record_ready_pcm_drops(before)?frames::Status::ok:status;
-    }
     void advance_clocks(const domain::NumericProcessingGraph &graph, bool missing_input,
                         const frames::Stamp &event, const graph_core::frames::Delivery &delivery,
                         const frames::Callbacks &callbacks) noexcept {
@@ -995,7 +1002,7 @@ struct Device final : graph_core::NumericGraphPreparationPort {
         if (missing_input)
             for (const auto &node : graph.nodes)
                 if (node.kind == "AudioSource" && node.id == 0)
-                    observe(advance_missing_pcm(node.id,event,delivery,callbacks));
+                    observe(executor->advance_missing_frame(node.id,event,delivery,callbacks));
         for (const auto &node : graph.nodes)
             if (node.kind == "SampleClock")
                 observe(executor->process_frame_clock(node.id, event, delivery, callbacks));
@@ -1064,10 +1071,8 @@ std::unique_ptr<StackType_t[]> acquisition_stack;
 std::atomic_bool acquisition_stopping=false,acquisition_stopped=false;
 void acquire_source(Device& d) {
 #ifdef CONFIG_STREAMER_EXTERNAL_PCM
-    frames::View input;
-    const auto received=streamer_host_read_pcm(&input);
-    if(received==frames::Status::ok)d.process(input);
-    d.tick_clocks(received!=frames::Status::ok);
+    const auto received=d.acquire_external_pcm(streamer_host_read_pcm);
+    d.tick_clocks(received && *received!=frames::Status::ok);
 #else
     d.source.tick_frame(
         [](void* context,const frames::View& source){static_cast<Device*>(context)->process(source);},&d);

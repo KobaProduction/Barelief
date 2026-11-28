@@ -1,4 +1,7 @@
 specific_include_rules = {
+    r'^qt_cold_retirement_tests\.cpp$': ['+adapters/desktop/runtime/src/numeric_cold_reaper.h'],
+    r'^(execution_capability_tests\.cpp|graph_scheduler_fixture\.h)$': ['+dsp_graph_adapters/factory.h'],
+    r'^reference_execution_capability_tests\.cpp$': ['+rhythm_graph_adapters/factory.h'],
     r'^mir_foundation_tests\.cpp$': ['+mir_graph_adapters', '+mir_reference_ports/source_catalogue.h'],
     r'^mir_native_(runtime|typed|settings)_tests\.cpp$': ['+mir_native_runtime', '+mir_reference_ports'],
     r'^mir_native_(essentia_runtime|publication)_tests\.cpp$': ['+mir_native_execution'],

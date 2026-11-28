@@ -166,9 +166,13 @@ Frames carry nonnegative `epoch,sequence`, monotone sequence and times within
 their epoch, `t_obs_s`, `t_available_s`, `status`, optional positive `bpm`, optional
 `confidence`, and nullable `onsets`/`beats` arrays. All times are seconds in the
 input audio timeline. `t_obs_s` is the current analysis reference time.
-`t_available_s` is the actual processed-audio boundary at publication; it is not
-a wall-clock CPU timer or a nominal deadline. It must be no earlier than
-observation and within the processed epoch. Confidence, when supplied, is
+`t_available_s` is the processed-audio boundary at which the observation can
+be read in stream order. It must be no earlier than observation and within the
+processed epoch. FullComparison also exports `t_observation_ready_s` before
+stream-order and held-result dependencies are applied, and `t_publication_available_s`
+for the actual PCM frontier of its current or held publication. When independent
+ports finish out of order, this frontier and each event's explicit availability
+keep their original times. Confidence, when supplied, is
 `{"value":finite_number,"meaning":"method-specific explanation"}`. Raw scores
 are preserved without rescaling or interpreting them as probabilities.
 
@@ -205,8 +209,11 @@ entire recording. A successful empty snapshot replaces an earlier nonempty path.
 
 Timing rows have `epoch,sequence,stage_id,scope,kind,cost_us` and nullable
 `family,variant`. `scope` is `shared_frontend`, `family`, or `graph`; only `family`
-scope names a family/variant. `kind` is `self` or `inclusive`. `stage_id` identifies
-a physical measured stage, stable across runs. Each stage/kind is charged once
+scope names a family/variant. Physical stages use `kind=self` or `inclusive`.
+The `graph` scope accepts `kernel_elapsed_sum` only for `stage_id=analysis-frame`,
+the measured sum of kernel intervals associated with one analysis frame. This
+aggregate has a separate distribution and is excluded from per-stage self totals.
+Each stage/kind is charged once
 per physical frame; duplicate keys fail validation. Shared frontend cost is
 recorded once outside the families. Inclusive samples are summarized separately
 and never added to self cost. Recorded self samples are summed per epoch/frame;

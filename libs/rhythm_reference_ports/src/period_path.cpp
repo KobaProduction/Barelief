@@ -14,6 +14,7 @@
 #include <limits>
 #include <numbers>
 #include <numeric>
+#include <random>
 #include <utility>
 namespace rhythm_reference_ports {
 namespace {
@@ -38,6 +39,11 @@ float gaussian(float index,float sigma,float step,float scale=1) noexcept {
     const float distance=index*step;
     const float probability=scale*std::exp(-distance*distance/(2.f*sigma*sigma))/(sigma*std::sqrt(2.f*std::numbers::pi_v<float>));
     return probability<1e-12f?0:probability;
+}
+float uniform_noise(const PeriodPathConfig& config,std::minstd_rand& local) noexcept {
+    if(config.noise.next)return config.noise.next(config.noise.context);
+    if(config.noise_seed)return float(local()-local.min())/float(local.max()-local.min());
+    return float(std::rand())/float(RAND_MAX);
 }
 }
 bool PreparedPeriodPath::prepare(std::size_t frames,PeriodPathConfig config) {
@@ -82,8 +88,9 @@ bool PreparedPeriodPath::observations(dsp_kernels::FloatMatrixSource source,std:
     return true;
 }
 bool PreparedPeriodPath::noise(std::size_t frames) noexcept {
+    std::minstd_rand local(config_.noise_seed.value_or(0));
     for(std::size_t i=0;i<frames*periods_;++i){
-        const float uniform=config_.noise.next?config_.noise.next(config_.noise.context):float(std::rand())/float(RAND_MAX);
+        const float uniform=uniform_noise(config_,local);
         if(!std::isfinite(uniform) || uniform<0 || uniform>1)return false;
         observations_[i]+=config_.noise_amount*observations_max_*uniform;
     }

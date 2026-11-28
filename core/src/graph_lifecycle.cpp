@@ -16,6 +16,9 @@ bool same_node(const domain::ConfiguredProcessingNode& left,const domain::Config
     // clock_node is a derived cache; only explicit associations define identity.
     return left.id==right.id && left.kind==right.kind && left.enabled==right.enabled && domain::same_processing_parameters(left.parameters,right.parameters) && same_ports(left.inputs,right.inputs) && same_ports(left.outputs,right.outputs);
 }
+bool same_processing_versions(const domain::ProcessingVersions& left,const domain::ProcessingVersions& right) noexcept {
+    return left.graph==right.graph && left.processing==right.processing;
+}
 bool same_execution_configuration(const domain::NumericProcessingGraph& a,const domain::NumericProcessingGraph& b) noexcept {
     const auto executable=[](const auto& graph,auto from) {
         return std::find_if(from,graph.configuration_bindings.end(),[&](const auto& binding) {
@@ -32,8 +35,7 @@ bool same_execution_configuration(const domain::NumericProcessingGraph& a,const 
 }
 }
 bool same_numeric_processing_graph(const domain::NumericProcessingGraph& a,const domain::NumericProcessingGraph& b) noexcept {
-    const auto& x=a.versions;const auto& y=b.versions;
-    if(a.graph_id!=b.graph_id || a.execution_interval!=b.execution_interval || x.graph!=y.graph || x.processing!=y.processing ||
+    if(a.graph_id!=b.graph_id || a.execution_interval!=b.execution_interval || !same_processing_versions(a.versions,b.versions) ||
        a.edges!=b.edges || !same_execution_configuration(a,b) || a.nodes.size()!=b.nodes.size())return false;
     // clock_node is derived during preparation from explicit configuration
     // associations. It is absent on the wire and cannot define graph identity.
@@ -51,6 +53,11 @@ Status PlatformGraphRuntime::prepare_numeric(const domain::NumericProcessingGrap
     ProcessingPreparationDefinition definition;
     const auto result=resolve_processing_graph(requested,limits,definition);
     return result?prepare_resolved(definition,limits,out):result.status;
+}
+std::optional<LifecycleResult> PlatformGraphRuntime::prepare_requested(const domain::NumericProcessingGraph& requested,
+    const NumericRuntimeLimits& limits,const NumericRuntimeLimits& baseline,domain::NumericDeviceCapabilities capabilities,
+    PreparedExecution& out) {
+    return stage_requested_graph(requested,limits,baseline,capabilities,out);
 }
 Status PlatformGraphRuntime::prepare_resolved(const ProcessingPreparationDefinition& definition,
     const NumericRuntimeLimits& limits,PreparedExecution& out) {
@@ -106,8 +113,18 @@ LifecycleResult prepare_execution(NumericGraphPreparationPort& port,const Proces
     if(!candidate.plan->memory_requirements().fits(limits.resources.max_peak_bytes))return {Status::exhausted,{domain::ProcessingError::ResourceLimit}};
     return {};
 }
+LifecycleResult validate_requested_execution(const domain::NumericProcessingGraph& requested,
+    const NumericRuntimeLimits& limits,const PreparedExecution& candidate) noexcept {
+    const auto* definition=candidate?candidate.plan->numeric_definition():nullptr;
+    if(!definition || definition->graph_id!=requested.graph_id || !same_processing_versions(definition->versions,requested.versions))
+        return {Status::invalid_argument,{domain::ProcessingError::InvalidContract}};
+    return candidate.plan->memory_requirements().fits(limits.resources.max_peak_bytes)?LifecycleResult{}:
+        LifecycleResult{Status::exhausted,{domain::ProcessingError::ResourceLimit}};
+}
 LifecycleResult stage_numeric_execution(NumericGraphPreparationPort& preparation,const domain::NumericProcessingGraph& requested,
     const NumericRuntimeLimits& limits,const NumericRuntimeLimits& baseline,const domain::NumericDeviceCapabilities& configured,PreparedExecution& candidate) {
+    if(const auto handled=preparation.prepare_requested(requested,limits,baseline,configured,candidate))
+        return *handled?validate_requested_execution(requested,limits,candidate):*handled;
     ProcessingPreparationDefinition graph;
     auto result=resolve_processing_graph(requested,limits,graph);if(!result)return result;
     domain::NumericDeviceCapabilities capabilities;
@@ -121,6 +138,10 @@ LifecycleResult validate_processing_graph(const domain::NumericProcessingGraph& 
     ProcessingPreparationDefinition definition;
     const auto result=resolve_processing_graph(graph,limits,definition);
     return result?validate_processing_graph(definition,limits,capabilities):result;
+}
+LifecycleResult resolve_preparation_capabilities(const domain::NumericDeviceCapabilities& configured,
+    const NumericRuntimeLimits& limits,const NumericRuntimeLimits& baseline,domain::NumericDeviceCapabilities& out) {
+    return preparation_capabilities(configured,limits,baseline,out);
 }
 LifecycleResult validate_processing_graph(const ProcessingPreparationDefinition& definition,const NumericRuntimeLimits& limits,
     domain::NumericDeviceCapabilities capabilities) {

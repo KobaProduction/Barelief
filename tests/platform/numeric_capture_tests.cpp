@@ -103,16 +103,17 @@ static void selected_native_lane() {
     auto frame=tones();frame.channel_count=2;frame.samples.assign(512,-.75f);std::fill_n(frame.samples.begin(),256,.25f);
     const EndpointIdentity output{graph.graph_id,5,pipeline::PortDirection::Output,0};
     DeliveredNumericFrame before,queued;std::uint64_t prior=0,current=0;
-    const auto priorStatus=desktop_frame_fixture::query(engine,output,before,&prior);
+    const auto priorStatus=desktop_frame_fixture::query_until_ready(engine,output,before,&prior);
     CaptureBuffer buffer;
     std::array<float,512> interleaved;
     queue_native_capture(buffer,interleaved,frame);
-    require(desktop_frame_fixture::query(engine,output,queued,&current)==priorStatus && current==prior && received==0,
+    require(desktop_frame_fixture::query_until_ready(engine,output,queued,&current)==priorStatus && current==prior && received==0,
             "device-ring producer must not execute DSP before consumer dispatch");
     require(buffer.pop(frame) && buffer.dropped()==0,"native consumer receives queued PCM without drops");
     probes[0]->audio(frame);
-    require(desktop_frame_fixture::query(engine,output,queued,&current)==Status::ok && current==prior+1,
-            "direct consumer callback processes one prepared block without a GUI turn");
+    require(wait([&]{return received>0;}),"direct consumer callback dispatches one prepared block");
+    require(desktop_frame_fixture::query_until_ready(engine,output,queued,&current)==Status::ok && current==prior+1,
+            "committed capture advances exactly one History row");
     require(wait([&]{return received>0;})&&exact,"mono output selects first native stereo lane without mixing");
     engine.unsubscribe_numeric_tap(token);
 }
@@ -371,15 +372,46 @@ static void capture_multichannel() {
         require(tap!=0,"N-lane Window tap");
         deliver(1,0,1024,1);
         require(wait([&]{return std::all_of(observed.begin(),observed.end(),[](const auto& frame){return bool(frame.frame);});}),"initial Window delivery");
+        require(wait([&]{return engine.scheduler_diagnostics().value("terminal").toString().toULongLong()==4*lanes;}),"healthy 1024-sample callback drains every owned quantum");
         for(auto& frame:observed)frame={};
         deliver(2,0,1024,10);deliver(2,1024,512,10);
         const auto resumed=wait([&]{return std::all_of(observed.begin(),observed.end(),resumed_window_ready);});
         if(!resumed){describe_resumed_windows(observed);std::fprintf(stderr,"%s\n",QJsonDocument(engine.snapshot().diagnostics).toJson(QJsonDocument::Compact).constData());}
         require(resumed,"resumed Window delivery");
         verify_resumed_lanes(lanes,observed);
+        require(wait([&]{return engine.scheduler_diagnostics().value("terminal").toString().toULongLong()==10*lanes;}),"healthy callback burst drains every owned quantum");
+        require(engine.scheduler_diagnostics().value("dropped_samples").toString().toULongLong()==0,"transient Core backpressure is not physical PCM loss");
         engine.unsubscribe_numeric_tap(tap);
     }
 }
+struct TrafficRateOracle {
+    std::uint64_t observed=0;
+    bool measured=false,idle=false;
+    static QJsonObject source(const QJsonObject& diagnostics) {
+        const auto nodes=diagnostics.value("node_stats").toArray();
+        for(const auto& entry:nodes){
+            const auto stats=entry.toObject();if(stats["node"].toInt()==1)return stats;
+        }
+        return {};
+    }
+    void observe(const QJsonObject& diagnostics) {
+        if(!diagnostics["processing_measured"].toBool())return;
+        const auto stats=source(diagnostics);require(!stats.isEmpty(),"measured source node omitted");
+        const auto produced=stats["produced"].toString().toULongLong();
+        const double seconds=diagnostics["measurement_seconds"].toDouble();
+        const double hz=diagnostics["processing_hz"].toDouble();
+        if(produced==observed){if(observed==12 && hz==0)idle=true;return;}
+        const auto count=produced-observed;
+        require(produced>observed && produced<=12 && seconds>0 && diagnostics["processing_rate_node"].toInt()==1 &&
+            diagnostics["processing_rate_basis"]=="source_outputs","processing rate has no declared measured origin");
+        require(std::abs(hz*seconds-double(count))<1e-6,"processing Hz is not the actual output delta over its monotonic interval");
+        require(stats["active"].toBool() && std::abs(stats["calls_hz"].toDouble()*seconds-double(count))<1e-6 &&
+            std::abs(stats["produced_hz"].toDouble()*seconds-double(count))<1e-6,"per-node activity/cadence mismatches actual calls");
+        require(stats["errors_delta"].toString()=="0" && std::isfinite(stats["busy_fraction"].toDouble()) &&
+            stats["busy_fraction"].toDouble()>=0,"invalid measured node diagnostics");
+        observed=produced;measured=true;
+    }
+};
 static void measured_processing_telemetry() {
     using namespace signal_contracts;
     std::vector<std::shared_ptr<Probe>> probes;
@@ -389,18 +421,13 @@ static void measured_processing_telemetry() {
     EngineCommand apply;apply.kind=EngineCommand::ApplyGraph;apply.processing=make_graph_submission(graph);engine.submit(apply);
     require(wait([&]{return replied;})&&accepted&&probes.size()==2,"telemetry Apply");
     require(wait([&]{return !engine.snapshot().diagnostics["node_stats"].toArray().isEmpty();}),"telemetry baseline absent");
+    TrafficRateOracle oracle;engine.set_snapshot_handler([&](const auto& snapshot){oracle.observe(snapshot.diagnostics);});
     for(std::uint64_t i=0;i<12;++i){AudioFrame frame;frame.sample_rate=48000;frame.channel_count=1;frame.frame_count=256;
-        frame.generation=1;frame.sample_position=i*256;frame.timestamp_ns=1000000;frame.samples.assign(256,.25f);probes[0]->audio(frame);}
-    require(wait([&]{return engine.snapshot().diagnostics["processing_hz"].toDouble()>0;}),"measured source processing rate absent");
-    const auto diagnostic=engine.snapshot().diagnostics;const double seconds=diagnostic["measurement_seconds"].toDouble();
-    require(diagnostic["processing_measured"].toBool()&&seconds>0&&diagnostic["processing_rate_node"].toInt()==1&&diagnostic["processing_rate_basis"]=="source_outputs","processing rate has no declared measured origin");
-    require(std::abs(diagnostic["processing_hz"].toDouble()*seconds-12)<1e-6,"processing Hz is not actual output count over monotonic interval");
-    bool source_seen=false;
-    const auto nodeStats=diagnostic["node_stats"].toArray();for(const auto entry:nodeStats){const auto stats=entry.toObject();if(stats["node"].toInt()!=1)continue;source_seen=true;
-        require(stats["active"].toBool()&&std::abs(stats["calls_hz"].toDouble()*seconds-12)<1e-6&&std::abs(stats["produced_hz"].toDouble()*seconds-12)<1e-6,"per-node activity/cadence mismatches actual calls");
-        require(stats["errors_delta"].toString()=="0"&&std::isfinite(stats["busy_fraction"].toDouble())&&stats["busy_fraction"].toDouble()>=0,"invalid measured node diagnostics");}
-    require(source_seen,"measured source node omitted");
-    require(wait([&]{const auto next=engine.snapshot().diagnostics;return next["processing_measured"].toBool()&&next["processing_hz"].toDouble()==0;}),"idle source retained stale measured activity");
+        frame.generation=1;frame.sample_position=i*256;frame.timestamp_ns=1000000;frame.samples.assign(256,.25f);probes[0]->audio(frame);
+        require(wait([&]{return engine.scheduler_diagnostics().value("terminal").toString().toULongLong()==i+1;}),"paced telemetry capture reaches terminal acknowledgement");
+    }
+    require(wait([&]{return oracle.measured && oracle.observed==12;}),"actual 12 outputs are covered by complete measured intervals");
+    require(wait([&]{return oracle.idle;}),"idle source retained stale measured activity");engine.set_snapshot_handler({});
 }
 static domain::NumericProcessingGraph with_opaque_capture_source(const domain::NumericProcessingGraph& graph) {
     QByteArray bytes;
@@ -551,9 +578,9 @@ static void external_clock_exhaustion() {
     FrameStamp stamp;stamp.producer_epoch=44;stamp.sequence=stamp.source_sequence=1;
     stamp.timestamp_ticks=INT64_MAX-1;stamp.sample_begin=INT64_MAX-256;stamp.sample_count=256;stamp.has_sample_interval=true;
     NumericView view{&contract,std::as_bytes(std::span(values)),std::span(&plane,1),{256,1}};
-    require(desktop_frame_fixture::feed(engine,1,{stamp,view})==Status::ok,"external near-boundary input rejected");
+    require(desktop_frame_fixture::await_ready([&]{return desktop_frame_fixture::feed(engine,1,{stamp,view});})==Status::ok,"external near-boundary input rejected");
     stamp.sequence=2;stamp.available=false;view.storage={};
-    const auto result=desktop_frame_fixture::feed(engine,1,{stamp,view});require(result==Status::ok || result==Status::unavailable,"external disconnect rejected");
+    const auto result=desktop_frame_fixture::await_ready([&]{return desktop_frame_fixture::feed(engine,1,{stamp,view});});require(result==Status::ok || result==Status::unavailable,"external disconnect rejected");
     require(wait([&]{return engine.snapshot().statuses.value("input:1").state==State::Failed;}),"external signed clock exhaustion not diagnosed");
     require(engine.snapshot().statuses.value("analyzer").state==State::Running,"exhausted source clock stopped executor");
 }

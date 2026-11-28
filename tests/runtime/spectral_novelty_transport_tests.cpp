@@ -31,6 +31,9 @@ NumericRuntimeProfile profile() {
     NumericRuntimeProfile result{{512,2048,64,128,16777216,33554432,frames},
         {{134217728,134217728,134217728,1048576},0,536870912},
         {1048576,8,4194304,4194304,4194304},{true,true,true}};
+    // The public join exercises borrowed, strided matrices. The optional
+    // provider-owned History budget derives from their declared geometry.
+    result.owned_history_ingress_budget=OwnedHistoryIngressBudget{0,0};
     result.music_enabled=true;return dsp_graph_adapters::with_dsp_operations(std::move(result));
 }
 std::size_t width(const NumericContract& contract) {return std::size_t(contract.shape.extents[1].maximum);}
@@ -446,7 +449,9 @@ std::uint64_t rolling_overlap(const ConfiguredProcessingNode& node) {
     run.publish(600,13,{588,588},true);
     RollingInputs shift(node,600,25,1);
     auto duplicate=shift.storage[0];duplicate.stamp.sequence-=12;
-    check(run.joined.push(duplicate)==Status::would_block,"duplicate sequence with shifted values is rejected");
+    const auto before=run.joined.available;
+    check(run.joined.push(duplicate)==Status::invalid_argument && run.joined.available==before,
+        "stale shifted sequence is rejected without retry or publication");
     shift.magnitude.logical[100*shift.magnitude.columns+17]+=8.f;
     run.publish(shift,{0,588});
     run.publish(600,37,{0,588});
@@ -499,7 +504,13 @@ std::uint64_t rolling_lifecycle(const ConfiguredProcessingNode& node,double step
     RollingInputs recovered(node,32,0,2,step,true);run.publish(recovered,{});
     RollingInputs padded(node,44,0,2,step,true);
     padded.storage[0]=padded.magnitude.view(0,Layout::ColumnStrided,padded.storage[0].stamp);
-    run.publish(padded,{0,32});
+    // Task ingress owns a canonical copy. Its identical logical prefix is
+    // provable regardless of the caller's original column stride.
+    run.publish(padded,{32,32});
+    RollingInputs changed(node,56,0,2,step,true);
+    changed.magnitude.logical[9]=0.5f;
+    changed.storage[0]=changed.magnitude.view(0,Layout::ColumnStrided,changed.storage[0].stamp);
+    run.publish(changed,{0,44});
     return run.digest;
 }
 std::uint64_t overlap_regression() {

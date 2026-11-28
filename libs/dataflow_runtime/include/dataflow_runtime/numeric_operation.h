@@ -1,4 +1,5 @@
 #pragma once
+#include <dataflow_runtime/execution_capability.h>
 #include <domain/processing_contracts.h>
 #include <signal_contracts/numeric_buffer.h>
 #include <dsp_kernels/kernel_limits.h>
@@ -80,6 +81,7 @@ struct NumericOperationAxisMatch {
     bool operator==(const NumericOperationAxisMatch&) const=default;
 };
 struct NumericOperationPolicy {
+    ExecutionCapability execution;
     NumericOperationMode mode=NumericOperationMode::IndependentBatch;
     NumericInputMatch match=NumericInputMatch::IndependentBatch;
     NumericOperationFailure arithmetic_failure=NumericOperationFailure::ResetState;
@@ -176,6 +178,9 @@ struct NumericOperationProfile {
     // Borrowed for admission and preparation only; prepared operations own their plan.
     const dsp_kernels::FourierBackendFactory* fourier_backend=nullptr;
     std::span<const std::shared_ptr<const dsp_kernels::FourierBackendFactory>> additional_fourier_backends{};
+    // The factory must validate the selected provider's participant/affinity
+    // declaration before admitting its operation to prepared workers.
+    bool bounded_worker_execution=false;
 };
 signal_contracts::Status resolve_numeric_operation_parameter(const NumericOperationNodeView&,
     std::string_view,domain::ProcessingParameterView&) noexcept;

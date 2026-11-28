@@ -83,7 +83,7 @@ void constants(){for(const auto* kind:{"Fs","UInt32Constant"}){
  check(r.plan->process_clock(1,tick(),*r.state,{},o.callbacks())==Status::ok,"constant publishes configured scalar");
  check(allocations==before && o.values[1]==expected && o.available[1]==1,"constant is exact and allocation-free including UInt32 maximum");
  check(!o.stamp.has_sample_interval,"numeric constant is not a PCM sample interval");
- check(r.plan->process_clock(1,tick(),*r.state,{},o.callbacks())==Status::would_block,"duplicate constant event refused");
+ check(r.plan->process_clock(1,tick(),*r.state,{},o.callbacks())==Status::invalid_argument,"duplicate constant event rejected without an ingress retry ticket");
  auto bad=g;std::get<EndpointProcessingParameters>(bad.nodes[0].parameters).values[0].value=NumericLiteral{4294967296ULL};
  std::shared_ptr<const PreparedGraph> rejected=r.plan;std::unique_ptr<RuntimeContext> state;
  check(PreparedGraph::prepare_numeric(bad,profile(),rejected,state)!=Status::ok,"out-of-range scalar parameter refused");

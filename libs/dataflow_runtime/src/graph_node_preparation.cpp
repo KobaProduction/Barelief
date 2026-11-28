@@ -582,20 +582,25 @@ Status NumericPreparation::prepare_operation(NodeFrame& frame){
         }
     return Status::ok;
 }
+namespace {
+Status configure_pcm_resampler(PlanNode& node,ResamplerKernel& kernel,const ResolvedProcessingNode& resolved,
+                               const NumericRuntimeProfile& profile) {
+    dsp_kernels::ResamplerConfig config;
+    if(!resampler_config(resolved,config))return Status::invalid_argument;
+    const bool external=config.mode==dsp_kernels::ResamplerMode::SpeexDsp || config.mode==dsp_kernels::ResamplerMode::SpeexDspQ15;
+    if(profile.ready_task_executor && external && (!profile.resampler_backend ||
+       profile.resampler_backend->execution_participants()!=1 || !profile.resampler_backend->execution_any_worker()))return Status::incompatible_contract;
+    if(!kernel.operation().prepare(config,profile.resampler_backend))return Status::invalid_argument;
+    node.resampler_mode=config.mode;node.resampler_quality=config.quality;
+    return Status::ok;
+}
+}
 Status NumericPreparation::prepare_transform_pcm_resampler(NodeFrame& frame){
-    auto& resolved=frame.resolved;
-    auto& n=frame.n;
-    auto& state=frame.state;
     const auto& in=std::get<NumericContract>(frame.n.numeric_input);
     const auto& out=std::get<NumericContract>(frame.n.numeric_outputs[0]);
-    const auto count=std::size_t(out.shape.extents[0].maximum);
-                allocate_pcm_packets(state,in,count);
-                state.kernel.emplace<ResamplerKernel>();
-                {dsp_kernels::ResamplerConfig config;if(!resampler_config(resolved,config) ||
-                   !std::get<ResamplerKernel>(state.kernel).operation().prepare(config,profile.resampler_backend))return Status::invalid_argument;
-                   n.resampler_mode=config.mode;n.resampler_quality=config.quality;}
-                return Status::ok;
-
+    allocate_pcm_packets(frame.state,in,std::size_t(out.shape.extents[0].maximum));
+    auto& kernel=frame.state.kernel.emplace<ResamplerKernel>();
+    return configure_pcm_resampler(frame.n,kernel,frame.resolved,profile);
 }
 Status NumericPreparation::prepare_transform_window_function(NodeFrame& frame){
     const auto count=std::size_t(std::get<NumericContract>(frame.n.numeric_outputs[0]).shape.extents[0].maximum);
@@ -683,14 +688,28 @@ Status NumericPreparation::prepare_spectrum_transform(NodeFrame& frame){
     default:return Status::invalid_argument;
     }
 }
+namespace {
+bool source_history_output(const DataContract& output) noexcept {
+    const auto* contract=std::get_if<NumericContract>(&output);
+    return contract && (contract->shape.rank==Rank::Matrix || contract->semantic==Semantic::History);
+}
+std::size_t prepare_source_row_masks(const PlanNode& node,State& state) {
+    std::size_t planes=0;
+    for(std::size_t port=0;port<node.numeric_outputs.size();++port) {
+        const auto* contract=std::get_if<NumericContract>(&node.numeric_outputs[port]);
+        if(!contract || (contract->shape.rank!=Rank::Matrix && contract->semantic!=Semantic::History))continue;
+        state.route_masks[port].resize(std::size_t(contract->shape.extents[0].maximum)*2);
+        planes=std::max(planes,contract->channel_order.size());
+    }
+    return planes;
+}
+}
 Status NumericPreparation::prepare_source_rows(NodeFrame& frame){
-    const auto& cn=frame.cn;
-    auto& n=frame.n;
-    auto& state=frame.state;
-        if(n.operation==ProcessingOperation::Source && std::holds_alternative<NumericContract>(n.numeric_outputs[0]) &&
-           (std::get<NumericContract>(n.numeric_outputs[0]).shape.rank==Rank::Matrix || std::get<NumericContract>(n.numeric_outputs[0]).semantic==Semantic::History)){
-            state.route_masks.resize(cn.outputs.size());
-            state.route_state.resize(state.route_masks.size());for(auto& mask:state.route_masks)mask.resize(std::size_t(std::get<NumericContract>(n.numeric_outputs[0]).shape.extents[0].maximum)*2);}
+    auto& node=frame.n;auto& state=frame.state;
+    if(node.operation!=ProcessingOperation::Source)return Status::ok;
+    if(!std::any_of(node.numeric_outputs.begin(),node.numeric_outputs.end(),source_history_output))return Status::ok;
+    state.route_masks.resize(node.numeric_outputs.size());state.route_state.resize(node.numeric_outputs.size());
+    state.row_planes.resize(prepare_source_row_masks(node,state));
     return Status::ok;
 }
 Status NumericPreparation::prepare_gather_storage(NodeFrame& frame,const NumericGatherRequest& request){
@@ -716,7 +735,7 @@ Status NumericPreparation::prepare_gather(NodeFrame& frame){
             frame.state.row_planes.resize(input->channel_order.size());
     }
     if(!((n.operation==ProcessingOperation::History && std::get<NumericContract>(n.numeric_outputs[0]).shape.rank==Rank::Matrix) || n.operation==ProcessingOperation::Reduce ||
-           ((n.operation==ProcessingOperation::Source || n.operation==ProcessingOperation::Converter) && std::holds_alternative<NumericContract>(n.numeric_outputs[0]) && std::get<NumericContract>(n.numeric_outputs[0]).shape.rank==Rank::Matrix) ||
+           (n.operation==ProcessingOperation::Converter && std::holds_alternative<NumericContract>(n.numeric_outputs[0]) && std::get<NumericContract>(n.numeric_outputs[0]).shape.rank==Rank::Matrix) ||
            (n.operation==ProcessingOperation::Sink && std::holds_alternative<NumericContract>(n.numeric_input) && std::get<NumericContract>(n.numeric_input).shape.rank==Rank::Matrix)))return Status::ok;
     const auto request=numeric_gather_request(frame.resolved,profile);
     const auto status=prepare_gather_storage(frame,request);return status==Status::ok?prepare_reduction(frame):status;

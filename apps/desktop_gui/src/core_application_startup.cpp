@@ -199,6 +199,7 @@ void CoreApplication::_compose_engine(StartupState& state,pipeline::AudioSourceF
 #else
     _engine_provider = std::make_shared<DesktopEngineProvider>(std::move(source_factory));
 #endif
+    _engine_provider->set_compute_workers(_ctx.file_configs.ui.compute_workers);
     const auto serial=pipeline::read_serial_binding(state.runtime_config);
     if(serial.configured) {
         _engine_provider->set_serial_endpoint(serial.endpoint);
@@ -270,7 +271,14 @@ void CoreApplication::_bind_configuration_events(StartupState& state) {
     connect(_presenter.get(), &GuiPresenter::on_config_updated, this, [this] { _save_configuration(false); });
     connect(_main_window, &MainWindow::save_configuration_as_requested, this, &CoreApplication::save_configuration_as);
     connect(_main_window, &MainWindow::open_configuration_requested, this, &CoreApplication::open_configuration);
+    _bind_compute_worker_settings();
     _bind_server_events();
+}
+void CoreApplication::_bind_compute_worker_settings() {
+    if(auto* settings=_main_window->findChild<SettingsWidget*>())
+        connect(settings,&SettingsWidget::compute_worker_count_changed,this,[this,guard=QPointer<SettingsWidget>(settings)](unsigned count){
+            _engine_provider->request_compute_workers(count,[guard,count](bool accepted,unsigned actual,QString error){if(guard)guard->complete_compute_workers(count,accepted,actual,error);});
+        });
 }
 void CoreApplication::_bind_server_events() {
     connect(_main_window, &MainWindow::start_wled_server_requested, _presenter.get(),

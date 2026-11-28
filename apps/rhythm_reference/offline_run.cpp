@@ -3,6 +3,8 @@
 #include "fourier_profile.h"
 #include "research_profile.h"
 #include "wave_input.h"
+#include <desktop/offline_execution.h>
+#include <dataflow_runtime/numeric_operation.h>
 #include <rhythm_graph_adapters/essentia_ports.h>
 #include <core_app/numeric_essentia_reference_graph.h>
 #include <desktop/numeric_project_document.h>
@@ -155,6 +157,8 @@ class Session {
     WholeInputProgress progress_;
     std::uint64_t sequence_=0;bool collector_error_=false;
     std::shared_ptr<const PreparedGraph> plan_;std::unique_ptr<RuntimeContext> state_;
+    desktop::OfflineWorkers workers_;
+    unsigned compute_workers_=4;
     NumericContract source_,batch_;std::vector<float> packet_,whole_;
     FrameStamp collected_stamp_;std::vector<Capture> captures_;
     static void output(void* user,const NumericPortFrameView& event) noexcept {
@@ -221,11 +225,15 @@ class Session {
         stamp.timestamp_ticks=stamp.sample_begin=std::int64_t(progress_.processed());stamp.stream_id="whole-native-pcm";
         const PlaneLayout plane{0,{sizeof(float),0}};
         NumericView view{&source_,std::as_bytes(std::span(packet_)),{&plane,1},{input.size(),1}};
-        const auto result=plan_->process_numeric_ports(1,{stamp,view},*state_,{},callbacks());
+        const auto result=Status(workers_.submit(*plan_,*state_,callbacks(),[&]{return plan_->process_numeric_ports(1,{stamp,view},*state_,{},callbacks());}));
+        if(result!=Status::ok)return result;
         if(!progress_.accept(input.size()))return Status::invalid_argument;return result;
     }
     void prepare(const NumericExampleGraph& graph) {
-        const auto profile=offline_research_profile(research_fourier_backend(graph.graph));
+        auto profile=offline_research_profile(research_fourier_backend(graph.graph));
+        profile.ready_task_executor=workers_.executor();profile.ready_task_workers=compute_workers_;
+        profile.ready_task_slots=std::max(profile.ready_task_slots,std::size_t(compute_workers_));
+        require(numeric_operation_add_bytes(profile.resources.retained_working_bytes,workers_.reserved_bytes()),"Offline worker reservation overflow");
         require(PreparedGraph::prepare_numeric(graph.graph,profile,plan_,state_)==Status::ok,"Whole-input graph preparation failed");
         source_=contract(*plan_,1);batch_=contract(*plan_,3);
         require(source_.dtype==DType::Float32 && source_.shape.rank==Rank::Vector && source_.channel_order.size()==1,"Unexpected PCM ingress");
@@ -251,7 +259,8 @@ class Session {
         return stamp;
     }
 public:
-    Session(Recipe r,std::size_t expected,const NumericExampleGraph& graph):recipe_(r),expected_(expected),progress_(expected) {prepare(graph);}
+    Session(Recipe r,std::size_t expected,const NumericExampleGraph& graph,unsigned workers):recipe_(r),expected_(expected),progress_(expected),workers_(workers),compute_workers_(workers) {prepare(graph);}
+    ~Session(){if(plan_ && state_)workers_.drain(*plan_,*state_,callbacks());workers_.stop();}
     Status feed(std::span<const float> input,std::size_t packet_size) noexcept {
         if(progress_.finalized() || !packet_size || packet_size>packet_.size() || input.size()>progress_.remaining())return Status::invalid_argument;
         for(std::size_t offset=0;offset<input.size();){
@@ -262,13 +271,16 @@ public:
         return Status::ok;
     }
     Status finish() noexcept {
+        const auto pending=Status(workers_.drain(*plan_,*state_,callbacks()));
+        if(pending!=Status::ok)return pending;
         if(!progress_.finish(!collector_error_ && collected_==whole_.size()))return Status::invalid_argument;
         const auto stamp=final_stamp();
-        if(recipe_==Recipe::EssentiaDegara && plan_->process_clock(59,stamp,*state_,{},callbacks())!=Status::ok)return Status::invalid_argument;
+        if(recipe_==Recipe::EssentiaDegara && Status(workers_.submit(*plan_,*state_,callbacks(),[&]{return plan_->process_clock(59,stamp,*state_,{},callbacks());}))!=Status::ok)return Status::invalid_argument;
         const PlaneLayout plane{0,{sizeof(float),0}};
         NumericView view{&batch_,std::as_bytes(std::span(whole_)),{&plane,1},{collected_,1}};
         ++batch_attempts_;
-        return plan_->process_numeric_ports(3,{stamp,view},*state_,{},callbacks());
+        const auto submitted=Status(workers_.submit(*plan_,*state_,callbacks(),[&]{return plan_->process_numeric_ports(3,{stamp,view},*state_,{},callbacks());}));
+        return submitted==Status::ok?Status(workers_.drain(*plan_,*state_,callbacks())):submitted;
     }
     bool complete() const noexcept {
         return progress_.finalized() && source_samples_==expected_ && !collector_error_ &&
@@ -361,6 +373,7 @@ void save_result(const WholeInputArguments& args,Recipe r,const Input& input,con
     save_manifest(directory,result_record(args,input,session,processing,finalization,records),input,session);
 }
 void validate_arguments(const WholeInputArguments& args) {
+    require(args.compute_workers>=1 && args.compute_workers<=16,"Whole-input compute workers must be1..16");
     require(!args.input.isEmpty() && !args.output.isEmpty(),"Whole input requires input and fresh output paths");
     require(args.packet_samples==97 || args.packet_samples==4096,"Whole input packet size must be 97 or 4096");
     require(!QFileInfo::exists(args.output),"Output directory must be new");
@@ -368,6 +381,7 @@ void validate_arguments(const WholeInputArguments& args) {
 }
 
 void add_whole_input_options(QCommandLineParser& parser) {
+    parser.addOption({"dsp-workers","Compute workers excluding coordinator (1..16)","count","4"});
     parser.addOption({"whole-input","Run one complete finite WAV through a whole-input preset"});
     parser.addOption({"input","Native-rate WAV input","path"});
     parser.addOption({"output","Fresh whole-input evidence directory","directory"});
@@ -379,11 +393,13 @@ WholeInputArguments whole_input_arguments(const QCommandLineParser& parser) {
     bool valid=false;const auto count=parser.value("packet-samples").toULongLong(&valid);
     require(valid && (count==97 || count==4096),"Invalid whole-input packet size");
     WholeInputArguments args{parser.value("preset"),parser.value("input"),parser.value("output"),std::size_t(count)};
+    bool workers_valid=false;const auto workers=parser.value("dsp-workers").toUInt(&workers_valid);
+    require(workers_valid && workers>=1 && workers<=16,"Whole-input compute workers must be1..16");args.compute_workers=workers;
     validate_arguments(args);return args;
 }
 int run_whole_input(const WholeInputArguments& args) {
     validate_arguments(args);const auto r=recipe(args.preset);auto input=open_input(args.input);
-    const auto graph=example(r,input.declared_samples);Session session(r,input.declared_samples,graph);
+    const auto graph=example(r,input.declared_samples);Session session(r,input.declared_samples,graph,args.compute_workers);
     decode_input(input,args.input);
     std::srand(17);const auto processing=session.feed(input.pcm,args.packet_samples);
     const auto finalization=processing==Status::ok?session.finish():Status::unavailable;

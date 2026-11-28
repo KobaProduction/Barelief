@@ -228,6 +228,8 @@ std::unique_ptr<ResamplerBackend> prepare_typed(const ResamplingWindowConfig &co
 
 class Factory final : public ResamplerBackendFactory {
   public:
+    std::size_t execution_participants() const noexcept override {return 1;}
+    bool execution_any_worker() const noexcept override {return true;}
     std::unique_ptr<ResamplerBackend> prepare(const ResamplerConfig &) const override {
         return {};
     }

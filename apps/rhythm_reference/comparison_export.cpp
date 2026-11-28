@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "comparison_export.h"
+#include <desktop/compute_workers.h>
 #include "comparison_config.h"
 #include "comparison_input.h"
 #include <desktop/numeric_project_document.h>
@@ -172,12 +173,19 @@ QJsonValue binary_hash() {
     }();
     return result;
 }
+namespace {
+void insert_execution_profile(QJsonObject& result,const ComparisonArguments& args) {
+    result.insert("compute_workers",qint64(args.serial_oracle?0:args.tempogram_workers));
+    result.insert("coordinator_computes",args.serial_oracle);
+    result.insert("numeric_environment",QString::fromLatin1(desktop::ComputeWorkers::environment_description()));
+    result.insert("ready_task_workers",qint64(args.serial_oracle?0:args.tempogram_workers));
+    result.insert("execution_schedule",args.serial_oracle?"serial oracle":"Core DAG scheduler; per-node strands and ordered output frontiers");
+    result.insert("resampler","SpeexQ15 quality5; explicit graph source/target rates; ODF sinc is separate");
+}
+}
 QJsonObject comparison_profile(const ComparisonArguments& args,const QJsonObject& runtime_backends) {
     auto result=comparison_configuration(args);
-    result.insert("tempogram_workers",qint64(args.tempogram_workers));
-    result.insert("ready_task_workers",qint64(args.tempogram_workers-1));
-    result.insert("execution_schedule",args.tempogram_workers==1?"sequential":"independent Fourier tempogram ready tasks; serialized ordered commit");
-    result.insert("resampler","SpeexQ15 quality5; explicit graph source/target rates; ODF sinc is separate");
+    insert_execution_profile(result,args);
     result.insert("hardware",QJsonObject{{"architecture",QSysInfo::currentCpuArchitecture()},{"build_architecture",QSysInfo::buildCpuArchitecture()},
         {"kernel",QSysInfo::kernelType()},{"kernel_version",QSysInfo::kernelVersion()},{"product",QSysInfo::prettyProductName()}});
 #ifdef _MSC_VER
@@ -187,7 +195,7 @@ QJsonObject comparison_profile(const ComparisonArguments& args,const QJsonObject
 #endif
     result.insert("build",QJsonObject{{"qt",qVersion()},{"compiler",compiler},{"compiled",QString::fromLatin1(__DATE__ " " __TIME__)}});
     result.insert("instrumented",!args.capacity);result.insert("binary_sha256",binary_hash());
-    result.insert("measurement_clock","std::chrono::steady_clock elapsed wall time on synchronous processing owner; includes preemption; not thread-CPU counters or hardware cycles");
+    result.insert("measurement_clock","std::chrono::steady_clock kernel elapsed wall intervals on compute workers; owner observes commits separately; intervals include preemption and are not thread/process CPU counters or hardware cycles");
 #ifdef BARELIEF_RHYTHM_ADAPTER_VARIANT
     result.insert("adapter_variant",QString::fromLatin1(BARELIEF_RHYTHM_ADAPTER_VARIANT));
 #else

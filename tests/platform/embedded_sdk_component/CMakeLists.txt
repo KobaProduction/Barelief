@@ -85,7 +85,7 @@ add_executable(numeric_ready_startup_failure numeric_bootstrap_tests.cpp)
 target_link_libraries(numeric_ready_startup_failure PRIVATE smoke_stream_adapter smoke_persistence)
 target_compile_definitions(numeric_ready_startup_failure PRIVATE
     CONFIG_STREAMER_TCP=1 CONFIG_STREAMER_TCP_BUDGET=200000
-    CONFIG_STREAMER_MEMORY_KIB=1024 CONFIG_STREAMER_READY_TASK_NODE=6)
+    CONFIG_STREAMER_MEMORY_KIB=1024 CONFIG_STREAMER_READY_WORKER=1)
 target_compile_options(numeric_ready_startup_failure PRIVATE
     -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections)
 target_link_options(numeric_ready_startup_failure PRIVATE -Wl,--gc-sections)

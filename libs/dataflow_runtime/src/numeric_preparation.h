@@ -23,8 +23,11 @@ class NumericPreparation {
     Status prepare_definition();
     Status prepare_execution();
     Status prepare_ready_tasks();
-    Status prepare_ready_task(std::size_t selected);
-    Status reserve_ready_resources(const PlanNode&,std::size_t);
+    Status bind_execution_capabilities();
+    Status validate_committed_versions() const noexcept;
+    Status finish_bundle(std::shared_ptr<const PreparedGraph>&,std::unique_ptr<RuntimeContext>&);
+    Status allocate_task_scheduler(std::size_t);
+    Status account_task_scheduler(const domain::ProcessingResources&) noexcept;
     Status bind_definition();
     Status resolve_definition(graph_core::ProcessingPreparationDefinition&);
     Status lower_definition();

@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <memory>
 #include <stdexcept>
+#include <vector>
 
 namespace rhythm_replay::detail {
 inline void require(bool value,const char* message) {if(!value)throw std::runtime_error(message);}
@@ -98,13 +99,17 @@ struct ReferenceEventDiagnostic {
 };
 class ReferenceRecorder {
 public:
-    void open(const QString&,bool trace);
+    void open(const QString&,bool trace,std::size_t maximum_windows);
     bool receive(const dataflow_runtime::NumericPortFrameView&,double available) noexcept;
+    void finish_packet();
     const char* failure() const noexcept {return failure_message_.data();}
     QJsonObject finish();
 private:
-    struct Method {domain::NodeId node;const char* name;std::uint64_t frames=0;};
+    struct EnvelopeRow {std::int64_t begin=0;double ready=0,latency=0;float value=0;};
+    struct Method {domain::NodeId node;const char* name;std::uint64_t frames=0;std::vector<EnvelopeRow> packet{};};
     bool write_method(Method&,const dataflow_runtime::NumericPortFrameView&,double) noexcept;
+    bool retain_method(Method&,const signal_contracts::FrameStamp&,double available,float value) noexcept;
+    void write_envelope(const Method&,std::size_t slot);
     bool write_values(const signal_contracts::NumericView&,std::FILE*,bool last_row) noexcept;
     bool write_trace(const dataflow_runtime::NumericPortFrameView&) noexcept;
     bool accept_pcm(const dataflow_runtime::NumericPortFrameView&) noexcept;
@@ -126,16 +131,17 @@ private:
     std::array<CsvFile,5> trace_;
     std::array<std::uint64_t,5> stage_frames_{};
     std::array<float,4096> scratch_{};
-    std::uint64_t pcm_samples_=0,spectral_frames_=0;
+    std::uint64_t pcm_samples_=0,spectral_frames_=0,written_frames_=0;
     std::int64_t pcm_begin_=0;
     bool tracing_=false;
 };
 class Observations {
 public:
-    void open(const QString& directory,unsigned frame_rate,bool reference_trace=false);
+    void open(const QString& directory,unsigned frame_rate,bool reference_trace,std::size_t maximum_windows);
     void available_at(double time) noexcept {available_=time;}
     static void receive(void*,const dataflow_runtime::NumericPortFrameView&) noexcept;
     void check() const;
+    void finish_packet();
     QJsonObject finish();
     std::uint64_t frames() const noexcept {return probes_[1].frames;}
 private:

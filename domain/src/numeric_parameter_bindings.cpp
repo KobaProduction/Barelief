@@ -117,16 +117,26 @@ void plan_gain_inputs(std::string_view kind,ParameterPortPlan& plan) noexcept {
         plan.inputs[plan.input_count++]=power_gain_input;
     }
 }
+const ProcessingPort* parameter_output_reference(const ConfiguredProcessingNode& node) noexcept {
+    if(node.outputs.empty())return nullptr;
+    if(node.kind!="NetworkInput")return &node.outputs.front();
+    const auto primary=std::find_if(node.outputs.begin(),node.outputs.end(),[](const auto& output){return output.id==0;});
+    return primary==node.outputs.end()?nullptr:&*primary;
+}
+void plan_metadata_ports(ParameterPortPlan& plan,bool window) noexcept {
+    plan.outputs[plan.output_count++]=window?coherent_gain_output:sample_rate_output;
+    if(window)plan.outputs[plan.output_count++]=power_gain_output;
+}
 Status plan_parameter_outputs(const ConfiguredProcessingNode& node,ParameterPortPlan& plan) noexcept {
     const bool window=has_window_gain_output(node.kind);
     if(!window && !has_sample_rate_output(node.kind))return Status::ok;
-    if(node.outputs.empty())return Status::invalid_argument;
-    const auto data=node.outputs.front().contract.view();
+    const auto* reference=parameter_output_reference(node);
+    if(!reference)return Status::invalid_argument;
+    const auto data=reference->contract.view();
     const auto* numeric=std::get_if<NumericContract>(&data);
     if(node.kind=="NetworkInput" && (!numeric || !numeric->clock.sample_rate))return Status::ok;
     if(!numeric)return Status::invalid_argument;
-    plan.outputs[plan.output_count++]=window?coherent_gain_output:sample_rate_output;
-    if(window)plan.outputs[plan.output_count++]=power_gain_output;
+    plan_metadata_ports(plan,window);
     return Status::ok;
 }
 bool parameter_ports_fit(std::span<const ProcessingPort> ports,std::span<const PortId> ids,
@@ -171,19 +181,24 @@ Status stage_parameter_inputs(std::vector<ProcessingPort>& ports,std::span<const
     }
     return Status::ok;
 }
+void set_parameter_output(std::vector<ProcessingPort>& ports,PortId id,OwnedProcessingContract owned) {
+    const auto existing=std::find_if(ports.begin(),ports.end(),[id](const auto& port){return port.id==id;});
+    if(existing!=ports.end())existing->contract=std::move(owned);
+    else ports.push_back({id,PortDirection::Output,std::move(owned)});
+}
 Status stage_parameter_outputs(std::vector<ProcessingPort>& ports,std::span<const PortId> ids,
                                 const ConfiguredProcessingNode& node) {
     if(ids.empty())return Status::ok;
-    const auto data=node.outputs.front().contract.view();
+    const auto* reference=parameter_output_reference(node);
+    if(!reference)return Status::invalid_argument;
+    const auto data=reference->contract.view();
     const auto& numeric=std::get<NumericContract>(data);
     for(const auto id:ids){
         OwnedProcessingContract owned;
         const auto status=has_window_gain_output(node.kind)?window_gain_output_contract(numeric,owned):
                                                           numeric_metadata_output_contract(numeric,true,owned);
         if(status!=Status::ok)return status;
-        const auto existing=std::find_if(ports.begin(),ports.end(),[id](const auto& port){return port.id==id;});
-        if(existing!=ports.end())existing->contract=std::move(owned);
-        else ports.push_back({id,PortDirection::Output,std::move(owned)});
+        set_parameter_output(ports,id,std::move(owned));
     }
     return Status::ok;
 }

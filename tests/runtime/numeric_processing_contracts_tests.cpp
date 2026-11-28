@@ -1027,6 +1027,46 @@ void expect_preparation_literal(const NumericProcessingGraph& graph,NodeId id,Po
     NumericLiteral value;expect(resolve_preparation_value(graph,id,output,value)==Status::ok);
     expect(value.index()==expected.index()&&value==expected);
 }
+ConfiguredProcessingNode reversed_network_rate_source(std::uint32_t primary_rate,std::uint32_t secondary_rate) {
+    auto primary=vector_contract(DType::Float32),secondary=primary;
+    primary.clock={"network.primary",{1,44100},primary_rate};
+    secondary.clock={"network.secondary",{1,48000},secondary_rate};
+    auto node=source(93,primary);
+    node.parameters=EndpointProcessingParameters{{{"sample_rate",NumericLiteral{std::uint64_t{44100}}}}};
+    node.outputs.insert(node.outputs.begin(),port(1,PortDirection::Output,secondary));
+    return node;
+}
+void reject_wrong_network_rate_metadata(NumericProcessingGraph graph,NumericContract rate) {
+    rate.clock={"network.secondary",{1,48000},48000};
+    graph.nodes[0].outputs.back().contract=owned(rate);
+    NumericProcessingGraph evaluated,executable;
+    evaluated.graph_id="previous-evaluated";executable.graph_id="previous-executable";
+    const auto checked=resolve_numeric_parameter_bindings(graph,limits,evaluated,executable);
+    expect(checked.error==ProcessingError::InvalidContract && checked.node==93 && checked.port==sample_rate_output);
+    expect(evaluated.graph_id=="previous-evaluated" && executable.graph_id=="previous-executable" &&
+        evaluated.nodes.empty() && executable.nodes.empty());
+}
+void known_primary_network_rate(std::uint32_t secondary_rate) {
+    auto node=reversed_network_rate_source(44100,secondary_rate);
+    expect(attach_numeric_parameter_ports(node,limits)==Status::ok);
+    expect(node.outputs.size()==3 && node.outputs[0].id==1 && node.outputs[1].id==0);
+    if(node.outputs.size()!=3)return;
+    const auto rate=std::get<NumericContract>(node.outputs.back().contract.view());
+    expect(node.outputs.back().id==sample_rate_output && rate.dtype==DType::UInt32 && rate.unit==NumericUnit::Hertz);
+    expect(rate.clock.domain=="network.primary" && rate.clock.sample_rate==44100 && rate.clock.tick_seconds==Ratio{1,44100});
+    NumericProcessingGraph graph;graph.graph_id="reversed-network-rate";graph.nodes={node};
+    NumericProcessingGraph evaluated,executable;
+    expect(resolve_numeric_parameter_bindings(graph,limits,evaluated,executable));
+    expect_preparation_literal(executable,93,sample_rate_output,NumericLiteral{std::uint64_t{44100}});
+    reject_wrong_network_rate_metadata(graph,rate);
+}
+void reversed_network_rate_regression() {
+    known_primary_network_rate(48000);
+    known_primary_network_rate(0);
+    auto unknown=reversed_network_rate_source(0,48000);
+    expect(attach_numeric_parameter_ports(unknown,limits)==Status::ok && unknown.outputs.size()==2);
+    expect(resolve(unknown));
+}
 NumericProcessingGraph declared_generator_fixture() {
     ConfiguredProcessingNode generator;
     expect(make_processing_node(NodeKind::SignalGenerator,1,limits,generator,NodeFactorySettings{44100,512,256,400}));
@@ -1245,6 +1285,7 @@ void preparation_regressions() {
     preparation_failure_reason_regression();descriptor_owned_array_default_regression();
     bypass_declared_sample_rate_regression();resampler_input_rate_binding_regression();
     unbound_generator_declared_clock_regression();explicit_preparation_diagnostic_regressions();
+    reversed_network_rate_regression();
     explicit_preparation_provider_regressions();
 }
 void check_parameter_ports_unchanged(std::span<const ProcessingPort> actual,

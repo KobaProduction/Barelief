@@ -50,6 +50,12 @@ public:
 };
 class FourierBackendFactory {
 public:
+    // Total simultaneous computing participants, including the caller. Unknown
+    // providers are excluded from bounded parallel profiles until declared.
+    virtual std::size_t execution_participants() const noexcept {return 0;}
+    // True only when a separately prepared instance may be used/destroyed by
+    // any worker; this does not permit sharing mutable plans across invocations.
+    virtual bool execution_any_worker() const noexcept {return false;}
     virtual bool supports_ieee() const noexcept {return false;}
     virtual ~FourierBackendFactory()=default;
     // Stable numerical profile identity; equal IDs assert equal native math.

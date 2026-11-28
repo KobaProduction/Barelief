@@ -17,10 +17,12 @@ bool matching_backend(const std::shared_ptr<const dsp_kernels::FourierBackendFac
 }
 bool select_named_backend(const NumericRuntimeProfile& profile,std::string_view id,const dsp_kernels::FourierBackendFactory*& output) noexcept {
     if(matching_backend(profile.fourier_backend,id)){
+        if(profile.ready_task_executor && (profile.fourier_backend->execution_participants()!=1 || !profile.fourier_backend->execution_any_worker()))return false;
         output=profile.fourier_backend.get();return true;
     }
     for(const auto& factory:profile.additional_fourier_backends){
         if(!matching_backend(factory,id))continue;
+        if(profile.ready_task_executor && (factory->execution_participants()!=1 || !factory->execution_any_worker()))return false;
         output=factory.get();return true;
     }
     return false;

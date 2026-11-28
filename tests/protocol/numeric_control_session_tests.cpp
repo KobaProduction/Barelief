@@ -114,9 +114,14 @@ struct FaultRuntime final:graph_core::ProcessingControlRuntimePort {
     graph_core::LifecycleState lifecycle=graph_core::LifecycleState::Empty;
     bool intent=true;int prepares=0,applies=0;
     Status apply_status=Status::ok;
+    graph_core::LifecycleResult preparation_disposition;
+    const graph_core::ProcessingControlService* service=nullptr;
+    std::optional<graph_core::PreparationRequest> last_preparation;
     domain::NumericDeviceCapabilities capabilities;
     std::optional<domain::ProcessingGraphAdmission> pending_admission,working_admission;
     graph_core::LifecycleResult prepare_numeric_transactional(const domain::NumericProcessingGraph& g,const graph_core::NumericRuntimeLimits& limits) override {
+        if(service)last_preparation=service->active_preparation_request();
+        if(!preparation_disposition)return preparation_disposition;
         std::vector<std::size_t> workspace(g.nodes.size()*2);domain::ProcessingGraphAdmission admitted;
         auto device=capabilities;device.profile=limits.resources;
         auto diagnostic=domain::admit_processing_graph(g,limits.admission,device,workspace,admitted);
@@ -176,6 +181,7 @@ struct Fixture {
     std::array<nc::Node,2> nodes;std::array<nc::Edge,1> edges{{{1,2,0,0}}};
     std::array<nc::CapabilityRow,2> rows;nc::Capabilities advertised;
     Fixture():service(runtime,clock,profile(),slots,77) {
+        runtime.service=&service;
         contract.dtype=DType::UInt64;contract.semantic=Semantic::Scalar;contract.channel_order=channels;
         contract.representation.encoding=native_scenario?StorageEncoding::Native:StorageEncoding::FixedLittleEndian;
         contract.clock.domain="exact.clock";
@@ -287,6 +293,29 @@ void fragmented_session_limits(){
     large.client_io.blocked=true;ASSERT(large.client.send(c,3)==Status::ok);
     fragmented.clock.now+=6000;large.client.poll(large.client_io);ASSERT(large.client.error()==control::ControlSessionError::Timeout);
 }
+void retained_preparation_expiry() {
+    Fixture f;Link a(f,1),b(f,2);a.open();b.open();
+    nc::Command prepare;prepare.id=nc::CommandId::Prepare;prepare.graph=f.graph();
+    f.runtime.preparation_disposition={Status::would_block,{}};
+    a.request(prepare,1);ASSERT(a.receipt.error==nc::Error::Busy);
+    f.runtime.preparation_disposition={};
+    b.request(prepare,1);ASSERT(b.receipt.error==nc::Error::None);
+    nc::Command release;release.id=nc::CommandId::Release;release.token=b.receipt.token;
+    b.request(release,2);ASSERT(b.receipt.error==nc::Error::None);
+
+    f.runtime.preparation_disposition=graph_core::LifecycleResult::deferred_preparation();
+    a.request(prepare,1);ASSERT(a.receipt.error==nc::Error::Busy && !a.receipt.token);
+    const graph_core::PreparationRequest owned{a.client.identity(),{1,0}};
+    ASSERT(f.runtime.last_preparation==owned && !f.service.active_preparation_request());
+    b.request(prepare,3);ASSERT(b.receipt.error==nc::Error::Busy && f.runtime.last_preparation==owned);
+    f.nodes[0].enabled=false;
+    a.request(prepare,1);ASSERT(a.receipt.error==nc::Error::Conflict && f.runtime.last_preparation==owned);
+    f.nodes[0].enabled=true;
+    f.clock.now+=f.caps.control.prepared_ttl_ms;
+    f.runtime.preparation_disposition={};
+    a.request(prepare,1);ASSERT(a.receipt.error==nc::Error::Expired && f.runtime.last_preparation==owned);
+    b.request(prepare,3);ASSERT(b.receipt.error==nc::Error::None && b.receipt.token);
+}
 void session_cases() {
     for(const auto mask:{1u,2u,3u}) {
         negotiated_session_case(mask);
@@ -301,6 +330,7 @@ void session_cases() {
     ASSERT(disjoint.client.open(1)==Status::ok);disjoint.drain();
     ASSERT(disjoint.client.error()==control::ControlSessionError::Unsupported&&mismatch.runtime.prepares==0);
     fragmented_session_limits();
+    retained_preparation_expiry();
 }
 void data_fence_cases() {
     Fixture fixture;Link link(fixture);link.open();

@@ -78,9 +78,38 @@ void SettingsWidget::setup_sections() {
     _processing_layout = processing_layout;
     auto* running=ui::make<QLabel>("Data Flow runs continuously; valid changes apply automatically.",processing);
     running->setWordWrap(true);processing_layout->addWidget(running);
+    setup_compute_workers(processing,processing_layout);
     add_settings_section(sections,processing, section_title(Processing));
     add_settings_section(sections,_setup_graphs(), section_title(Graphs));
     setup_adapter_sections(sections);setup_control_section(sections);
+}
+void SettingsWidget::setup_compute_workers(QWidget* parent,QVBoxLayout* layout) {
+    auto* workers=new QSpinBox(parent);
+    workers->setObjectName("computeWorkers");
+    workers->setRange(1,int(pipeline::MaximumComputeWorkers));
+    workers->setValue(int(_context.file_configs.ui.compute_workers));
+    _compute_workers=workers;_compute_status=new QLabel(parent);_compute_status->setObjectName("computeWorkersStatus");
+    layout->addWidget(new ui::FieldRow("Compute workers",workers,parent));
+    connect(workers,&QSpinBox::valueChanged,this,[this](int value){
+        if(_compute_pending)return;
+        _compute_pending=unsigned(value);_compute_workers->setEnabled(false);
+        _compute_rejected=false;refresh_compute_status();
+        emit compute_worker_count_changed(unsigned(value));
+    });
+    layout->addWidget(_compute_status);
+    connect(&ui::Language::instance(),&ui::Language::changed,this,[this]{refresh_compute_status();});
+}
+void SettingsWidget::refresh_compute_status() {
+    if(_compute_pending)_compute_status->setText(ui::text("Changing compute worker count…"));
+    else _compute_status->setText(_compute_rejected?ui::text("Compute worker change was rejected"):QString{});
+}
+void SettingsWidget::complete_compute_workers(unsigned requested,bool accepted,unsigned actual,const QString& error) {
+    if(!_compute_pending || *_compute_pending!=requested)return;
+    accepted=accepted && pipeline::valid_compute_workers(actual);
+    _compute_pending.reset();const QSignalBlocker blocker(_compute_workers);
+    _compute_workers->setValue(int(pipeline::valid_compute_workers(actual)?actual:_context.file_configs.ui.compute_workers));
+    _compute_workers->setEnabled(true);_compute_rejected=!accepted;refresh_compute_status();_compute_status->setToolTip(error);
+    if(accepted){_context.file_configs.ui.compute_workers=actual;_on_config_change();}
 }
 void SettingsWidget::setup_adapter_sections(QTabWidget* sections) {
     _main_layout->removeWidget(_wled_group);

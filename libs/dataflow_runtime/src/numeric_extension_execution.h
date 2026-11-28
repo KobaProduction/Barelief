@@ -18,12 +18,12 @@ public:
     signal_contracts::Status prepare(const domain::ResolvedProcessingNode&,const NumericRuntimeProfile&);
     void reset() noexcept;
     signal_contracts::Status copy_state_from(const PreparedNumericExtension&) noexcept;
+    signal_contracts::Status clone_compatible_state_from(const PreparedNumericExtension&);
     signal_contracts::Status accept(const PlanNode&,State&,std::size_t lane,
         const signal_contracts::DataFrameView&,const signal_contracts::FrameLimits&) noexcept;
-    bool permits_offload() const noexcept;
-    signal_contracts::Status retain_for_offload(State&,const signal_contracts::DataFrameView&,
-        const signal_contracts::FrameLimits&) noexcept;
-    signal_contracts::Status execute_retained(const PlanNode&,State&,const signal_contracts::FrameLimits&) noexcept;
+    ExecutionCapability execution_capability() const noexcept;
+    bool independent_invocations_compatible() const noexcept;
+    bool failure_recovered() const noexcept;
     void rebind_outputs(State&) const noexcept;
     signal_contracts::Status output_status(domain::PortId) const noexcept;
     static domain::ProcessingSupport assess(const domain::ResolvedProcessingNode&,const NumericRuntimeProfile&) noexcept;

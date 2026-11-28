@@ -532,7 +532,18 @@ static frames::Status process_queued_pcm(Device& device) noexcept {
         static_cast<Device*>(user)->process(frame);
     },&device);
 }
+static int cutover_preserves_external_pcm(Device& d) {
+    unsigned reads=0;
+    auto read=[&](frames::View*) {++reads;return frames::Status::would_block;};
+    d.admission_closed=true;
+    const auto closed=d.acquire_external_pcm(read);
+    d.admission_closed=false;
+    CHECK(!closed && reads==0);
+    CHECK(d.acquire_external_pcm(read)==frames::Status::would_block && reads==1);
+    return 0;
+}
 static int bootstrap_processing(Device& d){
+        CHECK(cutover_preserves_external_pcm(d)==0);
         // No binding/network: the real Device processing entrypoint still advances.
         const auto before_processing=d.processed_frames.load();
         for(unsigned i=0;i<32;++i)CHECK(process_queued_pcm(d)==frames::Status::ok);
@@ -609,8 +620,21 @@ static int bootstrap_executor_frames(Device& d){
 
  return 0;
 }
-static int host_spectral_refusal_status(Device& d,const auto& reply){
+static int host_spectral_refusal_status(const Device& d,const auto& reply){
     CHECK(d.profile.memory_bytes==1024*1024);
+    const auto& resources=d.effective.runtime.resources;
+    const auto active=d.executor->pin_preparation_base();CHECK(active && active.plan);
+    const auto memory=active.plan->memory_requirements();
+    std::size_t working=memory.state_bytes;
+    CHECK(dataflow_runtime::numeric_operation_add_bytes(working,memory.buffer_bytes));
+    CHECK(dataflow_runtime::numeric_operation_add_bytes(working,memory.scratch_bytes));
+    std::size_t snapshot_peak=resources.retained_working_bytes;
+    CHECK(dataflow_runtime::numeric_operation_add_bytes(snapshot_peak,active.retained_bytes()));
+    CHECK(dataflow_runtime::numeric_operation_add_bytes(snapshot_peak,working));
+    CHECK(dataflow_runtime::numeric_operation_add_bytes(snapshot_peak,working));
+    std::printf("host64 spectral%u replacement accepted=%d status=%d control=%d live_bytes=%zu clone_peak=%zu runtime_cap=%zu\n",
+        unsigned(FftSize),int(reply.accepted),int(reply.status),int(reply.error),working,snapshot_peak,resources.max_peak_bytes);
+    CHECK(working>0 && working<=resources.max_peak_bytes && snapshot_peak>resources.max_peak_bytes);
     CHECK(!reply.accepted&&reply.status==Status::exhausted);
     CHECK(!reply.prepared_token&&!reply.state.own_prepared_token);
     return 0;
@@ -705,16 +729,48 @@ static int ordinary_host_resource_refusal(){
     std::puts("ordinary 320KiB host64 budget: exhausted atomically; no write, binding, execution; restore read cleaned up");
     return 0;
 }
+static int measure_host_spectral_initial_floor(const Device& refused) {
+    // Budget the identical stock graph in a separate host fixture. The
+    // original Device has already refused under its configured limit.
+    Device measurement;
+    measurement.profile=refused.profile;
+    measurement.effective=refused.effective;
+    measurement.caps.control=refused.caps.control;
+    auto allowance=refused.profile;
+    allowance.memory_bytes=4*1024*1024;
+    const auto expanded=embedded_support::device_profile(allowance).runtime.resources;
+    auto& resources=measurement.effective.runtime.resources;
+    resources.max_peak_bytes=expanded.max_peak_bytes;
+    resources.maximum.plan_bytes=expanded.maximum.plan_bytes;
+    resources.maximum.payload_bytes=expanded.maximum.payload_bytes;
+    resources.maximum.scratch_bytes=expanded.maximum.scratch_bytes;
+    domain::NumericProcessingGraph original,measured;
+    CHECK(embedded_support::default_processing_graph(refused.profile,StreamId,original)==Status::ok);
+    CHECK(embedded_support::default_processing_graph(measurement.profile,StreamId,measured)==Status::ok);
+    original.graph_id.assign(refused.caps.control.max_graph_identity_bytes,'g');
+    measured.graph_id.assign(measurement.caps.control.max_graph_identity_bytes,'g');
+    CHECK(graph_core::same_numeric_processing_graph(original,measured));
+    CHECK(refused.caps.control.max_graph_identity_bytes==measurement.caps.control.max_graph_identity_bytes);
+    std::size_t original_dto=0;
+    CHECK(domain::processing_graph_owned_bytes(original,refused.effective.runtime.admission,original_dto)==Status::ok);
+    Device::StockGraphBudget assessed;const auto available=measurement.stock_graph_budget(assessed);
+    const auto original_cap=refused.effective.runtime.resources.max_peak_bytes;
+    const auto measurement_cap=measurement.effective.runtime.resources.max_peak_bytes;
+    std::printf("host64 spectral%u stock measured=%d initial_peak=%zu dto_bytes=%zu original_cap=%zu measurement_cap=%zu\n",
+        unsigned(FftSize),int(available),assessed.initial_peak,assessed.metadata_bytes,original_cap,measurement_cap);
+    CHECK(available && assessed.initial_peak>0 && original_dto>0 && assessed.metadata_bytes==original_dto);
+    CHECK(assessed.initial_peak+4*assessed.metadata_bytes>original_cap);
+    CHECK(!measurement.executor && !measurement.service && !measurement.nvs_handle);
+    return 0;
+}
 static int host_spectral_initial_refusal() {
     const auto prior_opens=opens,prior_writes=writes;
     {
         Device d;CHECK(prepare_host_bootstrap(d)==Status::exhausted);
-        print_floor_assessment(d);
         CHECK(d.profile.memory_bytes==1024*1024 && !d.executor && !d.service);
         CHECK(!d.state.applied_numeric && !d.state.run_requested && !d.nvs_handle);
         CHECK(!d.data && !d.pending_subscription && !d.control && !d.local.session);
-        Device::StockGraphBudget assessed;CHECK(d.stock_graph_budget(assessed));
-        CHECK(assessed.initial_peak+4*assessed.metadata_bytes>d.effective.runtime.resources.max_peak_bytes);
+        CHECK(measure_host_spectral_initial_floor(d)==0);
         CHECK(d.processed_frames.load()==0 && writes==prior_writes && records.empty());
     }
     CHECK(closes==opens && opens==prior_opens);

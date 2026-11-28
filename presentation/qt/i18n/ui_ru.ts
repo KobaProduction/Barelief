@@ -2,6 +2,9 @@
 <TS version="2.1" language="ru_RU" sourcelanguage="en_US">
   <context>
     <name>Ui</name>
+    <message><source>Compute workers</source><translation>Вычислительные потоки</translation></message>
+    <message><source>Changing compute worker count…</source><translation>Изменение числа вычислительных потоков…</translation></message>
+    <message><source>Compute worker change was rejected</source><translation>Изменение числа вычислительных потоков отклонено</translation></message>
     <message><source>Beat delay, samples</source><translation>Задержка доли, отсчёты</translation></message>
     <message><source>Time signature</source><translation>Музыкальный размер</translation></message>
     <message><source>Poll tatum events</source><translation>Опрос событий татумов</translation></message>

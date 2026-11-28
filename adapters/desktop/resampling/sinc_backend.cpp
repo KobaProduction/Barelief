@@ -37,6 +37,8 @@ private:
 };
 class SincFactory final:public dsp_kernels::ResamplerBackendFactory {
 public:
+    std::size_t execution_participants() const noexcept override {return 1;}
+    bool execution_any_worker() const noexcept override {return true;}
     std::unique_ptr<dsp_kernels::ResamplerBackend> prepare(const dsp_kernels::ResamplerConfig&) const override {return {};}
     std::unique_ptr<dsp_kernels::ResamplerBackend> prepare_window(const dsp_kernels::ResamplingWindowConfig& c) const override {
         if(c.mode!=dsp_kernels::ResamplingWindowMode::SincBestQuality)return {};

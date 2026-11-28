@@ -83,11 +83,18 @@ struct DeadlineFeed {NumericContract contract;std::vector<float> samples=std::ve
  }
 };
 inline void activate_deadline(GraphExecutor& e,const NumericProcessingGraph& graph){graph_core::PreparedExecution pending;prepare(e,graph,pending);check(e.apply(std::move(pending))==Status::ok,"deadline Apply");}
-inline void deadline_boundary(const NumericProcessingGraph& g){ GraphExecutor boundary(profile());activate_deadline(boundary,g);DeadlineFeed feed(g);DeadlineObservation out;
+inline NumericRuntimeProfile aligned_output_profile(){
+    auto result=profile();
+    // A long input is still one contiguous output window in these cases.
+    // Reserve additional bounded windows for a split or boundary marker.
+    result.max_windows_per_ingress=8;
+    return result;
+}
+inline void deadline_boundary(const NumericProcessingGraph& g){ GraphExecutor boundary(aligned_output_profile());activate_deadline(boundary,g);DeadlineFeed feed(g);DeadlineObservation out;
  feed.send(boundary,out,0,0,4800,2);feed.send(boundary,out,0,4800,1,2);feed.send(boundary,out,1,0,1,4);
  check(out.samples==1&&boundary.mixer_input_stats(20,0)->underrun_samples==0,"exact100ms boundary still matches");
 }
-inline void deadline_expiration(const NumericProcessingGraph& g){ GraphExecutor expired(profile());activate_deadline(expired,g);DeadlineFeed late(g);DeadlineObservation out;
+inline void deadline_expiration(const NumericProcessingGraph& g){ GraphExecutor expired(aligned_output_profile());activate_deadline(expired,g);DeadlineFeed late(g);DeadlineObservation out;
  late.send(expired,out,0,0,4800,2);late.send(expired,out,0,4800,2,2);late.send(expired,out,0,4802,1,2);
  check(expired.mixer_input_stats(20,0)->underrun_samples==2,"source deadline expires oldest unmatched prefix before capacity overflow");
  late.send(expired,out,1,0,2,4);check(out.calls==0,"late expired positions cannot revive");late.send(expired,out,1,2,127,4);
@@ -95,11 +102,11 @@ inline void deadline_expiration(const NumericProcessingGraph& g){ GraphExecutor 
  // New generations reset watermark; old high-water cannot expire restarted data.
  late.send(expired,out,0,0,127,2,5);late.send(expired,out,1,0,127,4,5);check(out.samples==254&&out.discontinuity,"deadline watermark resets with generation");
 }
-inline void deadline_oversized(const NumericProcessingGraph& g){ GraphExecutor oversized(profile());activate_deadline(oversized,g);DeadlineFeed big(g);DeadlineObservation out;
+inline void deadline_oversized(const NumericProcessingGraph& g){ GraphExecutor oversized(aligned_output_profile());activate_deadline(oversized,g);DeadlineFeed big(g);DeadlineObservation out;
  big.send(oversized,out,0,0,8192,2);big.send(oversized,out,1,0,8192,4);
  check(out.samples==8192&&oversized.mixer_input_stats(20,0)->dropped_samples==0&&oversized.mixer_input_stats(20,1)->dropped_samples==0,"matching oversized capture pair survives sequential lane delivery");
 }
-inline void deadline_comparison(){ auto comparison=deadline_graph(true);GraphExecutor metric(profile());activate_deadline(metric,comparison);DeadlineFeed energy(comparison);DeadlineObservation out;out.expected=0;
+inline void deadline_comparison(){ auto comparison=deadline_graph(true);GraphExecutor metric(aligned_output_profile());activate_deadline(metric,comparison);DeadlineFeed energy(comparison);DeadlineObservation out;out.expected=0;
  energy.send(metric,out,0,0,512,1);energy.send(metric,out,1,0,512,1);check(out.calls==1,"deadline Comparison baseline");
  energy.send(metric,out,0,512,4800,1);energy.send(metric,out,0,5312,1,1);check(out.unavailable==0,"Comparison exact deadline retains current value");
  energy.send(metric,out,0,5313,1,1);check(out.unavailable>0&&out.calls==1,"deadline clears stale Comparison without waiting for gap/overflow");
@@ -179,7 +186,7 @@ inline void stereo_feed(GraphExecutor& e,Feed& feed,StereoObservation& out){ std
 }
 inline void stereo_windows_and_mix(){auto g=aligned_fixture(2);
  stereo_branch(g,fft_size,0,20,0);stereo_branch(g,short_fft_size,100,1,0);stereo_branch(g,short_fft_size,400,1,1);
- GraphExecutor e(profile());graph_core::PreparedExecution pending;prepare(e,g,pending);check(e.apply(std::move(pending))==Status::ok,"paired/mixed windows Apply");Feed feed(g);StereoObservation out;
+ GraphExecutor e(aligned_output_profile());graph_core::PreparedExecution pending;prepare(e,g,pending);check(e.apply(std::move(pending))==Status::ok,"paired/mixed windows Apply");Feed feed(g);StereoObservation out;
  stereo_feed(e,feed,out);
  check(out.count[0]>0&&out.count[0]==out.count[1]&&out.mixed>0,"separate and mixed windows emitted");
  for(unsigned i=0;i<out.count[0];++i)check(out.ends[0][i]==out.ends[1][i],"each paired short FFT has identical source window end");

@@ -8,19 +8,45 @@
 #include <dsp_kernels/frequency_profile.h>
 #include <dataflow_runtime/numeric_operation.h>
 #include <dataflow_runtime/ready_tasks.h>
+#include <dataflow_runtime/execution_capability.h>
 
 namespace dataflow_runtime {
 using signal_contracts::Status;
+using graph_core::frames::IngressDelivery;
+enum class NumericAdmission {Accepted,NotAccepted,Rejected};
+struct NumericSubmission {
+    NumericAdmission admission=NumericAdmission::Rejected;
+    std::uint64_t ticket=0;
+    Status status=Status::invalid_argument;
+};
+struct SchedulerDiagnostics {
+    std::uint64_t accepted=0,not_accepted=0,rejected=0,terminal=0,failed=0,cancelled=0,stale=0,dropped_packets=0,dropped_samples=0;
+    std::size_t active_tasks=0,peak_tasks=0,task_capacity=0,active_ingress=0,peak_ingress=0,ingress_capacity=0;
+    std::size_t ready=0,finished=0,ready_capacity=0,peak_ready=0,peak_finished=0;
+    std::size_t prepared_reserved_bytes=0,active_output_leases=0,peak_output_leases=0;
+    std::size_t output_lease_capacity=0;
+    std::size_t active_publications=0,peak_publications=0,publication_capacity=0;
+    std::size_t active_workspaces=0,peak_workspaces=0,workspace_capacity=0;
+    std::size_t active_reorder=0,peak_reorder=0,reorder_capacity=0;
+    std::size_t pinned_history=0,peak_pinned_history=0,pinned_history_capacity=0;
+    std::size_t active_projections=0,peak_projections=0,projection_capacity=0;
+    std::size_t active_result_records=0,peak_result_records=0,result_record_capacity=0;
+    std::size_t waiting_result_routes=0,peak_waiting_result_routes=0;
+    std::uint64_t dispatcher_passes=0,dispatcher_candidates=0;
+};
 struct DeliveryStamp {std::uint64_t graph_revision=0,epoch=0;};
 using NodeStats=graph_core::frames::NodeStats;
 struct MixerInputStats {domain::PortId port=0;std::size_t depth=0,capacity=0;std::uint64_t dropped_samples=0,underrun_samples=0;};
-// Optional synchronous observer at the existing operation boundary. Inclusive
-// times nest and must never be summed. The caller owns bounded sample storage.
+// Kernel measurements are captured by workers into prepared bounded storage,
+// then delivered on the serialized owner after their output publications.
+// Kernel CPU sums and end-to-availability wall time are distinct measurements.
 struct NumericExecutionSample {
     domain::NodeId node=-1;
     signal_contracts::FrameStamp stamp;
     std::uint64_t self_nanoseconds=0,inclusive_nanoseconds=0;
     bool analysis_frame=false;
+    std::uint64_t causal_ticket=0;
+    signal_contracts::FrameStamp causal_frame;
 };
 // Cold serialized inspection. Identity is borrowed for the callback and can be
 // used only to deduplicate physical allocations; never serialize its address.
@@ -34,6 +60,17 @@ struct NumericBufferAllocation {
     bool owned=true;
 };
 using NumericBufferAllocationCallback=void (*)(void*,const NumericBufferAllocation&);
+// Immutable plan inventory. Strings are borrowed during inspection. Origin is
+// configured, dtype_converter, metadata_literal, or generated. A metadata
+// literal names the declared output that preparation replaced with its value.
+struct NumericPreparedStage {
+    domain::NodeId node=-1;
+    std::string_view kind;
+    std::string_view origin="configured";
+    std::optional<domain::PortIdentity> metadata_output={};
+};
+using NumericPreparedStageCallback=void (*)(void*,const NumericPreparedStage&);
+struct OwnedHistoryIngressBudget {std::size_t payload_bytes,metadata_bytes;};
 struct NumericRuntimeProfile {
     domain::ProcessingAdmissionLimits admission;
     domain::ProcessingResourceProfile resources;
@@ -63,14 +100,20 @@ struct NumericRuntimeProfile {
     void (*execution_sample)(void*,const NumericExecutionSample&) noexcept=nullptr;
     void* execution_sample_user=nullptr;
     domain::NodeId analysis_frame_node=-1;
-    // One explicitly chosen independent batch node. With no executor the
-    // same graph processes and publishes synchronously.
+    // Retained source-compatible hint; the prepared scheduler covers every node.
     domain::NodeId ready_task_node=-1;
     ReadyTaskExecutor* ready_task_executor=nullptr;
     std::size_t ready_task_slots=2;
-    std::size_t ready_task_workers=1; // Additional to the serialized graph owner.
-    bool drop_packet_on_ready_task_overload=false;
+    std::size_t ready_task_workers=1; // Maximum computing participants; owner/GUI are separate.
+    std::size_t maximum_retired_generations=2;
     domain::NodeId ready_task_trace_fft_node=-1;
+    std::size_t projection_slots=0;
+    // Optional per-port floor for retaining provider-owned History. Declared
+    // geometry and metadata may require more. Default uses the frame limits.
+    std::optional<OwnedHistoryIngressBudget> owned_history_ingress_budget={};
+    // Immutable continuation/result records per node. This is separate from
+    // the two writable workspaces of an independent invocation binding.
+    std::size_t result_slots_per_node=2;
 };
 struct NumericPortFrameView {
     std::string_view graph_id;
@@ -81,6 +124,9 @@ struct NumericPortFrameView {
     signal_contracts::DataFrameView frame;
     Status status=Status::ok;
     DeliveryStamp delivery;
+    std::uint64_t causal_ticket=0;
+    signal_contracts::FrameStamp causal_frame;
+    graph_core::frames::PublicationToken publication;
 };
 // Borrowed only during the callback. Async adapters acquire bounded owning rows
 // before returning; full History retention is a separate snapshot operation.
@@ -94,22 +140,68 @@ struct NumericHistoryRowView {
 };
 using NumericPortFrameCallback=void (*)(void*,const NumericPortFrameView&);
 using NumericHistoryCallback=void (*)(void*,const NumericHistoryRowView&);
+enum class NumericTerminal {Succeeded,NoResult,Failed,Cancelled,Stale};
+struct NumericTerminalEvent {
+    std::uint64_t ticket=0;DeliveryStamp delivery;Status status=Status::ok;
+    NumericTerminal terminal=NumericTerminal::Succeeded;
+};
+using NumericTerminalCallback=void (*)(void*,const NumericTerminalEvent&) noexcept;
+// Concrete failed invocation observed before the ingress terminal aggregates its
+// descendants. The causal frame is borrowed for the duration of the callback.
+struct NumericNodeFailure {
+    domain::NodeId node=-1;
+    std::uint64_t ingress_ticket=0,causal_ticket=0;
+    signal_contracts::FrameStamp causal_frame;
+    Status status=Status::ok;
+};
+using NumericNodeFailureCallback=void (*)(void*,const NumericNodeFailure&) noexcept;
+// A concrete input route from one scheduler invocation to another. Retained
+// state, ordering, synthesized inputs and other unobserved causes are omitted.
+struct ReadyTaskRouteTrace {
+    std::uint64_t producer_ticket=0,consumer_ticket=0,ingress_ticket=0,causal_ticket=0;
+    domain::NodeId producer_node=-1,consumer_node=-1;
+    domain::PortId producer_port=0,consumer_port=0;
+};
+using ReadyTaskRouteTraceCallback=void (*)(void*,const ReadyTaskRouteTrace&) noexcept;
 struct NumericRuntimeCallbacks {
+    // Delivered on the serialized owner. Reentrant ingress/commit returns
+    // would_block; cancellation is deferred until this delivery turn ends.
     NumericPortFrameCallback output=nullptr,sink_input=nullptr;
     NumericHistoryCallback history=nullptr;
     void* user=nullptr;
+    NumericTerminalCallback terminal=nullptr;
 };
 class PreparedGraph;
 class NumericPreparation;
 class RuntimeContext final:public graph_core::RuntimeContext {
 public:
     RuntimeContext();~RuntimeContext();
+    // Cold copies require quiescence (no accepted pending tasks). Concurrent
+    // read-side users use history()/read barriers or owning preparation leases.
     RuntimeContext(const RuntimeContext&);RuntimeContext& operator=(const RuntimeContext&);
     RuntimeContext(RuntimeContext&&) noexcept;RuntimeContext& operator=(RuntimeContext&&) noexcept;
     ReadyTaskQueue* ready_task_queue() noexcept;
+    bool has_pending_tasks() const noexcept;
+    bool has_ready_completions() const noexcept;
+    void release_read_barriers() noexcept;
+    SchedulerDiagnostics scheduler_diagnostics() const noexcept;
+    std::uint64_t mutation_revision() const noexcept;
     std::uint64_t dropped_ready_task_packets() const noexcept;
     std::uint64_t failed_ready_task_commits() const noexcept;
     Status last_ready_task_commit_error() const noexcept;
+    // Between serialized service turns only. Registration moves with this
+    // context and is not copied to clones or newly prepared contexts.
+    // Clear it before user expires.
+    void set_numeric_failure_observer(NumericNodeFailureCallback,void* user=nullptr) noexcept;
+    // Same registration lifetime as the failure observer. Register before
+    // ingress. The callback runs on the owner, may follow Start and must not
+    // reenter graph operations.
+    void set_ready_task_route_observer(ReadyTaskRouteTraceCallback,void* user=nullptr) noexcept;
+    // A token identifies its ingress only during the publication callback.
+    std::uint64_t numeric_publication_ingress(const graph_core::frames::PublicationToken&) const noexcept;
+    std::uint64_t numeric_publication_invocation(const graph_core::frames::PublicationToken&) const noexcept;
+    // Uses prepared delivery routes and resolves public output aliases.
+    bool numeric_output_depends_on(domain::PortIdentity,domain::NodeId) const noexcept;
 private:
     struct Impl;std::unique_ptr<Impl> impl_;
     friend class PreparedGraph;friend class GraphExecutor;friend class NumericPreparation;
@@ -141,6 +233,8 @@ public:
     // Borrowed History is rejected by process_numeric_ports before mutation.
     Status process_numeric_owned_ports(domain::NodeId,const signal_contracts::OwnedDataFrame&,RuntimeContext&,
         DeliveryStamp,NumericRuntimeCallbacks={},std::optional<std::uint64_t> history_ordinal={},std::shared_ptr<const void> retention_owner={},std::optional<std::uint64_t> history_filled_count={}) const noexcept;
+    Status process_numeric_owned_ports(domain::NodeId,domain::PortId,const signal_contracts::OwnedDataFrame&,RuntimeContext&,
+        DeliveryStamp,NumericRuntimeCallbacks={},std::optional<std::uint64_t> history_ordinal={},std::shared_ptr<const void> retention_owner={},std::optional<std::uint64_t> history_filled_count={}) const noexcept;
     Status process_clock(domain::NodeId,const signal_contracts::FrameStamp&,RuntimeContext&,DeliveryStamp,NumericRuntimeCallbacks={}) const noexcept;
     Status commit_ready_tasks(RuntimeContext&,DeliveryStamp,NumericRuntimeCallbacks={}) const noexcept;
     void cancel_ready_tasks(RuntimeContext&) const noexcept;
@@ -156,45 +250,108 @@ public:
     // A known-clock local History is an available empty snapshot immediately
     // after preparation/reset; padding coordinates are not observed row times.
     // An explicit unavailable producer marker remains unavailable.
-    // Borrowed immutable ring, no payload copy.
+    // One bounded endpoint read fence drains already Accepted influencing work.
+    // would_block asks the owner to service completions and retry this endpoint.
+    // A different endpoint cannot replace an active request. An expired alias
+    // returns unavailable with its committed identity and no borrowed spans.
+    // Borrowed payload/coordinates/mask remain pinned until release_read_barriers
+    // or the next serialized runtime mutation. Copy before crossing that boundary.
     Status history(domain::NodeId,std::uint16_t,const RuntimeContext&,signal_contracts::DataFrameView&,std::uint64_t* filled_count=nullptr,std::uint64_t* ordinal=nullptr) const noexcept;
     std::vector<domain::NodeId> clear_ingress(domain::NodeId,RuntimeContext&) const;
-    void reset_history(domain::NodeId,RuntimeContext&) const noexcept;
+    Status clear_ingress(domain::NodeId,RuntimeContext&,std::vector<domain::NodeId>&) const;
+    Status reset_history(domain::NodeId,RuntimeContext&) const noexcept;
     bool marker_current(domain::NodeId,const signal_contracts::FrameStamp&,const RuntimeContext&) const noexcept;
-    void rebase_local_producers(RuntimeContext&,std::uint64_t previous_epoch,std::uint64_t next_epoch,std::uint64_t generation) const noexcept;
+    Status rebase_local_producers(RuntimeContext&,std::uint64_t previous_epoch,std::uint64_t next_epoch,std::uint64_t generation) const noexcept;
     std::vector<domain::NodeId> reset_nodes() const;
     std::optional<NodeStats> node_stats(domain::NodeId,const RuntimeContext&) const noexcept;
+    std::optional<ExecutionCapability> node_execution_capability(domain::NodeId) const noexcept;
+    // Enumerates executable stages, including inserted converters. Logical
+    // aliases are resolved during preparation and do not have a stage here.
+    void inspect_numeric_stages(NumericPreparedStageCallback,void*) const;
+    NumericSubmission submit_numeric_ports(domain::NodeId,domain::PortId,const signal_contracts::DataFrameView&,
+        RuntimeContext&,DeliveryStamp,NumericRuntimeCallbacks={},IngressDelivery=IngressDelivery::Retryable) const noexcept;
     void inspect_numeric_buffers(const RuntimeContext&,NumericBufferAllocationCallback,void*) const;
     std::optional<MixerInputStats> mixer_input_stats(domain::NodeId,domain::PortId,const RuntimeContext&) const noexcept;
 private:
     struct Impl;PreparedGraph();std::unique_ptr<Impl> impl_;
-    void refresh_state(RuntimeContext&,const PreparedGraph&,const RuntimeContext&) const noexcept;
+    void refresh_state(RuntimeContext&,const PreparedGraph&,const RuntimeContext&) const;
     Status process_numeric_impl(domain::NodeId,const signal_contracts::DataFrameView&,RuntimeContext&,DeliveryStamp,
-        NumericRuntimeCallbacks,const signal_contracts::OwnedDataFrame*,std::optional<std::uint64_t>,std::shared_ptr<const void>,std::optional<std::uint64_t>,domain::PortId=0) const noexcept;
+        NumericRuntimeCallbacks,const signal_contracts::OwnedDataFrame*,std::optional<std::uint64_t>,std::shared_ptr<const void>,std::optional<std::uint64_t>,
+        domain::PortId=0,bool=true,IngressDelivery=IngressDelivery::Retryable) const noexcept;
+    Status history_impl(domain::NodeId,domain::PortId,const RuntimeContext&,signal_contracts::DataFrameView&,
+        std::uint64_t*,std::uint64_t*,bool) const noexcept;
     Status process_numeric_source(std::size_t,signal_contracts::DataFrameView&,RuntimeContext&,DeliveryStamp,
         NumericRuntimeCallbacks,const signal_contracts::OwnedDataFrame*,std::optional<std::uint64_t>,
-        std::shared_ptr<const void>&,std::optional<std::uint64_t>,domain::PortId) const noexcept;
-    Status publish_ready_task(RuntimeContext&,std::size_t,DeliveryStamp,NumericRuntimeCallbacks) const noexcept;
+        std::shared_ptr<const void>&,std::optional<std::uint64_t>,domain::PortId,bool,IngressDelivery) const noexcept;
     friend class GraphExecutor;friend class NumericPreparation;
 };
 // One executor. All control and processing calls require serialized owner access.
+// Adapters close ingress and drain terminal acknowledgements before destruction;
+// queue abandonment only protects the lifetime of a worker already picked up.
 class GraphExecutor final:public graph_core::NumericGraphPreparationPort,public graph_core::GraphRuntimePort,
     public graph_core::frames::Runtime {
 public:
     explicit GraphExecutor(NumericRuntimeProfile);
+    NumericSubmission submit_numeric_ports(domain::NodeId,domain::PortId,const signal_contracts::DataFrameView&,
+        DeliveryStamp,NumericRuntimeCallbacks={},IngressDelivery=IngressDelivery::Retryable) noexcept;
     struct PreparationBase {
         std::shared_ptr<const PreparedGraph> plan;
-        std::unique_ptr<RuntimeContext> context;
+        std::shared_ptr<RuntimeContext> context;
+        PreparationBase()=default;
+        PreparationBase(PreparationBase&&) noexcept=default;
+        PreparationBase& operator=(PreparationBase&&) noexcept=default;
+        explicit operator bool() const noexcept {return owner!=nullptr;}
+        // Captured charge for retired contexts and any pending prepared candidate.
+        [[nodiscard]] std::size_t retained_bytes() const noexcept {return retired_bytes;}
     private:
         const GraphExecutor* owner=nullptr;
         mutable std::weak_ptr<const PreparedGraph> prepared;
         mutable const graph_core::RuntimeContext* prepared_context=nullptr;
         const RuntimeContext* borrowed_context=nullptr;
+        std::shared_ptr<const RuntimeContext> context_owner;
+        std::uint64_t state_revision=0;
+        std::size_t retired_bytes=0;
+        mutable std::size_t external_retained_bytes=0;
+        bool admission_blocked=false;
         friend class GraphExecutor;
     };
+    class PreparedRefreshLease {
+    public:
+        PreparedRefreshLease()=default;
+        PreparedRefreshLease(PreparedRefreshLease&&) noexcept=default;
+        PreparedRefreshLease& operator=(PreparedRefreshLease&&) noexcept=default;
+        explicit operator bool() const noexcept {return bool(plan_) && bool(context_);}
+    private:
+        PreparationBase base_;
+        std::shared_ptr<const PreparedGraph> plan_;
+        std::shared_ptr<RuntimeContext> context_;
+        std::shared_ptr<const void> claim_;
+        const GraphExecutor* owner_=nullptr;
+        std::uint64_t generation_=0;
+        bool finished_=false;
+        friend class GraphExecutor;
+    };
+    PreparedRefreshLease pin_prepared_refresh(const graph_core::PreparedExecution&) const noexcept;
+    Status refresh_prepared_detached(PreparedRefreshLease&) const noexcept;
+    Status register_prepared_refresh(const PreparedRefreshLease&) noexcept;
+    graph_core::frames::Status refresh_platform_prepared_detached(PreparedRefreshLease&) const noexcept;
+    graph_core::frames::Status register_platform_prepared_refresh(const PreparedRefreshLease&) noexcept;
+    void discard_prepared() noexcept override;
     // Snapshot/register require serialized owner access. Detached preparation
     // only reads its owning snapshot and may run outside the processing lock.
     PreparationBase snapshot_preparation_base() const;
+    // A successful base is usable even before the first graph is applied.
+    // On failure out is empty and the status identifies the admission refusal.
+    Status snapshot_preparation_base(PreparationBase& out) const;
+    // Exclusive cold-job lease: the adapter closes ingress and drains accepted
+    // work first, then keeps this executor/context alive and unchanged until
+    // the detached job acknowledges. No state cloning occurs on the owner.
+    PreparationBase pin_preparation_base() const noexcept;
+    // Read-only cold projection: keep this owning base and admission paused,
+    // with all computing participants drained, until the owning copy finishes.
+    // This path never mutates the live scheduler's read fence or diagnostics.
+    graph_core::frames::Status pinned_history_frame(const PreparationBase&,domain::NodeId,domain::PortId,
+        graph_core::frames::View&,std::uint64_t* filled=nullptr,std::uint64_t* ordinal=nullptr) const noexcept;
     Status prepare_numeric_detached(const domain::NumericProcessingGraph&,const graph_core::NumericRuntimeLimits&,
         const PreparationBase&,graph_core::PreparedExecution&) const;
     Status prepare_resolved_detached(const graph_core::ProcessingPreparationDefinition&,const graph_core::NumericRuntimeLimits&,
@@ -214,17 +371,27 @@ public:
     Status process_numeric_ports(domain::NodeId,domain::PortId,const signal_contracts::DataFrameView&,DeliveryStamp,NumericRuntimeCallbacks={}) noexcept;
     Status process_numeric_owned_ports(domain::NodeId,const signal_contracts::OwnedDataFrame&,DeliveryStamp,NumericRuntimeCallbacks={},
         std::optional<std::uint64_t> history_ordinal={},std::shared_ptr<const void> retention_owner={},std::optional<std::uint64_t> history_filled_count={}) noexcept;
+    Status process_numeric_owned_ports(domain::NodeId,domain::PortId,const signal_contracts::OwnedDataFrame&,DeliveryStamp,NumericRuntimeCallbacks={},
+        std::optional<std::uint64_t> history_ordinal={},std::shared_ptr<const void> retention_owner={},std::optional<std::uint64_t> history_filled_count={}) noexcept;
     Status process_clock(domain::NodeId,const signal_contracts::FrameStamp&,DeliveryStamp,NumericRuntimeCallbacks={}) noexcept;
     Status commit_ready_tasks(DeliveryStamp,NumericRuntimeCallbacks={}) noexcept;
     void cancel_ready_tasks() noexcept;
     graph_core::frames::Status process_frame(domain::NodeId,domain::PortId,const graph_core::frames::View&,
         graph_core::frames::Delivery,graph_core::frames::Callbacks={}) noexcept override;
+    graph_core::frames::Status defer_projection(const graph_core::frames::ProjectionRequest&) noexcept override;
+    graph_core::frames::Submission submit_frame(domain::NodeId,domain::PortId,const graph_core::frames::View&,
+        graph_core::frames::Delivery,graph_core::frames::Callbacks={},IngressDelivery=IngressDelivery::Retryable) noexcept override;
     graph_core::frames::Status process_owned_frame(domain::NodeId,const graph_core::frames::OwnedFrame&,
+        graph_core::frames::Delivery,graph_core::frames::Callbacks={},std::optional<std::uint64_t> history_ordinal={},
+        std::shared_ptr<const void> retention_owner={},std::optional<std::uint64_t> history_filled={}) noexcept override;
+    graph_core::frames::Status process_owned_port_frame(domain::NodeId,domain::PortId,const graph_core::frames::OwnedFrame&,
         graph_core::frames::Delivery,graph_core::frames::Callbacks={},std::optional<std::uint64_t> history_ordinal={},
         std::shared_ptr<const void> retention_owner={},std::optional<std::uint64_t> history_filled={}) noexcept override;
     graph_core::frames::Status process_frame_clock(domain::NodeId,const graph_core::frames::Stamp&,
         graph_core::frames::Delivery,graph_core::frames::Callbacks={}) noexcept override;
     graph_core::frames::Status advance_missing_frame(domain::NodeId,const graph_core::frames::Stamp&,
+        graph_core::frames::Delivery,graph_core::frames::Callbacks={}) noexcept override;
+    graph_core::frames::Status advance_missing_port_frame(domain::NodeId,domain::PortId,const graph_core::frames::Stamp&,
         graph_core::frames::Delivery,graph_core::frames::Callbacks={}) noexcept override;
     graph_core::frames::Status commit_frames(graph_core::frames::Delivery,graph_core::frames::Callbacks={}) noexcept override;
     graph_core::frames::Status history_frame(domain::NodeId,domain::PortId,graph_core::frames::View&,
@@ -233,17 +400,40 @@ public:
     std::optional<NodeStats> node_stats(domain::NodeId) const noexcept;
     std::optional<MixerInputStats> mixer_input_stats(domain::NodeId,domain::PortId) const noexcept;
     bool running() const noexcept {return running_;}
+    bool has_pending_tasks() const noexcept {return context_ && context_->has_pending_tasks();}
+    bool has_ready_completions() const noexcept {return context_ && context_->has_ready_completions();}
+    void release_read_barriers() noexcept {if(context_)context_->release_read_barriers();}
+    SchedulerDiagnostics scheduler_diagnostics() const noexcept {return context_?context_->scheduler_diagnostics():SchedulerDiagnostics{};}
     const PreparedGraph* plan() const noexcept {return plan_.get();}
     const RuntimeContext* context() const noexcept {return context_.get();}
     RuntimeContext* context() noexcept {return context_.get();}
 private:
     bool retained_streams_fit(const PreparedGraph&,const RuntimeContext&) const noexcept;
+    bool retained_streams_fit(const PreparedGraph&,const RuntimeContext&,const PreparedGraph&,const RuntimeContext&) const noexcept;
+    void record_prepared(const std::shared_ptr<const PreparedGraph>&,const PreparationBase&,const graph_core::RuntimeContext*) noexcept;
+    bool refresh_before_apply(const graph_core::PreparedExecution&) noexcept;
+    void install_execution(graph_core::PreparedExecution&&) noexcept;
+    bool refresh_target_matches(const graph_core::PreparedExecution&,const std::shared_ptr<const PreparedGraph>&) const noexcept;
+    Status refresh_candidate_state(PreparedRefreshLease&) const;
     NumericRuntimeProfile numeric_profile_;
     std::shared_ptr<const PreparedGraph> plan_;
-    std::unique_ptr<RuntimeContext> context_;
+    std::shared_ptr<RuntimeContext> context_;
     std::weak_ptr<const PreparedGraph> prepared_;
     const graph_core::RuntimeContext* prepared_context_=nullptr;
     const PreparedGraph* prepared_base_plan_=nullptr;
     bool running_=false;
+    std::uint64_t prepared_state_revision_=0,prepared_generation_=0;
+    std::size_t prepared_external_retained_=0;
+    struct RetiredContext {std::weak_ptr<const RuntimeContext> context;graph_core::MemoryRequirements memory;const RuntimeContext* identity=nullptr;};
+    mutable std::vector<RetiredContext> retired_;
+    RetiredContext unregistered_;
+    std::shared_ptr<const void> refresh_gate_=std::make_shared<unsigned char>(0);
+    bool reserve_context(const std::shared_ptr<const RuntimeContext>&,graph_core::MemoryRequirements) const noexcept;
+    Status retain_prepared_context(const std::shared_ptr<RuntimeContext>&,graph_core::MemoryRequirements) noexcept;
+    Status clone_preparation_snapshot(PreparationBase&) const;
+    std::size_t retired_bytes() const noexcept;
+    bool admit_cutover(const PreparedGraph&) const noexcept;
+    bool admit_refresh(const PreparedGraph&) const noexcept;
+    bool retire_context() noexcept;
 };
 } // namespace dataflow_runtime

@@ -30,14 +30,19 @@ void require_pitch_metadata(NumericOperationPolicy& policy,const Plan& p) {
     pitch_output.excluded_unit=NumericUnit::Hertz;
     policy.meanings.push_back(std::move(pitch_output));
 }
-}
-NumericOperationPolicy policy(const Plan& p) {
-    NumericOperationPolicy out;out.mode=NumericOperationMode::ContinuingStream;out.match=NumericInputMatch::SessionSequence;
-    out.session=NumericInputSession::SharedProvenance;out.arithmetic_failure=NumericOperationFailure::PreserveState;
+void require_ports(NumericOperationPolicy& out,const Plan& p) {
     for(std::size_t i=0;i<p.input_count;++i)out.inputs.push_back({domain::PortId(i),NumericInputUse::Frame,true,ValueDomain::AnyIeee});
     out.output_values.assign(p.output_count,ValueDomain::AnyIeee);
     for(std::size_t i=0;i<p.input_count;++i)require_port(out,domain::PortDirection::Input,domain::PortId(i));
     for(std::size_t i=0;i<p.output_count;++i)require_port(out,domain::PortDirection::Output,domain::PortId(i));
+}
+}
+NumericOperationPolicy policy(const Plan& p) {
+    NumericOperationPolicy out;out.mode=NumericOperationMode::ContinuingStream;out.match=NumericInputMatch::SessionSequence;
+    out.execution=execution_capability(domain::ProcessingOperation::Transform);
+    out.execution.max_emissions=p.output_count;out.execution.max_pending_inputs=p.input_count;
+    out.session=NumericInputSession::SharedProvenance;out.arithmetic_failure=NumericOperationFailure::PreserveState;
+    require_ports(out,p);
     if(p.kind==Kind::Pitch)require_pitch_metadata(out,p);
     return out;
 }

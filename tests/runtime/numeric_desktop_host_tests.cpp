@@ -113,22 +113,29 @@ static void number_accumulator_vector_history_snapshot(bool remote) {
  for(std::uint64_t i=1;i<=6;++i)feed(*producer.local_engine(),1,i,i);
  settle();verify_selective_vector_history(observer,selected);
 }
+struct PreviewHold {
+ bool open=true;
+ static bool ready(void* user) noexcept {return static_cast<PreviewHold*>(user)->open;}
+ NumericEngine::ProjectionHooks hooks() noexcept {return {nullptr,this,{},nullptr,ready};}
+};
 static void event_preview_pending_and_reentrancy(){
- NumericEngine engine;auto g=graph("event.preview");{Replies replies(engine);replies.accepted(apply(g));}
+ PreviewHold gate;NumericEngine engine({},nullptr,{},4*1024*1024,DefaultComputeWorkers,gate.hooks());
+ auto g=graph("event.preview");{Replies replies(engine);replies.accepted(apply(g));}
  require(engine.subscribe_numeric_frames({sink(g)}),"event preview subscription");
  // A one-second deadline makes this a queued-wake test, rather than an
  // assertion that a particular platform can sustain an 8ms timer.
  engine.set_numeric_preview_cadence_hz(1);
  std::size_t calls=0;std::uint64_t latest=0;
  engine.set_numeric_frame_handler([&](const auto& f){++calls;latest=value(f);});
- feed(engine,1,1,1);QCoreApplication::processEvents();
- require(calls==1&&latest==1,"idle preview waited for a periodic timer instead of queued wake");
+ feed(engine,1,1,1);
+ require(wait([&]{return calls==1 && latest==1;},500,&engine),"idle preview waited for a periodic timer instead of queued wake");
+ gate.open=false;
  for(std::uint64_t i=2;i<=40;++i)feed(engine,1,i,i);
- QCoreApplication::processEvents();
+ await_terminal(engine,40);
  require(calls==1,"pending preview burst ignored its existing deadline");
  // Updating cadence must re-evaluate already pending work; no new ingress is
  // supplied after this call, so a lost wake cannot be hidden by another frame.
- engine.set_numeric_preview_cadence_hz(240);
+ gate.open=true;engine.set_numeric_preview_cadence_hz(240);
  require(wait([&]{return latest==40;}),"pending latest preview lost after cadence change");
  require(calls==2,"latest-only burst published intermediate scalar revisions");
 
@@ -176,14 +183,6 @@ static domain::NumericProcessingGraph slow_history_graph() {
  history.inputs=g.nodes[1].inputs;history.outputs={{0,domain::PortDirection::Output,own(h)},{1,domain::PortDirection::Output,own(count)}};
  g.nodes[1].inputs[0].contract=history.outputs[0].contract;g.nodes.push_back(std::move(history));g.edges={{0,2,0,0},{2,1,0,0}};
  return g;
-}
-static void produce_history(NumericEngine& engine,std::uint64_t epoch,std::uint64_t& sequence,
- std::stop_token stop,std::atomic_bool& bad_feed) {auto c=contract(2);PlaneLayout plane{0,{8,0}};FrameStamp stamp;stamp.producer_epoch=epoch;stamp.generation=1;
-  auto deadline=std::chrono::steady_clock::now();
-  while(!stop.stop_requested() && sequence<300){++sequence;std::array<std::uint64_t,2> values{sequence,sequence+1};stamp.sequence=stamp.source_sequence=sequence;
-   if(desktop_frame_fixture::feed(engine,0,{stamp,NumericView{&c,std::as_bytes(std::span(values)),std::span(&plane,1),{2,1}}})!=Status::ok)bad_feed=true;
-   deadline+=std::chrono::milliseconds(2);std::this_thread::sleep_until(deadline);
-  }
 }
 static domain::NumericProcessingGraph resume_graph(const domain::ProcessingAdmissionLimits& admission) {
 auto defaults=numeric_default_graph();auto history=*std::find_if(defaults.nodes.begin(),defaults.nodes.end(),[](const auto& n){return n.id==7;}),output=*std::find_if(defaults.nodes.begin(),defaults.nodes.end(),[](const auto& n){return n.id==8;});
@@ -295,7 +294,7 @@ static void owning_history_ingress(){
  require(desktop_frame_fixture::feed_owned(host,0,owned,81,arena,64)==Status::ok,"host full capacity partial occupancy ingress");
  // The engine must retain ownership after the caller's original payload changes.
  owned={};values.fill(0);DeliveredNumericFrame full;std::uint64_t ordinal=0,filled=0;
- require(desktop_frame_fixture::query(host,sink(g),full,&ordinal,&filled)==Status::ok && ordinal==81 && filled==64,"host lost explicit occupancy or ordinal");
+ require(desktop_frame_fixture::query_until_ready(host,sink(g),full,&ordinal,&filled)==Status::ok && ordinal==81 && filled==64,"host lost explicit occupancy or ordinal");
  const auto view=std::get<NumericView>(pipeline::frame_view(full.frame).payload);require(view.actual[0]==96 && view.actual[1]==2,"host padded History geometry");
  for(std::size_t row=0;row<96;++row){std::uint64_t a=0,b=0;
   require(load_element(view,{0,row,0},a)==Status::ok && load_element(view,{0,row,1},b)==Status::ok &&
@@ -309,10 +308,28 @@ static void capacity(){NumericDesktopHost host;std::set<quint64> submitted,compl
  require(wait([&]{return completed.size()==128;})&&!bad&&completed==submitted,"admitted completion lost correlation");
  const auto id=host.submit(command(EngineCommand::Snapshot));require(id&&submitted.insert(id).second,"admission did not recover after drain");require(wait([&]{return completed.size()==129;}),"recovered completion");
 }
-static void live_replies(){NumericDesktopHost host;auto first=graph("first"),last=graph("last");std::size_t count=0;bool bad=false;
- host.set_reply_handler([&](const EngineReply& r){++count;bad|=!r.accepted||!r.snapshot.processing||r.snapshot.processing.id()!="last"||r.snapshot.statuses.value("analyzer").state!=State::Running;});
- require(host.submit(apply(first))&&host.submit(apply(last))&&host.submit(command(EngineCommand::Snapshot)),"live completion submissions");
- QThread::msleep(30);require(wait([&]{return count==3;})&&!bad,"old completion rolled back newer graph or Stop");
+static bool running_last_graph(const EngineSnapshot& snapshot) {
+ return snapshot.processing&&snapshot.processing.id()=="last"&&snapshot.statuses.value("analyzer").state==State::Running;
+}
+static void live_replies(){
+ std::vector<EngineReply> completed;NumericDesktopHost host;const auto first=graph("first"),last=graph("last");
+ host.set_reply_handler([&](EngineReply reply){completed.push_back(std::move(reply));});
+ const std::set<quint64> submitted{host.submit(apply(first)),host.submit(apply(last)),host.submit(command(EngineCommand::Snapshot))};
+ require(submitted.size()==3&&!submitted.contains(0),"three distinct live completion submissions");
+ require(wait([&]{
+  const auto committed=host.local_engine()->snapshot();const auto published=host.snapshot();
+  return running_last_graph(committed)&&running_last_graph(published)&&committed.graph_revision==published.graph_revision&&committed.epoch==published.epoch;
+ },3000,nullptr,false),"coordinator commits the last running graph while owner replies are paused");
+ const auto newest=host.snapshot();
+ require(completed.empty(),"no application reply arrives before the owner event queue is drained");
+ require(wait([&]{return completed.size()>=submitted.size();}),"all pending live completions reach the owner");
+ std::set<quint64> correlated;
+ for(const auto& reply:completed){
+  require(reply.accepted&&running_last_graph(reply.snapshot)&&reply.snapshot.epoch==newest.epoch&&
+      reply.snapshot.revision==newest.revision&&reply.snapshot.graph_revision==newest.graph_revision,"old completion rolled back newer graph or Stop");
+  require(correlated.insert(reply.request_id).second,"live completion repeats a request ID");
+ }
+ require(correlated==submitted,"each submitted request has exactly one correlated newest-state reply");
 }
 static void apply_does_not_block_owner() {
  NumericDesktopHost host;const auto graph=transport_fixture::graph("asynchronous-apply");
@@ -354,10 +371,13 @@ static void lifetime(){auto host=std::make_unique<NumericDesktopHost>();auto g=g
 static void newest_and_rebind(){NumericDesktopHost host;auto g=graph();{Replies replies(host);replies.accepted(apply(g));}require(host.subscribe_numeric_frames({sink(g)}),"newest subscription");
  std::size_t calls=0;bool unavailable=false;
  host.set_numeric_frame_handler([&](const DeliveredNumericFrame& f){++calls;unavailable=f.status==Status::unavailable||(f.frame&&!pipeline::frame_view(f.frame).stamp.available);});
- for(std::uint64_t i=1;i<=32;++i)feed(*host.local_engine(),1,i,i);QThread::msleep(40);
- auto c=contract();FrameStamp stamp;stamp.sequence=33;stamp.source_sequence=33;stamp.producer_epoch=host.snapshot().epoch;stamp.generation=1;stamp.available=false;
- require(desktop_frame_fixture::feed(host,0,{stamp,NumericView{&c,{},{},{1,1}}})==Status::ok,"unavailable terminal ingress");QThread::msleep(40);
- require(wait([&]{return calls>0;})&&unavailable&&calls<=8,"bounded GUI saturation lost newest terminal unavailable");
+ for(std::uint64_t i=1;i<=32;++i)feed(*host.local_engine(),1,i,i,0,nullptr,false);
+ auto c=contract();auto stamp=feed_stamp(host.snapshot(),33);stamp.available=false;
+ const DataFrameView terminal{stamp,NumericView{&c,{},{},{1,1}}};
+ auto status=Status::would_block;
+ require(wait([&]{status=desktop_frame_fixture::feed(host,0,terminal);return status!=Status::would_block;},3000,nullptr,false) && status==Status::ok,"unavailable terminal ingress");
+ require(wait([&]{return host.local_engine()->scheduler_diagnostics()["terminal"].toString().toULongLong()>=33;},3000,nullptr,false),"unavailable terminal commits while GUI delivery is paused");
+ require(wait([&]{return unavailable;})&&calls<=8,"bounded GUI saturation lost newest terminal unavailable");
  calls=0;host.set_numeric_frame_handler([&](auto){++calls;host.set_numeric_frame_handler({});});
  feed(*host.local_engine(),1,34,34);feed(*host.local_engine(),1,35,35);QThread::msleep(40);require(wait([&]{return calls==1;}),"rebind first frame");settle();require(calls==1,"old handler continued after reentrant unset");
  std::size_t replacement=0;host.set_numeric_frame_handler([&](auto){++replacement;});feed(*host.local_engine(),1,36,36);require(wait([&]{return replacement==1;}),"replacement handler did not receive fresh frame");
@@ -417,22 +437,52 @@ static void asynchronous_snapshot_query(){
 }
 static void slow_history_preview_preserves_taps(){
  auto g=slow_history_graph();
- NumericEngine engine;{Replies replies(engine);replies.accepted(apply(g));}
+ PreviewHold gate;NumericEngine engine({},nullptr,{},4*1024*1024,DefaultComputeWorkers,gate.hooks());
+ {Replies replies(engine);replies.accepted(apply(g));}
  require(engine.subscribe_numeric_frames({sink(g)}),"slow History GUI subscription");engine.set_numeric_preview_cadence_hz(1);
- std::uint64_t sequence=0,tap_rows=0;bool bad=false,preview_overflow=false;
+ constexpr std::uint64_t sequence=161;std::uint64_t tap_rows=0;bool bad=false,preview_overflow=false;
  engine.set_numeric_history_handler([&](const auto& row){preview_overflow|=row.compact.status==Status::exhausted;});
  const auto tap=engine.subscribe_numeric_tap({sink(g)},{},[&](const auto& row){
   bad|=row.compact.status!=Status::ok;
   if(row.event==NumericHistoryEvent::Row){++tap_rows;bad|=!row.compact.frame||row.accepted_row_ordinal!=tap_rows;}
  });require(tap!=0,"slow History tap subscription");
- std::atomic_bool bad_feed{false};const auto epoch=engine.snapshot().epoch;
- std::jthread producer([&](std::stop_token stop){produce_history(engine,epoch,sequence,stop,bad_feed);});
- settle(600);producer.request_stop();producer.join();
- require(sequence>160,"slow History fixture did not exceed GUI arena capacity");
- require(wait([&]{return bad||tap_rows==sequence;}),"slow History did not drain the tap queue");
- require(!bad_feed&&!bad&&tap_rows==sequence,"slow GUI History owners starved loss-sensitive tap arena");
- engine.set_numeric_preview_cadence_hz(120);require(wait([&]{return preview_overflow;}),"slow GUI overflow lost resync marker");
+ gate.open=false;
+ for(std::uint64_t row=1;row<=sequence;++row){
+  feed(engine,2,row,row);
+  require(wait([&]{return bad||tap_rows==row;}),"gated GUI History cannot delay independent tap order");
+  require(!bad,"slow GUI History owners starved loss-sensitive tap arena");
+ }
+ require(!preview_overflow && tap_rows==sequence,"owning tap completed beyond preview capacity while GUI delivery remained gated");
+ gate.open=true;engine.set_numeric_preview_cadence_hz(120);require(wait([&]{return preview_overflow;}),"slow GUI overflow lost resync marker");
  engine.unsubscribe_numeric_tap(tap);
+}
+static void compact_history_tap_retention_isolated_from_preview() {
+ auto g=slow_history_graph();NumericEngine engine;Replies replies(engine);replies.accepted(apply(g));
+ require(engine.subscribe_numeric_frames({sink(g)}),"compact History preview selected");
+ std::array<DeliveredNumericHistoryRow,128> retained;
+ DeliveredNumericHistoryRow tap_latest,preview_latest;
+ engine.set_numeric_history_handler([&](auto row){preview_latest=std::move(row);});
+ const auto tap=engine.subscribe_numeric_tap({sink(g)},{},[&](auto row){tap_latest=std::move(row);});
+ require(tap!=0,"compact History tap selected");
+ const auto publish_row=[&](std::uint64_t ordinal){
+  feed(engine,2,ordinal,ordinal);
+  require(wait([&]{return tap_latest.accepted_row_ordinal==ordinal && preview_latest.accepted_row_ordinal==ordinal;}),
+      "both observers complete the current compact History ordinal");
+ };
+ for(std::size_t i=0;i<retained.size();++i){
+  publish_row(i+1);require(bool(tap_latest.compact.frame) && tap_latest.compact.status==SessionStatus::ok,"tap owns its next distinct pool lease");
+  retained[i]=std::move(tap_latest);
+ }
+ publish_row(129);
+ require(tap_latest.event==NumericHistoryEvent::Unavailable && tap_latest.compact.status==SessionStatus::exhausted && !tap_latest.compact.frame,
+     "full tap pool delivers an exact-ordinal loss marker without borrowed storage");
+ require(preview_latest.compact.frame && !preview_latest.compact.frame.stamp().discontinuity,"tap pool loss leaves preview contiguous");
+ require(wait([&]{return engine.snapshot().diagnostics.value("queues").toObject().value("transport_row_drops").toString().toULongLong()==1;}),
+     "tap pool loss is counted even when its marker fits the queue");
+ retained.front()={};publish_row(130);
+ require(tap_latest.compact.frame && tap_latest.compact.frame.stamp().discontinuity && preview_latest.compact.frame &&
+     !preview_latest.compact.frame.stamp().discontinuity,"tap-only recovery gap cannot escape into preview");
+ engine.unsubscribe_numeric_tap(tap);engine.set_numeric_history_handler({});
 }
 static std::pair<domain::NumericProcessingGraph,std::vector<EndpointIdentity>> fanout_graph(int count=24){auto g=graph();g.nodes.resize(1);g.edges.clear();std::vector<EndpointIdentity> selected;
  for(int i=0;i<count;++i){auto output=graph().nodes[1];output.id=100+i;g.nodes.push_back(output);g.edges.push_back({0,output.id,0,0});selected.push_back({g.graph_id,output.id,pipeline::PortDirection::Input,0});}
@@ -453,7 +503,7 @@ static void wide_host_preview_fairness(){
  auto complete=[&]{return std::all_of(seen.begin(),seen.end(),[](const auto& lane){return lane.count>=5 && lane.last>lane.first;});};
  QElapsedTimer deadline;deadline.start();std::uint64_t sequence=0;
  while(!complete() && !invalid && deadline.elapsed()<5000){
-  ++sequence;feed(host,1,sequence,sequence);
+  ++sequence;feed(host,1,sequence,sequence,0,nullptr,false);
   // GUI intentionally paused. The independent loss-sensitive peer must keep
   // advancing while the worker fills the same fixed 32 GUI owning slots.
   QElapsedTimer peerDeadline;peerDeadline.start();while(!peer.equals(sequence) && peerDeadline.elapsed()<500)QThread::msleep(1);
@@ -465,9 +515,13 @@ static void wide_host_preview_fairness(){
  require(peer.count()>=sequence,"wide GUI preview lost peer frames");host.set_numeric_frame_handler({});
  std::fprintf(stderr,"65-endpoint host fairness: five progressing frames each, rounds=%llu, paused GUI peer preserved\n",(unsigned long long)sequence);
 }
-static void local_delivery_saturation(){NumericEngine engine;auto [g,selected]=fanout_graph();{Replies replies(engine);replies.accepted(apply(g));}require(engine.subscribe_numeric_frames(selected),"core saturation selected ports");
- std::map<domain::NodeId,std::uint64_t> latest;std::set<domain::NodeId> gaps;engine.set_numeric_frame_handler([&](const auto& f){if(f.context&&f.frame&&pipeline::frame_view(f.frame).stamp.available){latest[f.context->endpoint.node]=value(f);if(pipeline::frame_view(f.frame).stamp.discontinuity)gaps.insert(f.context->endpoint.node);}});
- for(std::uint64_t i=1;i<=200;++i)feed(engine,1,i,i);
+static void local_delivery_saturation(){PreviewHold gate;NumericEngine engine({},nullptr,{},4*1024*1024,DefaultComputeWorkers,gate.hooks());
+ auto [g,selected]=fanout_graph();{Replies replies(engine);replies.accepted(apply(g));}require(engine.subscribe_numeric_frames(selected),"core saturation selected ports");
+ std::map<domain::NodeId,std::uint64_t> latest;std::set<domain::NodeId> gaps;engine.set_numeric_frame_handler([&](const auto& f){if(f.context&&f.frame&&pipeline::frame_view(f.frame).stamp.available){latest[f.context->endpoint.node]=value(f);if(f.frame.stamp().source_sequence>1 && f.frame.stamp().discontinuity)gaps.insert(f.context->endpoint.node);}});
+ feed(engine,1,1,1);require(wait([&]{return latest.size()==24;}),"establish the producer boundary before testing coalescing");
+ gate.open=false;
+ for(std::uint64_t i=2;i<=200;++i)feed(engine,1,i,i);
+ await_terminal(engine,200);gate.open=true;engine.set_numeric_preview_cadence_hz(60);
  require(wait([&]{return latest.size()==24&&std::all_of(latest.begin(),latest.end(),[](const auto& item){return item.second==200;});}),"core ordinary backlog exhausted delivery arena or lost latest ports");
  require(gaps.empty(),"GUI preview coalescing mutated signal discontinuity");
 }
@@ -479,11 +533,26 @@ static void evicted_endpoint_gap(){NumericEngine engine;auto [g,selected]=fanout
  require(wait([&]{return delivered;}),"evicted endpoint fresh delivery");require(!gap,"GUI preview eviction mutated signal discontinuity");
 }
 static void resume_ingress(std::uint64_t sequence,std::uint64_t& lastSequence,auto& values,std::uint64_t producerEpoch,std::uint64_t generation,bool discontinuity,NumericDesktopHost& producer,const NumericContract& c,const PlaneLayout& plane,const auto& frequencyBytes,bool remote) {
-lastSequence=sequence;values.fill(float(sequence));FrameStamp stamp;stamp.producer_epoch=producerEpoch;stamp.generation=generation;stamp.discontinuity=discontinuity;stamp.sequence=stamp.source_sequence=sequence;stamp.timestamp_ticks=sequence;const auto status=desktop_frame_fixture::feed(producer,1,{stamp,NumericView{&c,std::as_bytes(std::span(values)),std::span(&plane,1),{50,1},{},CoordinateView{{std::span<const std::byte>(frequencyBytes),{}}}}});if(status!=Status::ok)std::fprintf(stderr,"resume ingress remote=%d sequence=%llu producer=%llu generation=%llu discontinuity=%d status=%d\n",int(remote),(unsigned long long)sequence,(unsigned long long)producerEpoch,(unsigned long long)generation,int(discontinuity),int(status));require(status==Status::ok,"resume ingress");}
+ values.fill(float(sequence));FrameStamp stamp;stamp.producer_epoch=producerEpoch;stamp.generation=generation;
+ stamp.discontinuity=discontinuity;stamp.sequence=stamp.source_sequence=sequence;stamp.timestamp_ticks=sequence;
+ const DataFrameView frame{stamp,NumericView{&c,std::as_bytes(std::span(values)),std::span(&plane,1),{50,1},{},CoordinateView{{std::span<const std::byte>(frequencyBytes),{}}}}};
+ auto status=Status::would_block;
+ require(wait([&]{status=desktop_frame_fixture::feed(producer,1,frame);return status!=Status::would_block;},3000,nullptr,false),"resume ingress retries its exact frame while GUI is paused");
+ if(status!=Status::ok)std::fprintf(stderr,"resume ingress remote=%d sequence=%llu producer=%llu generation=%llu discontinuity=%d status=%d\n",int(remote),(unsigned long long)sequence,(unsigned long long)producerEpoch,(unsigned long long)generation,int(discontinuity),int(status));
+ require(status==Status::ok,"resume ingress");lastSequence=sequence;
+}
 
-static void resume_warm_history(const auto& process,std::uint64_t& row,DeliveredNumericFrame& full,std::uint64_t& fullOrdinal,std::uint64_t& fullFilled,bool remote) {
+static void resume_warm_history(NumericEngine& producer,const EndpointIdentity& selected,const auto& process,std::uint64_t& row,
+ DeliveredNumericFrame& full,std::uint64_t& fullOrdinal,std::uint64_t& fullFilled,bool remote) {
+ const auto published=std::make_shared<std::atomic_uint64_t>(0);
+ const auto tap=producer.subscribe_numeric_tap({selected},{},[published](const auto& value){
+  if(value.event==NumericHistoryEvent::Row)published->store(value.accepted_row_ordinal);
+ });
+ require(tap!=0,"observe committed producer History while GUI events are paused");
+ struct Unsubscribe {NumericEngine& producer;std::uint64_t tap;~Unsubscribe(){producer.unsubscribe_numeric_tap(tap);}} unsubscribe{producer,tap};
  process(1);require(wait([&]{return row==1||fullOrdinal==1;}),"resume initial delivery");full={};fullOrdinal=row=0;
- for(std::uint64_t i=2;i<=80;++i){process(i);QThread::msleep(3);}QThread::msleep(40);
+ for(std::uint64_t i=2;i<=80;++i)process(i);
+ require(wait([&]{return published->load()==80;},3000,nullptr,false),"all eighty History rows publish while GUI delivery is paused");
  require(wait([&]{return bool(full.frame)&&fullOrdinal==80;}),"GUI History overflow did not restore authoritative full snapshot");auto view=std::get<NumericView>(pipeline::frame_view(full.frame).payload);float first=0,last=0;const auto firstStatus=load_element(view,{0,0,0},first),lastStatus=load_element(view,{0,63,0},last);
  if(fullOrdinal!=80||view.actual[0]!=64||first!=17||last!=80)std::fprintf(stderr,"remote=%d full ordinal=%llu rows=%llu first=%f last=%f\n",int(remote),(unsigned long long)fullOrdinal,(unsigned long long)view.actual[0],first,last);
  require(fullOrdinal==80&&fullFilled==64&&view.actual[0]==64&&firstStatus==Status::ok&&first==17&&lastStatus==Status::ok&&last==80,"resume lost History ring rows");require(pipeline::frame_view(full.frame).stamp.producer_epoch==701,"resume changed producer");
@@ -514,31 +583,133 @@ static void resume_capacity_changes(auto& g,const NumericContract& hc,NumericDes
  resize(64);require(fullFilled==64,"shrink snapshot occupancy");
 }
 
-static void selected_port_burst(NumericDesktopHost& producer,std::uint64_t& sequence) {
-std::fprintf(stderr,"phase selected burst enter\n");for(std::uint64_t i=1;i<=20;++i)feed(*producer.local_engine(),1,++sequence,i);std::fprintf(stderr,"phase selected burst done\n");}
-static void selected_port_frame(const auto& f,auto& latest,auto& retained,auto& overflow_gaps) {
-if(f.context&&f.frame&&pipeline::frame_view(f.frame).stamp.available){latest[f.context->endpoint.node]=value(f);retained[f.context->endpoint.node]=f;if(pipeline::frame_view(f.frame).stamp.discontinuity)overflow_gaps.insert(f.context->endpoint.node);}
+struct SelectedPortFrames {
+ std::map<domain::NodeId,DeliveredNumericFrame> latest;
+ void receive(const DeliveredNumericFrame& frame){
+  if(frame.context&&frame.frame&&frame.frame.stamp().available)latest[frame.context->endpoint.node]=frame;
+ }
+ std::size_t count(std::uint64_t expected) const {
+  return std::count_if(latest.begin(),latest.end(),[&](const auto& entry){return value(entry.second)==expected;});
+ }
+ std::size_t count_sequence(std::uint64_t sequence) const {
+  return std::count_if(latest.begin(),latest.end(),[&](const auto& entry){return entry.second.frame.stamp().source_sequence==sequence;});
+ }
+ bool contiguous() const {
+  return std::none_of(latest.begin(),latest.end(),[](const auto& entry){return entry.second.frame.stamp().discontinuity;});
+ }
+};
+static void all_selected_local_ports(){
+ SelectedPortFrames frames;NumericDesktopHost host;auto [g,selected]=fanout_graph();
+ {Replies replies(host);replies.accepted(apply(g));}
+ require(host.subscribe_numeric_frames(selected),"all selected local ports subscription");
+ host.set_numeric_frame_handler([&](const DeliveredNumericFrame& f){frames.receive(f);});
+ for(std::uint64_t i=1;i<=20;++i)feed(*host.local_engine(),1,i,i);
+ require(wait([&]{return frames.count(20)==selected.size();}),"local preview lost newest selected ports");
+ feed(*host.local_engine(),1,21,21);
+ require(wait([&]{return frames.count(21)==selected.size();}),"local renderer owners exhausted receiver arena");
 }
-
-static void verify_selected_port_recovery(bool remote,NumericDesktopHost& producer,NumericDesktopHost& host,const std::map<domain::NodeId,std::uint64_t>& latest,const std::set<domain::NodeId>& overflow_gaps,std::uint64_t& sequence) {
- const auto allLatest=[&](std::uint64_t expected){return latest.size()==24&&std::all_of(latest.begin(),latest.end(),[&](const auto& entry){return entry.second==expected;});};
- if(remote){std::fprintf(stderr,"phase selected settling\n");settle(1000);require(latest.size()==24,"FIFO overload lost endpoint bindings");for(const auto& [node,last]:latest)require(last<=20,"FIFO overload fabricated future data");}
- else require(wait([&]{return allLatest(20);}),"local preview lost newest selected ports");
- std::fprintf(stderr,"phase selected fresh21 remote=%d\n",int(remote));feed(*producer.local_engine(),1,++sequence,21);require(wait([&]{return allLatest(21);}),"renderer owners exhausted receiver arena");if(remote)require(!overflow_gaps.empty(),"loss-sensitive FIFO overload omitted recovery gap");
- std::fprintf(stderr,"phase selected complete remote=%d\n",int(remote));
+struct SelectedRemotePeers {
+ SelectedPortFrames host,wire,offered;
+ bool received(std::uint64_t sequence,std::size_t endpoints) const {
+  return host.count_sequence(sequence)==endpoints&&wire.count_sequence(sequence)==endpoints;
+ }
+};
+static void settle_remote_data_bindings(NumericEngine& sender,QTimer& timer,const SelectedRemotePeers& frames,
+ std::size_t endpoints,std::uint64_t& sequence){
+ std::size_t polls=0,publication_poll=0;bool published=false;
+ QObject poll_observer;
+ QObject::connect(&timer,&QTimer::timeout,&poll_observer,[&]{++polls;});
+ feed(sender,1,++sequence,0);
+ // Let each upstream fanout finish and the server service it before probing
+ // again while DATA ACKs are pending. Keep warmup out of the FIFO pressure.
+ const auto bound=wait([&]{
+  if(frames.host.count(0)==endpoints&&frames.wire.count(0)==endpoints)return true;
+  if(!published&&frames.offered.count_sequence(sequence)==endpoints){published=true;publication_poll=polls;}
+  if(published&&polls!=publication_poll){published=false;feed(sender,1,++sequence,0);}
+  return false;
+ });
+ require(bound,"remote selected ports baseline delivery");
+ require(wait([&]{return frames.offered.count_sequence(sequence)==endpoints;}),"last warmup source fanout reached the transport");
+ const auto final_poll=polls;
+ require(wait([&]{return polls!=final_poll;}),"actual server serviced the last warmup fanout");
+ feed(sender,1,++sequence,0);
+ const auto ready=wait([&]{return frames.received(sequence,endpoints);});
+ if(!ready)std::fprintf(stderr,"final baseline sequence=%llu sender=%zu host=%zu wire=%zu polls=%zu\n",
+  (unsigned long long)sequence,frames.offered.count_sequence(sequence),frames.host.count_sequence(sequence),frames.wire.count_sequence(sequence),polls);
+ require(ready,"final baseline row drained from both bound peers");
 }
-static void all_selected_ports(bool remote){std::fprintf(stderr,"phase selected begin remote=%d\n",int(remote));NumericDesktopHost producer;auto [g,selected]=fanout_graph();
- {Replies replies(producer);replies.accepted(apply(g));}std::unique_ptr<NumericDesktopHost> receiver;
- if(remote){require(producer.listen(QHostAddress::LocalHost,0),"selected ports actual server");receiver=std::make_unique<NumericDesktopHost>(AudioSourceFactory{},"127.0.0.1",producer.server_port());receiver->connect_remote();require(wait([&]{return receiver->snapshot().graph_revision==producer.snapshot().graph_revision;}),"selected ports remote connected");}
- auto& host=remote?*receiver:producer;require(host.subscribe_numeric_frames(selected),"all selected ports subscription");
- std::map<domain::NodeId,std::uint64_t> latest;std::set<domain::NodeId> overflow_gaps;std::map<domain::NodeId,DeliveredNumericFrame> rendererOwners;host.set_numeric_frame_handler([&](const DeliveredNumericFrame& f){selected_port_frame(f,latest,rendererOwners,overflow_gaps);});
- std::uint64_t sequence=0;
- // CONTROL State is not DATA subscription readiness. Establish every real
- // owning callback before pausing the GUI, without any extra observer tap.
- if(remote&&!wait([&]{feed(*producer.local_engine(),1,++sequence,0);return latest.size()==24;})){
-  const auto state=host.snapshot();std::fprintf(stderr,"remote baseline observed=%zu epoch=%llu revision=%llu analyzer=%d warning=%s\n",latest.size(),(unsigned long long)state.epoch,(unsigned long long)state.graph_revision,int(state.statuses.value("analyzer").state),host.network_warning().toUtf8().constData());for(const auto& [node,last]:latest)std::fprintf(stderr,"node=%u value=%llu\n",unsigned(node),(unsigned long long)last);throw std::runtime_error("remote selected ports baseline delivery");}
- std::fprintf(stderr,"phase selected baseline remote=%d\n",int(remote));overflow_gaps.clear();auto burst=[&]{selected_port_burst(producer,sequence);};if(remote)require(QMetaObject::invokeMethod(producer.local_engine(),burst,Qt::BlockingQueuedConnection),"bounded worker burst admission");else burst();QThread::msleep(40);
- verify_selected_port_recovery(remote,producer,host,latest,overflow_gaps,sequence);
+static void require_selected_recovery(const SelectedPortFrames& prefix,const SelectedPortFrames& recovered,
+ std::uint64_t sequence){
+ for(const auto& [node,old]:prefix.latest){
+  const auto before=value(old);
+  const auto after=recovered.latest.at(node).frame.stamp();
+  require((before==1||before==2)&&!old.frame.stamp().discontinuity,"retained FIFO prefix changed or carried a premature gap");
+  require(after.source_sequence==sequence&&after.discontinuity==(before==1),"FIFO recovery gap did not match exact overflowed endpoint");
+ }
+}
+struct WireFifoReceipt {
+ std::vector<std::pair<EndpointIdentity,std::uint64_t>> events;
+ void record(const DeliveredNumericFrame& frame){
+  if(!frame.context||!frame.frame||!frame.frame.stamp().available)return;
+  const auto number=value(frame);
+  if(number==1||number==2)events.emplace_back(frame.context->endpoint,frame.frame.stamp().source_sequence);
+ }
+};
+static void stage_selected_wire_burst(NumericEngine& sender,QTimer& timer,const SelectedPortFrames& offered,
+ std::size_t endpoints,std::uint64_t& sequence){
+ timer.stop();
+ for(std::uint64_t i=1;i<=2;++i){
+  feed(sender,1,++sequence,i);
+  require(wait([&]{return offered.count(i)==endpoints;}),"each accepted fanout reaches the sender tap while wire transmission is held");
+  require(offered.contiguous(),"test pressure must overflow the wire FIFO after the upstream sender tap");
+ }
+}
+static void verify_selected_wire_recovery(NumericEngine& sender,const SelectedRemotePeers& frames,
+ const WireFifoReceipt& wire_prefix,std::size_t endpoints,std::size_t fifo_capacity,std::uint64_t& sequence){
+ const auto pinned_prefix=frames.host;const auto wire_pinned_prefix=frames.wire;
+ feed(sender,1,++sequence,21);
+ require(wait([&]{return frames.host.count(21)==endpoints&&frames.wire.count(21)==endpoints;}),"renderer owners exhausted receiver arena");
+ require_selected_recovery(pinned_prefix,frames.host,sequence);
+ require_selected_recovery(wire_pinned_prefix,frames.wire,sequence);
+ feed(sender,1,++sequence,22);
+ require(wait([&]{return frames.host.count(22)==endpoints;})&&frames.host.contiguous(),"wire recovery gap repeated after it was delivered");
+ require(wait([&]{return frames.wire.count(22)==endpoints;})&&frames.wire.contiguous()&&
+  wire_prefix.events.size()==fifo_capacity,"unexpected extra prefix delivery or repeated wire recovery gap");
+}
+static void all_selected_remote_ports(){
+ constexpr std::size_t ordinary_fifo_capacity=32;
+ SelectedRemotePeers frames;WireFifoReceipt wire_prefix,sender_order;
+ auto [g,selected]=fanout_graph();NumericEngine sender;
+ {Replies replies(sender);replies.accepted(apply(g));}
+ NumericControlServer server(sender);require(server.listen(QHostAddress::LocalHost,0),"selected ports actual server");
+ NumericDesktopHost receiver(AudioSourceFactory{},"127.0.0.1",server.port());receiver.connect_remote();
+ require(receiver.subscribe_numeric_frames(selected),"all selected remote ports subscription");
+ receiver.set_numeric_frame_handler([&](const auto& frame){frames.host.receive(frame);});
+ // Both peers have the same actual wire selection. The direct peer records its
+ // full wire FIFO before host preview coalescing can replace an endpoint's row.
+ NumericRemoteEndpoint wire_peer("127.0.0.1",server.port());wire_peer.connect_remote();
+ require(wire_peer.subscribe_numeric_frames(selected),"direct receipt peer selected ports");
+ wire_peer.set_numeric_frame_handler([&](const auto& frame){frames.wire.receive(frame);wire_prefix.record(frame);});
+ const auto revision=sender.snapshot().graph_revision;
+ require(wait([&]{return receiver.snapshot().graph_revision==revision&&wire_peer.snapshot().graph_revision==revision;}),"selected ports remote connected");
+ const auto tap=sender.subscribe_numeric_tap(selected,[&](const auto& frame){frames.offered.receive(frame);sender_order.record(frame);},{});
+ require(tap!=0,"sender delivery tap witnesses every publication before wire loss");
+ auto* timer=server.findChild<QTimer*>(QString{},Qt::FindDirectChildrenOnly);
+ require(timer&&timer->isActive(),"actual server transmit timer");
+ std::uint64_t sequence=0;settle_remote_data_bindings(sender,*timer,frames,selected.size(),sequence);
+ stage_selected_wire_burst(sender,*timer,frames.offered,selected.size(),sequence);
+ require(frames.host.count(0)==selected.size(),"held wire transmitted before the FIFO filled");
+ require(wire_prefix.events.empty()&&sender_order.events.size()==2*selected.size(),"both complete source batches reached the paused wire");
+ timer->start();
+ const auto second_admitted=ordinary_fifo_capacity-selected.size();
+ const auto prefix_ready=wait([&]{return frames.host.count(1)==selected.size()-second_admitted&&frames.host.count(2)==second_admitted;});
+ if(!prefix_ready)std::fprintf(stderr,"wire FIFO first=%zu second=%zu expected capacity=%zu\n",
+  frames.host.count(1),frames.host.count(2),ordinary_fifo_capacity);
+ require(prefix_ready,"wire FIFO did not preserve the exact bounded prefix");
+ require(wait([&]{return wire_prefix.events.size()>=ordinary_fifo_capacity;})&&
+  std::ranges::equal(wire_prefix.events,std::span(sender_order.events).first(ordinary_fifo_capacity)),"wire must deliver all 24 first frames and exactly the next eight in sender order");
+ verify_selected_wire_recovery(sender,frames,wire_prefix,selected.size(),ordinary_fifo_capacity,sequence);
+ sender.unsubscribe_numeric_tap(tap);
 }
 static void all_selected_cold_matrices(){
  auto g=matrix_query_graph();auto sink_node=g.nodes[1];g.nodes.resize(1);g.edges.clear();std::vector<EndpointIdentity> selected;
@@ -563,7 +734,7 @@ static void history_resume(bool remote){NumericDesktopHost producer;
  std::array<std::byte,50*8> frequencyBytes{};
  for(std::size_t band=0;band<50;++band){const auto bits=std::bit_cast<std::uint64_t>(double(band+1)*100.);for(std::size_t byte=0;byte<8;++byte)frequencyBytes[band*8+byte]=std::byte((bits>>(byte*8))&255);}
  std::array<float,50> values{};PlaneLayout plane{0,{4,0}};auto process=[&](std::uint64_t sequence){resume_ingress(sequence,lastSequence,values,producerEpoch,generation,discontinuity,producer,c,plane,frequencyBytes,remote);};
- resume_warm_history(process,row,full,fullOrdinal,fullFilled,remote);
+ resume_warm_history(*producer.local_engine(),selected,process,row,full,fullOrdinal,fullFilled,remote);
  resume_capacity_changes(g,hc,producer,host,selected,full,fullOrdinal,fullFilled);
  resume_provider_boundaries(host,full,fullOrdinal,fullFilled,row,compactStamp,generation,producerEpoch,discontinuity,lastSequence,process);
 
@@ -654,17 +825,18 @@ static void delivery_resources() {
  desktop_prepare_ignores_durable_metadata();
  capacity();
  local_delivery_saturation();
- all_selected_ports(false);
+ all_selected_local_ports();
 }
 
 static void local_history() {
  slow_history_preview_preserves_taps();
+ compact_history_tap_retention_isolated_from_preview();
  owning_history_ingress();
  history_resume(false);
 }
 
 static void remote_delivery() {
- all_selected_ports(true);
+ all_selected_remote_ports();
  active_remote_rebind();
 }
 

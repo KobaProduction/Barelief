@@ -7,6 +7,7 @@ class QCommandLineParser;
 struct WholeInputArguments {
     QString preset,input,output;
     std::size_t packet_samples=4096;
+    unsigned compute_workers=4;
 };
 void add_whole_input_options(QCommandLineParser&);
 WholeInputArguments whole_input_arguments(const QCommandLineParser&);

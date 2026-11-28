@@ -12,15 +12,16 @@ class NumericEngine;
 // belong to a worker event loop; GUI notifications use bounded owning mailboxes.
 class NumericDesktopHost final:public QObject,public EnginePort {
 public:
- using LocalEngineFactory=std::unique_ptr<NumericEngine> (*)(AudioSourceFactory);
+ using LocalEngineFactory=std::unique_ptr<NumericEngine> (*)(AudioSourceFactory,unsigned);
  explicit NumericDesktopHost(AudioSourceFactory={},QString host={},quint16 port=8213,
      std::optional<desktop::SerialEndpoint> serial={},QObject* parent=nullptr,
-     LocalEngineFactory local_engine_factory=nullptr);
+     LocalEngineFactory local_engine_factory=nullptr,unsigned compute_workers=DefaultComputeWorkers);
  ~NumericDesktopHost() override;
  NumericEngine* local_engine() const;
  // Zero refuses admission before dispatch when all128 completion slots are
  // outstanding. Every admitted nonzero request keeps its correlated reply.
  quint64 submit(EngineCommand) override;
+ quint64 request_compute_workers(unsigned,std::function<void(const EngineReply&)>);
  void set_snapshot_handler(std::function<void(EngineSnapshot)>) override;
  void set_reply_handler(std::function<void(EngineReply)>) override;
  EngineSnapshot snapshot()const override;
@@ -42,14 +43,15 @@ public:
  void disconnect_registry();
  void set_registry_capabilities(QJsonObject);
  void set_registry_identity(QUuid);
- graph_core::frames::Status feed_frame(std::int32_t,const graph_core::frames::View&);
+ graph_core::frames::Status feed_frame(std::int32_t,const graph_core::frames::View&,std::uint16_t port=0);
  graph_core::frames::Status feed_owned_frame(std::int32_t,const graph_core::frames::OwnedFrame&,
-     std::optional<std::uint64_t> ordinal={},std::shared_ptr<const void> owner={},std::optional<std::uint64_t> filled_count={});
+     std::optional<std::uint64_t> ordinal={},std::shared_ptr<const void> owner={},std::optional<std::uint64_t> filled_count={},std::uint16_t port=0);
  SessionStatus query_numeric(const EndpointIdentity&,DeliveredNumericFrame&,std::uint64_t* ordinal=nullptr,std::uint64_t* filled_count=nullptr);
  bool listen(QHostAddress,quint16,bool allow_mutations=true);
  quint16 server_port()const;
  void close_server();
  QJsonObject routing_diagnostics()const;
+ QJsonObject control_diagnostics()const;
 private:
  struct Impl;std::unique_ptr<Impl> impl_;
 };

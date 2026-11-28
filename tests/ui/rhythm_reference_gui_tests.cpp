@@ -3,7 +3,7 @@
 #include "editor_ui_test_fixture.h"
 #include <rhythm_graph_adapters/essentia_ports.h>
 #include "isolated_gui_platform.h"
-#include "../support/synthetic_capture.h"
+#include "rhythm_capture_fixture.h"
 #include <core_app/core_application.h>
 #include <control/numeric_desktop_host.h>
 #include <pipeline/numeric_engine.h>
@@ -104,6 +104,7 @@ bool wait_for_outputs(pipeline::NumericEngine& engine,const std::string& graph,
     const bool published=editor_ui_test_fixture::wait_until([&]{return seen->load()==complete;},16000);
     engine.unsubscribe_numeric_tap(token);
     if(!published)std::fprintf(stderr,"Observed output mask %u, expected %u\n",seen->load(),complete);
+    if(!published)rhythm_capture_fixture::report_delivery(engine);
     return published;
 }
 
@@ -153,7 +154,9 @@ int main() {
         char name[]="rhythm_reference_gui_tests",option[]="--config";
         char* argv[]={name,option,path.data(),nullptr};
         int argc=3;
-        CoreApplication app(argc,argv,test_fixture::synthetic_capture_factory(true));
+        const auto capture=std::make_shared<std::atomic<pipeline::NumericEngine*>>(nullptr);
+        CoreApplication app(argc,argv,rhythm_capture_fixture::factory(capture));
+        auto& host=dynamic_cast<pipeline::NumericDesktopHost&>(app.presenter().client());capture->store(host.local_engine());
         require(test_fixture::isolated_gui_platform(),"Expected offscreen Qt platform");
         run_presets(app);
         return 0;

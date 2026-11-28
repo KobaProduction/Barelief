@@ -35,6 +35,7 @@ struct ContentLineage {
     std::vector<ContentContribution> inputs;
 };
 struct PlanNode {
+    ExecutionCapability execution;
     struct ScalarInput {DataContract contract;std::size_t parent=absent,clock=absent;PortId port=0,parent_port=0;bool clock_known=false;};
     struct EndpointPlan {
         std::vector<ScalarInput> inputs;std::array<std::size_t,3> indices{};std::vector<double> weights;double weight_scale=0;

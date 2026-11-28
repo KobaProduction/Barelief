@@ -76,8 +76,8 @@ static void fast_ingress_reserves_fifo_space_for_late_endpoint() {
         else {++fast;if(value(frame)==130)gap=pipeline::frame_view(frame.frame).stamp.discontinuity;}
     },{});
     require(token!=0,"subscribe bounded two-endpoint FIFO");
-    for(std::uint64_t sequence=1;sequence<=129;++sequence)feed(engine,1,sequence,sequence);
-    feed(engine,1,1,2001,2);
+    for(std::uint64_t sequence=1;sequence<=129;++sequence)feed(engine,1,sequence,sequence,0,&engine);
+    feed(engine,1,1,2001,2,&engine);await_terminal(engine,130,&engine);
     require(wait([&]{return late==1&&fast==32;}),"fast ingress starved the late endpoint");
     feed(engine,1,130,130);
     require(wait([&]{return fast==33;})&&gap,"fair FIFO overflow must retain discontinuity");
@@ -94,7 +94,8 @@ static void changed_tap_has_retention_space() {
         if(frame.frame && frame.context->endpoint.node==3)selected+=value(frame)==2001;
     },{});
     require(token!=0,"subscribe retention pressure fixture");
-    for(std::uint64_t sequence=1;sequence<=129;++sequence)feed(engine,1,sequence,sequence);
+    for(std::uint64_t sequence=1;sequence<=129;++sequence)feed(engine,1,sequence,sequence,0,&engine);
+    await_terminal(engine,129,&engine);
     engine.update_numeric_tap(token,{{g.graph_id,3,pipeline::PortDirection::Input,0}});
     feed(engine,1,1,2001,2);
     require(wait([&]{return selected==1;})&&!retention_error,"tap change exhausted the entire shared delivery pool");
@@ -116,6 +117,7 @@ static void queried_matrix_survives_full_fifo() {
         data.fill(sequence);const auto stamp=feed_stamp(engine.snapshot(),sequence);
         const NumericView input{&c,std::as_bytes(std::span(data)),std::span(&plane,1),{2,2}};
         require(desktop_frame_fixture::feed(engine,0,{stamp,input})==Status::ok,"feed matrix without draining observation FIFO");
+        await_terminal(engine,sequence,&engine);
         require(desktop_frame_fixture::query(engine,endpoint,latest)==Status::ok && latest.frame && pipeline::frame_view(latest.frame).stamp.source_sequence==sequence,"backpressured FIFO erased the latest matrix snapshot");
         std::uint64_t sample=0;
         require(load_element(std::get<NumericView>(pipeline::frame_view(latest.frame).payload),{0,1,1},sample)==Status::ok && sample==sequence,"matrix query returned stale samples under FIFO pressure");

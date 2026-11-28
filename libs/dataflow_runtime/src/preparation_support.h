@@ -6,6 +6,7 @@ bool numeric_add(std::size_t&,std::size_t) noexcept;
 bool numeric_mul(std::size_t,std::size_t,std::size_t&) noexcept;
 const ProcessingPort* numeric_port(std::span<const ProcessingPort>,PortId) noexcept;
 bool numeric_geometry(const NumericContract&,std::size_t&,std::size_t&,std::size_t&,std::array<std::size_t,2>&) noexcept;
+bool owned_history_ingress_budget(const NumericContract&,const NumericRuntimeProfile&,OwnedHistoryIngressBudget&) noexcept;
 NumericContract constant_literal_contract(const NumericContract&,DType) noexcept;
 bool zero_bytes(const NumericContract&) noexcept;
 inline std::size_t shared_silence_capacity(const NumericRuntimeProfile& profile) noexcept {

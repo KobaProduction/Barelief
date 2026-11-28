@@ -11,13 +11,15 @@ using namespace remote_numeric;
 struct NumericControlServer::Impl {
     struct Peer;
     NumericControlServer& owner;NumericEngine& engine;QTcpServer listener;QTimer timer;Clock clock;
+    const std::uint64_t query_timeout_ms=desktop_session_config().timeout_ms;
     graph_core::ProcessingCapabilities profile;
     domain::NumericProcessingGraph graph;EngineSnapshot state;
     std::shared_ptr<CapabilitySnapshot> capabilities;
     std::vector<std::unique_ptr<Peer>> peers;
     std::uint64_t tap=0,next_client=0x100000000ULL,stop_generation=0,last_stop_revision=0;bool mutable_clients=true,pumping=false;
     QString error;
-    Impl(NumericControlServer& q,NumericEngine& e):owner(q),engine(e),profile(e.capabilities()) {
+    std::uint64_t ingress_received=0,ingress_accepted=0,ingress_rejected=0,ingress_dropped=0,retirement_accepted=0,retirement_superseded=0;
+    Impl(NumericControlServer& q,NumericEngine& e):owner(q),engine(e),timer(&q),profile(e.capabilities()) {
         timer.setInterval(5);QObject::connect(&timer,&QTimer::timeout,&owner,[this]{pump();});
         QObject::connect(&listener,&QTcpServer::newConnection,&owner,[this]{accept();});
         tap=engine.subscribe_numeric_tap({EndpointIdentity{"",-1,pipeline::PortDirection::Output,0}},[this](DeliveredNumericFrame f){deliver(Queued{std::move(f)});},
@@ -54,14 +56,51 @@ struct NumericControlServer::Impl {
         std::unique_ptr<nc::Session> control;
         CodecStorage codec;std::shared_ptr<Arena> arena=std::make_shared<Arena>(nd::desktop_limits().frame);
         std::deque<Binding> bindings;std::deque<std::uint32_t> acknowledgements;
-        struct Ingress {domain::NodeId node;DeliveredNumericFrame frame;std::optional<std::uint64_t> history_ordinal;std::uint64_t filled_count=0;};
+        struct Ingress {domain::NodeId node;domain::PortId port;DeliveredNumericFrame frame;std::optional<std::uint64_t> history_ordinal;std::uint64_t filled_count=0;};
         std::deque<Queued> outbound;std::deque<Ingress> inbound;
-        std::deque<std::pair<EndpointIdentity,std::uint64_t>> queries;
+        NumericEngine::ExternalIngressHead inbound_head,retirement_head;
+        struct InputState {std::shared_ptr<const NumericDeliveryContext> context;frames::Stamp stamp;std::string stream;std::uint64_t receipt=0;};
+        std::map<EndpointIdentity,InputState> accepted_inputs;
+        bool retiring_inputs=false;
+        struct Query {EndpointIdentity endpoint;NumericEngine::QueryIdentity identity;std::uint64_t received_at;};
+        std::deque<Query> queries;
         std::uint64_t revision=0,stop=0,sequence=0,received_sequence=0,reply_check=0,selection_generation=0;
         DeliveryLosses outbound_losses,inbound_losses;
         bool failed=false,gap=false,writable=true;
         Peer(Impl& s):server(s),capabilities(s.capabilities),revision(s.state.graph_revision),stop(s.stop_generation) {}
-        ~Peer(){if(reply_check)server.engine.unregister_control_reply_check(reply_check);}
+        ~Peer(){
+            server.engine.release_external_head(inbound_head);server.engine.release_external_head(retirement_head);
+            clear_queries();if(reply_check)server.engine.unregister_control_reply_check(reply_check);
+        }
+        void remember_input(const Ingress& value) {
+            InputState input;input.context=value.frame.context;input.stamp=FrameLeaseAccess::lease(value.frame.frame).view().stamp;
+            if(!input.stamp.available){accepted_inputs.erase(input.context->endpoint);return;}
+            input.stream=input.stamp.stream_id;input.stamp.stream_id={};input.receipt=inbound_head.accepted_receipt();
+            accepted_inputs[input.context->endpoint]=std::move(input);
+        }
+        bool retirement_eligible() const {return retiring_inputs || (failed && inbound.empty());}
+        void reserve_retirement_head() {
+            if(!retirement_eligible() || accepted_inputs.empty())return;
+            const auto& endpoint=accepted_inputs.begin()->first;
+            server.engine.reserve_external_head(retirement_head,endpoint.node,endpoint.port);
+        }
+        frames::Status retire_input(InputState& input) {
+            auto marker=input.stamp;marker.stream_id=input.stream;
+            const auto& endpoint=input.context->endpoint;
+            reserve_retirement_head();
+            return server.engine.mark_external_unavailable(endpoint.node,endpoint.port,marker,&retirement_head,input.receipt);
+        }
+        void retire_inputs() {
+            while(!accepted_inputs.empty()){
+                auto input=accepted_inputs.begin();const auto status=retire_input(input->second);
+                if(status==frames::Status::would_block || status==frames::Status::exhausted)return;
+                server.engine.release_external_head(retirement_head);
+                if(status==frames::Status::ok)++server.retirement_accepted;
+                else if(status==frames::Status::unavailable)++server.retirement_superseded;
+                else server.error=QStringLiteral("Input retirement refused (%1)").arg(int(status));
+                accepted_inputs.erase(input);
+            }
+        }
         void initialize(graph_core::ProcessingControlService& service,bool writable) {
             reply_check=server.engine.register_control_reply_check([pinned=capabilities,limits=control_limits(frames::frame_limits(server.profile.numeric->runtime.admission))](const domain::NumericProcessingGraph& graph){
                 return bool(nc::reply_envelope_fits(graph,limits,pinned->value));
@@ -81,8 +120,26 @@ struct NumericControlServer::Impl {
             config.codec_limits=control_limits(frames::frame_limits(server.profile.numeric->runtime.admission));config.runtime_preflights_reply_envelope=true;
             return config;
         }
+        bool reserve_inbound_head() {
+            if(inbound.empty() || retiring_inputs)return false;
+            const auto& head=inbound.front();
+            if(server.prior_retirement_pending(*this,head.frame.context->endpoint)){
+                server.engine.release_external_head(inbound_head);return false;
+            }
+            server.engine.reserve_external_head(inbound_head,head.node,head.port);
+            return true;
+        }
+        void clear_inbound() {
+            server.engine.release_external_head(inbound_head);server.ingress_dropped+=inbound.size();inbound.clear();inbound_losses.clear();
+        }
+        void cancel_front_query() {
+            if(queries.empty())return;
+            server.engine.cancel_numeric_queries(queries.front().identity);queries.pop_front();
+        }
+        void clear_queries() {cancel_front_query();queries.clear();}
         void fence() {
-            bindings.clear();acknowledgements.clear();outbound.clear();outbound_losses.clear();inbound.clear();inbound_losses.clear();queries.clear();codec.reset();gap=false;
+            retiring_inputs=!accepted_inputs.empty();clear_inbound();
+            bindings.clear();acknowledgements.clear();outbound.clear();outbound_losses.clear();clear_queries();codec.reset();gap=false;
             if(control)control->discard_outbound_data();
         }
         graph_core::ByteTransport& transport(){return serial?static_cast<graph_core::ByteTransport&>(*serial):*tcp;}
@@ -91,7 +148,8 @@ struct NumericControlServer::Impl {
             if(!control)return;
             if(revision!=server.state.graph_revision) {fence();revision=server.state.graph_revision;}
             if(stop!=server.stop_generation) {
-                outbound.clear();outbound_losses.clear();inbound.clear();inbound_losses.clear();queries.clear();codec.reset();control->discard_outbound_data();stop=server.stop_generation;
+                retiring_inputs=!accepted_inputs.empty();clear_inbound();
+                outbound.clear();outbound_losses.clear();clear_queries();codec.reset();control->discard_outbound_data();stop=server.stop_generation;
             }
             // Established session capabilities stay pinned; its registered reply check
             // admits every new graph against this snapshot. New peers use fresh capabilities.
@@ -132,8 +190,9 @@ struct NumericControlServer::Impl {
             server.update_demand();
         }
         void retire_selection(std::uint64_t generation) {
+            retiring_inputs=!accepted_inputs.empty();clear_inbound();
             bindings.clear();acknowledgements.clear();outbound.clear();outbound_losses.clear();
-            inbound.clear();inbound_losses.clear();queries.clear();gap=false;selection_generation=generation;
+            clear_queries();gap=false;selection_generation=generation;
         }
         void complete_subscription(const nd::Message& m,const EndpointIdentity& e,const domain::ProcessingPort& port) {
             Binding b;if(make_binding(e,port.contract,std::uint32_t(m.delivery.request),arena,b)!=Status::ok||
@@ -172,23 +231,35 @@ struct NumericControlServer::Impl {
             if(m.kind==nd::Kind::Query&&m.delivery.request&&m.delivery.delivery_sequence>received_sequence&&
                h&&snapshot_shape(*h)&&
                frames::same_contract(m.contract,frames::describe(b.wire_owner))&&queries.size()<QueueSize) {
-                queries.emplace_back(e,m.delivery.request);received_sequence=m.delivery.delivery_sequence;
+                queries.push_back({e,{control->identity(),m.delivery.request},server.clock.now_ms()});received_sequence=m.delivery.delivery_sequence;
             }
         }
         void receive_input(nd::Message& m,const EndpointIdentity& e,const Binding& b) {
             if(!writable)return;
             if(!m.delivery.delivery_sequence||m.delivery.delivery_sequence<=received_sequence)return;
-            if(inbound.size()>=QueueSize){inbound_losses.insert(e);received_sequence=m.delivery.delivery_sequence;return;}
-            const auto n=std::find_if(server.graph.nodes.begin(),server.graph.nodes.end(),[&](const auto& n){return n.id==e.node;});
-            if(n==server.graph.nodes.end()||n->kind!="NetworkInput"||e.direction!=pipeline::PortDirection::Output||e.port!=domain::processing_output)return;
+            if(inbound.size()>=QueueSize){reject_full_ingress(e,m.delivery.delivery_sequence);return;}
+            if(!network_input(e))return;
             if(!retain_input(m,e,b))return;
+            reserve_inbound_head();
+            ++server.ingress_received;
             received_sequence=m.delivery.delivery_sequence;
+        }
+        void reject_full_ingress(const EndpointIdentity& endpoint,std::uint64_t sequence) {
+            ++server.ingress_dropped;
+            inbound_losses.insert(endpoint);
+            received_sequence=sequence;
+        }
+        bool network_input(const EndpointIdentity& endpoint) const {
+            if(endpoint.direction!=pipeline::PortDirection::Output)return false;
+            const auto& nodes=server.graph.nodes;
+            const auto node=std::find_if(nodes.begin(),nodes.end(),[&](const auto& n){return n.id==endpoint.node;});
+            return node!=nodes.end() && node->kind=="NetworkInput";
         }
         bool retain_input_snapshot(nd::Message& m,const EndpointIdentity& e,const Binding& b) {
                 if(!m.delivery.request)return false;
                 DeliveredNumericFrame retained;if(retain_snapshot(m,b,codec,arena,retained)!=Status::ok||!retained.frame)return false;
                 if(inbound_losses.erase(e))retained.frame=retained.frame.with_discontinuity();
-                inbound.push_back({e.node,std::move(retained),m.history.ordinal,m.history.filled});
+                inbound.push_back({e.node,e.port,std::move(retained),m.history.ordinal,m.history.filled});
             return true;
         }
         bool retain_input_frame(nd::Message& m,const EndpointIdentity& e,const Binding& b) {
@@ -196,7 +267,7 @@ struct NumericControlServer::Impl {
                 Queued retained;if(retain_delivery(m,b,codec,arena,retained)!=Status::ok)return false;
                 auto* frame=std::get_if<DeliveredNumericFrame>(&retained);if(!frame||!frame->frame){inbound_losses.insert(e);return false;}
                 if(inbound_losses.erase(e))frame->frame=frame->frame.with_discontinuity();
-                inbound.push_back({e.node,*frame,{}});
+                inbound.push_back({e.node,e.port,*frame,{}});
             return true;
         }
         bool retain_input(nd::Message& m,const EndpointIdentity& e,const Binding& b) {
@@ -229,14 +300,21 @@ struct NumericControlServer::Impl {
             if(codec.encode(m,nd::AckId)!=Status::ok)failed=true;else codec.flush(*control);
         }
         void transmit_query() {
-            auto query=std::move(queries.front());queries.pop_front();
-            auto b=std::find_if(bindings.begin(),bindings.end(),[&](const auto& b){return b.context->endpoint==query.first;});
-            if(b==bindings.end())return;
+            const auto& query=queries.front();
+            auto b=std::find_if(bindings.begin(),bindings.end(),[&](const auto& b){return b.context->endpoint==query.endpoint;});
+            if(b==bindings.end() || server.clock.now_ms()-query.received_at>=server.query_timeout_ms){cancel_front_query();return;}
             DeliveredNumericFrame snapshot;std::uint64_t ordinal=0,filled_count=0;bool explicit_history=false;
-            const auto status=server.engine.query_numeric(query.first,snapshot,&ordinal,&filled_count,&explicit_history);
+            const auto status=server.engine.query_numeric(query.endpoint,snapshot,&ordinal,&filled_count,&explicit_history,query.identity);
+            if(status==SessionStatus::would_block)return;
             if(status!=SessionStatus::ok)snapshot.status=status;
-            if(encode_snapshot(codec,snapshot,*b,control->nonce(),control->identity().session,revision,++sequence,
-                query.second,control->identity().epoch,ordinal,filled_count,nd::SnapshotId,explicit_history)==Status::ok)codec.flush(*control);
+            send_query_snapshot(query,*b,snapshot,ordinal,filled_count,explicit_history);
+            queries.pop_front();
+        }
+        void send_query_snapshot(const Query& query,const Binding& binding,const DeliveredNumericFrame& snapshot,
+            std::uint64_t ordinal,std::uint64_t filled,bool explicit_history) {
+            const auto identity=control->identity();
+            if(encode_snapshot(codec,snapshot,binding,control->nonce(),identity.session,revision,++sequence,
+                query.identity.request,identity.epoch,ordinal,filled,nd::SnapshotId,explicit_history)==Status::ok)codec.flush(*control);
         }
         void transmit_delivery() {
             auto value=std::move(outbound.front());outbound.pop_front();const auto& f=frame(value);
@@ -251,6 +329,7 @@ struct NumericControlServer::Impl {
         std::vector<EndpointIdentity> endpoints;
         for(const auto& peer:peers)if(!peer->failed)for(const auto& binding:peer->bindings)if(binding.acknowledged)endpoints.push_back(binding.context->endpoint);
         std::sort(endpoints.begin(),endpoints.end());endpoints.erase(std::unique(endpoints.begin(),endpoints.end()),endpoints.end());
+        if(endpoints.empty())endpoints.push_back({"",-1,pipeline::PortDirection::Output,0});
         engine.update_numeric_tap(tap,std::move(endpoints));
     }
     void deliver(const Queued& value){for(auto& peer:peers)if(!peer->failed)peer->enqueue(value);}
@@ -258,7 +337,7 @@ struct NumericControlServer::Impl {
         while(listener.hasPendingConnections()) {
             std::unique_ptr<QTcpSocket> socket(listener.nextPendingConnection());
             if(peers.size()>=ControlMaximumPeers||!capabilities){socket->abort();continue;}
-            socket->setParent(nullptr);auto peer=std::make_unique<Peer>(*this);peer->socket=std::move(socket);
+            socket->setParent(&owner);auto peer=std::make_unique<Peer>(*this);peer->socket=std::move(socket);
             peer->tcp=std::make_unique<desktop::QtTcpByteTransport>(*peer->socket,65536);
             engine.with_control_service([&](auto& service){peer->initialize(service,mutable_clients);});
             peers.push_back(std::move(peer));
@@ -267,7 +346,22 @@ struct NumericControlServer::Impl {
     void poll_peers() {
         engine.with_control_service([&](auto&){for(auto& p:peers)poll_peer(*p);});
     }
-    void service_peers() {for(auto& p:peers)service_peer(*p);}
+    bool prior_retirement_pending(const Peer& receiver,const EndpointIdentity& endpoint) const {
+        for(const auto& peer:peers){
+            if(peer.get()==&receiver || (!peer->failed && !peer->retiring_inputs))continue;
+            if(receiver.failed && !peer->retirement_eligible())continue;
+            if(peer->accepted_inputs.contains(endpoint))return true;
+        }
+        return false;
+    }
+    void service_peers() {
+        // Observe all disconnects/rebinds before any replacement enters Core.
+        // Only a conflicting DATA claim yields; its peer still owns the FIFO.
+        for(auto& peer:peers)peer->synchronize();
+        for(auto& peer:peers)peer->reserve_inbound_head();
+        for(auto& peer:peers)peer->reserve_retirement_head();
+        for(auto& peer:peers)service_peer(*peer);
+    }
     void pump() {
         if(pumping)return;pumping=true;
         if(!refresh()){pumping=false;return;}
@@ -280,13 +374,15 @@ struct NumericControlServer::Impl {
     }
     void remove_failed_peers() {
         if(std::any_of(peers.begin(),peers.end(),[](const auto& p){return p->failed;}))
-            engine.with_control_service([&](auto&){std::erase_if(peers,[](const auto& p){return p->failed;});});
+            engine.with_control_service([&](auto&){std::erase_if(peers,[](const auto& p){return p->failed && p->inbound.empty() && p->accepted_inputs.empty();});});
     }
     void fail_peer(Peer& peer,Status result) {
         error=QStringLiteral("CONTROL peer failed: status=%1 state=%2 error=%3 assembly=%4 pending=%5")
             .arg(int(result)).arg(int(peer.control->state())).arg(int(peer.control->error()))
             .arg(qulonglong(peer.control->assembly_bytes())).arg(qulonglong(peer.control->pending_bytes()));
         peer.failed=true;
+        peer.clear_queries();
+        peer.reserve_retirement_head();
     }
     void poll_peer(Peer& peer) {
         peer.synchronize();if(peer.failed)return;
@@ -295,20 +391,30 @@ struct NumericControlServer::Impl {
     }
     void feed_peer_input(Peer& peer) {
         while(!peer.inbound.empty()) {
-            auto value=std::move(peer.inbound.front());peer.inbound.pop_front();
-            if(value.history_ordinal)
-                engine.feed_owned_frame(value.node,FrameLeaseAccess::lease(value.frame.frame),value.history_ordinal,
-                                          value.frame.context->retention_owner,value.filled_count);
-            else engine.feed_frame(value.node,FrameLeaseAccess::lease(value.frame.frame).view());
+            if(!peer.reserve_inbound_head())return;
+            const auto& value=peer.inbound.front();
+            const auto status=submit_peer_head(peer,value);
+            if(status==frames::Status::would_block)return;
+            engine.release_external_head(peer.inbound_head);
+            if(status==frames::Status::ok){++ingress_accepted;peer.remember_input(value);}
+            else {++ingress_rejected;peer.inbound_losses.insert(value.frame.context->endpoint);}
+            peer.inbound.pop_front();
         }
     }
+    frames::Status submit_peer_head(Peer& peer,const Peer::Ingress& value) {
+        const auto& lease=FrameLeaseAccess::lease(value.frame.frame);
+        if(value.history_ordinal)return engine.feed_owned_frame(value.node,lease,value.history_ordinal,
+            value.frame.context->retention_owner,value.filled_count,value.port,&peer.inbound_head);
+        return engine.feed_frame(value.node,lease.view(),value.port,&peer.inbound_head);
+    }
     void service_peer(Peer& peer) {
-        peer.synchronize();if(peer.failed)return;
+        if(peer.retiring_inputs){peer.retire_inputs();if(!peer.accepted_inputs.empty())return;peer.retiring_inputs=false;}
+        if(peer.failed){feed_peer_input(peer);if(peer.inbound.empty())peer.retire_inputs();return;}
         feed_peer_input(peer);
         engine.with_control_service([&](auto&){drain_peer(peer);});
     }
     bool refresh_peer(Peer& peer) {
-        if(!refresh()){peer.failed=true;return false;}
+        if(!refresh()){peer.failed=true;peer.clear_queries();return false;}
         peer.synchronize();return true;
     }
     bool peer_idle(const Peer& peer,std::size_t queued,std::size_t offset,std::size_t pending) const {
@@ -342,7 +448,15 @@ bool NumericControlServer::open_serial(const desktop::SerialEndpoint& endpoint,b
     if(peer->failed){d.engine.with_control_service([&](auto&){peer.reset();});d.error=QStringLiteral("Invalid numeric control server profile");return false;}
     d.peers.push_back(std::move(peer));return true;
 }
-void NumericControlServer::close(){auto& d=*impl_;d.listener.close();d.engine.with_control_service([&](auto&){d.peers.clear();});d.update_demand();}
+void NumericControlServer::close(){auto& d=*impl_;d.listener.close();for(auto& peer:d.peers){peer->failed=true;peer->clear_queries();if(peer->socket)peer->socket->abort();if(peer->serial)peer->serial->close();}d.update_demand();}
 quint16 NumericControlServer::port() const{return impl_->listener.serverPort();}
 QString NumericControlServer::error_string() const{return impl_->error;}
+QJsonObject NumericControlServer::diagnostics() const {
+    const auto& d=*impl_;std::size_t queued=0,retiring=0;
+    for(const auto& peer:d.peers){queued+=peer->inbound.size();if(peer->failed || peer->retiring_inputs)retiring+=peer->accepted_inputs.size();}
+    const auto count=[](std::uint64_t value){return QString::number(qulonglong(value));};
+    return {{"received",count(d.ingress_received)},{"accepted",count(d.ingress_accepted)},{"rejected",count(d.ingress_rejected)},
+        {"dropped",count(d.ingress_dropped)},{"retirement_accepted",count(d.retirement_accepted)},{"retirement_superseded",count(d.retirement_superseded)},
+        {"queued",count(queued)},{"retiring",count(retiring)},{"peer_count",int(d.peers.size())},{"peer_capacity",int(ControlMaximumPeers)},{"per_peer_capacity",int(QueueSize)}};
+}
 }

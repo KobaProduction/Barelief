@@ -48,8 +48,15 @@ std::uint64_t signature(const NumericView& view) {
     }
     return hash^view.actual[0];
 }
+using ActivationKey=std::array<std::uint64_t,6>;
+ActivationKey activation_key(const FrameStamp& stamp) noexcept {
+    // History assigns its own sequence but retains the source and signal time.
+    return {stamp.producer_epoch,stamp.generation,stamp.epoch,stamp.graph_revision,stamp.source_sequence,
+        std::uint64_t(stamp.timestamp_ticks)};
+}
 struct Seen {
     std::array<float,2048> odf{};std::size_t odf_count=0;
+    std::array<ActivationKey,2048> odf_keys{};
     std::array<std::array<std::uint64_t,128>,18> hashes{};std::array<std::size_t,18> count{};
     std::array<std::size_t,12> diagnostic{};std::array<float,3> bpm{};
     std::array<std::array<float,256>,3> beats{};std::array<std::size_t,3> beat_count{};
@@ -60,13 +67,38 @@ struct Seen {
         if(!port)record(std::size_t(node-20040+6),view);
         else if(view.actual[0])++diagnostic[std::size_t(node-20040)];
     }
-
+    void activation(const NumericView& view,const FrameStamp& stamp) {
+        check(odf_count<odf.size(),"bounded ODF trace");
+        odf_keys[odf_count]=activation_key(stamp);odf[odf_count++]=value(view,0);
+    }
+    std::size_t snapshot_end(const FrameStamp& stamp,std::size_t frames) const {
+        const auto observed=std::span(odf_keys).first(odf_count);
+        const auto found=std::ranges::find(observed,activation_key(stamp));
+        const auto end=found==observed.end()?0:std::size_t(found-observed.begin())+1;
+        if(!end || end<frames)
+            std::fprintf(stderr,"madmom snapshot=%zu stamp=(producer%llu generation%llu epoch%llu revision%llu source%llu ticks%lld) callback_prefix=%zu matched_end=%zu rows=%zu\n",
+                snapshots,(unsigned long long)stamp.producer_epoch,(unsigned long long)stamp.generation,(unsigned long long)stamp.epoch,
+                (unsigned long long)stamp.graph_revision,(unsigned long long)stamp.source_sequence,(long long)stamp.timestamp_ticks,
+                odf_count,end,frames);
+        check(end && end>=frames,"snapshot stamp identifies an observed activation with sufficient preceding rows");
+        return end;
+    }
+    void verify_snapshot_rows(const NumericView& view,const FrameStamp& stamp,std::size_t frames) const {
+        const auto end=snapshot_end(stamp,frames);
+        for(std::size_t row=0;row<frames;++row){
+            const auto actual=std::bit_cast<std::uint32_t>(value(view,row));
+            const auto expected=std::bit_cast<std::uint32_t>(odf[end-frames+row]);
+            if(actual==expected)continue;
+            std::fprintf(stderr,"madmom snapshot=%zu ticks=%lld end=%zu filled=%zu row=%zu expected=%08x actual=%08x\n",
+                snapshots,(long long)stamp.timestamp_ticks,end,frames,row,unsigned(expected),unsigned(actual));
+            check(false,"shared history contains the exact activation rows through the snapshot's own endpoint");
+        }
+    }
     void snapshot(const NumericView& view,const FrameStamp& stamp) {
         check(snapshots<origins.size(),"bounded snapshot trace");check(view.actual[0]>0,"nonempty history");
         rhythm_frontend::SnapshotExtent extent;check(rhythm_snapshot_fixture::extent(view,geometry,extent),"shared snapshot mapper validates actual time axis");
         check(extent.processed_until_seconds<=available+1e-9,"processed extent precedes actual delivery boundary");
-        check(odf_count>=extent.frames,"history rows correspond to actual observed activations");
-        for(std::size_t row=0;row<extent.frames;++row)check(value(view,row)==odf[odf_count-extent.frames+row],"shared history contains the exact latest60Hz activation rows");
+        verify_snapshot_rows(view,stamp,extent.frames);
         activation_signature=signature(view);activation_provenance={stamp.epoch,stamp.producer_epoch,stamp.generation,stamp.graph_revision};
         origin=extent.origin_seconds;origins[snapshots]=origin;ends[snapshots]=extent.frame_grid_end_seconds-double(geometry.hop_samples)/geometry.sample_rate;
         extents[snapshots++]=extent.frames;epoch=stamp.producer_epoch;
@@ -96,7 +128,7 @@ struct Seen {
         if(event.direction!=PortDirection::Output || !event.frame.stamp.available)return;
         check(event.status==Status::ok,"available result status");const auto& view=std::get<NumericView>(event.frame.payload);
         const auto node=event.identity.node;const auto port=event.identity.port;
-        if(node==20017 && !port){check(odf_count<odf.size(),"bounded ODF trace");odf[odf_count++]=value(view,0);}
+        if(node==20017 && !port)activation(view,event.frame.stamp);
         if(node==20019 && !port)snapshot(view,event.frame.stamp);
         if(node==20021 && !port)scalar_snapshot(view,event.frame.stamp);
         if(node>=20023 && node<=20027 && !port){

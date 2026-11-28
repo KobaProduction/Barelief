@@ -61,7 +61,9 @@ static void fifo_and_cancellation_regressions() {
     NumericEngine engine;Replies replies(engine);const auto g=graph("fifo");replies.accepted(apply(g));
     std::vector<std::uint64_t> received;bool recovery_gap=false;
     const auto token=engine.subscribe_numeric_tap({sink(g)},[&](auto frame){if(frame.frame){received.push_back(pipeline::frame_view(frame.frame).stamp.source_sequence);if(received.back()==130)recovery_gap=pipeline::frame_view(frame.frame).stamp.discontinuity;}},{});
-    for(std::uint64_t sequence=1;sequence<=129;++sequence)feed(engine,1,sequence,sequence);
+    // Retry ingress and run coordinator commits without draining the tap timer.
+    for(std::uint64_t sequence=1;sequence<=129;++sequence)feed(engine,1,sequence,sequence,0,&engine);
+    await_terminal(engine,129,&engine);
     require(wait([&]{return received.size()==64;}),"FIFO lost admitted frame batch");
     for(std::size_t index=0;index<64;++index)require(received[index]==index+1,"FIFO processing frames reordered/coalesced");
     feed(engine,1,130,130);require(wait([&]{return received.size()==65;}),"FIFO recovery frame");require(recovery_gap,"real FIFO overflow was silent");engine.unsubscribe_numeric_tap(token);
@@ -107,13 +109,18 @@ static auto demanded_graph() {
 return g;
 }
 static void send_pcm_block(NumericEngine& sender,const NumericContract& c,const auto& pcm,const auto& planes,std::uint64_t& sequence) {
-FrameStamp stamp;stamp.sequence=stamp.source_sequence=++sequence;stamp.generation=stamp.producer_epoch=1;stamp.timestamp_ticks=std::int64_t((sequence-1)*256);stamp.stream_id="pcm";require(desktop_frame_fixture::feed(sender,0,{stamp,NumericView{&c,std::as_bytes(std::span(pcm)),planes,{256,1}}})==Status::ok,"sender PCM burst");}
+    FrameStamp stamp;stamp.sequence=stamp.source_sequence=++sequence;stamp.generation=stamp.producer_epoch=1;
+    stamp.timestamp_ticks=std::int64_t((sequence-1)*256);stamp.stream_id="pcm";
+    stamp.sample_begin=stamp.timestamp_ticks;stamp.sample_count=256;stamp.has_sample_interval=true;
+    commit_ingress_without_tap_drain(sender,0,{stamp,NumericView{&c,std::as_bytes(std::span(pcm)),planes,{256,1}}});
+}
 
 static void send_demanded_frame(NumericEngine& engine,const NumericContract& contract,std::span<const float> values,
     std::span<const PlaneLayout> planes,std::uint64_t& sequence) {
     FrameStamp stamp;stamp.sequence=stamp.source_sequence=++sequence;stamp.producer_epoch=stamp.generation=1;
     stamp.stream_id="demand";stamp.timestamp_ticks=std::int64_t(sequence*256);
-    require(desktop_frame_fixture::feed(engine,0,{stamp,NumericView{&contract,std::as_bytes(values),planes,{values.size(),1}}})==Status::ok,"demand PCM feed");
+    const DataFrameView frame{stamp,NumericView{&contract,std::as_bytes(values),planes,{values.size(),1}}};
+    require(desktop_frame_fixture::await_ready([&]{return desktop_frame_fixture::feed(engine,0,frame);})==Status::ok,"demand PCM feed");
 }
 static void demanded_sink_burst() {
     auto g=demanded_graph();const auto& source=g.nodes.front();
@@ -129,20 +136,55 @@ static void demanded_sink_burst() {
     const auto arrived=wait([&]{send_demanded_frame(engine,c,pcm,planes,sequence);return frames>0;});if(!arrived)std::fprintf(stderr,"Demanded sink frames=%u local=%u status=%d available=%d sends=%llu remote epoch=%llu revision=%llu warning=%s server=%s\n",frames,local_frames,final_status,int(final_available),(unsigned long long)sequence,(unsigned long long)remote.snapshot().epoch,(unsigned long long)remote.snapshot().graph_revision,qPrintable(remote.network_warning()),qPrintable(server.error_string()));engine.unsubscribe_numeric_tap(final_tap);require(arrived,"129-port burst starved demanded final NetworkOutput");
     remote.disconnect_remote();
 }
-static void verify_pcm_burst(NumericEngine& receiver,const domain::NumericProcessingGraph& receive_graph,NumericRemoteEndpoint& remote,std::uint64_t& received,bool& gap,std::uint64_t& sequence,const auto& send_pcm) {
+struct PcmReceiverQueue {
+    NumericEngine& receiver;
+    NumericDeliveryMailbox<DeliveredNumericFrame,64> queued;
+    std::optional<DeliveredNumericFrame> pending;
+    std::uint64_t terminal=0;
+    void receive(DeliveredNumericFrame frame) {
+        require(queued.push(std::move(frame)),"64 owning receiver slots cover the 24-frame burst");
+    }
+    bool complete() {
+        while(pending || queued.size()) {
+            if(!pending)pending=queued.pop();
+            const auto status=desktop_frame_fixture::feed(receiver,1,pipeline::frame_view(pending->frame));
+            if(status==Status::would_block)return false;
+            require(status==Status::ok,"received PCM processing accepts the retained head exactly once");
+            pending.reset();terminal=receiver.scheduler_diagnostics().value("accepted").toString().toULongLong();
+        }
+        return receiver.scheduler_diagnostics().value("terminal").toString().toULongLong()>=terminal;
+    }
+};
+static void verify_pcm_burst(NumericEngine& receiver,const domain::NumericProcessingGraph& receive_graph,NumericRemoteEndpoint& remote,std::uint64_t& received,bool& gap,std::uint64_t& sequence,const auto& send_pcm,PcmReceiverQueue& incoming) {
     // CONTROL readiness precedes ACKed DATA demand; establish a real delivery first.
     const auto before=received;
-    require(wait([&]{send_pcm();return received>before;}),"PCM DATA binding readiness");settle(200);const auto baseline=received;gap=false;
+    require(wait([&]{if(received==before)send_pcm();return incoming.complete() && received>before;}),"PCM DATA binding readiness");
+    settle(200);require(wait([&]{return incoming.complete();}),"setup receiver ingress fully acknowledged");const auto baseline=received;gap=false;
     for(unsigned block=0;block<24;++block)send_pcm();
-    const auto complete=wait([&]{return received==baseline+24;});if(!complete)std::fprintf(stderr,"PCM transport received=%llu baseline=%llu sent=%llu warning=%s\n",(unsigned long long)received,(unsigned long long)baseline,(unsigned long long)sequence,qPrintable(remote.network_warning()));
-    require(complete,"ordered PCM frames coalesced at sender/receiver");require(!gap,"ordinary PCM delivery invented discontinuity");DeliveredNumericFrame history;std::uint64_t history_filled=0;require(desktop_frame_fixture::query(receiver,{receive_graph.graph_id,7,pipeline::PortDirection::Output,0},history,nullptr,&history_filled)==Status::ok&&history_filled>0&&std::get<NumericView>(pipeline::frame_view(history.frame).payload).actual[0]==400,"continuous PCM never completed Window/FFT/History");remote.disconnect_remote();
+    const auto complete=wait([&]{return incoming.complete() && received==baseline+24;});if(!complete)std::fprintf(stderr,"PCM transport received=%llu baseline=%llu sent=%llu warning=%s\n",(unsigned long long)received,(unsigned long long)baseline,(unsigned long long)sequence,qPrintable(remote.network_warning()));
+    require(complete,"ordered PCM frames coalesced at sender/receiver");require(!gap,"ordinary PCM delivery invented discontinuity");DeliveredNumericFrame history;std::uint64_t history_filled=0;require(desktop_frame_fixture::query_until_ready(receiver,{receive_graph.graph_id,7,pipeline::PortDirection::Output,0},history,nullptr,&history_filled)==Status::ok&&history_filled>0&&std::get<NumericView>(pipeline::frame_view(history.frame).payload).actual[0]==400,"continuous PCM never completed Window/FFT/History");remote.disconnect_remote();
+}
+static void await_pcm_default_bindings(NumericEngine& sender,NumericEngine& receiver,const NumericRemoteEndpoint& remote,
+    const NumericControlServer& server,PcmReceiverQueue& incoming,const std::uint64_t& received,
+    const std::uint64_t& source_received,const auto& send_pcm) {
+    const bool bound=wait([&]{
+        if(!incoming.complete())return false;
+        if(received && source_received)return true;
+        send_pcm();return false;
+    });
+    if(!bound)std::fprintf(stderr,"PCM defaults sink=%llu source=%llu sender=%s receiver=%s remote=%s server=%s\n",
+        static_cast<unsigned long long>(received),static_cast<unsigned long long>(source_received),
+        QJsonDocument(sender.scheduler_diagnostics()).toJson(QJsonDocument::Compact).constData(),
+        QJsonDocument(receiver.scheduler_diagnostics()).toJson(QJsonDocument::Compact).constData(),
+        qPrintable(remote.network_warning()),qPrintable(server.error_string()));
+    require(bound,"default source and sink bindings must both be acknowledged before replacement");
 }
 static void pcm_transport_window_continuity() {
     auto defaults=numeric_default_graph();auto source=defaults.nodes.front();source.id=0;source.kind="NetworkInput";source.parameters=domain::EndpointProcessingParameters{};
     auto send_graph=graph("pcm");send_graph.nodes[0]=source;auto input=source.outputs.front();input.direction=domain::PortDirection::Input;send_graph.nodes[1].inputs={input};
     auto receive_graph=defaults;receive_graph.graph_id="receiver";receive_graph.nodes.front().kind="NetworkInput";receive_graph.nodes.front().parameters=domain::EndpointProcessingParameters{};
     NumericEngine sender,receiver;Replies sr(sender),rr(receiver);sr.accepted(apply(send_graph));rr.accepted(apply(receive_graph));NumericControlServer server(sender);require(server.listen(QHostAddress::LocalHost,0),"PCM server");NumericRemoteEndpoint remote("127.0.0.1",server.port());connect(remote,&server);
-    std::uint64_t received=0,source_received=0,last_source=0;bool gap=false;
+    std::uint64_t received=0,source_received=0,last_source=0;bool gap=false;PcmReceiverQueue incoming{receiver};
     remote.set_numeric_frame_handler([&](auto frame){
         if(!frame.context || !frame.frame || !pipeline::frame_view(frame.frame).stamp.available)return;
         const auto view=pipeline::frame_view(frame.frame);const auto* numeric=std::get_if<NumericView>(&view.payload);float sample=0;
@@ -150,14 +192,14 @@ static void pcm_transport_window_continuity() {
         if(frame.context->endpoint!=sink(send_graph)){++source_received;return;}
         const auto stamp=pipeline::frame_view(frame.frame).stamp;
         ++received;gap|=stamp.discontinuity || (last_source && stamp.source_sequence!=last_source+1);last_source=stamp.source_sequence;
-        require(desktop_frame_fixture::feed(receiver,1,pipeline::frame_view(frame.frame))==Status::ok,"received PCM processing");
+        incoming.receive(std::move(frame));
     });
     const auto data=source.outputs[0].contract.view();const auto& c=std::get<NumericContract>(data);std::array<float,256> pcm{};pcm.fill(.125f);std::array<PlaneLayout,1> planes{{{0,{4,0}}}};
     std::uint64_t sequence=0;auto send_pcm=[&]{send_pcm_block(sender,c,pcm,planes,sequence);};
-    require(wait([&]{send_pcm();return received>0 && source_received>0;}),"default source and sink bindings must both be acknowledged before replacement");
+    await_pcm_default_bindings(sender,receiver,remote,server,incoming,received,source_received,send_pcm);
     settle(200);
     require(remote.subscribe_numeric_frames({sink(send_graph)}),"PCM sink subscription");
-    verify_pcm_burst(receiver,receive_graph,remote,received,gap,sequence,send_pcm);
+    verify_pcm_burst(receiver,receive_graph,remote,received,gap,sequence,send_pcm,incoming);
 }
 struct BatchIo final:graph_core::ByteTransport {
     std::deque<std::uint8_t> incoming;BatchIo* peer=nullptr;
@@ -182,10 +224,27 @@ struct ScopedReplyCheck {
         if(id)engine.with_control_service([this](auto&){release_locked();});
     }
 };
-static void commit_two_peer_batch(NumericEngine& engine,const auto& g,auto& advertised,auto& a,auto& b,Receipt& ar,Receipt& br,auto& one,auto& two,const auto& drain,const auto& prepare) {
+static void complete_batch_prepare(NumericEngine& engine,auto& peer,Receipt& receipt,const auto& prepare,
+    const auto& drain,std::uint64_t request,std::uint64_t revision) {
+    const bool finished=wait([&]{
+        if(receipt.calls && receipt.error!=remote_numeric::nc::Error::Busy)return true;
+        const auto status=peer.send(prepare,request,revision);
+        if(status==graph_core::frames::Status::would_block)return false;
+        require(status==graph_core::frames::Status::ok,"send correlated bounded cold CONTROL retry");
+        drain();return receipt.calls && receipt.error!=remote_numeric::nc::Error::Busy;
+    },3000,&engine);
+    require(finished && receipt.error==remote_numeric::nc::Error::None && receipt.token,"actual cold CONTROL Prepare completes");
+}
+static void commit_two_peer_batch(NumericEngine& engine,const auto& g,auto& advertised,auto& a,auto& b,Receipt& ar,Receipt& br,auto& one,auto& two,const auto& drain,const auto& prepare,std::uint64_t request) {
     namespace nc=remote_numeric::nc;
     unsigned retained_checks=0;ScopedReplyCheck registration{engine};engine.with_control_service([&](auto&){registration.id=engine.register_control_reply_check([&](const auto& candidate){++retained_checks;return bool(remote_numeric::nc::reply_envelope_fits(candidate,remote_numeric::control_limits(),advertised.value));});});require(registration.id!=0,"retained capability check admission");
-    nc::Command apply;apply.id=nc::CommandId::Apply;apply.graph_id=g.graph_id;apply.token=ar.token;const auto revision=ar.revision;require(a.send(apply,2,revision)==graph_core::frames::Status::ok&&b.send(prepare,1,revision+1)==graph_core::frames::Status::ok,"same-pump Apply/Prepare");drain();require(ar.calls==2&&br.calls==1&&ar.error==nc::Error::None&&br.error==nc::Error::None,"same-pump committed revision not published before next peer");
+    nc::Command apply;apply.id=nc::CommandId::Apply;apply.graph_id=g.graph_id;apply.token=ar.token;
+    const auto revision=ar.revision,prior_calls=std::uint64_t(ar.calls);
+    require(a.send(apply,request+1,revision)==graph_core::frames::Status::ok&&b.send(prepare,1,revision+1)==graph_core::frames::Status::ok,"same-pump Apply/Prepare");
+    drain();
+    require(ar.calls==prior_calls+1 && ar.error==nc::Error::None && br.calls==1 && br.revision==revision+1 &&
+        (br.error==nc::Error::Busy || br.error==nc::Error::None),"next peer sees committed revision in the same pump before asynchronous preparation");
+    complete_batch_prepare(engine,b,br,prepare,drain,1,revision+1);
     require(retained_checks>=3,"prepared Apply or next Prepare omitted retained capability envelope");engine.with_control_service([&](auto&){registration.release_locked();one.reset();two.reset();});
 }
 static void multi_peer_commit_batch() {
@@ -198,8 +257,9 @@ static void multi_peer_commit_batch() {
     Receipt ar,br;
     auto receive=receive_batch;a.set_reply_handler(receive,&ar);b.set_reply_handler(receive,&br);
     auto drain=[&]{drain_batch(a,b,engine,one,two,ai,bi,as,bs);};
-    require(a.open(81)==graph_core::frames::Status::ok&&b.open(82)==graph_core::frames::Status::ok,"batch open");drain();namespace nc=remote_numeric::nc;nc::Command prepare;prepare.id=nc::CommandId::Prepare;prepare.graph=&g;require(a.send(prepare,1,engine.snapshot().revision)==graph_core::frames::Status::ok,"batch Prepare");drain();require(ar.calls==1&&ar.error==nc::Error::None,"batch prepared");
-    commit_two_peer_batch(engine,g,advertised,a,b,ar,br,one,two,drain,prepare);
+    require(a.open(81)==graph_core::frames::Status::ok&&b.open(82)==graph_core::frames::Status::ok,"batch open");drain();namespace nc=remote_numeric::nc;nc::Command prepare;prepare.id=nc::CommandId::Prepare;prepare.graph=&g;
+    constexpr std::uint64_t request=1;complete_batch_prepare(engine,a,ar,prepare,drain,request,engine.snapshot().revision);
+    commit_two_peer_batch(engine,g,advertised,a,b,ar,br,one,two,drain,prepare,request);
 }
 static void incompatible_ports_diagnostic(NumericEngine& engine,Replies& remote,const domain::NumericProcessingGraph& applied) {
     auto incompatible=applied;

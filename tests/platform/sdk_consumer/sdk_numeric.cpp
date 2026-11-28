@@ -1,8 +1,14 @@
 #include <dsp_kernels/dsp.h>
 #include <dsp_kernels/spectral_frame_recipe.h>
+#include <dsp_kernels/fourier_backend.h>
+#include <dsp_kernels/prepared_resampler.h>
 
 #include <cmath>
 #include <vector>
+
+#if __has_include(<dataflow_runtime/execution_capability.h>) || __has_include(<graph_core/frame.h>)
+#error The standalone SDK consumer received Core include paths
+#endif
 
 namespace {
 bool check_fft() {
@@ -29,8 +35,12 @@ bool check_reference_profile() {
     dsp_kernels::PreparedSpectralFrameRecipe recipe;
     return recipe.prepare(128, config) == bool(SDK_EXPECTED_DOUBLE);
 }
+bool check_execution_policy() {
+    const auto& factory=dsp_kernels::pocketfft_reference_backend();
+    return factory.execution_participants()==1 && factory.execution_any_worker();
+}
 }
 
 int main() {
-    return check_fft() && check_reference_profile() ? 0 : 1;
+    return check_fft() && check_reference_profile() && check_execution_policy() ? 0 : 1;
 }

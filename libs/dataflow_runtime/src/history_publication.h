@@ -1,0 +1,18 @@
+#pragma once
+#include "node_state.h"
+
+namespace dataflow_runtime::detail {
+std::size_t history_port_count(const PlanNode&) noexcept;
+std::size_t history_port_slot(const PlanNode&,PortId) noexcept;
+std::uint64_t history_owner_generation(const PlanNode&,const State&,PortId) noexcept;
+std::uint64_t history_owner_version(const PlanNode&,const State&,PortId) noexcept;
+bool history_state_usable(const State&) noexcept;
+Status initialize_empty_history(const PlanNode&,const State&,PortId,DataFrameView&,std::uint64_t*,std::uint64_t*) noexcept;
+bool history_metadata_bytes(const PlanNode&,const FrameLimits&,std::size_t&) noexcept;
+void prepare_history_metadata(const PlanNode&,State&,const FrameLimits&);
+HistoryPublication capture_history_publication(const PlanNode&,State&,PortId,const DataFrameView&,
+    const DataFrameView&,HistoryPublication,DeliveryStamp,std::uint64_t) noexcept;
+Status commit_history_publication(const PlanNode&,State&,PortId,HistoryPublication&,std::string_view,std::span<const PlaneLayout>,bool advance_version=true) noexcept;
+Status query_history_publication(std::span<const PlanNode>,std::span<const State>,std::size_t,PortId,
+    DataFrameView&,std::uint64_t*,std::uint64_t*) noexcept;
+}

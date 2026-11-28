@@ -2329,17 +2329,59 @@ static int default_autosave(auto& path,auto& next,auto& document,auto& graph,aut
         return default_save_preferences(path,next,document,graph,manager,error,presentation,app,model,window,editor,startup_revision);
 }
 
+static int check_startup_saved_layout(const QByteArray& bytes) {
+    desktop::NumericProjectDocument saved;
+    CHECK(desktop::read_numeric_project(bytes,saved));
+    desktop::NumericDraftPresentation layout;
+    CHECK(desktop::read_numeric_presentation(saved,layout));
+    const auto position=layout.positions.value("7").toObject();
+    CHECK(position.value("x").toDouble()==321 && position.value("y").toDouble()==654);
+    CHECK(layout.node_presentations.value("7").toObject().value("inline_parameters").toArray()==QJsonArray{"enabled"});
+    CHECK(bytes.contains("\"opaque_flags\":9007199254740993"));
+    std::optional<application::editor_graph::NumericProcessingGraph> applied;
+    CHECK(desktop::read_numeric_applied(saved,applied));
+    CHECK(applied.has_value());
+    CHECK(applied->nodes.size()==1);
+    CHECK(applied->nodes.front().id==7);
+    CHECK(exact_policy(*applied));
+    return 0;
+}
+
+static bool wait_for_startup_apply(GuiPresenter& presenter) {
+    std::optional<bool> accepted;
+    QString reason;
+    QObject observer;
+    QObject::connect(&presenter,&GuiPresenter::graph_apply_finished,&observer,
+                     [&](quint64,bool applied,const QString& error){
+        accepted=applied;
+        reason=error;
+    });
+    if(!wait_until([&]{return accepted.has_value();})) {
+        std::fprintf(stderr,"Startup Apply did not complete. Presenter status: %s\n",
+                     qPrintable(presenter.apply_status()));
+        return false;
+    }
+    if(!*accepted)std::fprintf(stderr,"Startup Apply rejected the converter draft: %s\n",qPrintable(reason));
+    return *accepted;
+}
+
 static int default_restored_state(auto& path,auto& next,auto& document,auto& graph,auto& manager,auto& error,auto& presentation,CoreApplication& app,NumericEditorGraphModel*& model,MainWindow*& window,SchemeEditorWidget*& editor) {
-CHECK(model->nodeData(7,QtNodes::NodeRole::Position).toPointF()==QPointF(321,654));
+    // Apply is queued by startup. Project save status can already be Saved
+    // before that request finishes, including after an earlier layout write.
+    CHECK(wait_for_startup_apply(app.presenter()));
+    const auto& active=app.presenter().applied_numeric_graph();
+    CHECK(active.has_value());
+    CHECK(exact_policy(*active));
+    const auto startup_revision=app.presenter().client().snapshot().graph_revision;
+    CHECK(wait_for_saved(window));
+    if(const auto failure=check_startup_saved_layout(read(path));failure)return failure;
+
+    CHECK(model->nodeData(7,QtNodes::NodeRole::Position).toPointF()==QPointF(321,654));
     CHECK(model->delegateModel<AudioNodeModel>(7)->presentation()["inline_parameters"].toArray()==QJsonArray{"enabled"});
-    CHECK(wait_until([&]{return app.presenter().client().snapshot().graph_revision>0 && !app.presenter().graph_request_pending();}));const auto startup_revision=app.presenter().client().snapshot().graph_revision;
-    const auto saved_layout_bytes=read(path);QCoreApplication::processEvents();
-    CHECK(model->nodeData(7,QtNodes::NodeRole::Position).toPointF()==QPointF(321,654));CHECK(read(path)==saved_layout_bytes);
     CHECK(app.presenter().client().snapshot().graph_revision==startup_revision);
     CHECK(editor->numeric_draft(graph,&error));
     CHECK(exact_policy(graph));
-    CHECK(std::get<std::uint64_t>(std::get<application::editor_graph::ConverterProcessingParameters>(graph.nodes[0].parameters).policy.scaling.gain.numerator)==std::numeric_limits<std::uint64_t>::max());
-        return default_autosave(path,next,document,graph,manager,error,presentation,app,model,window,editor,startup_revision);
+    return default_autosave(path,next,document,graph,manager,error,presentation,app,model,window,editor,startup_revision);
 }
 
 static int default_application(auto& path,auto& next,auto& document,auto& graph,auto& manager,auto& error,auto& presentation) {

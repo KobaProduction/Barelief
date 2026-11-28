@@ -2,6 +2,7 @@
 #include <desktop/qt_byte_transport.h>
 #include <QObject>
 #include <QHostAddress>
+#include <QJsonObject>
 #include <memory>
 namespace pipeline {
 class NumericEngine;
@@ -15,6 +16,7 @@ public:
     void close();
     quint16 port() const;
     QString error_string() const;
+    QJsonObject diagnostics() const;
 private:
     struct Impl;std::unique_ptr<Impl> impl_;
 };

@@ -141,7 +141,7 @@ void admission() {
 }
 void finite_session(EssentiaReferenceMethod method,bool silence,const char* output) {
     const bool multi=method==EssentiaReferenceMethod::MultiFeature;
-    const auto input=signal(silence,finite_samples);const auto g=finite_graph(method);auto p=profile();GraphExecutor executor{p};
+    const auto input=signal(silence,finite_samples);const auto g=finite_graph(method);auto p=finite_profile();GraphExecutor executor{p};
     graph_core::PreparedExecution prepared;
     const auto status=executor.prepare_numeric(g,{p.admission,p.resources},prepared);
     preparation_failure(g,p,status);check(status==Status::ok,"prepare complete finite graph");

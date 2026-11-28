@@ -273,6 +273,7 @@ void parse_ui_preferences(const QJsonObject& value,UIApplicationConfig& config) 
     config.theme=value.value("theme").toString("system");
     if(config.theme!="dark" && config.theme!="light")config.theme="system";
     config.pipeline_auto_apply=value.value("pipeline_auto_apply").toBool(true);
+    config.compute_workers=unsigned(value.value("compute_workers").toInt(pipeline::DefaultComputeWorkers));
 }
 void parse_ui_workspace(const QJsonObject& value,UIApplicationConfig& config) {
     config.workspace=value.value("workspace").toObject();
@@ -301,6 +302,7 @@ void save_ui_preferences(QJsonObject& value,const UIApplicationConfig& config) {
     value["autosave_enabled"]=config.autosave_enabled;
     value["language"]=config.language;value["theme"]=config.theme;
     value["pipeline_auto_apply"]=config.pipeline_auto_apply;
+    value["compute_workers"]=int(config.compute_workers);
 }
 void save_ui_workspace(QJsonObject& value,const UIApplicationConfig& config) {
     value["workspace"]=config.workspace;value["graph_views"]=config.graph_views;

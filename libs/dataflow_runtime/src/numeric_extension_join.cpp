@@ -78,28 +78,22 @@ void PreparedNumericExtension::Impl::reset() noexcept {
     triggered=false;control={};clear_borrowed();
 }
 Status PreparedNumericExtension::accept(const PlanNode& node,State& state,std::size_t lane,const DataFrameView& frame,const FrameLimits& limits) noexcept {
+    value_->recovered_failure=false;
     const auto status=value_->retain(lane,frame,limits);
     if(status==Status::would_block)return status;
     if(status!=Status::ok){value_->consume();value_->invalidate(state,status);return status;}
     return value_->process(node,state,limits);
 }
-bool PreparedNumericExtension::permits_offload() const noexcept {
+ExecutionCapability PreparedNumericExtension::execution_capability() const noexcept {
+    return value_ && value_->descriptor?value_->descriptor->policy.execution:ExecutionCapability{};
+}
+bool PreparedNumericExtension::failure_recovered() const noexcept {return value_ && value_->recovered_failure;}
+bool PreparedNumericExtension::independent_invocations_compatible() const noexcept {
     if(!value_ || !value_->descriptor)return false;
     const auto& policy=value_->descriptor->policy;
-    return policy.offload_independent_batch && policy.mode==NumericOperationMode::IndependentBatch &&
+    return policy.mode==NumericOperationMode::IndependentBatch && policy.match==NumericInputMatch::IndependentBatch &&
         !policy.control && !policy.prove_snapshot_overlap && policy.inputs.size()==1 &&
-        policy.inputs.front().required && policy.inputs.front().use==NumericInputUse::Frame &&
-        policy.trigger==policy.inputs.front().port;
-}
-Status PreparedNumericExtension::retain_for_offload(State& state,const DataFrameView& frame,
-    const FrameLimits& limits) noexcept {
-    const auto status=value_->retain(0,frame,limits);
-    if(status!=Status::ok){value_->consume();value_->invalidate(state,status);}
-    return status;
-}
-Status PreparedNumericExtension::execute_retained(const PlanNode& node,State& state,
-    const FrameLimits& limits) noexcept {
-    return value_->process(node,state,limits);
+        policy.inputs[0].use==NumericInputUse::Frame && policy.inputs[0].port==policy.trigger;
 }
 Status PreparedNumericExtension::output_status(PortId port) const noexcept {
     if(port>=value_->output_statuses.size())return Status::unavailable;

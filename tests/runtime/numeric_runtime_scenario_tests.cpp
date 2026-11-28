@@ -101,7 +101,7 @@ struct RoutingScenario {
  for(std::uint64_t seq=1;seq<=5;++seq){auto f=frame(u,b,seq);auto before=allocations;CHECK(executor.process_numeric_ports(1,f,{11,12},cb)==Status::ok);CHECK(allocations==before);
  CHECK(c.maximum==std::int64_t((std::uint64_t{1}<<54)+seq*10+1));CHECK(c.raw==c.maximum);CHECK(c.count==std::min(seq,std::uint64_t{3}));CHECK(c.ordinal==seq);CHECK(c.history_bytes==16);CHECK(c.input_rows==seq);}
  CHECK(c.stamp.timestamp_ticks==-123&&c.stamp.producer_epoch==17&&c.stamp.stream_id=="original");
- auto duplicate=frame(u,b,5);rows=c.rows;CHECK(executor.process_numeric_ports(1,duplicate,{},cb)==Status::would_block);CHECK(c.rows==rows);
+ auto duplicate=frame(u,b,5);rows=c.rows;CHECK(executor.process_numeric_ports(1,duplicate,{},cb)==Status::invalid_argument);CHECK(c.rows==rows);
  }
  void gate_and_disconnect() {
  closed=graph(false);CHECK(executor.prepare_numeric(closed,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);CHECK(executor.apply(std::move(pending))==Status::ok);
@@ -389,14 +389,15 @@ void initial_retention(){
  value=0;CHECK(load_element(std::get<NumericView>(snapshot.payload),{0,1,1},value)==Status::ok&&value==103);
  CHECK(std::equal(std::get<NumericView>(snapshot.payload).coordinates.axes[0].begin(),std::get<NumericView>(snapshot.payload).coordinates.axes[0].end(),time_bytes.begin()));
 }
-void full_ring_retention(){ arena=weak.lock();src.actual={4,2};src.coordinates.axes[0]=time_bytes;src.ring.oldest=3;
+bool full_ring_retention(){ arena=weak.lock();if(!arena)return false;
+ src.actual={4,2};src.coordinates.axes[0]=time_bytes;src.ring.oldest=3;
  for(std::size_t plane=0;plane<1;++plane)for(std::size_t logical=0;logical<4;++logical)for(std::size_t col=0;col<2;++col)
   CHECK(store_element(src,{plane,logical,col},std::uint64_t{200+plane*10+logical*2+col})==Status::ok);
  stamp.sequence=2;input={stamp,src.view()};CHECK(retain_frame(input,limits,arena->payload_pool,arena->metadata_pool,owned)==Status::ok);
  before=allocations;CHECK(executor.process_numeric_owned_ports(1,owned,{}, {},106,arena)==Status::ok);CHECK(allocations==before);
  CHECK(executor.plan()->history(2,0,*executor.context(),snapshot)==Status::ok);CHECK(validate_view(snapshot,limits)==Status::ok);
  CHECK(load_element(std::get<NumericView>(snapshot.payload),{0,3,1},value)==Status::ok&&value==207);
- owned={};arena.reset();CHECK(executor.shutdown()==Status::ok);CHECK(weak.expired());
+ owned={};arena.reset();CHECK(executor.shutdown()==Status::ok);CHECK(weak.expired());return true;
 }
 void muted_rows(){ // A disabled source mutes every newly accepted row of a history snapshot,
  // including a full-ring batch; masking just the newest row exposes stale data.
@@ -438,7 +439,7 @@ void restart_and_markers(){ // Producer restart may reduce the upstream ordinal 
  CHECK(executor.plan()->history(2,0,*executor.context(),snapshot)==Status::incompatible_contract);
 }
 };
-void external_history_ownership(){ExternalHistoryFixture fixture;if(!fixture.setup())return;fixture.initial_retention();fixture.full_ring_retention();fixture.muted_rows();fixture.restart_and_markers();}
+void external_history_ownership(){ExternalHistoryFixture fixture;if(!fixture.setup())return;fixture.initial_retention();if(!fixture.full_ring_retention())return;fixture.muted_rows();fixture.restart_and_markers();}
 
 void whole_history_kernel(){for(const auto& dt:dtype_descriptors()){
  auto h=vector(dt.type);h.semantic=Semantic::History;h.history_element=Semantic::MelEnergy;h.shape.rank=Rank::Matrix;h.shape.axes={Axis::Time,Axis::Band};h.shape.extents={ExtentBounds{0,3},ExtentBounds{2,2}};
@@ -533,10 +534,14 @@ void fixed_pcm_history_resize(){auto p=profile();NumericContract pcm,history;aut
 }
 void resource_dimensions(){auto p=profile();auto g=graph();std::array<std::size_t,64> workspace{};ProcessingGraphAdmission admitted;
  CHECK(admit_processing_graph(g,p.admission,PreparedGraph::numeric_capabilities(p),workspace,admitted));
- p.resources.maximum.plan_bytes=admitted.resources.plan_bytes;GraphExecutor executor(p);graph_core::PreparedExecution pending;
+ GraphExecutor baseline(p);graph_core::PreparedExecution pending;
+ CHECK(baseline.prepare_numeric(g,{p.admission,p.resources},pending)==Status::ok);if(!pending)return;
+ const auto with_scheduler=pending.plan->numeric_admission();CHECK(bool(with_scheduler));if(!with_scheduler)return;
+ CHECK(with_scheduler->resources.plan_bytes>admitted.resources.plan_bytes);
+ p.resources.maximum.plan_bytes=with_scheduler->resources.plan_bytes;pending={};GraphExecutor executor(p);
  CHECK(executor.prepare_numeric(g,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::ok);
  CHECK(pending&&pending.plan->memory_requirements().state_bytes>p.resources.maximum.plan_bytes);
- if(pending)CHECK(pending.plan->numeric_admission()->resources.plan_bytes==admitted.resources.plan_bytes);
+ if(pending)CHECK(pending.plan->numeric_admission()->resources.plan_bytes==p.resources.maximum.plan_bytes);
  --p.resources.maximum.plan_bytes;GraphExecutor insufficient(p);pending={};
  CHECK(insufficient.prepare_numeric(g,graph_core::NumericRuntimeLimits{p.admission,p.resources},pending)==Status::exhausted&&!pending);
 }

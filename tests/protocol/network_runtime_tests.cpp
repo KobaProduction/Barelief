@@ -13,9 +13,9 @@
 using namespace transport_fixture;
 static bool independent_history_retained(NumericEngine& target,const EndpointIdentity& independent_endpoint) {
 DeliveredNumericFrame f;std::uint64_t ordinal=0,filled=0;
-        if(desktop_frame_fixture::query(target,independent_endpoint,f,&ordinal,&filled)!=Status::ok||!f.frame||ordinal!=2||filled!=2)return false;
+        if(desktop_frame_fixture::query_until_ready(target,independent_endpoint,f,&ordinal,&filled)!=Status::ok||!f.frame||ordinal!=2||filled!=2)return false;
         const auto view=std::get<NumericView>(pipeline::frame_view(f.frame).payload);std::uint64_t value=0,first=0,padding=1;
-        return view.actual[0]==4&&load_element(view,{0,0,0},padding)==Status::ok&&padding==0&&
+        return view.actual==std::array<std::size_t,2>{4,2}&&load_element(view,{0,0,0},padding)==Status::ok&&padding==0&&
             load_element(view,{0,2,0},first)==Status::ok&&first==9007199254740993ULL&&
             load_element(view,{0,3,1},value)==Status::ok&&value==UINT64_MAX-2&&
             pipeline::frame_view(f.frame).stamp.producer_epoch==31&&pipeline::frame_view(f.frame).stamp.generation==9;
@@ -55,8 +55,10 @@ for(std::size_t i=0;i<256;++i){
         samples[i]=float(left);
     }
         FrameStamp stamp;stamp.sequence=stamp.source_sequence=++sequence;stamp.producer_epoch=17;stamp.generation=4;
-        stamp.timestamp_ticks=std::int64_t(sent);stamp.stream_id="canonical.audit";sent+=256;
-        require(desktop_frame_fixture::feed(source,0,{stamp,NumericView{&pcm,std::as_bytes(std::span(samples)),planes,{256,1}}})==Status::ok,"PCM source ingress");
+        stamp.timestamp_ticks=std::int64_t(sent);stamp.stream_id="canonical.audit";
+        stamp.sample_begin=stamp.timestamp_ticks;stamp.sample_count=samples.size();stamp.has_sample_interval=true;
+        commit_ingress_without_tap_drain(source,0,{stamp,NumericView{&pcm,std::as_bytes(std::span(samples)),planes,{256,1}}});
+        sent+=256;
 }
 
 static void compare_retained_history(const DeliveredNumericFrame& warm_history,std::uint64_t warm_ordinal,std::uint64_t warm_filled,const DeliveredNumericFrame& resumed,std::uint64_t resumed_ordinal) {
@@ -102,14 +104,14 @@ static void exercise_pcm_gap(NumericEngine& target,const auto& recipient,FramePr
     for(int i=0;i<4;++i){feed_pcm();require(wait(arrives),"paced PCM route warmup");}
     const EndpointIdentity history_endpoint{recipient.graph_id,7,pipeline::PortDirection::Output,0};
     auto history_rows=[&]{DeliveredNumericFrame f;std::uint64_t filled=0,ordinal=0;
-        require(desktop_frame_fixture::query(target,history_endpoint,f,&ordinal,&filled)==Status::ok,"recipient History occupancy query");
+        require(desktop_frame_fixture::query_until_ready(target,history_endpoint,f,&ordinal,&filled)==Status::ok,"recipient History occupancy query");
         const auto view=std::get<NumericView>(pipeline::frame_view(f.frame).payload);
         require(view.actual[0]==400 && filled<=400 && filled<=ordinal,"recipient fixed capacity/real occupancy metadata");
         return filled;};
     require(history_rows()>0,"PCM recipient warm History");
     DeliveredNumericFrame warm_history;std::uint64_t warm_ordinal=0,warm_filled=0;
-    require(desktop_frame_fixture::query(target,history_endpoint,warm_history,&warm_ordinal,&warm_filled)==Status::ok,"retain pre-gap History oracle");
-    // No event pumping: real bounded FIFO overflow rejects the tail.
+    require(desktop_frame_fixture::query_until_ready(target,history_endpoint,warm_history,&warm_ordinal,&warm_filled)==Status::ok,"retain pre-gap History oracle");
+    // Sender coordinator commits each accepted packet; the real tap timer stays paused.
     for(int i=0;i<200;++i)feed_pcm();
     settle(1500);feed_pcm();require(wait(arrives),"FIFO recovery PCM did not cross actual wire/route");
     const auto gap=pipeline::frame_view(incoming.latest().frame).stamp;
@@ -119,7 +121,7 @@ static void exercise_pcm_gap(NumericEngine& target,const auto& recipient,FramePr
     // A delivery gap resets partial DSP windows, while compatible completed
     // History rows remain. Compare retained rows by absolute accepted ordinal.
     DeliveredNumericFrame resumed;std::uint64_t resumed_ordinal=0,resumed_filled=0;
-    require(desktop_frame_fixture::query(target,history_endpoint,resumed,&resumed_ordinal,&resumed_filled)==Status::ok,"resumed History query");
+    require(desktop_frame_fixture::query_until_ready(target,history_endpoint,resumed,&resumed_ordinal,&resumed_filled)==Status::ok,"resumed History query");
     require(resumed_ordinal>warm_ordinal && resumed_filled>=warm_filled,"delivery gap reset compatible completed History");
     compare_retained_history(warm_history,warm_ordinal,warm_filled,resumed,resumed_ordinal);
     require(independent_retained(),"resumed PCM reset unrelated History branch");
@@ -150,7 +152,7 @@ static void pcm_delivery_gap(){
     const DataFrameView input{independent_stamp,NumericView{&independent,std::as_bytes(std::span(independent_values)),
         std::span(&independent_plane,1),{4,2},{4,2,{}}}};
     require(independent_arena->pool.retain(graph_core::frames::detail::own_view(input),independent_frame)==graph_core::frames::Status::ok,"own independent History");
-    require(desktop_frame_fixture::feed_owned(target,20,independent_frame,2,independent_arena,2)==Status::ok,"independent History ingress");
+    require(desktop_frame_fixture::await_ready([&]{return desktop_frame_fixture::feed_owned(target,20,independent_frame,2,independent_arena,2);})==Status::ok,"independent History ingress");
     const EndpointIdentity independent_endpoint{recipient.graph_id,21,pipeline::PortDirection::Input,0};
     auto independent_retained=[&]{return independent_history_retained(target,independent_endpoint);
     };
@@ -171,9 +173,9 @@ static void pcm_delivery_gap(){
 }
 static bool received_history(NumericEngine& target,const domain::NumericProcessingGraph& targetGraph,std::uint64_t expected) {
 DeliveredNumericFrame f;std::uint64_t ordinal=0,filled=0;
-        if(desktop_frame_fixture::query(target,sink(targetGraph),f,&ordinal,&filled)!=Status::ok||!f.frame||!pipeline::frame_view(f.frame).stamp.available||ordinal!=expected)return false;
+        if(desktop_frame_fixture::query_until_ready(target,sink(targetGraph),f,&ordinal,&filled)!=Status::ok||!f.frame||!pipeline::frame_view(f.frame).stamp.available||ordinal!=expected)return false;
         const auto view=std::get<NumericView>(pipeline::frame_view(f.frame).payload);std::uint64_t newest=0;
-        require(view.actual[0]==4 && filled==std::min(expected,std::uint64_t(4))&&load_element(view,{0,view.actual[0]-1,0},newest)==Status::ok,"History routed matrix dimensions");
+        require(view.actual==std::array<std::size_t,2>{4,2} && filled==std::min(expected,std::uint64_t(4))&&load_element(view,{0,view.actual[0]-1,0},newest)==Status::ok,"History routed matrix dimensions");
         return newest==9007199254740993ULL+expected;
 }
 static void history_route(){

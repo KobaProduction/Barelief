@@ -5,6 +5,7 @@
 #include <new>
 #include <stdexcept>
 #include <type_traits>
+#include <utility>
 
 namespace graph_core {
 namespace {
@@ -113,6 +114,7 @@ ControlError diagnostic_error(domain::ProcessingError error) noexcept {
 ControlError lifecycle_error(Status status) noexcept {
     switch(status) {
     case Status::ok:return ControlError::none;
+    case Status::would_block:return ControlError::busy;
     case Status::exhausted:case Status::buffer_too_small:return ControlError::limit_exceeded;
     case Status::unsupported_version:return ControlError::unsupported;
     case Status::invalid_argument:case Status::incompatible_contract:return ControlError::invalid_graph;
@@ -200,7 +202,7 @@ ProcessingControlService::ProcessingControlService(ProcessingControlRuntimePort&
         config_error_=ControlError::limit_exceeded;
 }
 ProcessingControlService::~ProcessingControlService(){
-    if(token_)release();
+    if(token_ || retained_request_.request_id)release();
     if(valid_config_)for(auto& slot:sessions_)slot=ControlSessionSlot{};
 }
 ControlSessionSlot* ProcessingControlService::session(SessionIdentity id) noexcept {
@@ -221,10 +223,27 @@ ControlError ProcessingControlService::close_session(SessionIdentity id) noexcep
     *slot=ControlSessionSlot{};return ControlError::none;
 }
 void ProcessingControlService::release() noexcept {
-    runtime_.discard_prepared();owner_={};token_=0;base_revision_=0;expires_at_=0;graph_identity_size_=0;
+    runtime_.discard_prepared();token_=0;base_revision_=0;expires_at_=0;graph_identity_size_=0;
+    clear_retained_request();
+}
+void ProcessingControlService::clear_retained_request() noexcept {
+    retained_request_={};retained_deadline_=0;
+    if(!token_)owner_={};
+}
+bool ProcessingControlService::retained_by(SessionIdentity id) const noexcept {
+    return retained_request_.request_id && owner_==id;
+}
+bool ProcessingControlService::same_retained_request(SessionIdentity id,CommandHeader header) const noexcept {
+    return retained_by(id) && retained_request_==header;
 }
 bool ProcessingControlService::expire_prepared() noexcept {
-    if(token_&&clock_.now_ms()>=expires_at_){release();return true;}return false;
+    const auto now=clock_.now_ms();
+    if(!(token_ && now>=expires_at_) && !(retained_request_.request_id && now>=retained_deadline_))return false;
+    const auto owner=owner_;const auto request=retained_request_;
+    release();
+    if(auto* slot=session(owner);request.request_id && slot && slot->last_header==request)
+        remember_reply(*slot,result(owner,request,ControlError::preparation_expired,Status::unavailable));
+    return true;
 }
 ControlState ProcessingControlService::snapshot(SessionIdentity id) const noexcept {
     return {epoch_,revision_,graph_revision_,persisted_revision_,runtime_.state(),runtime_.state()==LifecycleState::Running,
@@ -233,6 +252,10 @@ ControlState ProcessingControlService::snapshot(SessionIdentity id) const noexce
 ControlState ProcessingControlService::observe_state() noexcept {
     expire_prepared();
     return snapshot({});
+}
+std::optional<PreparationRequest> ProcessingControlService::active_preparation_request() const noexcept {
+    if(!active_preparation_)return {};
+    return *active_preparation_;
 }
 ProcessingReply ProcessingControlService::result(SessionIdentity id,CommandHeader header,ControlError error,Status status) const {
     ProcessingReply reply;reply.request_id=header.request_id;reply.accepted=error==ControlError::none;
@@ -260,9 +283,12 @@ void ProcessingControlService::stage_request(ControlSessionSlot& slot,CommandHea
         slot.request_graph_identity=p->graph_identity;slot.last_command=ApplyProcessing{p->token,slot.request_graph_identity};
     }else slot.request_graph_identity.clear();
 }
+void ProcessingControlService::remember_reply(ControlSessionSlot& slot,const ProcessingReply& reply) noexcept {
+    slot.last_reply=reply;slot.reply_numeric_graph=runtime_.working_numeric_snapshot();
+    slot.last_reply.state.applied_numeric=slot.reply_numeric_graph.get();slot.completed=true;
+}
 void ProcessingControlService::remember(ControlSessionSlot& slot,ControlSessionSlot&& staged,const ProcessingReply& reply) noexcept {
-    staged.last_reply=reply;staged.reply_numeric_graph=runtime_.working_numeric_snapshot();
-    staged.last_reply.state.applied_numeric=staged.reply_numeric_graph.get();staged.completed=true;
+    remember_reply(staged,reply);
     slot=std::move(staged);
     if(std::holds_alternative<PrepareProcessing>(slot.last_command))slot.last_command=PrepareProcessing{&*slot.request_processing};
     else if(auto* apply=std::get_if<ApplyProcessing>(&slot.last_command))apply->graph_identity=slot.request_graph_identity;
@@ -283,14 +309,45 @@ ProcessingReply ProcessingControlService::prepare(SessionIdentity id,CommandHead
         return result(id,header,ControlError::limit_exceeded,Status::overflow);
     return prepare_transaction(id,header,dto,now);
 }
+namespace {
+class ActivePreparation final {
+public:
+    ActivePreparation(const PreparationRequest*& slot,const PreparationRequest& request) noexcept
+        :slot_(slot),previous_(std::exchange(slot,&request)) {}
+    ~ActivePreparation(){slot_=previous_;}
+private:
+    const PreparationRequest*& slot_;
+    const PreparationRequest* previous_;
+};
+}
+LifecycleResult ProcessingControlService::request_preparation(SessionIdentity id,CommandHeader header,
+    const domain::NumericProcessingGraph& graph) {
+    const PreparationRequest request{id,header};
+    const ActivePreparation active(active_preparation_,request);
+    return runtime_.prepare_numeric_transactional(graph,caps_.numeric->runtime);
+}
 ProcessingReply ProcessingControlService::prepare_transaction(SessionIdentity id,CommandHeader header,
     const ProcessingDTO& dto,std::uint64_t now) {
-    const bool had_token=token_!=0;owner_=id;
-    const auto prepared=runtime_.prepare_numeric_transactional(*dto.numeric,caps_.numeric->runtime);
-    if(!prepared){if(!had_token)owner_={};return lifecycle_result(id,header,prepared);}
+    const auto prepared=request_preparation(id,header,*dto.numeric);
+    if(!prepared){
+        if(prepared.preparation_retained && prepared.status==Status::would_block) {
+            if(!retained_request_.request_id) {
+                owner_=id;retained_request_=header;retained_deadline_=now+caps_.control.prepared_ttl_ms;
+            }
+        }else if(same_retained_request(id,header))clear_retained_request();
+        return lifecycle_result(id,header,prepared);
+    }
+    clear_retained_request();
     install_prepared(id,dto.numeric->graph_id,now);return prepared_reply(id,header);
 }
-bool ProcessingControlService::command_busy(SessionIdentity id,const ProcessingCommand& command) const noexcept {
+namespace {
+bool prepares_graph(const ProcessingCommand& command) noexcept {
+    return std::holds_alternative<PrepareProcessing>(command) || std::holds_alternative<SetNumericProcessingParameters>(command);
+}
+}
+bool ProcessingControlService::command_busy(SessionIdentity id,CommandHeader header,const ProcessingCommand& command) const noexcept {
+    if(retained_request_.request_id && !same_retained_request(id,header))
+        return prepares_graph(command) || (owner_==id && !std::holds_alternative<ReleasePrepared>(command));
     return (std::holds_alternative<PrepareProcessing>(command) && token_ && owner_!=id) ||
         (std::holds_alternative<SetNumericProcessingParameters>(command) && token_);
 }
@@ -301,14 +358,18 @@ ProcessingReply ProcessingControlService::replay_reply(SessionIdentity id,Comman
     return slot.last_reply;
 }
 ProcessingReply ProcessingControlService::unbounded_reply(SessionIdentity id,CommandHeader header,const ProcessingCommand& command) const {
-    if(command_busy(id,command))return result(id,header,ControlError::busy,Status::would_block);
+    if(command_busy(id,header,command))return result(id,header,ControlError::busy,Status::would_block);
     if(const auto* prepare=std::get_if<PrepareProcessing>(&command);prepare && (!prepare->processing || !prepare->processing->numeric))
         return result(id,header,ControlError::malformed,Status::invalid_argument);
     return result(id,header,ControlError::limit_exceeded,Status::exhausted);
 }
 std::optional<ProcessingReply> ProcessingControlService::submission_preflight(SessionIdentity id,CommandHeader header,
                                 const ProcessingCommand& command,const ControlSessionSlot& slot) const {
-    if(slot.completed && slot.last_header.request_id==header.request_id)return replay_reply(id,header,command,slot);
+    if(slot.completed && slot.last_header.request_id==header.request_id){
+        const auto reply=replay_reply(id,header,command,slot);
+        // A Busy preparation has no terminal result to replay.
+        if(reply.error!=ControlError::busy || !prepares_graph(command))return reply;
+    }
     if(!bounded_command(command))return unbounded_reply(id,header,command);
     if(const auto* working=runtime_.working_numeric_graph();working && !numeric_graph_bounded(*working,caps_))
         return result(id,header,ControlError::limit_exceeded,Status::exhausted);
@@ -316,9 +377,18 @@ std::optional<ProcessingReply> ProcessingControlService::submission_preflight(Se
 }
 ProcessingReply ProcessingControlService::submit_staged(SessionIdentity id,CommandHeader header,const ProcessingCommand& command,
                                                         ControlSessionSlot& slot,std::uint64_t expired,SessionIdentity expired_owner) {
+    if(slot.completed && slot.last_header.request_id==header.request_id){
+        const auto reply=dispatch(id,header,slot.last_command,expired,expired_owner);
+        remember_reply(slot,reply);return reply;
+    }
+    // Owner observations and rejected mutations cannot overwrite the retained command.
+    const bool retained=retained_by(id);
+    if(retained && !std::holds_alternative<ReleasePrepared>(command))
+        return dispatch(id,header,command,expired,expired_owner);
     ControlSessionSlot staged;staged.identity=slot.identity;stage_request(staged,header,command);
     const auto reply=dispatch(id,header,staged.last_command,expired,expired_owner);
-    remember(slot,std::move(staged),reply);return reply;
+    if(!retained || !retained_by(id))remember(slot,std::move(staged),reply);
+    return reply;
 }
 ProcessingReply ProcessingControlService::submit(SessionIdentity id,CommandHeader header,const ProcessingCommand& command) {
     const auto prior_token=token_;const auto prior_owner=owner_;const auto expired=expire_prepared()?prior_token:0;
@@ -337,13 +407,13 @@ std::optional<ProcessingReply> ProcessingControlService::mutation_gate(SessionId
                                 const ProcessingCommand& command,std::uint64_t expired,SessionIdentity expired_owner) const {
     if(const auto* apply=std::get_if<ApplyProcessing>(&command);apply && expired && expired_owner==id && expired==apply->token)
         return result(id,header,ControlError::preparation_expired,Status::unavailable);
-    if(command_busy(id,command))return result(id,header,ControlError::busy,Status::would_block);
+    if(command_busy(id,header,command))return result(id,header,ControlError::busy,Status::would_block);
     if(header.expected_revision!=revision_)return result(id,header,ControlError::conflict,Status::invalid_argument);
     if(revision_==std::numeric_limits<std::uint64_t>::max())return result(id,header,ControlError::limit_exceeded,Status::overflow);
     return {};
 }
 void ProcessingControlService::commit_candidate() noexcept {
-    owner_={};token_=0;expires_at_=0;graph_identity_size_=0;++revision_;++graph_revision_;
+    token_=0;base_revision_=0;expires_at_=0;graph_identity_size_=0;clear_retained_request();++revision_;++graph_revision_;
 }
 ProcessingReply ProcessingControlService::apply_candidate(SessionIdentity id,CommandHeader header,const ApplyProcessing& command) {
     if(!token_ || command.token!=token_)return result(id,header,ControlError::no_prepared,Status::unavailable);

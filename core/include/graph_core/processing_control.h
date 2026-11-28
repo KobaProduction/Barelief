@@ -92,7 +92,15 @@ enum class ControlError {
     busy, foreign_preparation, no_prepared, preparation_expired, session_closed,
     resource_failure, persistence_failure
 };
-struct CommandHeader { std::uint64_t request_id = 0, expected_revision = 0; };
+struct CommandHeader {
+    std::uint64_t request_id = 0, expected_revision = 0;
+    bool operator==(const CommandHeader&) const = default;
+};
+struct PreparationRequest {
+    SessionIdentity session;
+    CommandHeader header;
+    bool operator==(const PreparationRequest&) const = default;
+};
 struct GetCapabilities {};
 struct GetState {};
 struct PrepareProcessing { const ProcessingDTO* processing = nullptr; };
@@ -129,8 +137,8 @@ struct ProcessingReply {
     std::optional<domain::ProcessingGraphAdmission> numeric_resources{};
     const ProcessingCapabilities* capabilities = nullptr;
 };
-// One last-completed exact request/reply per admitted session; owned snapshots are
-// bounded by effective graph/string limits and max_replay_bytes_per_session.
+// One exact request/reply per admitted session. A retained preparation uses the
+// same bounded slot until its matching retry completes or the request expires.
 struct ControlSessionSlot {
     SessionIdentity identity;
     bool completed = false;
@@ -165,20 +173,27 @@ public:
     // state without consuming a CONTROL session or retaining a replay DTO.
     // Graph pointers remain borrowed; prepared-token authority is never exposed.
     ControlState observe_state() noexcept;
+    // Available only during this service's serialized synchronous preparation call.
+    // The result is a value; an adapter may retain it with the cold work it owns.
+    std::optional<PreparationRequest> active_preparation_request() const noexcept;
     ProcessingReply submit(SessionIdentity, CommandHeader, const ProcessingCommand&);
 private:
     ControlSessionSlot* session(SessionIdentity) noexcept;
     void release() noexcept;
+    void clear_retained_request() noexcept;
+    bool retained_by(SessionIdentity) const noexcept;
+    bool same_retained_request(SessionIdentity,CommandHeader) const noexcept;
     ControlState snapshot(SessionIdentity) const noexcept;
     ProcessingReply result(SessionIdentity, CommandHeader, ControlError = ControlError::none,
                            Status = Status::ok) const;
     ProcessingReply prepare(SessionIdentity, CommandHeader, const ProcessingDTO&);
+    LifecycleResult request_preparation(SessionIdentity,CommandHeader,const domain::NumericProcessingGraph&);
     ProcessingReply prepare_transaction(SessionIdentity,CommandHeader,const ProcessingDTO&,
                                         std::uint64_t now);
     void install_prepared(SessionIdentity,std::string_view,std::uint64_t now);
     ProcessingReply prepared_reply(SessionIdentity,CommandHeader) const;
     void commit_candidate() noexcept;
-    bool command_busy(SessionIdentity,const ProcessingCommand&) const noexcept;
+    bool command_busy(SessionIdentity,CommandHeader,const ProcessingCommand&) const noexcept;
     ProcessingReply replay_reply(SessionIdentity,CommandHeader,const ProcessingCommand&,const ControlSessionSlot&) const;
     ProcessingReply unbounded_reply(SessionIdentity,CommandHeader,const ProcessingCommand&) const;
     std::optional<ProcessingReply> submission_preflight(SessionIdentity,CommandHeader,const ProcessingCommand&,const ControlSessionSlot&) const;
@@ -194,6 +209,7 @@ private:
                              std::uint64_t expired_token, SessionIdentity expired_owner);
     bool bounded_command(const ProcessingCommand&) const noexcept;
     void stage_request(ControlSessionSlot&,CommandHeader,const ProcessingCommand&);
+    void remember_reply(ControlSessionSlot&,const ProcessingReply&) noexcept;
     void remember(ControlSessionSlot&,ControlSessionSlot&&,const ProcessingReply&) noexcept;
     ProcessingControlRuntimePort& runtime_;
     ControlClock& clock_;
@@ -203,7 +219,10 @@ private:
     std::uint64_t epoch_, revision_ = 0, graph_revision_ = 0, persisted_revision_ = 0;
     std::uint64_t next_session_ = 1, next_token_ = 1;
     SessionIdentity owner_;
+    const PreparationRequest* active_preparation_ = nullptr;
     std::uint64_t token_ = 0, base_revision_ = 0, expires_at_ = 0;
+    CommandHeader retained_request_;
+    std::uint64_t retained_deadline_ = 0;
     std::array<char, 256> graph_identity_{};
     std::size_t graph_identity_size_ = 0;
     bool valid_config_ = false;

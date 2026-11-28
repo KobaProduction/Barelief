@@ -102,10 +102,14 @@ void empty_and_bounds(){
 }
 struct Refused {
     unsigned calls=0;
+    NumericTerminalEvent completion;
     static void output(void* opaque,const NumericPortFrameView& event){
         if(event.identity.node!=2)return;
         check(event.status==Status::invalid_argument && !event.frame.stamp.available,"invalid actual publishes refusal");
         ++static_cast<Refused*>(opaque)->calls;
+    }
+    static void terminal(void* opaque,const NumericTerminalEvent& event) noexcept {
+        static_cast<Refused*>(opaque)->completion=event;
     }
 };
 void actual_refusal(TransformProcessingParameters parameters,std::size_t actual){
@@ -117,6 +121,14 @@ void actual_refusal(TransformProcessingParameters parameters,std::size_t actual)
     Refused seen;const auto before=allocations;
     check(prepared->process_numeric_ports(1,0,frame,*state,{},NumericRuntimeCallbacks{Refused::output,nullptr,nullptr,&seen})==Status::invalid_argument,"actual-dependent bounds refused");
     check(allocations==before && seen.calls==1,"one refusal without allocations");
+    auto next=frame;next.stamp.sequence=next.stamp.source_sequence=2;
+    const auto submitted=prepared->submit_numeric_ports(1,0,next,*state,{},
+        NumericRuntimeCallbacks{Refused::output,nullptr,nullptr,&seen,Refused::terminal});
+    check(submitted.admission==NumericAdmission::Accepted && submitted.status==Status::ok && submitted.ticket!=0,
+        "explicit submit reports admission independently from operation refusal");
+    check(seen.completion.ticket==submitted.ticket && seen.completion.status==Status::invalid_argument &&
+        seen.completion.terminal==NumericTerminal::Failed && seen.calls==2 && allocations==before,
+        "the admitted ticket completes with one allocation-free refusal");
 }
 struct RangeSeen {
     unsigned calls=0;

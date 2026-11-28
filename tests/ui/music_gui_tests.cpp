@@ -491,7 +491,7 @@ static int render_histories(CoreApplication& app,const auto& endpoint,const QStr
     music_gui_diagnostics::Scope trace("render_histories");
     // The single research History contains 512 x (16 broadband + 48 note) UInt8 codes.
     std::uint64_t ordinal=0,filled=0;pipeline::DeliveredNumericFrame history;
-    CHECK(desktop_frame_fixture::query(app.pipeline(),endpoint(7),history,&ordinal,&filled)==signal_contracts::Status::ok);
+    CHECK(desktop_frame_fixture::query_until_ready(app.pipeline(),endpoint(7),history,&ordinal,&filled)==signal_contracts::Status::ok);
     presentation::NumericViewAdapter adapter({1,{512,96,1024*1024,{false,512*96}},{false,512*96}});
     CHECK(adapter.bind(endpoint(7))==pipeline::SessionStatus::ok);
     CHECK(adapter.accept_history_snapshot(history,ordinal,filled)==pipeline::SessionStatus::ok);
@@ -656,7 +656,7 @@ struct MusicFrameCache {
     }
     bool query(CoreApplication& app,const auto& endpoint,int id,pipeline::DeliveredNumericFrame& frame) {
         music_gui_diagnostics::Scope trace("endpoint_query");music_gui_diagnostics::event("ENDPOINT_QUERY_BEGIN",id);
-        if(id==7){const auto status=desktop_frame_fixture::query(app.pipeline(),endpoint(id),frame);trace_music_frame(id,status,frame);return status==signal_contracts::Status::ok&&finite_values(frame);}
+        if(id==7){const auto status=desktop_frame_fixture::query_until_ready(app.pipeline(),endpoint(id),frame);trace_music_frame(id,status,frame);return status==signal_contracts::Status::ok&&finite_values(frame);}
         {std::lock_guard lock(mutex);const auto found=latest.find(id);
             if(found==latest.end()){music_gui_diagnostics::endpoint(id,-1,false,0,0,-1);return false;}frame=found->second;}
         trace_music_frame(id,pipeline::core_status(frame.status),frame);

@@ -230,26 +230,37 @@ class ResourceAdmission {
         return transform_storage();
     }
     bool history_masks() noexcept {
-        const auto rows=get(n.operation==ProcessingOperation::Source?n.outputs:n.inputs).shape.extents[0].maximum;std::size_t mask_bytes=0;
+        const auto rows=get(n.inputs).shape.extents[0].maximum;std::size_t mask_bytes=0;
         if(!numeric_mul(std::size_t(rows),2*std::max(std::size_t{1},n.outputs.size()),mask_bytes) ||
            !numeric_add(out.resources.payload_bytes,mask_bytes) || !numeric_add(out.resources.plan_bytes,std::max(std::size_t{1},n.outputs.size())*(sizeof(std::vector<std::byte>)+sizeof(HistoryRouteState))))return false;
 
         return true;
     }
-    bool history_source_metadata() noexcept {
-        const NumericGatherRequest request{get(n.outputs),{},
-            {p.admission.frame,p.admission.frame.max_payload_bytes,p.admission.frame.max_metadata_bytes,p.admission.frame.max_payload_bytes},false};
-        NumericGatherRequirements required;
-        return numeric_gather_requirements(request,required)==Status::ok &&
-            numeric_add(out.resources.plan_bytes,required.plan_metadata_bytes) &&
-            numeric_add(out.resources.plan_bytes,required.output_metadata_bytes) &&
-            numeric_add(out.resources.plan_bytes,sizeof(OwnedDataFrame));
+    static bool history_source_contract(const NumericContract& value) noexcept {
+        return value.shape.rank==Rank::Matrix || value.semantic==Semantic::History;
     }
-    bool history_source() noexcept {
-        std::size_t bytes=0,stride=0,plane=0;std::array<std::size_t,2> shape;
-        if(!numeric_geometry(get(n.outputs),bytes,stride,plane,shape) || !numeric_add(out.resources.payload_bytes,bytes) ||
-           !history_source_metadata())return false;
-        return true;
+    bool history_source(const NumericContract& contract) noexcept {
+        OwnedHistoryIngressBudget budget{};
+        std::size_t masks=0;
+        // One owner-backed retained block per provider port, including padding.
+        return owned_history_ingress_budget(contract,p,budget) &&
+            numeric_add(out.resources.payload_bytes,budget.payload_bytes) &&
+            numeric_add(out.resources.payload_bytes,budget.metadata_bytes) &&
+            numeric_add(out.resources.plan_bytes,sizeof(OwnedDataFrame)) &&
+            numeric_mul(std::size_t(contract.shape.extents[0].maximum),2,masks) && numeric_add(out.resources.payload_bytes,masks);
+    }
+    bool source_history_resources() noexcept {
+        std::size_t planes=0;bool present=false;
+        for(const auto& port:n.outputs){
+            const auto contract=port.contract.view();const auto* value=std::get_if<NumericContract>(&contract);
+            if(!value || !history_source_contract(*value))continue;
+            if(!history_source(*value))return false;
+            present=true;planes=std::max(planes,value->channel_order.size());
+        }
+        if(!present)return true;
+        std::size_t vectors=0,layouts=0;
+        return numeric_mul(n.outputs.size(),sizeof(std::vector<std::byte>)+sizeof(HistoryRouteState),vectors) &&
+            numeric_mul(planes,sizeof(PlaneLayout),layouts) && numeric_add(vectors,layouts) && numeric_add(out.resources.plan_bytes,vectors);
     }
     bool history_contract() noexcept {const auto c=get(n.inputs);
         const auto h=get(n.outputs);
@@ -295,15 +306,14 @@ class ResourceAdmission {
     bool needs_gather() const noexcept {
         if(n.operation==ProcessingOperation::History)return get(n.outputs).shape.rank==Rank::Matrix;
         if(n.operation==ProcessingOperation::Reduce)return true;
-        if(n.operation==ProcessingOperation::Source || n.operation==ProcessingOperation::Converter)
+        if(n.operation==ProcessingOperation::Converter)
             return history(n.outputs) && get(n.outputs).shape.rank==Rank::Matrix;
         return n.operation==ProcessingOperation::Sink && history(n.inputs) && get(n.inputs).shape.rank==Rank::Matrix;
     }
     bool histories() noexcept {
         const bool input_history=needs_input_history();
-        const bool source_history=n.operation==ProcessingOperation::Source && history(n.outputs);
-        if((input_history || source_history) && !history_masks())return false;
-        if(source_history && !history_source())return false;
+        if(input_history && !history_masks())return false;
+        if(n.operation==ProcessingOperation::Source && !source_history_resources())return false;
         if(n.operation==ProcessingOperation::History && !history_contract())return false;
         if(n.operation==ProcessingOperation::Converter && !converter())return false;
         return !needs_gather() || gather();

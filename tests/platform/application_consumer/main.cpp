@@ -5,6 +5,7 @@
 #include <application/frequency_analysis.h>
 #include <application/frequency_profile_application.h>
 #include <pipeline/engine_port.h>
+#include <application/compute_settings.h>
 #include <pipeline/numeric_delivery.h>
 #include <presentation/processor_discovery_port.h>
 #include <utility>
@@ -14,6 +15,12 @@
     __has_include(<bdsp_protocol/numeric_data_codec.h>) || __has_include(<wled_protocol/wled_packet.h>)
 #error The Application consumer received Core or SDK include paths
 #endif
+
+static_assert(pipeline::DefaultComputeWorkers == 4);
+static_assert(pipeline::valid_compute_workers(1));
+static_assert(pipeline::valid_compute_workers(pipeline::MaximumComputeWorkers));
+static_assert(!pipeline::valid_compute_workers(0));
+static_assert(!pipeline::valid_compute_workers(pipeline::MaximumComputeWorkers + 1));
 
 #if __has_include(<pipeline/graph_editor_access.h>) || __has_include(<pipeline/graph_value_access.h>) || \
     __has_include(<pipeline/session_frame_access.h>) || __has_include(<application/frequency_analysis_core.h>)

@@ -84,6 +84,8 @@ template <class T> std::unique_ptr<FourierBackend> prepare_typed(FourierBackendR
 
 class Factory final : public FourierBackendFactory {
   public:
+    std::size_t execution_participants() const noexcept override {return 1;}
+    bool execution_any_worker() const noexcept override {return true;}
     const char *id() const noexcept override {
         return "pffft_soxr_483453_scalar";
     }

@@ -1,4 +1,5 @@
 #include "common_support.h"
+#include "execution_policy.h"
 #include "operation_constraints.h"
 #include <domain/numeric/common_operations.h>
 
@@ -41,6 +42,7 @@ Status describe_common_operation(const dataflow_runtime::NumericOperationNodeVie
         policy.meanings.push_back(std::move(meaning));
     }
     if(!common_constraints(n,policy))return Status::invalid_argument;
+    common_execution_policy(n,policy);
     return own_numeric_operation_descriptor(n,std::move(policy),out,identity);
 }
 domain::ProcessingSupport assess_common_operation(const dataflow_runtime::NumericOperationNodeView& n,const NumericOperationProfile& p) noexcept {

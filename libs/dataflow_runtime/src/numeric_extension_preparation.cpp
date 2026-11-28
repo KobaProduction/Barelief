@@ -188,6 +188,12 @@ Status PreparedNumericExtension::copy_state_from(const PreparedNumericExtension&
     return status;
 }
 void PreparedNumericExtension::reset() noexcept {value_->reset();}
+Status PreparedNumericExtension::clone_compatible_state_from(const PreparedNumericExtension& other) {
+    if(!value_->compatible(*other.value_))return Status::incompatible_contract;
+    auto next=std::make_unique<Impl>(*other.value_);
+    if(!next->processor)return Status::incompatible_contract;
+    value_.swap(next);return Status::ok;
+}
 } // namespace dataflow_runtime::detail
 
 

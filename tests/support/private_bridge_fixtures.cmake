@@ -18,7 +18,8 @@ foreach(fixture IN ITEMS
     desktop_history_demand_tests desktop_serial_stream_tests distributed_transport_tests
     engine_transport_tests gui_delivery_fairness_tests music_profile_control_tests network_runtime_tests
     numeric_desktop_host_tests numeric_example_graph_tests numeric_preview_burst_tests
-    numeric_preview_cadence_probe stream_transport_tests)
+    numeric_preview_cadence_probe qt_compute_workers_tests qt_owned_ingress_tests
+    qt_sourcefix_tests stream_transport_tests)
     if(TARGET ${fixture})
         target_link_libraries(${fixture} PRIVATE desktop_wire_bridge)
     endif()

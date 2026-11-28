@@ -44,16 +44,7 @@ bool plan_compressor(const NumericOperationNodeView& node,CompressorPlan& plan) 
     return SourceCompressor::storage_bytes(plan.sample_rate,plan.history_bytes);
 }
 
-NumericOperationPolicy compressor_policy() {
-    NumericOperationPolicy policy;
-    policy.mode=NumericOperationMode::ContinuingStream;
-    policy.match=NumericInputMatch::SessionSequence;
-    policy.session=NumericInputSession::SharedProvenance;
-    policy.arithmetic_failure=NumericOperationFailure::PreserveState;
-    policy.inputs={{0,NumericInputUse::Frame,true,ValueDomain::AnyIeee}};
-    policy.output_values={ValueDomain::AnyIeee,ValueDomain::AnyIeee};
-    policy.clocks={{domain::PortDirection::Output,0,0,NumericOperationClockKind::MatchInput,0,false},
-                   {domain::PortDirection::Output,1,0,NumericOperationClockKind::MatchInput,0,false}};
+void compressor_axes(NumericOperationPolicy& policy) {
     NumericOperationAxisRule input_axis;
     input_axis.kind=NumericOperationAxisKind::Declaration;
     input_axis.mode=CoordinateMode::None;
@@ -67,6 +58,21 @@ NumericOperationPolicy compressor_policy() {
     policy.axes.push_back(audio_axis);
     audio_axis.axis=0;
     policy.axes.push_back(audio_axis);
+}
+
+NumericOperationPolicy compressor_policy() {
+    NumericOperationPolicy policy;
+    policy.execution=execution_capability(domain::ProcessingOperation::Transform);
+    policy.execution.max_emissions=2;policy.execution.max_pending_inputs=1;
+    policy.mode=NumericOperationMode::ContinuingStream;
+    policy.match=NumericInputMatch::SessionSequence;
+    policy.session=NumericInputSession::SharedProvenance;
+    policy.arithmetic_failure=NumericOperationFailure::PreserveState;
+    policy.inputs={{0,NumericInputUse::Frame,true,ValueDomain::AnyIeee}};
+    policy.output_values={ValueDomain::AnyIeee,ValueDomain::AnyIeee};
+    policy.clocks={{domain::PortDirection::Output,0,0,NumericOperationClockKind::MatchInput,0,false},
+                   {domain::PortDirection::Output,1,0,NumericOperationClockKind::MatchInput,0,false}};
+    compressor_axes(policy);
     NumericOperationMeaningRule audio_meaning;
     audio_meaning.direction=domain::PortDirection::Output;
     audio_meaning.same_contract_as_input=0;
@@ -94,6 +100,7 @@ public:
 private:
     Status check_output(NumericOperationOutput*,std::size_t port,std::size_t count) const noexcept;
     Status read_input(std::span<const NumericOperationInput>,std::span<NumericOperationOutput>) noexcept;
+    Status process_input(std::span<const NumericOperationInput>,std::span<NumericOperationOutput>,NumericOperationControl) noexcept;
     Status publish(std::span<NumericOperationOutput>,const NumericOperationOrigin&,float gain) noexcept;
 
     std::shared_ptr<const NumericOperationDescriptor> descriptor_;
@@ -149,6 +156,10 @@ Status CompressorOperation::process(std::span<const NumericOperationInput> input
         if(control.reset)reset();
         if(control.reset || control.event==NumericOperationEvent::EndOfStream)return Status::ok;
     }
+    return process_input(inputs,outputs,control);
+}
+Status CompressorOperation::process_input(std::span<const NumericOperationInput> inputs,
+    std::span<NumericOperationOutput> outputs,NumericOperationControl control) noexcept {
     const auto status=read_input(inputs,outputs);
     if(status!=Status::ok)return status;
     if(control.reset)reset();
@@ -170,6 +181,9 @@ public:
     domain::ProcessingSupport assess(const NumericOperationNodeView&,const NumericOperationProfile&) const noexcept override;
     Status prepare(std::shared_ptr<const NumericOperationDescriptor>,const NumericOperationProfile&,
                    std::unique_ptr<PreparedNumericOperation>&) const override;
+private:
+    Status allocate(std::shared_ptr<const NumericOperationDescriptor>,const domain::ProcessingAdmissionLimits&,
+                    CompressorPlan,const domain::ProcessingResources&,std::unique_ptr<PreparedNumericOperation>&) const;
 };
 
 bool compressor_resources(std::size_t owned,std::size_t history,std::size_t samples,
@@ -214,10 +228,15 @@ Status CompressorFactory::prepare(std::shared_ptr<const NumericOperationDescript
     CompressorPlan plan;
     if(!support.supported || !plan_compressor(node,plan))return Status::incompatible_contract;
     if(!fits(support.resources,profile.resources.maximum))return Status::exhausted;
+    return allocate(std::move(descriptor),profile.admission,plan,support.resources,output);
+}
+Status CompressorFactory::allocate(std::shared_ptr<const NumericOperationDescriptor> descriptor,
+    const domain::ProcessingAdmissionLimits& limits,CompressorPlan plan,const domain::ProcessingResources& bound,
+    std::unique_ptr<PreparedNumericOperation>& output) const {
     try {
-        auto next=std::make_unique<CompressorOperation>(std::move(descriptor),shared_from_this(),profile.admission,plan);
+        auto next=std::make_unique<CompressorOperation>(std::move(descriptor),shared_from_this(),limits,plan);
         domain::ProcessingResources actual;
-        if(!next->owned_resources(actual) || !fits(actual,support.resources))return Status::exhausted;
+        if(!next->owned_resources(actual) || !fits(actual,bound))return Status::exhausted;
         output=std::move(next);
         return Status::ok;
     }catch(const std::bad_alloc&){return Status::exhausted;}

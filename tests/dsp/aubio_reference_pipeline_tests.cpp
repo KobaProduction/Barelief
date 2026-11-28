@@ -30,6 +30,7 @@ NumericRuntimeProfile profile() {
     NumericRuntimeProfile result{{256,1024,32,64,1048576,16777216,{8,800000,3200000,65536,4096,65536}},
         {{33554432,67108864,67108864,1048576},0,536870912},{800000,8,3200000,3200000,16777216},{true,true,true}};
     result.fourier_backend={&desktop_fourier::ooura_backend_factory(),[](const auto*){}};
+    result.analysis_frame_node=3;
     return rhythm_graph_adapters::with_reference_operations(std::move(result));
 }
 NumericProcessingGraph graph() {
@@ -45,20 +46,27 @@ NumericProcessingGraph graph() {
     return result;
 }
 struct Seen {
+    struct Hop {
+        std::uint64_t ticket=0;
+        std::size_t ordinal=0;
+        rhythm_reference_ports::AdaptivePeakObservation onset_peak,tempo_peak;
+        rhythm_reference_ports::OnsetDecision onset;
+        rhythm_reference_ports::ContextBeatFrame tempo;
+        float hfc=0,flux=0;
+        bool onset_silent=false,tempo_silent=false;
+        unsigned tatum=0;
+    };
     rhythm_reference_ports::PreparedOnsetDescriptor onset_descriptor,tempo_descriptor;
     rhythm_reference_ports::PreparedAdaptivePeakPicker onset_picker,tempo_picker;
     aubio_test::PeakInputs onset_smoothing,tempo_smoothing;
     rhythm_reference_ports::PreparedOnsetDecision onset;
     rhythm_reference_ports::PreparedContextBeatSequence tempo;
     aubio_test::ContextInputs context_inputs;
-    rhythm_reference_ports::AdaptivePeakObservation expected_onset_peak,expected_tempo_peak;
-    rhythm_reference_ports::OnsetDecision expected_onset;
-    rhythm_reference_ports::ContextBeatFrame expected_tempo;
-    float expected_hfc=0,expected_flux=0;
-    bool onset_silent=false,tempo_silent=false;
+    // An 8192-sample input can publish at most sixteen 512-sample hops.
+    std::array<Hop,16> evidence{};
     std::array<float,513> magnitude{},compressed{};
     std::array<float,512> hop{};std::size_t frames=0,onsets=0,beats=0;
-    unsigned tatum=0;aubio_trace::Trace* trace=nullptr;
+    aubio_trace::Trace* trace=nullptr;
     Seen(){
         using namespace rhythm_reference_ports;
         AdaptivePeakConfig onset_config;onset_config.threshold=.058f;
@@ -70,25 +78,25 @@ struct Seen {
         ContextBeatSequenceConfig context;context.tracker.window=512;
         check(onset.prepare() && tempo.prepare(context) && context_inputs.prepare(),"atomic source decisions prepare");
     }
-    void expected(const NumericView& value) {
+    void expected(const NumericView& value,Hop& observation,std::uint64_t ticket) {
+        observation={};observation.ticket=ticket;observation.ordinal=++frames;
         for(std::size_t i=0;i<hop.size();++i)check(load_element(value,{0,i,0},hop[i])==Status::ok,"PCM hop read");
-        check(rhythm_reference_ports::pcm_is_silent(hop,-70,onset_silent) &&
-            rhythm_reference_ports::pcm_is_silent(hop,-90,tempo_silent),"explicit silence reductions");
-        ++frames;
+        check(rhythm_reference_ports::pcm_is_silent(hop,-70,observation.onset_silent) &&
+            rhythm_reference_ports::pcm_is_silent(hop,-90,observation.tempo_silent),"explicit silence reductions");
     }
-    void expected_spectrum(const NumericView& value) {
+    void expected_spectrum(const NumericView& value,Hop& observation) {
         for(std::size_t i=0;i<magnitude.size();++i)
             check(load_element(value,{0,i,0},magnitude[i])==Status::ok,"magnitude frame read");
         check(dsp_kernels::logarithmic_magnitude(magnitude,compressed,1),"explicit log compression");
-        check(onset_descriptor.process(compressed,{},expected_hfc) &&
-            tempo_descriptor.process(magnitude,{},expected_flux),"atomic descriptor processing");
-        check(onset_smoothing.push(expected_hfc) && tempo_smoothing.push(expected_flux),"explicit forward/reverse smoothing");
-        check(onset_picker.process(onset_smoothing.smoothed,expected_onset_peak) &&
-            tempo_picker.process(tempo_smoothing.smoothed,expected_tempo_peak),"atomic peak processing");
-        check(context_inputs.push(expected_tempo_peak.thresholded),"explicit previous history and context math");
-        check(onset.process(expected_onset_peak.position,onset_silent,expected_onset) &&
-            tempo.process(context_inputs.reversed,context_inputs.acf,tempo_silent,expected_tempo),"atomic decisions processing");
-        tatum=tempo.poll_tatum();
+        check(onset_descriptor.process(compressed,{},observation.hfc) &&
+            tempo_descriptor.process(magnitude,{},observation.flux),"atomic descriptor processing");
+        check(onset_smoothing.push(observation.hfc) && tempo_smoothing.push(observation.flux),"explicit forward/reverse smoothing");
+        check(onset_picker.process(onset_smoothing.smoothed,observation.onset_peak) &&
+            tempo_picker.process(tempo_smoothing.smoothed,observation.tempo_peak),"atomic peak processing");
+        check(context_inputs.push(observation.tempo_peak.thresholded),"explicit previous history and context math");
+        check(onset.process(observation.onset_peak.position,observation.onset_silent,observation.onset) &&
+            tempo.process(context_inputs.reversed,context_inputs.acf,observation.tempo_silent,observation.tempo),"atomic decisions processing");
+        observation.tatum=tempo.poll_tatum();
     }
     void near(const NumericView& value,float expected,const char* why) {
         float actual=0;check(load_element(value,{0,0,0},actual)==Status::ok,why);
@@ -97,29 +105,33 @@ struct Seen {
         if(std::abs(actual-expected)>1e-3f+2e-5f*std::abs(expected))std::fprintf(stderr,"frame=%zu actual=%.9g expected=%.9g %s\n",frames,actual,expected,why);
         check(std::abs(actual-expected)<=1e-3f+2e-5f*std::abs(expected),why);
     }
-    void scalar(NodeId node,PortId port,const NumericView& value) {
-        if(node==21)near(value,expected_hfc,"HFC descriptor parity");
-        if(node==30)near(value,expected_flux,"flux descriptor parity");
-        if(node==22 && port==peak_picker_ports::thresholded)near(value,expected_onset_peak.thresholded,"onset picker parity");
-        if(node==31 && port==peak_picker_ports::thresholded)near(value,expected_tempo_peak.thresholded,"tempo picker parity");
-        if(node==24 && port==onset_decision_ports::detected){std::uint8_t v=0;check(load_element(value,{0,0,0},v)==Status::ok && bool(v)==expected_onset.detected,"onset event parity");++onsets;}
-        if(node==24 && port==onset_decision_ports::last_sample){std::uint64_t v=0;check(load_element(value,{0,0,0},v)==Status::ok && v==expected_onset.sample,"onset exact sample parity");}
+    void scalar(NodeId node,PortId port,const NumericView& value,const Hop& expected) {
+        if(node==21)near(value,expected.hfc,"HFC descriptor parity");
+        if(node==30)near(value,expected.flux,"flux descriptor parity");
+        if(node==22 && port==peak_picker_ports::thresholded)near(value,expected.onset_peak.thresholded,"onset picker parity");
+        if(node==31 && port==peak_picker_ports::thresholded)near(value,expected.tempo_peak.thresholded,"tempo picker parity");
+        if(node==24 && port==onset_decision_ports::detected){std::uint8_t v=0;check(load_element(value,{0,0,0},v)==Status::ok && bool(v)==expected.onset.detected,"onset event parity");++onsets;}
+        if(node==24 && port==onset_decision_ports::last_sample){std::uint64_t v=0;check(load_element(value,{0,0,0},v)==Status::ok && v==expected.onset.sample,"onset exact sample parity");}
     }
-    void tracking(PortId port,const NumericView& value) {
-        if(port==context_sequence_ports::tactus)near(value,expected_tempo.source_tactus,"source tactus parity");
-        if(port==context_sequence_ports::bpm){near(value,expected_tempo.bpm,"BPM parity");++beats;}
-        if(port==context_sequence_ports::confidence)near(value,expected_tempo.confidence,"confidence parity");
-        if(port==context_sequence_ports::beat_sample){std::int64_t v=0;check(load_element(value,{0,0,0},v)==Status::ok && v==expected_tempo.beat_sample,"beat sample parity");}
-        if(port==context_sequence_ports::tatum_event){std::uint32_t v=0;check(load_element(value,{0,0,0},v)==Status::ok && v==tatum,"tatum polling parity");}
+    void tracking(PortId port,const NumericView& value,const Hop& expected) {
+        if(port==context_sequence_ports::tactus)near(value,expected.tempo.source_tactus,"source tactus parity");
+        if(port==context_sequence_ports::bpm){near(value,expected.tempo.bpm,"BPM parity");++beats;}
+        if(port==context_sequence_ports::confidence)near(value,expected.tempo.confidence,"confidence parity");
+        if(port==context_sequence_ports::beat_sample){std::int64_t v=0;check(load_element(value,{0,0,0},v)==Status::ok && v==expected.tempo.beat_sample,"beat sample parity");}
+        if(port==context_sequence_ports::tatum_event){std::uint32_t v=0;check(load_element(value,{0,0,0},v)==Status::ok && v==expected.tatum,"tatum polling parity");}
     }
     static void output(void* user,const NumericPortFrameView& frame) {
         auto& self=*static_cast<Seen*>(user);if(frame.status==Status::unavailable)return;
         check(frame.status==Status::ok,"available graph outputs have no errors");
         const auto& value=std::get<NumericView>(frame.frame.payload);const auto node=frame.identity.node;const auto port=frame.identity.port;
-        if(node==3){self.expected(value);if(self.trace)self.trace->frame=self.frames;}
-        if(node==11 && port==0)self.expected_spectrum(value);
-        if(self.trace)self.trace->capture(node,port,value);
-        if(node==33)self.tracking(port,value);else self.scalar(node,port,value);
+        constexpr std::array observed{3,11,21,22,24,30,31,33};
+        if(std::ranges::find(observed,node)==observed.end())return;
+        auto& expected=self.evidence[frame.causal_ticket%self.evidence.size()];
+        if(node==3){self.expected(value,expected,frame.causal_ticket);return;}
+        check(expected.ticket==frame.causal_ticket,"reference stages match their causal PCM hop");
+        if(node==11 && port==0)self.expected_spectrum(value,expected);
+        if(self.trace){self.trace->frame=expected.ordinal;self.trace->capture(node,port,value);}
+        if(node==33)self.tracking(port,value,expected);else self.scalar(node,port,value,expected);
     }
 };
 std::vector<float> signal(bool silent) {

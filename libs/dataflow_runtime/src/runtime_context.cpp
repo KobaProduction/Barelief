@@ -1,44 +1,83 @@
 #include "runtime_internal.h"
 #include "history_execution.h"
+#include "history_publication.h"
 #include <algorithm>
+#include <exception>
+#include <new>
 
 namespace dataflow_runtime {
 using namespace detail;
 using namespace domain;
 using namespace signal_contracts;
 RuntimeContext::RuntimeContext() : impl_(std::make_unique<Impl>()) {}
+bool RuntimeContext::has_pending_tasks() const noexcept {
+    return impl_ && impl_->tasks && impl_->tasks->pending();
+}
+bool RuntimeContext::has_ready_completions() const noexcept {
+    return impl_ && impl_->tasks && impl_->tasks->completions();
+}
+void RuntimeContext::release_read_barriers() noexcept {
+    if(impl_ && impl_->tasks)impl_->tasks->release_reads();
+}
+SchedulerDiagnostics RuntimeContext::scheduler_diagnostics() const noexcept {
+    return impl_ && impl_->tasks?impl_->tasks->diagnostics():SchedulerDiagnostics{};
+}
+std::uint64_t RuntimeContext::mutation_revision() const noexcept {return impl_?impl_->mutation_revision:0;}
 RuntimeContext::~RuntimeContext() = default;
-RuntimeContext::RuntimeContext(const RuntimeContext &c) : impl_(std::make_unique<Impl>(*c.impl_)) {
+RuntimeContext::RuntimeContext(const RuntimeContext& c)
+    :impl_(c.impl_?std::make_unique<Impl>(*c.impl_):std::make_unique<Impl>()) {
     for(auto& state:impl_->states){
         if(!state.numeric_stamp.stream_id.empty())state.numeric_stamp.stream_id={state.stream_storage.data(),state.numeric_stamp.stream_id.size()};
         if(state.extension)state.extension->rebind_outputs(state);
     }
+    if(!c.impl_ || !c.impl_->tasks)return;
+    impl_->tasks=c.impl_->tasks->clone_quiescent(impl_->state_storage);
+    if(impl_->tasks)return;
+#if defined(__cpp_exceptions)
+    throw std::bad_alloc{};
+#else
+    std::terminate();
+#endif
 }
 RuntimeContext &RuntimeContext::operator=(const RuntimeContext &c) {
-    if (this != &c)
-        {impl_ = std::make_unique<Impl>(*c.impl_);
-        for(auto& state:impl_->states){
-        if(!state.numeric_stamp.stream_id.empty())state.numeric_stamp.stream_id={state.stream_storage.data(),state.numeric_stamp.stream_id.size()};
-        if(state.extension)state.extension->rebind_outputs(state);
-    }}
+    if(this!=&c){RuntimeContext copy(c);impl_.swap(copy.impl_);}
     return *this;
 }
 RuntimeContext::RuntimeContext(RuntimeContext &&) noexcept = default;
 RuntimeContext &RuntimeContext::operator=(RuntimeContext &&) noexcept = default;
 ReadyTaskQueue* RuntimeContext::ready_task_queue() noexcept {
-    return impl_ && impl_->ready?impl_->ready->queue.get():nullptr;
+    if(impl_ && impl_->tasks)return impl_->tasks->queue().get();
+    return nullptr;
 }
 std::uint64_t RuntimeContext::dropped_ready_task_packets() const noexcept {
-    return impl_ && impl_->ready?impl_->ready->dropped_packets:0;
+    if(impl_ && impl_->tasks)return impl_->tasks->diagnostics().dropped_packets;
+    return 0;
 }
 std::uint64_t RuntimeContext::failed_ready_task_commits() const noexcept {
-    return impl_ && impl_->ready?impl_->ready->failed_commits:0;
+    if(impl_ && impl_->tasks)return impl_->tasks->failed_commits();
+    return 0;
 }
 Status RuntimeContext::last_ready_task_commit_error() const noexcept {
-    return impl_ && impl_->ready?impl_->ready->last_commit_error:Status::ok;
+    if(impl_ && impl_->tasks)return impl_->tasks->last_error();
+    return Status::ok;
+}
+void RuntimeContext::set_numeric_failure_observer(NumericNodeFailureCallback callback,void* user) noexcept {
+    if(impl_ && impl_->tasks)impl_->tasks->set_failure_observer(callback,user);
+}
+void RuntimeContext::set_ready_task_route_observer(ReadyTaskRouteTraceCallback callback,void* user) noexcept {
+    if(impl_ && impl_->tasks)impl_->tasks->set_route_observer(callback,user);
+}
+std::uint64_t RuntimeContext::numeric_publication_ingress(const graph_core::frames::PublicationToken& token) const noexcept {
+    return impl_ && impl_->tasks?impl_->tasks->publication_ingress(token):0;
+}
+std::uint64_t RuntimeContext::numeric_publication_invocation(const graph_core::frames::PublicationToken& token) const noexcept {
+    return impl_ && impl_->tasks?impl_->tasks->publication_invocation(token):0;
+}
+bool RuntimeContext::numeric_output_depends_on(PortIdentity output,NodeId source) const noexcept {
+    return impl_ && impl_->tasks && impl_->tasks->output_depends_on(output,source);
 }
 void PreparedGraph::cancel_ready_tasks(RuntimeContext& context) const noexcept {
-    if(context.impl_ && context.impl_->plan==this && context.impl_->ready)++context.impl_->ready->generation;
+    if(context.impl_ && context.impl_->plan==this && context.impl_->tasks)context.impl_->tasks->cancel();
 }
 namespace {
 void clear_ingress_state(const PlanNode& node,State& state) noexcept {
@@ -47,137 +86,90 @@ void clear_ingress_state(const PlanNode& node,State& state) noexcept {
     if(node.operation==ProcessingOperation::History)state.numeric_stamp=stamp;
 }
 
-class HistoryQuery {
-    std::span<const PlanNode> nodes;
-    std::span<const State> states;
-    const std::size_t requested;
-    std::size_t at;
-    PortId port,mask_port;
-    const State* mask_state=nullptr;
-    static bool forwarding(ProcessingOperation operation) noexcept {
-        return operation==ProcessingOperation::Sink || operation==ProcessingOperation::Gate || operation==ProcessingOperation::Switch || operation==ProcessingOperation::Splitter || operation==ProcessingOperation::InputSelector || operation==ProcessingOperation::Converter;
-    }
-    bool producer() const noexcept {
-        return nodes[at].operation==ProcessingOperation::History || nodes[at].operation==ProcessingOperation::Source || (nodes[at].operation==ProcessingOperation::Converter && !nodes[at].identity_bypass);
-    }
-    Status resolve_producer() noexcept {
-        while(!producer()){
-            const auto& routed=nodes[at];const auto& candidate=states[at];if(!forwarding(routed.operation))return Status::incompatible_contract;
-            if(!mask_state && port<candidate.route_masks.size()){mask_state=&candidate;mask_port=port;}
-            const auto parent=routed.parent!=absent?routed.parent:routed.numeric_clock_parent;if(parent==absent)return Status::unavailable;
-            port=routed.parent_port;at=parent;
-        }
-        return Status::ok;
-    }
-    void source_mask(NumericView& value,const State& state) const noexcept {
-        const auto* routed=mask_state?mask_state:&state;const auto routed_port=mask_state?mask_port:port;
-        if(routed_port<routed->route_masks.size() && routed->route_masks[routed_port].size()==value.ring.capacity*2)value.ring.silence_mask={routed->route_masks[routed_port].data()+value.ring.oldest,value.ring.capacity};
-    }
-    Status source_value(const PlanNode& node,const State& state,DataFrameView& frame) const noexcept {
-        auto& view=std::get<NumericView>(frame.payload);
-        if(!view.ring.capacity) {
-            if(frame.stamp.available || !state.history_origin_valid)return Status::incompatible_contract;
-            view.actual[0]=std::get<NumericContract>(node.numeric_outputs[port]).shape.extents[0].maximum;
-            view.ring={view.actual[0],state.oldest,{}};
-        }
-        view.contract=&std::get<NumericContract>(node.numeric_outputs[port]);
-        source_mask(view,state);
-        return Status::ok;
-    }
-    Status source(DataFrameView& output) const noexcept {
-        const auto& state=states[at];const auto& node=nodes[at];
-        if(!state.owned_ingress)return state.history_origin_valid?Status::unavailable:Status::incompatible_contract;
-        auto frame=state.owned_ingress.view();auto& view=std::get<NumericView>(frame.payload);
-        const auto status=source_value(node,state,frame);if(status!=Status::ok)return status;
-        frame.stamp=states[requested].numeric_stamp;
-        if(!frame.stamp.available)view.storage={};
-        output=frame;return frame.stamp.available?Status::ok:Status::unavailable;
-    }
-    FrameStamp prepared_stamp(const NumericContract& contract,const State& state) const noexcept {
-        auto stamp=states[requested].numeric_stamp;
-        const bool empty=nodes[at].operation==ProcessingOperation::History && !state.numeric_marker && state.progress==0;
-        if(empty){
-            // No row exists yet. The reset history owns validated session
-            // lineage; a downstream route may still describe the old session.
-            const bool known=!contract.clock.domain.empty() && contract.clock.tick_seconds.numerator>0 && contract.clock.tick_seconds.denominator>0;
-            stamp=empty_history_stamp(state.numeric_stamp,known);
-        }
-        else stamp.available=states[requested].numeric_marker && stamp.available;
-        return stamp;
-    }
-    void prepared_coordinates(NumericView& view,const NumericBuffer& buffer,const State& state) const noexcept {
-        for(std::size_t axis=0;axis<2;++axis)if(!buffer.coordinates[axis].empty()){
-            const auto offset=axis==0?state.oldest*8:0;view.coordinates.axes[axis]={buffer.coordinates[axis].data()+offset,view.actual[axis]*8};
-        }
-        if(mask_state && mask_state->route_masks[mask_port].size()==buffer.actual[0]*2)view.ring.silence_mask={mask_state->route_masks[mask_port].data()+state.oldest,buffer.actual[0]};
-    }
-    Status prepared(DataFrameView& output) const noexcept {
-        const auto& node=nodes[at];const auto& state=states[at];
-        if(node.operation==ProcessingOperation::Converter && !state.history_origin_valid)return Status::incompatible_contract;
-        const auto& buffer=state.numeric_outputs[port];const auto& contract=std::get<NumericContract>(node.numeric_outputs[port]);const auto stamp=prepared_stamp(contract,state);
-        NumericView view{&contract,buffer.storage(),buffer.planes,{state.frames,buffer.actual[1]},{buffer.actual[0],state.oldest,{}},{}};
-        prepared_coordinates(view,buffer,state);select_filled_history(node,state,view);
-        if (!stamp.available) { view.storage = {}; }
-        output = {stamp, view};
-        return stamp.available ? Status::ok : Status::unavailable;
-    }
-public:
-    HistoryQuery(std::span<const PlanNode> plan,std::span<const State> context,std::size_t node,PortId requested_port) noexcept:nodes(plan),states(context),requested(node),at(node),port(requested_port),mask_port(port){}
-    Status read(DataFrameView& output,std::uint64_t* filled,std::uint64_t* ordinal) noexcept {
-        const auto status=resolve_producer();if(status!=Status::ok)return status;
-        const auto& state=states[at];if(filled)*filled=state.progress;if(ordinal)*ordinal=state.row_ordinal;
-        if(port>=state.numeric_outputs.size())return Status::unsupported_version;
-        return nodes[at].operation==ProcessingOperation::Source?source(output):prepared(output);
-    }
-};
 const RoutingAlias* history_alias(std::span<const RoutingAlias> aliases,NodeId id) noexcept {
     for(const auto& alias:aliases)
         if(alias.node==id && alias.kind==NodeKind::Reroute)return &alias;
     return nullptr;
+}
+bool history_query_contract(const std::optional<DataContract>& contract) noexcept {
+    const auto* numeric=contract?std::get_if<NumericContract>(&*contract):nullptr;
+    return numeric && (numeric->shape.rank==Rank::Matrix || numeric->semantic==Semantic::History);
 }
 bool history_descendant(std::span<const PlanNode> nodes,std::size_t at,std::size_t source) noexcept {
     if(nodes[at].operation!=ProcessingOperation::History)return false;
     while(nodes[at].parent!=absent && at!=source)at=nodes[at].parent;
     return at==source;
 }
+void clear_source_dependents(std::span<const PlanNode> nodes,std::span<State> states,std::size_t root,std::vector<NodeId>& changed) {
+    for(std::size_t i=0;i<nodes.size();++i)if(nodes[i].clock==root || history_descendant(nodes,i,root)){
+        clear_ingress_state(nodes[i],states[i]);changed.push_back(nodes[i].node.id);
+    }
+}
+void rebase_producer_stamps(std::span<State> states,std::uint64_t previous,std::uint64_t next,std::uint64_t generation) noexcept {
+    for(auto& state:states)if(state.numeric_marker && state.numeric_stamp.producer_epoch==previous){
+        state.numeric_stamp.producer_epoch=next;state.numeric_stamp.generation=generation;
+    }
+}
 }
 Status PreparedGraph::history(NodeId id,std::uint16_t port,const RuntimeContext& context,DataFrameView& output,std::uint64_t* filled,std::uint64_t* ordinal) const noexcept {
+    return history_impl(id,port,context,output,filled,ordinal,true);
+}
+Status PreparedGraph::history_impl(NodeId id,PortId port,const RuntimeContext& context,DataFrameView& output,
+    std::uint64_t* filled,std::uint64_t* ordinal,bool fenced) const noexcept {
     if(!context.impl_ || context.impl_->plan!=this)return Status::invalid_argument;
-    if(const auto* alias=history_alias(impl_->routing_aliases,id)) {
-        if(port!=0)return Status::invalid_argument;
-        return alias->source<0?Status::unavailable:history(alias->source,alias->source_port,context,output,filled,ordinal);
-    }
+    if(const auto* alias=history_alias(impl_->routing_aliases,id))
+        return port?Status::invalid_argument:alias->source<0?Status::unavailable:
+            history_impl(alias->source,alias->source_port,context,output,filled,ordinal,fenced);
     const auto at=index(impl_->nodes,id);if(at==absent)return Status::invalid_argument;
-    const auto direction=impl_->nodes[at].operation==ProcessingOperation::Sink?PortDirection::Input:PortDirection::Output;const auto contract=port_contract(id,direction,port);
-    if(!contract || !std::holds_alternative<NumericContract>(*contract) || (std::get<NumericContract>(*contract).shape.rank!=Rank::Matrix && std::get<NumericContract>(*contract).semantic!=Semantic::History))return Status::incompatible_contract;
-    return HistoryQuery(impl_->nodes,context.impl_->states,at,port).read(output,filled,ordinal);
+    const auto direction=impl_->nodes[at].operation==ProcessingOperation::Sink?PortDirection::Input:PortDirection::Output;
+    const auto contract=port_contract(id,direction,port);
+    if(!history_query_contract(contract))return Status::incompatible_contract;
+    // Owner-serialized inline reads can inspect multiple quiescent endpoints.
+    // Only work that can still write requires the bounded asynchronous fence.
+    const bool asynchronous=impl_->numeric_profile.ready_task_executor || context.has_pending_tasks();
+    return fenced && asynchronous && context.impl_->tasks?context.impl_->tasks->query_history(at,port,output,filled,ordinal):
+        query_history_publication(impl_->nodes,context.impl_->states,at,port,output,filled,ordinal);
 }
 std::vector<NodeId> PreparedGraph::clear_ingress(NodeId id,RuntimeContext& context) const {
-    std::vector<NodeId> changed;if(!context.impl_ || context.impl_->plan!=this)return changed;
-    const auto root=index(impl_->nodes,id);if(root==absent || impl_->nodes[root].operation!=ProcessingOperation::Source)return changed;
-    if(context.impl_->ready && context.impl_->ready->source==root)cancel_ready_tasks(context);
-    for(std::size_t i=0;i<impl_->nodes.size();++i)if(impl_->nodes[i].clock==root || history_descendant(impl_->nodes,i,root)){
-        clear_ingress_state(impl_->nodes[i],context.impl_->states[i]);
-        changed.push_back(impl_->nodes[i].node.id);
-    }
-    return changed;
+    std::vector<NodeId> changed;clear_ingress(id,context,changed);return changed;
 }
-void PreparedGraph::reset_history(NodeId id,RuntimeContext& context) const noexcept {
-    if(!context.impl_ || context.impl_->plan!=this)return;
-    const auto at=index(impl_->nodes,id);if(at==absent || impl_->nodes[at].operation!=ProcessingOperation::History)return;
+Status PreparedGraph::clear_ingress(NodeId id,RuntimeContext& context,std::vector<NodeId>& changed) const {
+    if(!context.impl_ || context.impl_->plan!=this)return Status::invalid_argument;
+    const auto root=index(impl_->nodes,id);if(root==absent || impl_->nodes[root].operation!=ProcessingOperation::Source)return Status::invalid_argument;
+    if(context.has_pending_tasks())return Status::would_block;
+    if(context.impl_->mutation_revision==UINT64_MAX)return Status::exhausted;
+    context.release_read_barriers();
+    clear_source_dependents(impl_->nodes,context.impl_->states,root,changed);
+    ++context.impl_->mutation_revision;
+    if(context.impl_->tasks)context.impl_->tasks->synchronize_admission();
+    return Status::ok;
+}
+Status PreparedGraph::reset_history(NodeId id,RuntimeContext& context) const noexcept {
+    if(!context.impl_ || context.impl_->plan!=this)return Status::invalid_argument;
+    const auto at=index(impl_->nodes,id);if(at==absent || impl_->nodes[at].operation!=ProcessingOperation::History)return Status::invalid_argument;
+    if(context.has_pending_tasks())return Status::would_block;
+    if(context.impl_->mutation_revision==UINT64_MAX)return Status::exhausted;
+    if(!history_state_usable(context.impl_->states[at]))return Status::exhausted;
+    context.release_read_barriers();
     clear_node_state(impl_->nodes[at],context.impl_->states[at]);
+    ++context.impl_->mutation_revision;return Status::ok;
 }
 bool PreparedGraph::marker_current(NodeId id,const FrameStamp& stamp,const RuntimeContext& context) const noexcept {
     if(!context.impl_ || context.impl_->plan!=this)return false;
     const auto at=index(impl_->nodes,id);if(at==absent)return false;
+    if(context.impl_->tasks && context.impl_->tasks->node_busy(at))return false;
     const auto& state=context.impl_->states[at];
     return state.numeric_marker&&stamp.producer_epoch==state.numeric_stamp.producer_epoch&&stamp.generation==state.numeric_stamp.generation;
 }
-void PreparedGraph::rebase_local_producers(RuntimeContext& context,std::uint64_t previous,std::uint64_t next,std::uint64_t generation) const noexcept {
-    if(!context.impl_ || context.impl_->plan!=this)return;
-    if(previous!=next && context.impl_->ready && context.impl_->ready->lineage.producer_epoch==previous)
-        cancel_ready_tasks(context);
-    for(auto& state:context.impl_->states)if(state.numeric_marker&&state.numeric_stamp.producer_epoch==previous){state.numeric_stamp.producer_epoch=next;state.numeric_stamp.generation=generation;}
+Status PreparedGraph::rebase_local_producers(RuntimeContext& context,std::uint64_t previous,std::uint64_t next,std::uint64_t generation) const noexcept {
+    if(!context.impl_ || context.impl_->plan!=this)return Status::invalid_argument;
+    if(context.has_pending_tasks())return Status::would_block;
+    if(context.impl_->mutation_revision==UINT64_MAX)return Status::exhausted;
+    context.release_read_barriers();
+    rebase_producer_stamps(context.impl_->states,previous,next,generation);
+    ++context.impl_->mutation_revision;
+    if(context.impl_->tasks)context.impl_->tasks->synchronize_admission();
+    return Status::ok;
 }
 namespace {
 class StateRefresh {
@@ -188,14 +180,54 @@ class StateRefresh {
     const bool same_interval;
     struct Frame {const PlanNode& node;const PlanNode& prior;State& next;const State& before;std::size_t prior_index;};
     static NodeId producer_id(std::span<const PlanNode> nodes,std::size_t parent) noexcept {return parent==absent?NodeId(-1):nodes[parent].node.id;}
+    static PortId endpoint_port(const PlanNode& node,std::size_t slot) noexcept {
+        return node.scalar_view()?node.endpoint_plan->inputs[slot].port:PortId(slot);
+    }
+    static std::uint64_t successor_generation(std::uint64_t before) noexcept {
+        return before==UINT64_MAX?before:before+1;
+    }
+    static void reset_publications(const Frame& frame) noexcept {
+        for(std::size_t slot=0;slot<frame.next.history_sources.size();++slot){
+            const auto old=history_port_slot(frame.prior,endpoint_port(frame.node,slot));
+            if(old>=frame.before.history_sources.size())continue;
+            frame.next.history_generations[slot]=successor_generation(frame.before.history_generations[old]);
+            frame.next.history_versions[slot]=frame.before.history_versions[old];
+            frame.next.history_sources[slot]={};
+        }
+    }
+    static void copy_publication(const Frame& frame,std::size_t slot,std::size_t old) noexcept {
+        auto& next=frame.next;const auto& before=frame.before;
+        next.history_sources[slot]=before.history_sources[old];
+        next.history_generations[slot]=before.history_generations[old];next.history_versions[slot]=before.history_versions[old];
+        const auto count=before.history_stream_sizes[old],planes=before.history_sources[old].plane_count;
+        if(count>next.history_streams[slot].size() || planes>next.history_planes[slot].size()){
+            next.history_sources[slot].known=false;return;
+        }
+        next.history_stream_sizes[slot]=count;next.history_sources[slot].stamp.stream_id={};
+        std::copy_n(before.history_streams[old].begin(),count,next.history_streams[slot].begin());
+        std::copy_n(before.history_planes[old].begin(),planes,next.history_planes[slot].begin());
+    }
+    static void copy_publications(const Frame& frame) noexcept {
+        for(std::size_t slot=0;slot<frame.next.history_sources.size();++slot){
+            const auto old=history_port_slot(frame.prior,endpoint_port(frame.node,slot));
+            if(old<frame.before.history_sources.size())copy_publication(frame,slot,old);
+        }
+    }
+    static void copy_source_histories(const Frame& frame) noexcept {
+        for(std::size_t port=0;port<frame.next.source_histories.size() && port<frame.before.source_histories.size();++port){
+            auto previous_owner=frame.next.source_histories[port].ingress_owner;
+            frame.next.source_histories[port]=frame.before.source_histories[port];
+        }
+    }
     void reset_frame(const Frame& frame) const noexcept {
+        reset_publications(frame);
         if(frame.node.clock_reset)return;
         frame.next.output_sequence=frame.before.output_sequence;
     }
     void copy_identity(const Frame& frame) const noexcept {
         auto& next=frame.next;const auto& before=frame.before;
         next.frames=before.frames;next.oldest=before.oldest;next.row_ordinal=before.row_ordinal;
-        next.history_origin=before.history_origin;next.history_origin_valid=before.history_origin_valid;
+        next.history_origin=before.history_origin;next.history_origin_port=before.history_origin_port;next.history_origin_valid=before.history_origin_valid;
         next.numeric_marker=before.numeric_marker;stamp_state(next,before.numeric_stamp);next.last_sequence=before.last_sequence;
         next.retired=before.retired;next.retired_count=before.retired_count;next.retired_next=before.retired_next;
     }
@@ -213,8 +245,10 @@ class StateRefresh {
         auto& oscillator=*std::get<OscillatorKernel>(frame.next.kernel).value;oscillator=*std::get<OscillatorKernel>(frame.before.kernel).value;
         (void)oscillator.update(std::get<SignalGeneratorProcessingParameters>(graph.nodes[frame.node.configured].parameters).oscillators);
     }
-    bool copy_kernels(const Frame& frame) const noexcept {
-        if(frame.next.extension && (!frame.before.extension || frame.next.extension->copy_state_from(*frame.before.extension)!=Status::ok))return false;
+    bool copy_kernels(const Frame& frame) const {
+        if(frame.next.extension && (!frame.before.extension ||
+           (frame.next.extension->copy_state_from(*frame.before.extension)!=Status::ok &&
+            frame.next.extension->clone_compatible_state_from(*frame.before.extension)!=Status::ok)))return false;
         copy_generator(frame);
         if(frame.node.operation==ProcessingOperation::MusicTransform && !std::get<PreparedOperationKernel>(frame.next.kernel).copy_state_from(std::get<PreparedOperationKernel>(frame.before.kernel)))return false;
         if(frame.node.node.kind==NodeKind::PcmResampler && !std::get<ResamplerKernel>(frame.next.kernel).operation().copy_state_from(std::get<ResamplerKernel>(frame.before.kernel).operation()))return false;
@@ -252,28 +286,29 @@ class StateRefresh {
         if((frame.node.operation!=ProcessingOperation::Mixer && frame.node.operation!=ProcessingOperation::ChannelComparison) || frame.next.mixer_queues.size()!=frame.before.mixer_queues.size())return;
         for(std::size_t lane=0;lane<frame.next.mixer_queues.size();++lane)copy_mixer_lane(frame,lane);
     }
-    std::size_t history_producer(std::size_t at) const noexcept {
-        while(prior_nodes[at].operation!=ProcessingOperation::History && prior_nodes[at].operation!=ProcessingOperation::Source && prior_nodes[at].operation!=ProcessingOperation::Converter){
-            const auto& routed=prior_nodes[at];const auto parent=routed.parent!=absent?routed.parent:routed.numeric_clock_parent;if(parent==absent)break;at=parent;
+    void resize_mask(const Frame& frame,std::size_t slot,std::size_t old) const noexcept {
+        if(old>=frame.before.history_sources.size())return;
+        auto& next=frame.next.route_masks[slot];const auto& before=frame.before.route_masks[old];
+        const auto& retained=frame.before.history_sources[old];
+        const auto capacity=next.size()/2,prior_capacity=before.size()/2,kept=std::min(std::size_t(retained.filled),capacity);
+        if(!retained.known || !prior_capacity || retained.capacity!=prior_capacity || retained.actual[0]<kept)return;
+        for(std::size_t row=0;row<kept;++row){
+            const auto from=(retained.oldest+retained.actual[0]-kept+row)%prior_capacity,to=capacity-kept+row;
+            next[to]=next[to+capacity]=before[from];
         }
-        return at;
-    }
-    void resize_mask(const Frame& frame,std::size_t port) const noexcept {
-        auto& next=frame.next.route_masks[port];const auto& before=frame.before.route_masks[port];const auto& retained=prior_states[history_producer(frame.prior_index)];
-        const auto capacity=next.size()/2,prior_capacity=before.size()/2,kept=std::min(retained.progress,capacity);
-        if(!prior_capacity || retained.frames<kept)return;
-        for(std::size_t row=0;row<kept;++row){const auto from=(retained.oldest+retained.frames-kept+row)%prior_capacity,to=capacity-kept+row;next[to]=next[to+capacity]=before[from];}
     }
     void copy_masks(const Frame& frame) const noexcept {
         auto& next=frame.next;const auto& before=frame.before;
-        for(std::size_t port=0;port<next.route_masks.size() && port<before.route_masks.size();++port){
-            if(next.route_masks[port].size()==before.route_masks[port].size())std::copy(before.route_masks[port].begin(),before.route_masks[port].end(),next.route_masks[port].begin());
-            else if(!next.route_masks[port].empty())resize_mask(frame,port);
+        for(std::size_t slot=0;slot<next.route_masks.size();++slot){
+            const auto old=history_port_slot(frame.prior,endpoint_port(frame.node,slot));
+            if(old>=before.route_masks.size())continue;
+            if(next.route_masks[slot].size()==before.route_masks[old].size())std::copy(before.route_masks[old].begin(),before.route_masks[old].end(),next.route_masks[slot].begin());
+            else if(!next.route_masks[slot].empty())resize_mask(frame,slot,old);
         }
     }
     void copy_ingress(const Frame& frame) const noexcept {
         auto previous_owner=frame.next.ingress_owner;frame.next.ingress_owner=frame.before.ingress_owner;frame.next.owned_ingress=frame.before.owned_ingress;
-        copy_masks(frame);
+        copy_source_histories(frame);copy_masks(frame);
     }
     void copy_window(const Frame& frame) const noexcept {
         auto& next=frame.next;const auto& before=frame.before;
@@ -334,24 +369,102 @@ class StateRefresh {
         if(frame.node.node.kind==NodeKind::WindowFunction || frame.node.operation==ProcessingOperation::ArrayFill)return;
         for(std::size_t port=0;port<frame.next.numeric_outputs.size() && port<frame.before.numeric_outputs.size();++port)copy_output(frame,port);
     }
-    void copy_frame(const Frame& frame) const noexcept {
+    static bool changed_output_storage(const Frame& frame,std::size_t slot,std::size_t old) noexcept {
+        if(slot>=frame.next.numeric_outputs.size() || old>=frame.before.numeric_outputs.size())return false;
+        const auto& next=frame.next.numeric_outputs[slot];const auto& before=frame.before.numeric_outputs[old];
+        return next.storage().size()!=before.storage().size() || next.actual!=before.actual ||
+            next.coordinates[0].size()!=before.coordinates[0].size() || next.coordinates[1].size()!=before.coordinates[1].size();
+    }
+    static bool changed_mask_storage(const Frame& frame,std::size_t slot,std::size_t old) noexcept {
+        return slot<frame.next.route_masks.size() && old<frame.before.route_masks.size() &&
+            frame.next.route_masks[slot].size()!=frame.before.route_masks[old].size();
+    }
+    static void advance_changed_generations(const Frame& frame) noexcept {
+        for(std::size_t slot=0;slot<frame.next.history_sources.size();++slot){
+            const auto old=history_port_slot(frame.prior,endpoint_port(frame.node,slot));
+            if(old>=frame.before.history_sources.size())continue;
+            if(changed_output_storage(frame,slot,old) || changed_mask_storage(frame,slot,old))
+                frame.next.history_generations[slot]=successor_generation(frame.before.history_generations[old]);
+        }
+    }
+    static NumericView resized_history_view(const Frame& frame) noexcept {
+        const auto& state=frame.next;const auto& buffer=state.numeric_outputs[0];
+        const auto& contract=std::get<NumericContract>(frame.node.numeric_outputs[0]);
+        NumericView result{&contract,buffer.storage(),buffer.planes,{state.frames,buffer.actual[1]},
+            {buffer.actual[0],state.oldest,{}},{}};
+        for(std::size_t axis=0;axis<2;++axis)if(!buffer.coordinates[axis].empty()){
+            const auto offset=axis?0:state.oldest*8;
+            result.coordinates.axes[axis]={buffer.coordinates[axis].data()+offset,result.actual[axis]*8};
+        }
+        select_filled_history(frame.node,state,result);return result;
+    }
+    static void renew_history_publication(const Frame& frame) noexcept {
+        const bool resized=needs_history_resize(frame);
+        if(frame.next.history_sources.empty() || (!resized && frame.node.history_filled_only==frame.prior.history_filled_only))return;
+        auto& state=frame.next;auto prior=state.history_sources[0];if(!prior.known)return;
+        const auto value=resized_history_view(frame);const DataFrameView output{prior.stamp,value};
+        prior.filled=state.progress;prior.row_ordinal=state.row_ordinal;
+        auto publication=capture_history_publication(frame.node,state,0,output,output,prior,prior.delivery,prior.causal_ticket);
+        const std::string_view stream{state.history_streams[0].data(),state.history_stream_sizes[0]};
+        if(commit_history_publication(frame.node,state,0,publication,stream,value.planes,resized)!=Status::ok)state.history_sources[0]={};
+    }
+    static bool reads_local_history(const Frame& sink,const Frame& owner) noexcept {
+        if(owner.node.operation!=ProcessingOperation::History || !needs_history_resize(owner) ||
+           owner.next.history_sources.empty() || !owner.next.history_sources[0].known || sink.before.history_sources.empty())return false;
+        const auto& before=sink.before.history_sources[0];
+        return before.known && before.stamp.available && before.storage==PortIdentity{owner.prior.node.id,0} &&
+            before.storage_generation==history_owner_generation(owner.prior,owner.before,0) &&
+            before.storage_version==history_owner_version(owner.prior,owner.before,0);
+    }
+    void refresh_resized_sink(const Frame& sink,const Frame& owner) const noexcept {
+        auto value=resized_history_view(owner);
+        const auto& prior=sink.before.history_sources[0];
+        if(prior.mask==PortIdentity{sink.prior.node.id,0} && !sink.next.route_masks.empty() && !sink.next.route_masks[0].empty()) {
+            std::fill(sink.next.route_masks[0].begin(),sink.next.route_masks[0].end(),std::byte{0});
+            resize_mask(sink,0,0);
+            value.ring.silence_mask=std::span<const std::byte>(sink.next.route_masks[0]).subspan(value.ring.oldest,value.ring.capacity);
+        }
+        const DataFrameView out{prior.stamp,value};
+        auto publication=capture_history_publication(sink.node,sink.next,0,out,out,owner.next.history_sources[0],prior.delivery,prior.causal_ticket);
+        const std::string_view stream{sink.before.history_streams[0].data(),sink.before.history_stream_sizes[0]};
+        if(commit_history_publication(sink.node,sink.next,0,publication,stream,value.planes)!=Status::ok)sink.next.history_sources[0]={};
+    }
+    void rebind_direct_history_sink(const Frame& sink) const noexcept {
+        if(sink.node.operation!=ProcessingOperation::Sink || sink.node.reset || !sink.node.node.enabled || !sink.prior.node.enabled ||
+           sink.node.parent==absent || sink.prior.parent==absent || sink.node.parent_port || sink.prior.parent_port ||
+           sink.next.history_sources.empty())return;
+        const auto next=sink.node.parent,before=sink.prior.parent;
+        if(nodes[next].node.id!=prior_nodes[before].node.id)return;
+        const Frame owner{nodes[next],prior_nodes[before],states[next],prior_states[before],before};
+        if(reads_local_history(sink,owner))refresh_resized_sink(sink,owner);
+    }
+    void restore_frame_outputs(const Frame& frame) const {
+        copy_ingress(frame);copy_window(frame);copy_publications(frame);copy_outputs(frame);
+        advance_changed_generations(frame);renew_history_publication(frame);
+        if(frame.next.extension)frame.next.extension->rebind_outputs(frame.next);
+    }
+    void copy_frame(const Frame& frame) const {
         if(frame.node.reset){reset_frame(frame);return;}
         copy_identity(frame);copy_schedule(frame);copy_mixer(frame);
-        if(!copy_kernels(frame)){clear_node_state(frame.node,frame.next);return;}
-        copy_ingress(frame);copy_window(frame);copy_outputs(frame);
-        if(frame.next.extension)frame.next.extension->rebind_outputs(frame.next);
+        if(!copy_kernels(frame)){clear_node_state(frame.node,frame.next);reset_publications(frame);return;}
+        restore_frame_outputs(frame);
     }
 public:
     StateRefresh(std::span<const PlanNode> prepared,std::span<State> context,const NumericProcessingGraph& definition,Ratio interval,std::span<const PlanNode> prior,std::span<const State> before,Ratio prior_interval) noexcept
         :nodes(prepared),prior_nodes(prior),states(context),prior_states(before),graph(definition),same_interval(interval==prior_interval){}
-    void copy() const noexcept {
+    void copy() const {
         for(std::size_t at=0;at<nodes.size();++at){const auto old=index(prior_nodes,nodes[at].node.id);if(old!=absent)copy_frame({nodes[at],prior_nodes[old],states[at],prior_states[old],old});}
+        for(std::size_t at=0;at<nodes.size();++at){const auto old=index(prior_nodes,nodes[at].node.id);if(old!=absent)rebind_direct_history_sink({nodes[at],prior_nodes[old],states[at],prior_states[old],old});}
     }
 };
 }
-void PreparedGraph::refresh_state(RuntimeContext& context,const PreparedGraph& previous,const RuntimeContext& old_context) const noexcept {
+void PreparedGraph::refresh_state(RuntimeContext& context,const PreparedGraph& previous,const RuntimeContext& old_context) const {
     if(!impl_->numeric_graph || !previous.impl_->numeric_graph || old_context.impl_->plan!=&previous)return;
     StateRefresh{impl_->nodes,context.impl_->states,*impl_->numeric_graph,impl_->numeric_source_graph->execution_interval,previous.impl_->nodes,old_context.impl_->states,previous.impl_->numeric_source_graph->execution_interval}.copy();
+    // Retained state can still refer to already issued tickets. Both initial
+    // preparation and final cutover refresh use the predecessor's frontier.
+    if(context.impl_->tasks && old_context.impl_->tasks)
+        context.impl_->tasks->continue_tickets_from(*old_context.impl_->tasks);
 }
 std::vector<NodeId> PreparedGraph::reset_nodes() const {
     std::vector<NodeId> result;

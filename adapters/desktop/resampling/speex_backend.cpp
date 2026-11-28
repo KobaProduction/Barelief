@@ -65,6 +65,8 @@ private:
 };
 class SpeexFactory final:public dsp_kernels::ResamplerBackendFactory {
 public:
+    std::size_t execution_participants() const noexcept override {return 1;}
+    bool execution_any_worker() const noexcept override {return true;}
     bool query(const dsp_kernels::ResamplerConfig& c,dsp_kernels::ResamplerResources& r) const noexcept override {
 #ifdef BARELIEF_SPEEX_Q15_ENABLED
         if(c.mode==dsp_kernels::ResamplerMode::SpeexDspQ15)return query_speex_q15(c,r);

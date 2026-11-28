@@ -5,7 +5,13 @@ using namespace rhythm_reference_ports;using namespace dataflow_runtime;using na
 namespace {
 class PeriodPath final:public TrackingKernel<PeriodPath> {
 public:
-    bool prepare(const TrackingPlan& p){configure_plan(p);periods_.resize(p.rows);ends_.resize(p.rows);return kernel_.prepare(p.rows,p.path);}
+    bool prepare(const TrackingPlan& p){
+        configure_plan(p);periods_.resize(p.rows);ends_.resize(p.rows);
+        // PeriodPath declares independent batches. Noise must depend on the
+        // batch recipe, never on which other graph strand executes first.
+        auto config=p.path;config.noise_seed=0;
+        return kernel_.prepare(p.rows,config);
+    }
     std::size_t workspace_bytes() const noexcept override {return kernel_.workspace_bytes()+(periods_.capacity()+ends_.capacity())*sizeof(float);}
 private:
     bool run(std::span<const NumericOperationInput> in,std::span<NumericOperationOutput> out) noexcept override {

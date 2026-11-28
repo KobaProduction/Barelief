@@ -1,6 +1,9 @@
 #pragma once
 #include "numeric_engine_delivery.h"
 #include <dataflow_runtime/pcm_packet_queue.h>
+#include <atomic>
+#include <optional>
+#include <utility>
 
 namespace pipeline::numeric_engine_detail {
 // Owns capture resources and source time advancement. Prepared execution is
@@ -12,6 +15,8 @@ struct SourceIngress {
     std::mutex& mutex;
     EngineSnapshot& state;
     dataflow_runtime::GraphExecutor& executor;
+    std::atomic_bool capture_drain_posted=false;
+    std::size_t capture_cursor=0;
     struct CaptureInput {
         domain::NodeId node=-1;
         domain::PortId port=0;
@@ -31,6 +36,7 @@ struct SourceIngress {
         std::uint64_t sequence=0,generation=0;
         std::uint64_t producer_epoch=0;
         bool gap=true;
+        std::optional<frames::Stamp> retry_stamp; // Owned block pinned in bytes until admission.
         bool admission_failed=false;
         std::uint64_t next_sample=0,last_frame_ns=0,clock_origin_ns=0,clock_base_sample=0;
         bool synthetic=false;
@@ -48,12 +54,31 @@ struct SourceIngress {
     };
     std::map<domain::NodeId,ClockInput> clocks;
     struct ExternalInput {
+        domain::PortId port=0;
         domain::OwnedProcessingContract contract;
         frames::Ratio cadence{1,120};std::uint32_t rate=0;std::size_t block=0;
         frames::Stamp stamp;std::uint64_t origin_ns=0,ordinal=0,zero_frames=0;
-        bool missing=true,initial=true,failed=false;
+        bool missing=true,initial=true,failed=false,yield_missing=false;
     };
-    std::map<domain::NodeId,ExternalInput> external_inputs;
+    std::map<std::pair<domain::NodeId,domain::PortId>,ExternalInput> external_inputs;
+    using ExternalIterator=decltype(external_inputs)::iterator;
+    using ExternalHead=NumericEngine::ExternalIngressHead;
+    struct ExternalAdmission {
+        ExternalHead* first=nullptr;
+        ExternalHead* last=nullptr;
+        domain::PortId next_clock_port=0;
+        bool clock_turn=false;
+    };
+    std::map<domain::NodeId,ExternalAdmission> external_admission;
+    std::map<std::pair<domain::NodeId,domain::PortId>,std::uint64_t> external_receipts;
+    std::uint64_t external_generation=1;
+    std::uint64_t next_external_receipt=0;
+    void reserve_external_head(ExternalHead&,domain::NodeId,domain::PortId);
+    void release_external_head(ExternalHead&);
+    bool external_head_pending(domain::NodeId,domain::PortId) const noexcept;
+    bool external_admitted(domain::NodeId,const ExternalHead*) const;
+    bool external_receipt_current(domain::NodeId,domain::PortId,std::uint64_t) const noexcept;
+    void note_external_admission(domain::NodeId,domain::PortId,const ExternalHead*,bool available);
     AudioSourceFactory factory;
     bool native_capture_backend=false,capture_requested=false;
     std::size_t working_capture_bytes=0;
@@ -65,6 +90,8 @@ struct SourceIngress {
         std::vector<CaptureInput> inputs_candidate;
         decltype(clocks) clocks_candidate;
         decltype(external_inputs) external_inputs_candidate;
+        decltype(external_admission) external_admission_candidate;
+        decltype(external_receipts) external_receipts_candidate;
         std::size_t capture_bytes=0;
     };
     static bool physical_supported(const domain::ResolvedProcessingNode&) noexcept;
@@ -78,12 +105,15 @@ struct SourceIngress {
     Status stage_unbound_generator(const domain::ConfiguredProcessingNode&,Staged&);
     static std::size_t reserved_capture_lanes(const domain::ConfiguredProcessingNode&) noexcept;
     void configure_external_cadence(ExternalInput&,const frames::NumericContract&);
-    void stage_external_node(const domain::NumericProcessingGraph&,const domain::ConfiguredProcessingNode&,Staged&);
+    void stage_external_node(const domain::NumericProcessingGraph&,const domain::ConfiguredProcessingNode&,const domain::ProcessingPort&,Staged&,bool compatible);
+    ExternalInput make_external_lane(domain::NodeId,const domain::ProcessingPort&,const frames::NumericContract&,
+        const domain::NumericProcessingGraph&,bool compatible);
     Status limit_clock_block(const domain::NumericProcessingGraph&,const domain::ConfiguredProcessingNode&,ClockInput&);
     void retain_staged_clock(domain::NodeId,ClockInput,Staged&);
     Status prepare_capture_storage(CaptureInput&,std::uint32_t);
     Status stage_timelines(const domain::NumericProcessingGraph&,Staged&);
     void stage_external_inputs(const domain::NumericProcessingGraph&,Staged&);
+    bool stage_external_receipts(const domain::NumericProcessingGraph&,const domain::ConfiguredProcessingNode&,Staged&);
     Status stage_sample_clocks(const domain::NumericProcessingGraph&,Staged&);
     Status stage_unbound_generators(const domain::NumericProcessingGraph&,Staged&);
     void stage_constants(const domain::NumericProcessingGraph&,Staged&);
@@ -103,9 +133,16 @@ struct SourceIngress {
     void clear();
     Status process(domain::NodeId,const frames::View&,domain::PortId port=0);
     Status emit_input(CaptureInput& input);
-    frames::Stamp input_stamp(CaptureInput& input) const;
+    static Status finish_capture_submission(CaptureInput&,const frames::Stamp&,const frames::Submission&);
+    frames::Stamp input_stamp(const CaptureInput&,std::int64_t ticks,std::size_t samples,bool gap) const;
     void capture(domain::NodeId node,std::uint64_t fence,const AudioFrame& frame);
-    bool capture_admitted(domain::NodeId node,std::uint64_t fence);
+    void process_admitted_capture(domain::NodeId,std::uint64_t,const AudioFrame&,bool finite);
+    void post_capture_drain() noexcept;
+    void resume_capture_after_ready() noexcept;
+    void drain_capture_turn();
+    bool capture_pending() const noexcept;
+    bool capture_admitted(domain::NodeId node,std::uint64_t fence) const;
+    void drop_capture(domain::NodeId node,std::size_t packet_samples);
     std::uint64_t resumed_capture_epoch(domain::NodeId node,const AudioFrame& frame);
     bool capture_contract_matches(const CaptureInput& input,const AudioFrame& frame) const;
     void reject_capture(CaptureInput& input,domain::NodeId node,std::uint64_t fence,const AudioFrame& frame);
@@ -122,16 +159,26 @@ struct SourceIngress {
     void process_capture_input(CaptureInput& input,domain::NodeId node,std::uint64_t fence,
                                const AudioFrame& frame,std::uint64_t resumed_epoch);
     void enqueue_capture_packets(CaptureInput& input,const AudioFrame& frame,const float* samples,bool capture_gap);
+    static void abandon_unstaged_capture(CaptureInput&);
+    static void reject_capture_packet(CaptureInput&,std::size_t samples);
     void drain_capture_packets(CaptureInput& input);
-    void note_external(domain::NodeId node,const frames::View& frame,Status status);
+    void gather_capture_samples(CaptureInput&,std::size_t minimum);
+    bool append_queued_capture(CaptureInput&);
+    void note_external(domain::NodeId node,const frames::View& frame,Status status,domain::PortId port=0);
     void note_available_external(domain::NodeId node,ExternalInput& input,const frames::View& frame);
+    static void note_missing_external(ExternalInput&,const frames::Stamp&);
     bool adjust_external_interval(ExternalInput& input,const frames::Stamp& stamp);
     void advance_clocks();
     void advance_sample_clocks(std::uint64_t now);
     void advance_sample_clock(domain::NodeId node,ClockInput& clock,std::uint64_t now);
     void advance_missing_inputs(std::uint64_t now);
-    void advance_missing_input(domain::NodeId node,ExternalInput& input,std::uint64_t now);
+    void advance_missing_node(domain::NodeId,ExternalIterator,ExternalIterator,std::uint64_t);
+    static bool yield_missing_turn(ExternalIterator,ExternalIterator);
+    struct ExternalLaneOrder {ExternalIterator first,end,start;};
+    void advance_missing_lanes(domain::NodeId,ExternalAdmission&,ExternalLaneOrder,std::uint64_t,bool waiting);
+    bool advance_missing_input(domain::NodeId,ExternalInput&,std::uint64_t,std::size_t);
     bool emit_missing_frame(domain::NodeId node,ExternalInput& input);
+    bool record_missing_clock_failure(domain::NodeId,ExternalInput&,QString);
     void advance_failed_sources(std::uint64_t now);
     void advance_failed_source(CaptureInput& input,std::uint64_t now);
     void stop_sources();

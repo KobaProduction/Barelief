@@ -5,6 +5,7 @@
 #include "signal_time.h"
 #include "mixer_execution.h"
 #include "clock_mix_execution.h"
+#include "graph_tasks.h"
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -131,7 +132,15 @@ class ClockExecution {
     Status accept_clock(std::size_t at) noexcept {
         auto& state=states[at];
         if(state.numeric_marker && state.numeric_stamp.producer_epoch==event.producer_epoch && state.numeric_stamp.generation==event.generation && event.sequence<=state.numeric_stamp.sequence)return Status::would_block;
+        retire_clock_epoch(state);
         boundary=clock_boundary(state);state.numeric_stamp=event;state.numeric_stamp.stream_id={};state.numeric_marker=true;return Status::ok;
+    }
+    void retire_clock_epoch(State& state) noexcept {
+        const auto epoch=state.numeric_stamp.producer_epoch;
+        if(!state.numeric_marker || epoch==event.producer_epoch ||
+           std::find(state.retired.begin(),state.retired.begin()+state.retired_count,epoch)!=state.retired.begin()+state.retired_count)return;
+        state.retired[state.retired_next]=epoch;state.retired_next=(state.retired_next+1)%state.retired.size();
+        state.retired_count=std::min(state.retired_count+1,state.retired.size());
     }
     Status dispatch() noexcept {
         for(std::size_t phase=0;phase<2;++phase)for(std::size_t at=0;at<nodes.size();++at)if(selected(nodes[at],phase)){
@@ -152,12 +161,34 @@ public:
     }
 };
 }
+namespace detail {
+Status execute_graph_clock(GraphTask& task) noexcept {
+    ClockDelivery delivery{&task,[](void* raw,NodeId id,const DataFrameView& frame) {
+        auto& task=*static_cast<GraphTask*>(raw);
+        const auto source=index(task.nodes,id);
+        return source==absent?Status::invalid_argument:execute_graph_source(task,source,frame);
+    }};
+    return ClockExecution(task.nodes,task.states,*task.graph,task.profile,
+        task.nodes[task.node].node.id,task.input.stamp,delivery).run();
+}
+}
+namespace {
+Status finish_clock_admission(GraphTasks& tasks,Status accepted,std::uint64_t& revision,bool deferred,
+                              DeliveryStamp delivery,NumericRuntimeCallbacks callbacks) noexcept {
+    if(accepted==Status::ok)++revision;
+    return accepted!=Status::ok || deferred?accepted:tasks.drain_inline(delivery,callbacks);
+}
+}
 Status PreparedGraph::process_clock(domain::NodeId clock_node,const signal_contracts::FrameStamp& event,RuntimeContext& context,DeliveryStamp delivery,NumericRuntimeCallbacks callbacks) const noexcept {
     if(!context.impl_ || context.impl_->plan!=this || !event.has_sample_interval || !event.sample_count || event.sample_begin<0 || event.sample_count>std::uint64_t(INT64_MAX) || event.sample_begin>INT64_MAX-std::int64_t(event.sample_count))return Status::invalid_argument;
-    struct Output {const PreparedGraph& graph;RuntimeContext& context;DeliveryStamp delivery;NumericRuntimeCallbacks callbacks;};
-    Output output{*this,context,delivery,callbacks};
-    ClockDelivery sink{&output,[](void* user,NodeId node,const DataFrameView& frame){auto& out=*static_cast<Output*>(user);return out.graph.process_numeric_impl(node,frame,out.context,out.delivery,out.callbacks,nullptr,{},{},{},0);}};
-    return ClockExecution(impl_->nodes,context.impl_->states,*impl_->numeric_graph,impl_->numeric_profile,clock_node,event,sink).run();
+    if(context.impl_->tasks) {
+        if(context.impl_->mutation_revision==UINT64_MAX)return Status::exhausted;
+        const auto at=index(impl_->nodes,clock_node);if(at==absent)return Status::invalid_argument;
+        const auto accepted=context.impl_->tasks->clock(at,event,delivery);
+        return finish_clock_admission(*context.impl_->tasks,accepted,context.impl_->mutation_revision,
+            impl_->numeric_profile.ready_task_executor!=nullptr,delivery,callbacks);
+    }
+    return Status::invalid_argument;
 }
 namespace {
 class ProviderWatermark {
@@ -168,11 +199,12 @@ class ProviderWatermark {
     const decltype(State::retired) retired;
     const std::size_t count,next;
 public:
-    ProviderWatermark(State& source,PortId lane) noexcept:state(source),port(lane),stamp(state.source_stamps[port]),marker(state.source_markers[port]),retired(state.retired),count(state.retired_count),next(state.retired_next){}
-    ~ProviderWatermark(){state.source_stamps[port]=stamp;state.source_markers[port]=marker;state.retired=retired;state.retired_count=count;state.retired_next=next;}
+    ProviderWatermark(State& source,PortId lane) noexcept:state(source),port(lane),stamp(state.source_stamps[port]),marker(state.source_markers[port]),
+        retired(state.source_histories[port].retired),count(state.source_histories[port].retired_count),next(state.source_histories[port].retired_next){}
+    ~ProviderWatermark(){state.source_stamps[port]=stamp;state.source_markers[port]=marker;auto& source=state.source_histories[port];source.retired=retired;source.retired_count=count;source.retired_next=next;}
 };
 Status unavailable_geometry(const NumericContract& contract,const FrameStamp& event,std::array<std::size_t,2>& actual) noexcept {
-    if(contract.shape.rank!=Rank::Vector || contract.coordinates[0].mode!=CoordinateMode::None || !event.has_sample_interval)return Status::ok;
+    if(contract.semantic==Semantic::History || contract.shape.rank!=Rank::Vector || contract.coordinates[0].mode!=CoordinateMode::None || !event.has_sample_interval)return Status::ok;
     if(event.sample_count<contract.shape.extents[0].minimum || event.sample_count>contract.shape.extents[0].maximum)return Status::invalid_argument;
     actual[0]=std::size_t(event.sample_count);return Status::ok;
 }
@@ -199,21 +231,51 @@ Status prepare_zero_view(const NumericContract& contract,NumericBuffer& buffer,
     frame={stamp,value};
     return Status::ok;
 }
+void restore_unavailable_history(const NumericContract& contract,const State& source,PortId port,DataFrameView& frame) noexcept {
+    const auto& history=source.source_histories[port];
+    if(history.history_origin_valid) {
+        auto& value=std::get<NumericView>(frame.payload);value.actual[0]=history.frames;
+        const auto capacity=port<source.history_sources.size() && source.history_sources[port].known?
+            source.history_sources[port].capacity:std::size_t(contract.shape.extents[0].maximum);
+        value.ring={capacity,history.oldest,{}};
+    }
+}
 Status prepare_unavailable(const NumericContract& contract,State& source,PortId port,const FrameStamp& event,const FrameLimits& limits,DataFrameView& frame) noexcept {
     auto& buffer=source.numeric_outputs[port];auto actual=buffer.actual;auto stamp=event;
     {const auto status=unavailable_geometry(contract,event,actual);if(status!=Status::ok)return status;}
     {const auto status=unavailable_stamp(contract,source,port,stamp);if(status!=Status::ok)return status;}
-    return prepare_zero_view(contract,buffer,actual,stamp,limits,frame);
+    const auto status=prepare_zero_view(contract,buffer,actual,stamp,limits,frame);if(status!=Status::ok)return status;
+    restore_unavailable_history(contract,source,port,frame);return Status::ok;
 }
 }
 Status PreparedGraph::advance_unavailable_source(domain::NodeId node,const signal_contracts::FrameStamp& event,RuntimeContext& context,DeliveryStamp delivery,NumericRuntimeCallbacks callbacks,domain::PortId port) const noexcept {
     if(!context.impl_ || context.impl_->plan!=this)return Status::invalid_argument;
     const auto at=index(impl_->nodes,node);if(at==absent || impl_->nodes[at].operation!=ProcessingOperation::Source || port>=impl_->nodes[at].numeric_outputs.size())return Status::invalid_argument;
-    const auto* contract=std::get_if<NumericContract>(&impl_->nodes[at].numeric_outputs[port]);if(!contract)return Status::incompatible_contract;
-    auto& source=context.impl_->states[at];ProviderWatermark watermark{source,port};DataFrameView frame;
-    const auto status=prepare_unavailable(*contract,source,port,event,impl_->numeric_profile.admission.frame,frame);if(status!=Status::ok)return status;
-    // Local zeros update continuity without advancing the provider's watermark.
-    return process_numeric_impl(node,frame,context,delivery,callbacks,nullptr,{},{},{},port);
+    if(!std::holds_alternative<NumericContract>(impl_->nodes[at].numeric_outputs[port]))return Status::incompatible_contract;
+    auto& state=*context.impl_;
+    if(!state.tasks)return Status::invalid_argument;
+    if(state.mutation_revision==UINT64_MAX)return Status::exhausted;
+    const auto accepted=state.tasks->missing(at,port,event,delivery);
+    return finish_clock_admission(*state.tasks,accepted,state.mutation_revision,
+        impl_->numeric_profile.ready_task_executor!=nullptr,delivery,callbacks);
+}
+
+namespace detail {
+Status validate_graph_missing(const PlanNode& node,PortId port,const FrameStamp& event) noexcept {
+    const auto* contract=std::get_if<NumericContract>(&node.numeric_outputs[port]);
+    if(!contract)return Status::incompatible_contract;
+    if(event.has_sample_interval && (event.sample_count>std::uint64_t(INT64_MAX) ||
+       (event.sample_count && event.sample_begin>INT64_MAX-std::int64_t(event.sample_count-1))))return Status::overflow;
+    std::array<std::size_t,2> actual{std::size_t(contract->shape.extents[0].maximum),std::size_t(contract->shape.extents[1].maximum)};
+    return unavailable_geometry(*contract,event,actual);
+}
+Status execute_graph_missing(GraphTask& task) noexcept {
+    const auto* contract=std::get_if<NumericContract>(&task.nodes[task.node].numeric_outputs[task.ingress_port]);
+    if(!contract)return Status::incompatible_contract;
+    auto& state=task.states[task.node];ProviderWatermark watermark{state,task.ingress_port};DataFrameView frame;
+    const auto prepared=prepare_unavailable(*contract,state,task.ingress_port,task.input.stamp,task.profile.admission.frame,frame);
+    return prepared==Status::ok?execute_graph_source(task,task.node,frame):prepared;
+}
 }
 
 } // namespace dataflow_runtime

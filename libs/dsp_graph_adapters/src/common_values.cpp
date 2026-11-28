@@ -181,7 +181,9 @@ bool inverse_backend(const dataflow_runtime::NumericOperationNodeView& node,cons
     if(!id)return false;
     if(id->empty())return true;
     selected=find_inverse_backend(profile,*id);
-    return selected!=nullptr;
+    if(!selected)return false;
+    return !profile.bounded_worker_execution ||
+        (selected->execution_participants()==1 && selected->execution_any_worker());
 }
 FourierBackendRequest inverse_request(std::size_t size) noexcept {return {size,FourierBackendTransform::ComplexInverse};}
 bool charge_backend(domain::ProcessingResources& resources,FourierBackendResources backend) noexcept {

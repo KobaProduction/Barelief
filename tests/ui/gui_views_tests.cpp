@@ -79,6 +79,18 @@ static void restore_and_delete_endpoint(gui_fixture::App& app, WorkspaceDock* in
         check(internal->property("numericEndpoint").toMap().isEmpty() && external->property("numericEndpoint").toMap().isEmpty(),"deleted endpoint remains bound");
         check(chart(external)->value_count()==0,"secondary deleted view retained stale values");
 }
+static bool await_matrix_bindings(gui_fixture::App& app,WorkspaceDock* internal,WorkspaceDock* external,const QString& kind) {
+    const auto bound=[&](const WorkspaceDock* dock){
+        const auto* panel=qobject_cast<const GraphPanel*>(dock->widget());
+        const auto endpoint=dock->property("numericEndpoint").toMap();
+        return dock->property("graphKind").toString()==kind && endpoint.value("node").toInt()==10 &&
+            endpoint.value("direction")=="input" && panel && panel->modes().contains("surface3d");
+    };
+    const bool ready=gui_fixture::wait([&]{return !app.presenter().graph_request_pending() && bound(internal) && bound(external);});
+    if(!ready)qWarning()<<"matrix binding"<<"pending"<<app.presenter().graph_request_pending()<<"internal"<<internal->property("graphKind")
+        <<internal->property("numericEndpoint")<<"external"<<external->property("graphKind")<<external->property("numericEndpoint");
+    return ready;
+}
 
 static void replace_live_contract(gui_fixture::App& app, WorkspaceDock* internal, WorkspaceDock* external) {
     using namespace gui_fixture;
@@ -94,6 +106,7 @@ static void replace_live_contract(gui_fixture::App& app, WorkspaceDock* internal
         changed.edges.push_back({7,10,0,0});
         std::erase_if(changed.configuration_bindings,[](const auto& binding){return binding.to==10;});
         load_view_draft(app,changed,"live typed contract draft");app.apply();
+        check(await_matrix_bindings(app,internal,external,QString::fromStdString(node->kind)),"both actual view bindings acknowledge the applied matrix family");
         auto* internalPanel=qobject_cast<GraphPanel*>(internal->widget());auto* externalPanel=qobject_cast<GraphPanel*>(external->widget());
         check(internalPanel && externalPanel,"rank change must retain universal renderer choices");
         internalPanel->set_display_mode("surface3d");externalPanel->set_display_mode("surface3d");
@@ -123,8 +136,10 @@ static void scalar_rank_and_ports(gui_fixture::App& app, auto& snapshot) {
         auto* metricNode=app.application->_ctx.data_flow_graph->delegateModel<AudioNodeModel>(12);
         check(metricNode && metricNode->add_scalar_input(),"add independent scalar metric port");
         check(metricNode->edit_scalar_input_name(1,"Second metric"),"name scalar metric port");app.apply();
+        check(wait([&]{return !presenter.graph_request_pending() && countPanel->metrics_view()->input_count()==2;}),
+            "active GUI binding acknowledges both independent scalar input ports");
         snapshot=app.presenter().client().snapshot();application::editor_graph::NumericProcessingGraph metricGraph;
-        check(app.editor->numeric_draft(metricGraph),"read metrics topology");
+        check(presenter.applied_numeric_graph().has_value(),"read actual applied metrics topology");metricGraph=*presenter.applied_numeric_graph();
         auto secondContext=context(pipeline::core_editor_graph(metricGraph),12,domain::PortDirection::Input,1);
         auto firstContext=context(pipeline::core_editor_graph(metricGraph),12,domain::PortDirection::Input,0);
         emit presenter.numeric_frame_ready(scalar(firstContext,{snapshot.graph_revision,snapshot.epoch},2,9007199254740993ULL));

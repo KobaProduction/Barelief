@@ -7,6 +7,8 @@ namespace mir_fourier {
 // takes an explicit caller ceiling and preserves defined IEEE arithmetic.
 class AubioOouraBackendFactory final:public NativeFourierBackendFactory {
 public:
+    std::size_t execution_participants() const noexcept override {return 1;}
+    bool execution_any_worker() const noexcept override {return true;}
     explicit AubioOouraBackendFactory(std::size_t maximum_samples) noexcept:maximum_(maximum_samples) {}
     const char* id() const noexcept override;
     bool query(dsp_kernels::FourierBackendRequest,dsp_kernels::FourierBackendResources&) const noexcept override;

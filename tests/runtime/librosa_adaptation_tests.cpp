@@ -388,11 +388,18 @@ NumericProcessingGraph prior_graph(const rhythm_frontend::Profile& p,std::size_t
     source.outputs={{0,PortDirection::Output,std::move(owned)}};b.graph.nodes.push_back(std::move(source));
     librosa_rhythm::append(b,rhythm_frontend::endpoints(),p,c);return b.finish();
 }
+NumericRuntimeProfile prior_profile() {
+    auto result=profile();
+    // Full-width tempogram payload and task leases use 297,624,335 bytes at
+    // the widest measured lag grid. Keep the combined 512 MiB peak unchanged.
+    result.resources.maximum.payload_bytes=320*1024*1024;
+    return result;
+}
 struct PriorFixture {
     NumericProcessingGraph graph;std::shared_ptr<const PreparedGraph> plan;std::unique_ptr<RuntimeContext> context;
     NumericContract pcm_contract,prior_contract;Seen seen;std::vector<float> prior;std::uint64_t sequence=0;
     explicit PriorFixture(const rhythm_frontend::Profile& p,std::size_t length,std::size_t lag,std::uint32_t aggregation):graph(prior_graph(p,length,aggregation)),prior(length,-1000.f) {
-        check(PreparedGraph::prepare_numeric(graph,profile(),plan,context)==Status::ok,"prepare entire selectable tempo lag range");
+        check(PreparedGraph::prepare_numeric(graph,prior_profile(),plan,context)==Status::ok,"prepare entire selectable tempo lag range");
         pcm_contract=std::get<NumericContract>(*plan->port_contract(1,PortDirection::Output,0));prior_contract=std::get<NumericContract>(*plan->port_contract(2,PortDirection::Output,0));
         prior.at(lag)=0;seen.frontend=p;seen.lags=length;seen.aggregated=aggregation!=0;
     }
@@ -413,7 +420,7 @@ struct PriorFixture {
     }
     void reapply() {
         context=std::make_unique<RuntimeContext>(*context);std::shared_ptr<const PreparedGraph> next;std::unique_ptr<RuntimeContext> state;
-        check(PreparedGraph::prepare_numeric(graph,profile(),next,state,plan.get(),context.get())==Status::ok,"clone and compatible Apply preserve long-period storage");
+        check(PreparedGraph::prepare_numeric(graph,prior_profile(),next,state,plan.get(),context.get())==Status::ok,"clone and compatible Apply preserve long-period storage");
         plan=std::move(next);context=std::move(state);
     }
     void healthy() const {

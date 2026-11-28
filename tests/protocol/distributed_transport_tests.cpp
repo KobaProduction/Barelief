@@ -43,9 +43,11 @@ static void worker_routing(){
     require(c.subscribe_numeric_frames({sink(gc)}),"GUI-facing subscriber");
     // No processEvents or GUI callbacks here. Worker registry, control, stream
     // transports and route input must advance while the GUI thread is blocked.
-    for(std::size_t i=0;i<160;++i){feed(a,1,++sequence,9007199254740993ULL+i);QThread::msleep(2);}
-    QThread::msleep(250);
-    require(workerObservation.equals(9007199254741152ULL),"TCP DATA4/registry routing stalls or loses pool slots with blocked GUI");
+    for(std::size_t i=0;i<160;++i){
+        const auto expected=9007199254740993ULL+i;
+        feed(a,1,++sequence,expected,0,nullptr,false);
+        require(wait([&]{return workerObservation.equals(expected);},3000,nullptr,false),"TCP DATA4/registry routing stalls or loses pool slots with blocked GUI");
+    }
     const auto final=pipeline::frame_view(workerObservation.latest().frame).stamp;
     require(final.producer_epoch==baseline.producer_epoch&&final.generation==baseline.generation,"blocked GUI burst changed producer provenance");
     const auto before=c.snapshot().graph_revision;

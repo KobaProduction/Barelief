@@ -1,6 +1,9 @@
 #pragma once
 #include "node_state.h"
 namespace dataflow_runtime::detail {
+Status validate_ingress_payload(const DataFrameView&,const FrameLimits&) noexcept;
+Status capture_ingress_history_progress(const DataFrameView&,std::uint64_t,std::optional<std::uint64_t>,
+    const IngressHistoryProgress&,IngressHistoryProgress&) noexcept;
 class IngressAcceptance {
     std::span<const PlanNode> nodes;
     std::span<State> states;
@@ -14,18 +17,17 @@ class IngressAcceptance {
     std::optional<std::uint64_t> history_filled_count;
     const PlanNode& source_node;
     State& source_state;
+    SourceHistoryState& source_history;
+    IngressHistoryProgress provider_progress;
     std::optional<DataContract> actual;
     Status validate_input() noexcept;
     Status declare_history() noexcept;
     Status validate_payload() const noexcept;
-    Status validate_filled_progress(const NumericView&,std::uint64_t) const noexcept;
-    Status validate_growing_progress(const NumericView&,std::uint64_t) const noexcept;
     bool belongs_to_lane(std::size_t) const noexcept;
     bool history_source(std::size_t) const noexcept;
     void reset_descendant(std::size_t) noexcept;
     void retire_epoch(std::uint64_t) noexcept;
     void detect_packet_gap(const FrameStamp&) noexcept;
-    Status validate_history_progress(const FrameStamp&) const noexcept;
     Status validate_marker(const FrameStamp&) const noexcept;
     bool reset_history_on_gap() const noexcept;
     void reset_descendants(const FrameStamp&) noexcept;

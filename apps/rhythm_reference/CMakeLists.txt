@@ -1,4 +1,9 @@
 # Explicit optional GPL/AGPL research composition, absent from ALL and SDK.
+if(DEFINED BARELIEF_RHYTHM_SOURCE_ID AND NOT BARELIEF_RHYTHM_SOURCE_ID STREQUAL "" AND
+   NOT BARELIEF_RHYTHM_SOURCE_ID STREQUAL BARELIEF_BUILD_ID)
+    message(FATAL_ERROR "BARELIEF_RHYTHM_SOURCE_ID differs from the checkout build identity; clear the cached hint or supply the actual BUILD_ID")
+endif()
+set(BARELIEF_RHYTHM_SOURCE_ID "${BARELIEF_BUILD_ID}")
 find_package(Threads REQUIRED)
 add_library(rhythm_reference_graphs STATIC EXCLUDE_FROM_ALL
     ../default_graphs/src/numeric_aubio_reference_graph.cpp
@@ -21,11 +26,11 @@ if(BARELIEF_RHYTHM_REFERENCE_GUI)
     endif()
 endif()
 add_executable(rhythm_reference_runner EXCLUDE_FROM_ALL main.cpp export_graphs.cpp value_probe.cpp
-    fourier_profile.cpp research_profile.cpp offline_run.cpp wave_input.cpp)
+    fourier_profile.cpp research_profile.cpp offline_run.cpp wave_input.cpp project_synthetic.cpp)
 target_sources(rhythm_reference_runner PRIVATE comparison_run.cpp comparison_input.cpp
     comparison_export.cpp comparison_capture.cpp comparison_config.cpp comparison_workers.cpp)
 target_link_libraries(rhythm_reference_runner PRIVATE desktop_wire_bridge rhythm_reference_graphs audio_pipeline
-    desktop_numeric_remote desktop_resampling desktop_fourier_backend desktop_pffft_backend desktop_analysis graph_document_adapter rhythm_replay_support Qt6::Core Qt6::Network Threads::Threads)
+    desktop_numeric_remote desktop_compute_workers desktop_resampling desktop_fourier_backend desktop_pffft_backend desktop_analysis graph_document_adapter rhythm_replay_support Qt6::Core Qt6::Network Threads::Threads)
 target_compile_features(rhythm_reference_runner PRIVATE cxx_std_20)
 target_compile_definitions(rhythm_reference_runner PRIVATE BARELIEF_RHYTHM_ADAPTER_VARIANT="integrated")
 if(DEFINED BARELIEF_RHYTHM_SOURCE_ID AND NOT BARELIEF_RHYTHM_SOURCE_ID STREQUAL "")
@@ -46,6 +51,11 @@ target_sources(rhythm_reference_graphs PRIVATE
     ../default_graphs/src/full_comparison_essentia.cpp)
 if(BUILD_TESTING)
     include(${PROJECT_SOURCE_DIR}/tests/runtime/aubio_btrack_adaptation.cmake)
+    add_executable(reference_execution_capability_tests ${PROJECT_SOURCE_DIR}/tests/runtime/reference_execution_capability_tests.cpp)
+    target_link_libraries(reference_execution_capability_tests PRIVATE rhythm_graph_adapters)
+    set_target_properties(reference_execution_capability_tests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF CXX_STANDARD 20)
+    add_test(NAME reference_execution_capability_tests COMMAND reference_execution_capability_tests)
+    set_tests_properties(reference_execution_capability_tests PROPERTIES TIMEOUT 30 LABELS "core;research;unit;scheduler")
     add_executable(comparison_capture_tests EXCLUDE_FROM_ALL
         ${PROJECT_SOURCE_DIR}/tests/runtime/comparison_capture_tests.cpp comparison_capture.cpp research_profile.cpp)
     target_include_directories(comparison_capture_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -64,7 +74,7 @@ if(BUILD_TESTING)
         ${PROJECT_SOURCE_DIR}/tests/runtime/comparison_execution_tests.cpp comparison_run.cpp comparison_capture.cpp
         comparison_config.cpp comparison_export.cpp comparison_input.cpp comparison_workers.cpp research_profile.cpp fourier_profile.cpp wave_input.cpp)
     target_include_directories(comparison_execution_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(comparison_execution_tests PRIVATE rhythm_reference_graphs desktop_analysis
+    target_link_libraries(comparison_execution_tests PRIVATE rhythm_reference_graphs desktop_analysis desktop_compute_workers
         desktop_resampling desktop_fourier_backend desktop_pffft_backend graph_document_adapter Qt6::Core Threads::Threads)
     set_target_properties(comparison_execution_tests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
     add_test(NAME comparison_execution_tests COMMAND comparison_execution_tests)
@@ -77,15 +87,17 @@ if(BUILD_TESTING)
     add_executable(full_comparison_pipeline_tests EXCLUDE_FROM_ALL
         ${PROJECT_SOURCE_DIR}/tests/runtime/full_comparison_pipeline_tests.cpp research_profile.cpp)
     target_include_directories(full_comparison_pipeline_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(full_comparison_pipeline_tests PRIVATE rhythm_reference_graphs desktop_resampling desktop_fourier_backend Qt6::Core)
+    target_link_libraries(full_comparison_pipeline_tests PRIVATE rhythm_reference_graphs desktop_compute_workers desktop_resampling desktop_fourier_backend Qt6::Core)
     set_target_properties(full_comparison_pipeline_tests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
     add_test(NAME full_comparison_pipeline_tests COMMAND full_comparison_pipeline_tests)
-    set_tests_properties(full_comparison_pipeline_tests PROPERTIES TIMEOUT 1200 RUN_SERIAL TRUE LABELS "research;integration;comparison;regression")
+    # The Windows run took 734 s through the first worker parity check.
+    # Allow the remaining two worker modes, lifecycle and isolated-family runs, and host variation.
+    set_tests_properties(full_comparison_pipeline_tests PROPERTIES TIMEOUT 3600 RUN_SERIAL TRUE LABELS "research;integration;comparison;regression")
     add_executable(rhythm_whole_input_tests EXCLUDE_FROM_ALL
         ${PROJECT_SOURCE_DIR}/tests/runtime/rhythm_whole_input_tests.cpp offline_run.cpp research_profile.cpp fourier_profile.cpp wave_input.cpp)
     target_include_directories(rhythm_whole_input_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(rhythm_whole_input_tests PRIVATE rhythm_reference_graphs desktop_analysis
-        desktop_resampling desktop_fourier_backend desktop_pffft_backend graph_document_adapter Qt6::Core)
+        desktop_compute_workers desktop_resampling desktop_fourier_backend desktop_pffft_backend graph_document_adapter Qt6::Core Threads::Threads)
     set_target_properties(rhythm_whole_input_tests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
     add_test(NAME rhythm_whole_input_tests COMMAND rhythm_whole_input_tests)
     set_tests_properties(rhythm_whole_input_tests PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE LABELS "research;reference;regression;whole-input")

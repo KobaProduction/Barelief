@@ -6,4 +6,4 @@
 std::vector<numeric_editor::ResearchNodeDescriptor> research_gui_catalogue(const pipeline::NumericEngine*);
 #endif
 
-std::unique_ptr<pipeline::NumericEngine> make_research_gui_engine(pipeline::AudioSourceFactory);
+std::unique_ptr<pipeline::NumericEngine> make_research_gui_engine(pipeline::AudioSourceFactory,unsigned);

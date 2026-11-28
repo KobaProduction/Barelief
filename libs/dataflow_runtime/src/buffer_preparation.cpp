@@ -1,5 +1,6 @@
 #include "preparation_support.h"
 #include <wled_protocol/wled_packet.h>
+#include <algorithm>
 
 namespace dataflow_runtime::detail {
 bool numeric_add(std::size_t& a,std::size_t b) noexcept {
@@ -53,6 +54,39 @@ bool numeric_geometry(const NumericContract& c,std::size_t& bytes,std::size_t& s
     if(c.representation.layout==ChannelLayout::Interleaved)return interleaved_geometry(
         elements,width,c.representation.alignment,c.channel_order.size(),bytes,stride,plane);
     return planar_geometry(elements,lane,c.channel_order.size(),bytes,stride,plane);
+}
+namespace {
+bool history_metadata_geometry(const NumericContract& c,const FrameLimits& limits,
+    std::array<std::size_t,2> shape,std::size_t& bytes) noexcept {
+    if(!numeric_mul(c.channel_order.size(),sizeof(PlaneLayout)+sizeof(std::uint32_t),bytes) ||
+       !numeric_add(bytes,c.clock.domain.size()) || !numeric_add(bytes,shape[0]) ||
+       !numeric_add(bytes,limits.max_string_bytes))return false;
+    for(std::size_t axis=0;axis<shape.size();++axis) {
+        if(c.coordinates[axis].mode!=CoordinateMode::ExplicitFloat64LE)continue;
+        std::size_t coordinates=0;
+        if(!numeric_mul(shape[axis],sizeof(double),coordinates) || !numeric_add(bytes,coordinates))return false;
+    }
+    return true;
+}
+bool logical_history_ingress_budget(const NumericContract& c,const NumericRuntimeProfile& p,OwnedHistoryIngressBudget& out) noexcept {
+    const auto& limits=p.admission.frame;
+    out={limits.max_payload_bytes,limits.max_metadata_bytes};
+    if(!p.owned_history_ingress_budget)return true;
+    std::size_t payload=0,stride=0,plane=0,metadata=0;
+    std::array<std::size_t,2> shape;
+    if(!numeric_geometry(c,payload,stride,plane,shape) ||
+       !history_metadata_geometry(c,limits,shape,metadata))return false;
+    const auto& minimum=*p.owned_history_ingress_budget;
+    out.payload_bytes=std::min(out.payload_bytes,std::max(payload,minimum.payload_bytes));
+    out.metadata_bytes=std::min(out.metadata_bytes,std::max(metadata,minimum.metadata_bytes));
+    return true;
+}
+}
+bool owned_history_ingress_budget(const NumericContract& c,const NumericRuntimeProfile& p,OwnedHistoryIngressBudget& out) noexcept {
+    OwnedHistoryIngressBudget logical{};
+    if(!logical_history_ingress_budget(c,p,logical))return false;
+    out={aligned_frame_slot_bytes(logical.payload_bytes),aligned_frame_slot_bytes(logical.metadata_bytes)};
+    return (!logical.payload_bytes || out.payload_bytes) && (!logical.metadata_bytes || out.metadata_bytes);
 }
 NumericContract constant_literal_contract(const NumericContract& output,DType dtype) noexcept {
     auto input=output;input.dtype=dtype;input.representation={};return input;
