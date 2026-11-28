@@ -4,17 +4,10 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(fft_root "${CMAKE_CURRENT_LIST_DIR}/../../..")
 set(fft_dsp "${fft_root}/libs/dsp_kernels")
-add_subdirectory("${fft_root}/libs/signal_contracts" signal_contracts)
-add_subdirectory("${fft_dsp}/vendor/esp_dsp" dsp_vendor)
-target_compile_definitions(dsp PRIVATE CONFIG_DSP_MAX_FFT_SIZE=16384)
-add_library(dsp_kernels STATIC
-    "${fft_dsp}/src/dsp.cpp" "${fft_dsp}/src/rfft_split.cpp"
-    "${fft_dsp}/src/backend_tables.cpp" "${fft_dsp}/src/backend_ansi.cpp"
-    "${fft_dsp}/src/scalar_reduce.cpp" "${fft_dsp}/src/kernel_support.cpp")
-target_include_directories(dsp_kernels PUBLIC "${fft_dsp}/include"
-    "${fft_root}/libs/signal_contracts/include")
-target_compile_definitions(dsp_kernels PUBLIC PORTABLE_DSP_MAX_FFT_SIZE=16384)
-target_link_libraries(dsp_kernels PUBLIC dsp signal_contracts)
+set(PORTABLE_DSP_MAX_FFT_SIZE 16384)
+set(DSP_KERNELS_BACKEND ANSI)
+add_subdirectory("${fft_root}/libs/signal_contracts" signal_contracts EXCLUDE_FROM_ALL)
+add_subdirectory("${fft_dsp}" dsp_kernels EXCLUDE_FROM_ALL)
 include("${CMAKE_CURRENT_LIST_DIR}/../vendor_sources.cmake")
 add_executable(gmf_candidate_check ../common/candidate_check.cpp ${gmf_probe_sources})
 target_compile_definitions(gmf_candidate_check PRIVATE GMF_TEST_MATH=1)
@@ -30,9 +23,9 @@ target_include_directories(gmf_r4_simd_check PRIVATE ../common
 target_include_directories(gmf_sweep PRIVATE ../common
     "${GMF_FFT_SOURCE_DIR}/include" "${GMF_FFT_SOURCE_DIR}/src/common"
     "${fft_dsp}/src")
-target_link_libraries(gmf_sweep PRIVATE dsp_kernels)
+target_link_libraries(gmf_sweep PRIVATE dsp_kernels dsp)
 foreach(fft_test rfft_tests complex_fft_tests)
-    add_executable(${fft_test} "${fft_root}/tests/${fft_test}.cpp")
+    add_executable(${fft_test} "${fft_root}/tests/dsp/${fft_test}.cpp")
     target_link_libraries(${fft_test} PRIVATE dsp_kernels)
 endforeach()
 option(GMF_UBSAN "Check adapted arithmetic with undefined behavior sanitizer" OFF)
