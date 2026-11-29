@@ -37,11 +37,12 @@ public:
 private:
     bool configure(std::size_t,std::size_t,std::span<const float>,TempoPhaseReconstructionConfig);
     bool prepare_filter_and_peaks(std::size_t);
+    void allocate(std::size_t bins,std::size_t frame_size,std::size_t samples);
     bool load_phase(dsp_kernels::FloatMatrixSource,std::size_t) noexcept;
     bool synthesize(std::size_t,float) noexcept;
     bool reconstruct(dsp_kernels::FloatMatrixSource,std::span<const float>) noexcept;
     bool smooth(std::span<const float>,float&) noexcept;
-    bool detect(float delay) noexcept;
+    bool detect(std::size_t samples,float delay) noexcept;
     TempoPhaseReconstructionConfig config_;
     std::size_t maximum_frames_=0,samples_=0,tick_count_=0;
     float bpm_ratio_=0,novelty_delay_=0;

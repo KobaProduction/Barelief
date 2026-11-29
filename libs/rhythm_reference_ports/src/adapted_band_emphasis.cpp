@@ -81,7 +81,8 @@ bool PreparedAdaptedBandEmphasis::comb_weight(float& result) noexcept {
 }
 bool PreparedAdaptedBandEmphasis::weight(std::size_t band,std::size_t frames) noexcept {
     auto values=std::span(rows_).subspan(band*stride_,frames+tail);
-    if(!normalize(values,frames) || !threshold(values,frames))return false;std::fill(acf_.begin(),acf_.end(),0);
+    if(!normalize(values,frames) || !threshold(values,frames))return false;
+    std::fill(acf_.begin(),acf_.end(),0);
     const auto lags=std::min(acf_.size(),values.size());
     if(!correlation_.process(values,std::span(acf_).first(lags)))return false;
     return comb_weight(weights_[band]);

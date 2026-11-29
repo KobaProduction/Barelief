@@ -36,6 +36,10 @@ a53a0756833c045311ea1d79a2badf495cdfde4c.
 The Python builder checks that ESP-DSP revision. Its default source path
 refers to a pinned cache in the nearby standalone-spectrum worktree;
 --dsp-source PATH overrides this path in another installation.
+The current build uses the shared ESP32 SDK. Set `BDSP_SOURCE_DIR` in the
+checkout's `.env.local` or pass `--bdsp-source PATH` for the pinned BDSP sources.
+The `esp32-essentia-beat` quality profile compiles the `compact-notes` variant
+with Espressif Clang.
 
 Windows PowerShell, from this benchmark directory, in the configured IDF
 environment:
@@ -138,9 +142,7 @@ includes Speex coefficients/state and allocator overhead, not all separated
 numerically. The image size is flash program size, not chip flash utilization
 of a complete production system.
 
-For this research-only build, **inherited** GCC 15 misleading-indentation
-warnings in beat_tracking_storage.cpp, prepared_resampler.cpp and
-fourier_storage.cpp are logged as warnings instead of -Werror within this
-isolated target; no upstream source was edited, and this does not constitute
-a full Barelief source-quality pass. No GUI, audio playback or flash cleanup
-was performed. The original user board flash has been restored.
+The November 6 measurements used the original research firmware. The current
+benchmark links the shared ESP32 SDK and composes the Degara stages from the
+current rhythm primitives. The recorded board timings apply to the original
+firmware.

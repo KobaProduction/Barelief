@@ -1,6 +1,6 @@
 default_install_hook_types: [pre-push]
 default_stages: [pre-push]
-exclude: '^(libs/(dsp_kernels/vendor|bdsp_protocol/(vendor|generated)|mir_librosa_ports/vendor/boost_math)|adapters/desktop/resampling/vendor|tools/control_codegen/toolchain|output)/'
+exclude: '^(?:(libs/(dsp_kernels/vendor|bdsp_protocol/(vendor|generated)|mir_librosa_ports/vendor/boost_math)|adapters/desktop/resampling/vendor|tools/control_codegen/toolchain|output)/|libs/mir_silvet_ports/src/model/(bassoon|cello|clarinet|flute|guitar|horn|oboe|piano[123]|pianorwc|templates|tenorsax|viola|violin)\.h$)'
 repos:
   - repo: local
     hooks:

@@ -38,6 +38,12 @@ const char* Tristimulus::description = DOC("This algorithm calculates the tristi
 "  Project Report, 2004");
 
 namespace {
+Real higherHarmonicSum(const vector<Real>& magnitudes) {
+  Real tail = 0;
+  for (std::size_t i = 4; i < magnitudes.size(); ++i) tail += magnitudes[i];
+  return tail;
+}
+
 vector<Real> tristimulusValues(const vector<Real>& magnitudes) {
   Real sum = 0;
   for (const auto value : magnitudes) sum += value;
@@ -47,9 +53,7 @@ vector<Real> tristimulusValues(const vector<Real>& magnitudes) {
   if (magnitudes.size() < 4) return result;
   result[1] = (magnitudes[1] + magnitudes[2] + magnitudes[3]) / sum;
   if (magnitudes.size() < 5) return result;
-  Real tail = 0;
-  for (std::size_t i = 4; i < magnitudes.size(); ++i) tail += magnitudes[i];
-  result[2] = tail / sum;
+  result[2] = higherHarmonicSum(magnitudes) / sum;
   return result;
 }
 }

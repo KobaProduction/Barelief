@@ -11,6 +11,12 @@
 #include <numeric>
 #include <utility>
 namespace dsp_kernels {
+namespace {
+bool valid_group(std::size_t features,std::span<const std::size_t> indices) noexcept {
+    return !indices.empty() && indices.size()<=features &&
+        std::none_of(indices.begin(),indices.end(),[features](std::size_t i){return i>=features;});
+}
+}
 bool PreparedOnsetStrengthSequence::prepare(std::size_t features,std::size_t frames,
     OnsetStrengthSequenceConfig c,std::span<const OnsetFeatureGroup> groups,OnsetAggregationPort reducer) {
     std::size_t required=0;if(!storage_bytes(features,frames,c,groups,required))return false;
@@ -19,19 +25,24 @@ bool PreparedOnsetStrengthSequence::prepare(std::size_t features,std::size_t fra
     if(next.workspace_bytes()>required)return false;
     *this=std::move(next);return true;
 }
-bool PreparedOnsetStrengthSequence::prepare_groups(std::span<const OnsetFeatureGroup> supplied) {
+bool PreparedOnsetStrengthSequence::prepare_group_indices(std::span<const OnsetFeatureGroup> supplied) {
     if(supplied.empty()){
-        groups_.resize(1);groups_[0].resize(features_);
+        groups_.resize(1);
+        groups_[0].resize(features_);
         std::iota(groups_[0].begin(),groups_[0].end(),std::size_t{0});
-    } else {
-        groups_.reserve(supplied.size());
-        for(const auto& group:supplied){
-            if(group.indices.empty() || group.indices.size()>features_ ||
-                std::any_of(group.indices.begin(),group.indices.end(),[this](std::size_t i){return i>=features_;}))return false;
-            groups_.emplace_back(group.indices.begin(),group.indices.end());
-        }
+        return true;
     }
-    detrend_.resize(groups_.size());output_.resize(groups_.size());
+    groups_.reserve(supplied.size());
+    for(const auto& group:supplied){
+        if(!valid_group(features_,group.indices))return false;
+        groups_.emplace_back(group.indices.begin(),group.indices.end());
+    }
+    return true;
+}
+bool PreparedOnsetStrengthSequence::prepare_groups(std::span<const OnsetFeatureGroup> supplied) {
+    if(!prepare_group_indices(supplied))return false;
+    detrend_.resize(groups_.size());
+    output_.resize(groups_.size());
     constexpr std::array b{1.f,-1.f},a{1.f,-.99f};
     for(auto& filter:detrend_)if(!filter.prepare(b,a,SubnormalStatePolicy::Preserve))return false;
     return true;
@@ -45,15 +56,17 @@ bool PreparedOnsetStrengthSequence::configure(std::size_t features,std::size_t f
     scratch_.resize(features);
     return !c.aggregate_features || prepare_groups(groups);
 }
+bool PreparedOnsetStrengthSequence::aggregate_group(std::span<const float> values,
+    std::span<const std::size_t> indices,float& value) noexcept {
+    auto scratch=std::span(scratch_).first(indices.size());
+    for(std::size_t i=0;i<indices.size();++i)scratch[i]=values[indices[i]];
+    if(reducer_.reduce)return reducer_.reduce(reducer_.context,scratch,value);
+    return aggregate_onset_values(scratch,config_.strength.aggregate,value);
+}
 bool PreparedOnsetStrengthSequence::reduce_groups(std::span<const float> values,bool active) noexcept {
     for(std::size_t g=0;g<groups_.size();++g){
-        const auto& indices=groups_[g];auto scratch=std::span(scratch_).first(indices.size());
         float value=0;
-        if(active){
-            for(std::size_t i=0;i<indices.size();++i)scratch[i]=values[indices[i]];
-            if(reducer_.reduce){if(!reducer_.reduce(reducer_.context,scratch,value))return false;}
-            else if(!aggregate_onset_values(scratch,config_.strength.aggregate,value))return false;
-        }
+        if(active && !aggregate_group(values,groups_[g],value))return false;
         if(config_.strength.detrend && !detrend_[g].process(value,value))return false;
         if(!std::isfinite(value))return false;
         output_[g]=value;
@@ -80,27 +93,32 @@ bool PreparedOnsetStrengthSequence::process(FloatMatrixSource source,std::size_t
 
 namespace dsp_kernels {
 namespace {
-bool group_storage(std::size_t features,std::span<const OnsetFeatureGroup> groups,std::size_t& bytes) noexcept {
-    std::size_t indices=groups.empty()?features:0;
-    for(const auto& g:groups){
-        if(g.indices.empty() || g.indices.size()>features ||
-           std::any_of(g.indices.begin(),g.indices.end(),[features](auto i){return i>=features;}) ||
-           !prepared_storage::add_bytes(indices,g.indices.size()))return false;
-    }
-    const auto count=groups.empty()?1:groups.size();std::size_t filter=0;
+bool add_group_storage(std::size_t count,std::size_t indices,std::size_t& bytes) noexcept {
+    std::size_t filter=0;
     return PreparedRecursiveFilter::storage_bytes(2,2,{},filter) &&
         prepared_storage::add_array(bytes,indices,sizeof(std::size_t)) &&
         prepared_storage::add_array(bytes,count,sizeof(std::vector<std::size_t>)+sizeof(PreparedRecursiveFilter)+sizeof(float)) &&
         prepared_storage::add_array(bytes,count,filter);
 }
+bool group_storage(std::size_t features,std::span<const OnsetFeatureGroup> groups,std::size_t& bytes) noexcept {
+    std::size_t indices=groups.empty()?features:0;
+    for(const auto& g:groups){
+        if(!valid_group(features,g.indices) || !prepared_storage::add_bytes(indices,g.indices.size()))return false;
+    }
+    return add_group_storage(groups.empty()?1:groups.size(),indices,bytes);
+}
+bool base_storage(std::size_t features,std::size_t frames,OnsetStrengthSequenceConfig config,std::size_t& bytes) noexcept {
+    auto primitive=config.strength;
+    if(config.aggregate_features)primitive.detrend=false;
+    if(!PreparedOnsetStrength::storage_bytes(features,frames,primitive,bytes))return false;
+    bytes-=sizeof(PreparedOnsetStrength);
+    return prepared_storage::add_array(bytes,features,sizeof(float));
+}
 }
 bool PreparedOnsetStrengthSequence::storage_bytes(std::size_t features,std::size_t frames,OnsetStrengthSequenceConfig c,
     std::span<const OnsetFeatureGroup> groups,std::size_t& out) noexcept {
-    auto primitive=c.strength;if(c.aggregate_features)primitive.detrend=false;
     std::size_t bytes=0;
-    if(!PreparedOnsetStrength::storage_bytes(features,frames,primitive,bytes))return false;
-    bytes-=sizeof(PreparedOnsetStrength);
-    if(!prepared_storage::add_array(bytes,features,sizeof(float)) || (c.aggregate_features && !group_storage(features,groups,bytes)))return false;
+    if(!base_storage(features,frames,c,bytes) || (c.aggregate_features && !group_storage(features,groups,bytes)))return false;
     out=bytes;return true;
 }
 std::size_t PreparedOnsetStrengthSequence::workspace_bytes() const noexcept {
@@ -112,17 +130,11 @@ std::size_t PreparedOnsetStrengthSequence::workspace_bytes() const noexcept {
 }
 bool PreparedOnsetStrengthSequence::storage_bytes(std::size_t features,std::size_t frames,OnsetStrengthSequenceConfig c,
     std::size_t groups,std::size_t indices,std::size_t& out) noexcept {
-    auto primitive=c.strength;if(c.aggregate_features)primitive.detrend=false;
-    std::size_t bytes=0,filter=0;
-    if(!PreparedOnsetStrength::storage_bytes(features,frames,primitive,bytes))return false;
-    bytes-=sizeof(PreparedOnsetStrength);
-    if(!prepared_storage::add_array(bytes,features,sizeof(float)))return false;
+    std::size_t bytes=0;
+    if(!base_storage(features,frames,c,bytes))return false;
     if(c.aggregate_features){
         if(!groups){groups=1;indices=features;}
-        if(!PreparedRecursiveFilter::storage_bytes(2,2,{},filter) ||
-           !prepared_storage::add_array(bytes,indices,sizeof(std::size_t)) ||
-           !prepared_storage::add_array(bytes,groups,sizeof(std::vector<std::size_t>)+sizeof(PreparedRecursiveFilter)+sizeof(float)) ||
-           !prepared_storage::add_array(bytes,groups,filter))return false;
+        if(!add_group_storage(groups,indices,bytes))return false;
     }
     out=bytes;return true;
 }

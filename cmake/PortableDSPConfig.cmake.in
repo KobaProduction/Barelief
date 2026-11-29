@@ -1,8 +1,8 @@
 @PACKAGE_INIT@
 set(PortableDSP_PREFIX "${PACKAGE_PREFIX_DIR}")
-set(inventory "${PortableDSP_PREFIX}/@CMAKE_INSTALL_DATADIR@/PortableDSP/sdk-inventory.sha256")
+set(PortableDSP_ARTIFACT_INVENTORY "${PortableDSP_PREFIX}/@CMAKE_INSTALL_DATADIR@/PortableDSP/sdk-inventory.sha256")
 include("${CMAKE_CURRENT_LIST_DIR}/CheckArtifactInventory.cmake")
-barelief_read_artifact_inventory("${PortableDSP_PREFIX}" "${inventory}" PortableDSP_ARTIFACT_SHA256 sdk_error)
+barelief_read_artifact_inventory("${PortableDSP_PREFIX}" "${PortableDSP_ARTIFACT_INVENTORY}" PortableDSP_ARTIFACT_SHA256 sdk_error)
 if(sdk_error)
     set(PortableDSP_FOUND FALSE)
     set(PortableDSP_NOT_FOUND_MESSAGE "${sdk_error}")

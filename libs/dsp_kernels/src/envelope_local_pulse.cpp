@@ -6,15 +6,28 @@
 #include <dsp_kernels/envelope_local_pulse.h>
 #include <utility>
 namespace dsp_kernels {
+namespace {
+TempogramSequenceConfig fourier_config(const EnvelopeLocalPulseConfig& config) noexcept {
+    TempogramSequenceConfig tempogram;
+    tempogram.method=TempogramMethod::Fourier;
+    tempogram.frame_rate=config.sample_rate/float(config.hop_samples);
+    tempogram.autocorrelation.window=config.pulse.window;
+    return tempogram;
+}
+}
+bool PreparedEnvelopeLocalPulse::prepare_processors(std::size_t maximum,EnvelopeLocalPulseConfig config,
+                                                   std::span<const float> coefficients) {
+    const auto tempogram=fourier_config(config);
+    if(!fourier_.prepare(tempogram,coefficients))return false;
+    config.pulse.frame_rate=tempogram.frame_rate;
+    config.pulse.window=fourier_.config().autocorrelation.window;
+    return pulse_.prepare(maximum,config.pulse,coefficients);
+}
 bool PreparedEnvelopeLocalPulse::prepare(std::size_t maximum,EnvelopeLocalPulseConfig c,std::span<const float> coefficients) {
     std::size_t required=0;if(!storage_bytes(maximum,c,coefficients,required))return false;
     if(!maximum || !c.hop_samples)return false;
     PreparedEnvelopeLocalPulse next;
-    TempogramSequenceConfig tg;tg.method=TempogramMethod::Fourier;
-    tg.frame_rate=c.sample_rate/float(c.hop_samples);tg.autocorrelation.window=c.pulse.window;
-    if(!next.fourier_.prepare(tg,coefficients))return false;
-    c.pulse.frame_rate=tg.frame_rate;c.pulse.window=next.fourier_.config().autocorrelation.window;
-    if(!next.pulse_.prepare(maximum,c.pulse,coefficients))return false;
+    if(!next.prepare_processors(maximum,c,coefficients))return false;
     next.maximum_frames_=maximum;next.batch_pulse_.resize(maximum);if(next.workspace_bytes()>required)return false;
     *this=std::move(next);return true;
 }
@@ -56,8 +69,8 @@ bool PreparedEnvelopeLocalPulse::process_channels(std::span<const LocalPulseChan
 namespace dsp_kernels {
 bool PreparedEnvelopeLocalPulse::storage_bytes(std::size_t maximum,EnvelopeLocalPulseConfig c,std::span<const float> coeff,std::size_t& out) noexcept {
     if(!maximum || !c.hop_samples)return false;
-    TempogramSequenceConfig tg;tg.method=TempogramMethod::Fourier;tg.frame_rate=c.sample_rate/float(c.hop_samples);
-    tg.autocorrelation.window=c.pulse.window;tg.autocorrelation.window.empty_centered_frame=true;
+    auto tg=fourier_config(c);
+    tg.autocorrelation.window.empty_centered_frame=true;
     c.pulse.frame_rate=tg.frame_rate;c.pulse.window=tg.autocorrelation.window;
     std::size_t bytes=0,nested=0;
     if(!PreparedTempogramSequence::storage_bytes(tg,coeff,bytes) || !PreparedLocalPulse::storage_bytes(maximum,c.pulse,coeff,nested) ||

@@ -88,13 +88,19 @@ private:
     }
     PreparedWeightedTempoHistogram kernel_;
 };
+template<typename Kernel,typename... Args>
+std::unique_ptr<AdapterOperation> prepare_novelty_kernel(const Args&... args) {
+    auto value=std::make_unique<Kernel>();
+    if(!value->prepare(args...))return {};
+    return value;
+}
 }
 std::unique_ptr<AdapterOperation> prepare_novelty_batch(const dataflow_runtime::NumericOperationNodeView& n,const BatchPlan& p){
-    if(p.kind==BatchKind::BandEmphasis){auto value=std::make_unique<Emphasis>();return value->prepare(p)?std::move(value):nullptr;}
-    if(p.kind==BatchKind::BandNovelty){auto value=std::make_unique<BandNovelty>();return value->prepare(n,p)?std::move(value):nullptr;}
-    if(p.kind==BatchKind::FixedCandidates){auto value=std::make_unique<Fixed>();return value->prepare(p)?std::move(value):nullptr;}
-    if(p.kind==BatchKind::FourierCandidates){auto value=std::make_unique<FourierCandidates>();return value->prepare(p)?std::move(value):nullptr;}
-    if(p.kind==BatchKind::WeightedHistogram){auto value=std::make_unique<Weighted>();return value->prepare(p)?std::move(value):nullptr;}
+    if(p.kind==BatchKind::BandEmphasis)return prepare_novelty_kernel<Emphasis>(p);
+    if(p.kind==BatchKind::BandNovelty)return prepare_novelty_kernel<BandNovelty>(n,p);
+    if(p.kind==BatchKind::FixedCandidates)return prepare_novelty_kernel<Fixed>(p);
+    if(p.kind==BatchKind::FourierCandidates)return prepare_novelty_kernel<FourierCandidates>(p);
+    if(p.kind==BatchKind::WeightedHistogram)return prepare_novelty_kernel<Weighted>(p);
     return {};
 }
 std::size_t novelty_batch_object_size(BatchKind kind) noexcept {

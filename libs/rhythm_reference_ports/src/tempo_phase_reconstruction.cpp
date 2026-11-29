@@ -49,8 +49,14 @@ bool PreparedTempoPhaseReconstruction::configure(std::size_t frames,std::size_t 
     config_=config;maximum_frames_=frames;bpm_ratio_=config.frequency_step*60.f;
     if(!overlap_.prepare(frames,window,config.hop,false,dsp_kernels::OverlapNormalization::None,
                          dsp_kernels::OverlapSampleSelection::Positive) || !prepare_filter_and_peaks(samples))return false;
-    phase_.resize(bins);frame_.resize(window.size());pulse_.resize(samples);ticks_.resize(samples);
+    allocate(bins,window.size(),samples);
     return true;
+}
+void PreparedTempoPhaseReconstruction::allocate(std::size_t bins,std::size_t frame_size,std::size_t samples) {
+    phase_.resize(bins);
+    frame_.resize(frame_size);
+    pulse_.resize(samples);
+    ticks_.resize(samples);
 }
 bool PreparedTempoPhaseReconstruction::prepare(std::size_t frames,std::size_t bins,std::span<const float> window,TempoPhaseReconstructionConfig config) {
     std::size_t bound=0;if(!storage_bytes(frames,bins,window,config,bound))return false;
@@ -92,10 +98,11 @@ bool PreparedTempoPhaseReconstruction::smooth(std::span<const float> bpms,float&
     auto values=std::span(pulse_).first(bpms.size()*config_.hop);
     return average_.process(values,values);
 }
-bool PreparedTempoPhaseReconstruction::detect(float delay) noexcept {
-    const float range=float(samples_-1);
+bool PreparedTempoPhaseReconstruction::detect(std::size_t samples,float delay) noexcept {
+    const float range=float(samples-1);
     if(!detector_.set_coordinates(range,0,range) ||
-       !detector_.process(std::span(pulse_).first(samples_)))return false;
+       !detector_.process(std::span(pulse_).first(samples)))return false;
+    samples_=samples;
     tick_count_=0;
     for(const auto& peak:detector_.peaks())
         ticks_[tick_count_++]={std::max(0.f,peak.position-delay)/config_.frame_rate,peak.value};
@@ -108,9 +115,7 @@ bool PreparedTempoPhaseReconstruction::process(dsp_kernels::FloatMatrixSource ph
     if(bpms.size()*config_.hop<2 || !reconstruct(phases,bpms))return false;
     float delay=0;
     if(!smooth(bpms,delay))return false;
-    samples_=bpms.size()*config_.hop;
-    if(!detect(delay)){samples_=0;tick_count_=0;return false;}
-    return true;
+    return detect(bpms.size()*config_.hop,delay);
 }
 namespace {
 InterpolatedPeakConfig phase_pulse_peak_config(std::size_t samples) noexcept {

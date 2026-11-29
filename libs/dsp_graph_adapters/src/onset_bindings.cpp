@@ -33,14 +33,35 @@ bool strength_config(const dataflow_runtime::NumericOperationNodeView& n,OnsetSt
        !flag(n,"aggregate_features",true,c.aggregate_features) || !integer(n,"aggregate",0,aggregate) || aggregate>2)return false;
     c.strength.aggregate=OnsetAggregate(aggregate);return true;
 }
+bool valid_group_offset(float previous,float next,std::size_t features) noexcept {
+    return std::isfinite(next) && next==std::floor(next) && next>previous && next-previous<=float(features);
+}
+bool valid_group_index(float index,std::size_t features) noexcept {
+    return std::isfinite(index) && index>=0 && index<float(features) && index==std::floor(index);
+}
+bool valid_group_offsets(std::span<const float> offsets,std::size_t indices,std::size_t features) noexcept {
+    if(offsets.size()<2 || offsets[0]!=0 || offsets.back()!=float(indices))return false;
+    for(std::size_t k=1;k<offsets.size();++k)
+        if(!valid_group_offset(offsets[k-1],offsets[k],features))return false;
+    return true;
+}
 bool grouping(const dataflow_runtime::NumericOperationNodeView& n,std::size_t features,std::size_t& groups,std::size_t& indices) noexcept {
     const auto offsets=array(n,"group_offsets"),values=array(n,"group_indices");groups=0;indices=values.size();
     if(offsets.empty())return values.empty();
-    if(offsets.size()<2 || offsets[0]!=0 || offsets.back()!=float(values.size()))return false;
-    for(std::size_t k=1;k<offsets.size();++k)
-        if(!std::isfinite(offsets[k]) || offsets[k]!=std::floor(offsets[k]) || offsets[k]<=offsets[k-1] || offsets[k]-offsets[k-1]>float(features))return false;
-    for(float i:values)if(!std::isfinite(i) || i<0 || i>=float(features) || i!=std::floor(i))return false;
+    if(!valid_group_offsets(offsets,indices,features))return false;
+    for(float i:values)if(!valid_group_index(i,features))return false;
     groups=offsets.size()-1;return true;
+}
+void make_feature_groups(std::span<const float> offsets,std::span<const float> values,std::size_t groups,
+                         std::vector<std::size_t>& converted,std::vector<OnsetFeatureGroup>& views) {
+    converted.reserve(values.size());
+    for(float value:values)converted.push_back(std::size_t(value));
+    views.reserve(groups);
+    for(std::size_t k=0;k<groups;++k) {
+        const auto first=std::size_t(offsets[k]);
+        const auto count=std::size_t(offsets[k+1]-offsets[k]);
+        views.push_back({std::span<const std::size_t>(converted).subspan(first,count)});
+    }
 }
 bool optional_reference(const dataflow_runtime::NumericOperationNodeView& n,Rank rank,std::size_t a,std::size_t b) noexcept {
     if(!contract(n,domain::PortDirection::Input,1))return true;
@@ -52,10 +73,9 @@ public:
     bool prepare(const dataflow_runtime::NumericOperationNodeView& n) {
         std::size_t a=0,b=0,groups=0,indices=0;OnsetStrengthSequenceConfig c;
         if(!input_geometry(n,0,Rank::Matrix,a,b) || !strength_config(n,c) || !grouping(n,b,groups,indices))return false;
-        const auto offsets=array(n,"group_offsets"),values=array(n,"group_indices");
-        std::vector<std::size_t> converted;converted.reserve(values.size());for(float v:values)converted.push_back(std::size_t(v));
-        std::vector<OnsetFeatureGroup> views;views.reserve(groups);
-        for(std::size_t k=0;k<groups;++k)views.push_back({std::span<const std::size_t>(converted).subspan(std::size_t(offsets[k]),std::size_t(offsets[k+1]-offsets[k]))});
+        std::vector<std::size_t> converted;
+        std::vector<OnsetFeatureGroup> views;
+        make_feature_groups(array(n,"group_offsets"),array(n,"group_indices"),groups,converted,views);
         std::size_t bound=0,actual=0;
         if(!prepared_storage::add_array(bound,indices,sizeof(std::size_t)) || !prepared_storage::add_array(bound,groups,sizeof(OnsetFeatureGroup)) ||
            !prepared_storage::add_array(actual,converted.capacity(),sizeof(std::size_t)) || !prepared_storage::add_array(actual,views.capacity(),sizeof(OnsetFeatureGroup)) || actual>bound)return false;

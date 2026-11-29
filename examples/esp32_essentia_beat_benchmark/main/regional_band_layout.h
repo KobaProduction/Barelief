@@ -36,13 +36,18 @@ inline std::array<float, 49> regional_boundaries_hz() {
 }
 
 template <unsigned Bands, unsigned Useful>
-BandLayout<Bands, Useful> make_regional_band_layout(double bin_hz) {
-    static_assert(Bands == 48, "Seven-region profile requires 48 broadband channels");
-    BandLayout<Bands, Useful> result{};
-    result.bin_group.fill(255);
-    const auto edges = regional_boundaries_hz();
-    std::array<unsigned, Bands> counts{};
-    std::uint32_t hash = 2166136261u;
+void summarize_regional_bands(BandLayout<Bands, Useful>& layout, const std::array<unsigned, Bands>& counts) {
+    layout.min_bins = Useful;
+    for (unsigned count : counts) {
+        layout.nonempty += count != 0;
+        layout.min_bins = std::min(layout.min_bins, count);
+        layout.max_bins = std::max(layout.max_bins, count);
+    }
+}
+
+template <unsigned Bands, unsigned Useful>
+void fill_regional_bands(BandLayout<Bands, Useful>& result, std::array<unsigned, Bands>& counts,
+                         const std::array<float, 49>& edges, double bin_hz) {
     unsigned group = 0;
     for (unsigned k = 1; k <= Useful; ++k) {
         const double frequency = double(k) * bin_hz;
@@ -50,15 +55,19 @@ BandLayout<Bands, Useful> make_regional_band_layout(double bin_hz) {
         while (group + 1 < Bands && frequency >= double(edges[group + 1])) ++group;
         result.bin_group[k] = std::uint8_t(group);
         ++counts[group];
-        hash = (hash ^ group) * 16777619u;
+        result.checksum = (result.checksum ^ group) * 16777619u;
     }
-    result.min_bins = Useful;
-    for (unsigned count : counts) {
-        result.nonempty += count != 0;
-        result.min_bins = std::min(result.min_bins, count);
-        result.max_bins = std::max(result.max_bins, count);
-    }
-    result.checksum = hash;
+}
+
+template <unsigned Bands, unsigned Useful>
+BandLayout<Bands, Useful> make_regional_band_layout(double bin_hz) {
+    static_assert(Bands == 48, "Seven-region profile requires 48 broadband channels");
+    BandLayout<Bands, Useful> result{};
+    result.bin_group.fill(255);
+    result.checksum = 2166136261u;
+    std::array<unsigned, Bands> counts{};
+    fill_regional_bands<Bands, Useful>(result, counts, regional_boundaries_hz(), bin_hz);
+    summarize_regional_bands<Bands, Useful>(result, counts);
     return result;
 }
 

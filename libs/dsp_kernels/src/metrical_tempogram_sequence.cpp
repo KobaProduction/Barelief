@@ -10,6 +10,12 @@
 #include <cstdint>
 #include <utility>
 namespace dsp_kernels {
+namespace {
+void configure_metrical_interpolation(CurveInterpolationConfig& config) noexcept {
+    config.keep_infinite_coordinates=true;
+    config.source_linear=true;
+}
+}
 bool PreparedMetricalTempogramSequence::prepare(std::span<const float> grid,MetricalTempogramSequenceConfig c,
     std::optional<std::span<const float>> factors) {
     std::size_t required=0;if(!storage_bytes(grid.size(),c,factors?factors->size():4,required))return false;
@@ -25,12 +31,18 @@ bool PreparedMetricalTempogramSequence::configure(std::span<const float> grid,Me
     const auto factors=supplied.value_or(std::span<const float>(defaults));
     if(factors.size()>SIZE_MAX/grid.size())return false;
     coordinates_.assign(grid.begin(),grid.end());factors_.assign(factors.begin(),factors.end());
-    c.interpolation.keep_infinite_coordinates=true;c.interpolation.source_linear=true;config_=c;
+    configure_metrical_interpolation(c.interpolation);
+    config_=c;
     const bool curve=c.dynamic_frequencies?interpolation_.prepare_dynamic(grid.size(),c.interpolation):interpolation_.prepare(grid,c.interpolation);
     if(!curve)return false;
-    input_.resize(grid.size());products_.resize(grid.size()*factors.size());
-    output_.resize(!c.tempo_reduction.custom && c.tempo_reduction.operation==FeatureReduction::None?products_.size():factors.size());
+    prepare_buffers(grid.size());
     prepared_=true;return true;
+}
+void PreparedMetricalTempogramSequence::prepare_buffers(std::size_t bins) {
+    const auto& reduction=config_.tempo_reduction;
+    input_.resize(bins);
+    products_.resize(bins*factors_.size());
+    output_.resize(!reduction.custom && reduction.operation==FeatureReduction::None?products_.size():factors_.size());
 }
 bool PreparedMetricalTempogramSequence::read_frequency(const void* context,std::size_t bin,std::span<float> output) noexcept {
     const auto& owner=*static_cast<const PreparedMetricalTempogramSequence*>(context);
@@ -77,7 +89,7 @@ bool PreparedMetricalTempogramSequence::process(FloatMatrixSource source,std::si
 namespace dsp_kernels {
 bool PreparedMetricalTempogramSequence::storage_bytes(std::size_t bins,MetricalTempogramSequenceConfig c,std::size_t factors,std::size_t& out) noexcept {
     if(!bins || unsigned(c.tempo_reduction.operation)>unsigned(FeatureReduction::Sum))return false;
-    c.interpolation.keep_infinite_coordinates=true;c.interpolation.source_linear=true;
+    configure_metrical_interpolation(c.interpolation);
     std::size_t bytes=0,products=0;
     if(!prepared_storage::mul_bytes(bins,factors,products) || !PreparedCurveInterpolation::storage_bytes(bins,c.interpolation,bytes) ||
        !prepared_storage::add_array(bytes,bins,2*sizeof(float)) || !prepared_storage::add_array(bytes,factors,sizeof(float)) ||

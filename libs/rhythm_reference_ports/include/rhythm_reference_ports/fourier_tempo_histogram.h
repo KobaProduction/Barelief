@@ -52,6 +52,7 @@ private:
     bool collect(dsp_kernels::FloatMatrixSource,std::size_t) noexcept;
     bool collect_frame(dsp_kernels::FloatMatrixSource,std::size_t) noexcept;
     bool finish(dsp_kernels::FloatMatrixSource,std::size_t) noexcept;
+    bool reconstruct_pulse(dsp_kernels::FloatMatrixSource,std::size_t) noexcept;
     static bool read_observation(const void*,std::size_t,std::span<float>) noexcept;
     static bool read_tempogram(const void*,std::size_t,std::span<float>) noexcept;
     static std::span<const InterpolatedPeak> read_peaks(const void*,std::size_t) noexcept;

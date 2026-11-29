@@ -41,6 +41,9 @@ private:
     bool select(std::span<const float>,std::optional<std::span<const float>>,std::size_t&,bool batch_active) noexcept;
     bool process_active(std::span<const float>,OnsetDetectionResult&,
                         std::optional<std::span<const float>>,bool batch_active) noexcept;
+    bool backtrack_events(std::optional<std::span<const float>>,std::size_t) noexcept;
+    bool event_samples(std::size_t count) noexcept;
+    bool event_seconds(std::size_t count) noexcept;
     bool result(std::size_t frames,std::size_t events,OnsetDetectionResult&) noexcept;
     bool empty_result(std::size_t frames,OnsetDetectionResult&) noexcept;
     bool batch_suppressed(std::span<const std::span<const float>>,bool&) const noexcept;

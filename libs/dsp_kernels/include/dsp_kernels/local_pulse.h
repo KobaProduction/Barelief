@@ -24,8 +24,12 @@ public:
     bool process(FloatMatrixSource complex,std::size_t frames,std::span<float> pulse,
                  std::span<const float> log_prior={},FloatMatrixSource log_prior_rows={}) noexcept;
 private:
+    void prepare_buffers(std::size_t,LocalPulseConfig);
+    bool read_prior(FloatMatrixSource,std::size_t,std::span<const float>&) noexcept;
     bool load(FloatMatrixSource,std::size_t,std::span<const float>) noexcept;
+    bool score_bins(std::span<const float>) noexcept;
     bool select(std::span<const float>) noexcept;
+    void expand_spectrum() noexcept;
     bool reconstruct(std::size_t frame) noexcept;
     bool finish(std::span<float>) noexcept;
     float divisor() const noexcept;

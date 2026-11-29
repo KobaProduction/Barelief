@@ -24,7 +24,8 @@ bool add_float(std::size_t& b,std::size_t n,std::size_t multiplier=1) noexcept {
 bool period_geometry(PeriodPathConfig& c) noexcept {
     if(!positive(c.frame_rate) || c.frame_rate<1 || !positive(c.frame_duration_s) || !positive(c.min_bpm) || !positive(c.max_bpm) || c.max_bpm<c.min_bpm+20 || !std::isfinite(c.noise_amount) || c.noise_amount<0)return false;
     std::size_t n=0;if(!extent(std::round(c.frame_duration_s*c.frame_rate),n))return false;
-    if(!c.frame_length)c.frame_length=n;if(!c.hop)c.hop=c.frame_length/4;
+    if(!c.frame_length)c.frame_length=n;
+    if(!c.hop)c.hop=c.frame_length/4;
     return c.frame_length>=16 && c.frame_length<UINT32_MAX && c.hop>=2 && c.hop<UINT32_MAX && (c.frame_length-3)/4-1<c.hop;
 }
 }

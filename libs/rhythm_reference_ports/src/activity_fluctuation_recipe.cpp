@@ -40,17 +40,22 @@ bool PreparedActivityFluctuation::prepare(std::size_t maximum,ActivityFluctuatio
     if(!next.configure(maximum,config) || next.workspace_bytes()>bound)return false;
     *this=std::move(next);return true;
 }
-bool PreparedActivityFluctuation::integrate(std::span<const float> pcm) noexcept {
-    activity_count_=pcm.size()/frame_size_;
-    auto values=std::span(activity_).first(activity_count_);
-    for(std::size_t frame=0;frame<values.size();++frame)
-        if(!dsp_kernels::sample_deviation_float32(pcm.subspan(frame*frame_size_,frame_size_),values[frame]))return false;
+namespace {
+bool center_and_integrate(std::span<float> values) noexcept {
     if(values.empty())return true;
     float mean=0;
     if(!dsp_kernels::arithmetic_mean_float32(values,mean))return false;
     for(auto& value:values)value-=mean;
     for(std::size_t i=1;i<values.size();++i)values[i]+=values[i-1];
     return true;
+}
+}
+bool PreparedActivityFluctuation::integrate(std::span<const float> pcm) noexcept {
+    activity_count_=pcm.size()/frame_size_;
+    auto values=std::span(activity_).first(activity_count_);
+    for(std::size_t frame=0;frame<values.size();++frame)
+        if(!dsp_kernels::sample_deviation_float32(pcm.subspan(frame*frame_size_,frame_size_),values[frame]))return false;
+    return center_and_integrate(values);
 }
 bool PreparedActivityFluctuation::process(std::span<const float> pcm) noexcept {
     activity_count_=0;

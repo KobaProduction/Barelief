@@ -31,6 +31,7 @@ public:
     std::size_t factors() const noexcept {return factors_.size();}
 private:
     bool configure(std::span<const float>,MetricalTempogramSequenceConfig,std::optional<std::span<const float>>);
+    void prepare_buffers(std::size_t bins);
     bool evaluate(FloatMatrixSource,FloatMatrixSource,std::size_t,FloatMatrixReductionPort) noexcept;
     bool reduce(FloatMatrixReductionPort) noexcept;
     static bool read_frequency(const void*,std::size_t,std::span<float>) noexcept;

@@ -234,6 +234,10 @@ void PitchYinProbabilities::collectCandidates(Real rms) {
     _freq.push_back(hz2midi(frequency, 440.0));
     _peakProb_freq.push_back(_peakProb[lag]);
   }
+  attenuateQuietCandidates(rms);
+}
+
+void PitchYinProbabilities::attenuateQuietCandidates(Real rms) {
   if (rms < _lowAmp) {
     const Real factor = ((rms + 0.01 * _lowAmp) / (1.01 * _lowAmp));
     for (auto& probability : _peakProb_freq) probability = probability * factor;

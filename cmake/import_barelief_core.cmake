@@ -21,4 +21,6 @@ foreach(target IN ITEMS graph_core graph_domain domain_model domain_numeric doma
 endforeach()
 string(JSON BARELIEF_IDENTITY_JSON SET "${BARELIEF_IDENTITY_JSON}" coreArtifactSha256
     "\"${BareliefCore_ARTIFACT_SHA256}\"")
+set(BARELIEF_LOCAL_CORE_PREFIX "${BareliefCore_PREFIX}" CACHE INTERNAL "Resolved Barelief Core installation")
+set(BARELIEF_LOCAL_CORE_INVENTORY "${BareliefCore_ARTIFACT_INVENTORY}" CACHE INTERNAL "Resolved Barelief Core inventory")
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/build-identity.json" CONTENT "${BARELIEF_IDENTITY_JSON}\n" @ONLY)

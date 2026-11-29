@@ -68,12 +68,19 @@ if(BUILD_GUI)
     add_test(NAME numeric_desktop_history_workflow COMMAND numeric_desktop_workflow_tests --history)
     set_tests_properties(numeric_desktop_history_workflow PROPERTIES LABELS "numeric;ui;integration;history" TIMEOUT 20
         ENVIRONMENT "QT_QPA_PLATFORM=${BARELIEF_TEST_QPA_PLATFORM};QT_QPA_PLATFORM_PLUGIN_PATH=${qt_test_platform_path};QT_FORCE_STDERR_LOGGING=1")
-    foreach(test IN ITEMS gui_views_tests workspace_tests graph_settings_tests render_tests graph_panel_axes_tests qml_graph_tests)
+    foreach(test IN ITEMS gui_views_tests graph_settings_tests render_tests graph_panel_axes_tests qml_graph_tests)
         add_desktop_check(${test} desktop_gui_composition ui/${test}.cpp)
         target_link_libraries(${test} PRIVATE Qt6::Test)
         set_tests_properties(${test} PROPERTIES LABELS "numeric;ui;integration" TIMEOUT 60
             ENVIRONMENT "QT_QPA_PLATFORM=${BARELIEF_TEST_QPA_PLATFORM};QT_QPA_PLATFORM_PLUGIN_PATH=${qt_test_platform_path};QT_FORCE_STDERR_LOGGING=1")
     endforeach()
+    add_desktop_test_executable(workspace_tests desktop_gui_composition ui/workspace_tests.cpp)
+    target_link_libraries(workspace_tests PRIVATE Qt6::Test)
+    add_test(NAME workspace_tests COMMAND workspace_tests --presets)
+    add_test(NAME workspace_closed_layout_tests COMMAND workspace_tests --closed-layout)
+    set_tests_properties(workspace_tests workspace_closed_layout_tests PROPERTIES
+        BARELIEF_TEST_TARGET workspace_tests LABELS "numeric;ui;integration" TIMEOUT 60 RUN_SERIAL TRUE
+        ENVIRONMENT "QT_QPA_PLATFORM=${BARELIEF_TEST_QPA_PLATFORM};QT_QPA_PLATFORM_PLUGIN_PATH=${qt_test_platform_path};QT_FORCE_STDERR_LOGGING=1")
     add_executable(qt_workspace_resize_tests ui/qt_workspace_resize_tests.cpp)
     target_link_libraries(qt_workspace_resize_tests PRIVATE desktop_gui_composition Qt6::Test)
     foreach(mode IN ITEMS selection narrow footer startup chrome windows docking chart)

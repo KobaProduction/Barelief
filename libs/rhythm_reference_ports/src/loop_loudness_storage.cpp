@@ -45,7 +45,11 @@ bool PreparedActivityFluctuation::geometry(std::size_t maximum,ActivityFluctuati
        !std::isfinite(c.maximum_tau_ms) || !std::isfinite(c.tau_multiplier) || c.minimum_tau_ms<20 || c.maximum_tau_ms<c.minimum_tau_ms || c.maximum_tau_ms/10>bound || c.tau_multiplier<=1)return false;
     frame=std::size_t(size);scales=0;
     for(float tau=c.minimum_tau_ms;tau<=c.maximum_tau_ms;){
-        if(scales==SIZE_MAX)return false;++scales;const float next=tau*c.tau_multiplier;if(next==tau)return false;tau=next;
+        if(scales==SIZE_MAX)return false;
+        ++scales;
+        const float next=tau*c.tau_multiplier;
+        if(next==tau)return false;
+        tau=next;
     }
     return scales>0;
 }

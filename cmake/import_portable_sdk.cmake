@@ -40,4 +40,6 @@ target_link_libraries(portable_dsp INTERFACE PortableDSP::dsp_kernels)
 
 string(JSON BARELIEF_IDENTITY_JSON SET "${BARELIEF_IDENTITY_JSON}" sdkArtifactSha256
     "\"${PortableDSP_ARTIFACT_SHA256}\"")
+set(BARELIEF_LOCAL_SDK_PREFIX "${PortableDSP_PREFIX}" CACHE INTERNAL "Resolved PortableDSP installation")
+set(BARELIEF_LOCAL_SDK_INVENTORY "${PortableDSP_ARTIFACT_INVENTORY}" CACHE INTERNAL "Resolved PortableDSP inventory")
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/build-identity.json" CONTENT "${BARELIEF_IDENTITY_JSON}\n" @ONLY)

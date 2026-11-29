@@ -164,6 +164,13 @@ InterpolatedPeakConfig fixed_tempo_peak_config(std::size_t frames,float lag) noe
     InterpolatedPeakConfig peak;peak.range=float(frames-1);peak.maximum=peak.range;
     peak.minimum=lag;peak.threshold=0;peak.maximum_peaks=frames;return peak;
 }
+bool add_peak_detector_storage(std::size_t frames,InterpolatedPeakConfig peak,std::size_t& bytes) noexcept {
+    using dsp_kernels::prepared_storage::add_bytes;
+    std::size_t nested=0;
+    if(!PreparedInterpolatedPeaks::storage_bytes(frames,peak,nested) || !add_bytes(bytes,nested))return false;
+    peak.range=peak.maximum=float(frames);
+    return PreparedInterpolatedPeaks::storage_bytes(frames,peak,nested) && add_bytes(bytes,nested);
+}
 }
 bool PreparedFixedTempoCandidates::storage_bytes(std::size_t frames,FixedTempoCandidateConfig c,std::size_t& out,const dsp_kernels::FourierBackendFactory* factory) noexcept {
     using namespace dsp_kernels;
@@ -171,13 +178,15 @@ bool PreparedFixedTempoCandidates::storage_bytes(std::size_t frames,FixedTempoCa
     const float lag=std::round(60.f*c.sample_rate/c.maximum_bpm/float(c.hop_samples));
     if(!std::isfinite(lag) || lag<1 || lag>=float(frames-1))return false;
     SpectralAutocorrelationConfig acf;acf.normalization=CorrelationNormalization::Unbiased;
-    auto peak=fixed_tempo_peak_config(frames,lag);
+    const auto peak=fixed_tempo_peak_config(frames,lag);
     std::size_t bytes=0,nested=0;
-    if(!PreparedSpectralAutocorrelation::storage_bytes(frames,acf,bytes,factory) || !PreparedCausalAverage::storage_bytes(std::size_t(lag),nested) || !prepared_storage::add_bytes(bytes,nested) ||
-       !PreparedInterpolatedPeaks::storage_bytes(frames,peak,nested) || !prepared_storage::add_bytes(bytes,nested))return false;
-    peak.range=peak.maximum=float(frames);
-    if(!PreparedInterpolatedPeaks::storage_bytes(frames,peak,nested) || !prepared_storage::add_bytes(bytes,nested) ||
-       !PreparedTempoDistributionPeaks::storage_bytes(nested) || !prepared_storage::add_bytes(bytes,nested) || !prepared_storage::add_array(bytes,frames,3*sizeof(float)+sizeof(InterpolatedPeak)))return false;
+    if(!PreparedSpectralAutocorrelation::storage_bytes(frames,acf,bytes,factory) ||
+       !PreparedCausalAverage::storage_bytes(std::size_t(lag),nested) ||
+       !prepared_storage::add_bytes(bytes,nested) ||
+       !add_peak_detector_storage(frames,peak,bytes))return false;
+    if(!PreparedTempoDistributionPeaks::storage_bytes(nested) ||
+       !prepared_storage::add_bytes(bytes,nested) ||
+       !prepared_storage::add_array(bytes,frames,3*sizeof(float)+sizeof(InterpolatedPeak)))return false;
     out=bytes;return true;
 }
 std::size_t PreparedFixedTempoCandidates::workspace_bytes() const noexcept {

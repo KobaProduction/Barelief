@@ -18,6 +18,7 @@ class CompileContext:
     arguments: tuple[str, ...]
     database: Path
     response_files: tuple[tuple[str, str], ...] = ()
+    database_sha256: str = ""
 
 
 def command_arguments(entry: dict) -> tuple[str, ...]:
@@ -122,7 +123,9 @@ def load_contexts(root: Path, build_paths: list[Path]) -> tuple[CompileContext, 
         database = (root / build_path / "compile_commands.json").resolve()
         if not database.is_file():
             raise ValueError("Configured compilation profile is missing: " + str(database))
-        entries = json.loads(database.read_text(encoding="utf-8"))
+        contents = database.read_bytes()
+        digest = hashlib.sha256(contents).hexdigest()
+        entries = json.loads(contents.decode("utf-8"))
         if not isinstance(entries, list) or not entries:
             raise ValueError("Configured compilation profile is empty: " + str(database))
         for entry in entries:
@@ -130,7 +133,7 @@ def load_contexts(root: Path, build_paths: list[Path]) -> tuple[CompileContext, 
             source = (directory / entry["file"]).resolve()
             if source.is_relative_to(root) and source.is_file():
                 arguments, response_files = expand_responses(command_arguments(entry), directory)
-                result.append(CompileContext(source, directory, arguments, database, response_files))
+                result.append(CompileContext(source, directory, arguments, database, response_files, digest))
     return tuple(result)
 
 
@@ -203,9 +206,14 @@ def _dependencies(sources: tuple[Path, ...], roots: tuple[Path, ...], root: Path
     return frozenset(seen)
 
 
-def owns_header(context: CompileContext, header: Path, root: Path) -> bool:
+@lru_cache(maxsize=None)
+def _owner_dependencies(context: CompileContext, root: Path) -> frozenset[Path]:
     roots = tuple(path for path in include_roots(context) if path.is_relative_to(root))
-    return header in _dependencies(include_sources(context), roots, root)
+    return _dependencies(include_sources(context), roots, root)
+
+
+def owns_header(context: CompileContext, header: Path, root: Path) -> bool:
+    return header in _owner_dependencies(context, root)
 
 
 FRAGMENT_HEADERS = frozenset({
@@ -324,16 +332,38 @@ def exact_header_filter(source: Path) -> str:
     return "^" + re.escape(source.as_posix()).replace("/", r"[/\\]") + "$"
 
 
+@lru_cache(maxsize=None)
+def _argument_path(directory: Path, argument: str) -> Path:
+    return (directory / argument).resolve()
+
+
+_DRIVER_VALUE_OPTIONS = frozenset({
+    "-o", "-MF", "-MT", "-MQ", "-MJ", "-include", "-imacros", "-include-pch",
+    "-I", "-isystem", "-iquote", "-idirafter", "-isysroot", "--sysroot", "-F", "-iframework",
+    "-B", "-D", "-U", "-x", "-std", "-target", "--target", "-arch",
+    "-resource-dir", "-Xclang", "-Xpreprocessor", "-Xassembler", "-mllvm",
+})
+
+
+def _input_index(context: CompileContext, arguments: list[str]) -> int:
+    indices = iter(range(1, len(arguments)))
+    for index in indices:
+        argument = arguments[index]
+        if argument in _DRIVER_VALUE_OPTIONS:
+            next(indices, None)
+        elif not argument.startswith("-") and _argument_path(context.directory, argument) == context.source:
+            return index
+    raise ValueError("Compilation command has no original input: " + str(context.source))
+
+
 def materialize(source: Path, context: CompileContext, output: Path, *, fragment: bool = False) -> Path:
+    if not context.database_sha256:
+        raise ValueError("Compilation context is missing database provenance: " + str(context.database))
     arguments = frontend_arguments(context)
     analysis_main = context.source if fragment else source
     if source != context.source and not fragment:
-        arguments = [str(source) if not arg.startswith("-") and (context.directory / arg).resolve() == context.source else arg
-                     for arg in arguments]
-        # Header main files use the compiler's header language, before the input.
-        index = next(index for index, value in enumerate(arguments)
-                     if not value.startswith("-") and (context.directory / value).resolve() == source)
-        arguments[index:index] = ["-x", "c++-header"]
+        index = _input_index(context, arguments)
+        arguments[index:index + 1] = ["-x", "c++-header", str(source)]
     header_filter = exact_header_filter(source) if fragment else None
     identity = hashlib.sha256((str(source) + repr(context) + str(fragment) + repr(arguments) +
                                str(analysis_main) + repr(header_filter)).encode()).hexdigest()
@@ -345,7 +375,7 @@ def materialize(source: Path, context: CompileContext, output: Path, *, fragment
         "source": str(source), "owner": str(context.source), "analysis_main": str(analysis_main),
         "header_filter": header_filter,
         "database": str(context.database),
-        "database_sha256": hashlib.sha256(context.database.read_bytes()).hexdigest(),
+        "database_sha256": context.database_sha256,
         "response_files": dict(context.response_files),
     }), encoding="utf-8")
     return directory

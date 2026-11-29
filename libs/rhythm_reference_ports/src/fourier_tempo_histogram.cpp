@@ -86,10 +86,15 @@ bool PreparedFourierTempoHistogram::finish(dsp_kernels::FloatMatrixSource phases
     const auto candidates=ranking_.candidates();
     const float main=path_.mean_bpm()>0?path_.mean_bpm():(candidates.empty()?0:candidates.front().position);
     if(!path_.process({this,read_peaks},frames,main))return false;
+    return reconstruct_pulse(phases,frames);
+}
+bool PreparedFourierTempoHistogram::reconstruct_pulse(dsp_kernels::FloatMatrixSource phases,std::size_t frames) noexcept {
     status_=path_.status();
     if(status_!=FrameTempoPathStatus::Ready)return true;
     if(!pulse_.process(phases,path_.values()))return false;
-    result_bpm_=path_.mean_bpm();visible_frames_=frames;return true;
+    result_bpm_=path_.mean_bpm();
+    visible_frames_=frames;
+    return true;
 }
 bool PreparedFourierTempoHistogram::process(dsp_kernels::FloatMatrixSource magnitude,dsp_kernels::FloatMatrixSource phase,std::size_t frames) noexcept {
     reset();

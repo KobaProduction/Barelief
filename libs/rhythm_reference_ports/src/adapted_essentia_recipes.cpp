@@ -138,7 +138,8 @@ void PreparedAdaptedLegacyRhythm::reset() noexcept {
     ready_=false;count_=0;periods_.reset();ticks_.reset(true);pool_.reset();silence_.reset();
 }
 bool PreparedAdaptedLegacyRhythm::finish(std::size_t n) noexcept {
-    if(!silence_.finish())return false;const auto bounds=silence_.bounds();
+    if(!silence_.finish())return false;
+    const auto bounds=silence_.bounds();
     if(!refinement_.process(std::span(candidates_).first(count_),n,float(bounds.start),float(bounds.stop)) ||
        !vote_.process(pool_.source(),pool_.flattened_size()))return false;
     ready_=true;return true;

@@ -3,9 +3,9 @@
 // Differences from the PC replay are reported, not silently equated.
 #include <dsp_kernels/dsp.h>
 #include <dsp_kernels/spectral_descriptors.h>
-#include <rhythm_reference_ports/period_beat_tracker.h>
 #include <rhythm_reference_ports/beat_interval_summary.h>
 #include "billboard_gain_36k.h"
+#include "degara_block.h"
 #include "regional_band_layout.h"
 #include <sdkconfig.h>
 #include <esp_cpu.h>
@@ -75,6 +75,9 @@ struct Result {
     std::array<float,80> beats_s{};
     unsigned shown=0;
 };
+struct FrameTimes {
+    std::uint32_t start, window=0, fft=0, amplitude=0, features=0, flux=0;
+};
 // This is precisely the absolute (not half-wave) unnormalized L1 Flux
 // used by PreparedSpectralDescriptor with compensated_sum=false.
 // A common implementation for BOTH comparison arms: only previous
@@ -96,8 +99,9 @@ struct MinimalFlux {
             sum+=std::abs(frame[i]-previous[i]);
         }
         if(!std::isfinite(sum))return false;
-        for(std::size_t i=0;i<previous.size();++i)previous[i]=frame[i];
-        novelty=sum;return true;
+        std::ranges::copy(frame,previous.begin());
+        novelty=sum;
+        return true;
     }
     std::size_t workspace_bytes() const noexcept {return 0;}
 };
@@ -105,7 +109,7 @@ using FluxImplementation=std::conditional_t<BEAT_MINIMAL_FLUX,MinimalFlux,dsp_ke
 struct SpectrumRhythm {
     dsp_kernels::PreparedRfft fft;
     FluxImplementation flux;
-    rhythm_reference_ports::PreparedPeriodBeatTracker tracker;
+    article_benchmark::DegaraBlock<Block, Fps> tracker;
     rhythm_reference_ports::PreparedBeatIntervalSummary summary;
     SpeexResamplerState* speex=nullptr;
     std::array<std::int16_t,N> pcm_ring{};
@@ -132,19 +136,28 @@ struct SpectrumRhythm {
         int error=0;
         speex=speex_resampler_init(1,Fin,Fout,5,&error);
         if(!speex || error!=RESAMPLER_ERR_SUCCESS){std::printf("PREPARE_FAIL speex code=%d\n",error);return false;}
+        return prepare_fft() && prepare_bands() && prepare_notes() && prepare_tracking();
+    }
+    bool prepare_fft() {
         if(!fft.prepare(N,false,dsp_kernels::PreparedRfft::Split::Automatic)){
             std::printf("PREPARE_FAIL fft\n");return false;
         }
         for(unsigned i=0;i<N;++i)
             hann_pcm[i]=(.5f-.5f*std::cos(2*Pi*float(i)/float(N)))/32768.f;
+        return true;
+    }
+    bool prepare_bands() {
         const auto layout=article_benchmark::make_regional_band_layout<Bands,Useful>(double(Fout)/N);
         if(layout.nonempty!=Bands || layout.min_bins==0){std::printf("PREPARE_FAIL bands\n");return false;}
         band_of=layout.bin_group;
-        unsigned covered=0;
-        for(unsigned k=1;k<=Useful;++k)covered+=band_of[k]<Bands;
+        const auto covered=unsigned(std::ranges::count_if(std::span(band_of).subspan(1),
+            [](unsigned band){return band<Bands;}));
         if(covered!=1816){std::printf("PREPARE_FAIL coverage=%u\n",covered);return false;}
         std::printf("BAND_LAYOUT covered=%u excluded=%u checksum=%08x\n",
             covered,Useful-covered,unsigned(layout.checksum));
+        return true;
+    }
+    bool prepare_notes() {
         if constexpr (BEAT_NOTES) {
             for(unsigned j=0;j<Notes;++j){
                 const double hz=440*std::pow(2.,(double(j)-21.)/12.);
@@ -154,6 +167,9 @@ struct SpectrumRhythm {
                 if(note_bin[j]+1>=Bins)return false;
             }
         }
+        return true;
+    }
+    bool prepare_tracking() {
         dsp_kernels::SpectralDescriptorConfig c;
         c.method=dsp_kernels::SpectralDescriptor::Flux;
         c.half_wave=false;
@@ -162,10 +178,17 @@ struct SpectrumRhythm {
         if(!flux.prepare(BEAT_COMPACT?Bands:Bins,c)){
             std::printf("PREPARE_FAIL flux\n");return false;
         }
-        const rhythm_reference_ports::PeriodBeatTrackingConfig degara{
-            .frame_rate=60.f,.min_bpm=40.f,.max_bpm=208.f,.upsampling=1,.noise={}};
-        if(!tracker.prepare(Block,degara)){std::printf("PREPARE_FAIL degara\n");return false;}
-        if(!summary.prepare(Block)){std::printf("PREPARE_FAIL summary\n");return false;}
+        return prepare_beat_decoder();
+    }
+    bool prepare_beat_decoder() {
+        if(!tracker.prepare()){
+            std::printf("PREPARE_FAIL degara\n");
+            return false;
+        }
+        if(!summary.prepare(Block)){
+            std::printf("PREPARE_FAIL summary\n");
+            return false;
+        }
         return true;
     }
     float gain(unsigned bin) const noexcept {return article_benchmark::kBillboardGain36k[bin];}
@@ -178,91 +201,120 @@ struct SpectrumRhythm {
         if(value>=1.f)++clipped_codes;
         return std::uint8_t(std::lround(255*std::clamp(value,0.f,1.f)));
     }
-    bool compact_features(unsigned index) {
-        band_values.fill(0.f);
+    float band_power(unsigned k) const noexcept {
+        const float re=complex[2*k],im=complex[2*k+1],g=gain(k);
+        return (re*re+im*im)*g*g;
+    }
+    bool find_band_winners(std::span<std::uint16_t,Bands> winners) const {
         // Search corrected squared magnitudes; sqrt only the 48 winners.
         std::array<float,Bands> best_power{};
-        std::array<std::uint16_t,Bands> winners{};
         for(unsigned k=1;k<=Useful;++k){
             const unsigned j=band_of[k];
             if(j>=Bands)continue;
-            const float re=complex[2*k],im=complex[2*k+1],g=gain(k);
-            const float corrected=(re*re+im*im)*g*g;
+            const float corrected=band_power(k);
             if(!std::isfinite(corrected) || corrected<0)return false;
             if(corrected>best_power[j]){best_power[j]=corrected;winners[j]=std::uint16_t(k);}
         }
+        return true;
+    }
+    void write_band_codes(unsigned index,std::span<const std::uint16_t,Bands> winners) {
         for(unsigned j=0;j<Bands;++j){
             band_values[j]=winners[j]?amplitude(winners[j]):0.f;
             const auto code=encode(band_values[j]);
             decoded_bands[j]=float(code)/255.f;
             history[(index%History)*HistoryChannels+j]=code;
         }
-        if constexpr (BEAT_NOTES) {
-            for(unsigned j=0;j<Notes;++j){
-                const unsigned k=note_bin[j];
-                const float t=note_fraction[j];
-                const float value=(1-t)*amplitude(k)+t*amplitude(k+1);
-                history[(index%History)*HistoryChannels+Bands+j]=encode(value);
-            }
+    }
+    void write_note_codes(unsigned index) {
+        for(unsigned j=0;j<Notes;++j){
+            const unsigned k=note_bin[j];
+            const float t=note_fraction[j];
+            const float value=(1-t)*amplitude(k)+t*amplitude(k+1);
+            history[(index%History)*HistoryChannels+Bands+j]=encode(value);
         }
+    }
+    bool compact_features(unsigned index) {
+        std::array<std::uint16_t,Bands> winners{};
+        if(!find_band_winners(winners))return false;
+        write_band_codes(index,winners);
+        if constexpr (BEAT_NOTES)write_note_codes(index);
         return true;
     }
-    bool finish_block(std::uint32_t frame_start) {
+    std::size_t collect_beat_times() {
+        std::size_t count=0;
+        for(std::size_t i=0;i<beat_mask.size();++i)
+            if(beat_mask[i])beat_seconds[count++]=float(i)*(1.f/Fps);
+        return count;
+    }
+    bool finish_block() {
         const auto start=esp_cpu_get_cycle_count();
         if(!tracker.process(onset_history,beat_mask)){std::printf("PROCESS_FAIL degara block=%u\n",blocks_completed);return false;}
-        std::size_t tick_count=0;
-        if(!tracker.beat_times(beat_seconds,tick_count) ||
-           !summary.process(std::span(beat_seconds).first(tick_count),0)){
+        const auto tick_count=collect_beat_times();
+        if(!summary.process(std::span(beat_seconds).first(tick_count),0)){
             std::printf("PROCESS_FAIL beat_summary block=%u\n",blocks_completed);return false;
         }
-        const auto spent=esp_cpu_get_cycle_count()-start;
+        record_block(tick_count,esp_cpu_get_cycle_count()-start);
+        return true;
+    }
+    void record_block(std::size_t tick_count,std::uint32_t spent) {
         degara_times.add(spent);
         auto& output=results[blocks_completed++];
         output.bpm=summary.bpm();
         output.ticks=unsigned(tick_count);
         output.tracker_cycles=spent;
         output.shown=std::min<unsigned>(tick_count,output.beats_s.size());
-        for(unsigned i=0;i<output.shown;++i)output.beats_s[i]=beat_seconds[i];
-        return true;
+        std::copy_n(beat_seconds.begin(),output.shown,output.beats_s.begin());
     }
-    bool emit_frame() {
-        const auto t0=esp_cpu_get_cycle_count();
+    void window_active_frame() {
         const unsigned start=unsigned(total_output)&(N-1);
         for(unsigned i=0;i<N;++i)
             fft_window[i]=float(pcm_ring[(start+i)&(N-1)])*hann_pcm[i];
-        const auto t1=esp_cpu_get_cycle_count();
+    }
+    bool prepare_frame_spectrum(FrameTimes& times) {
+        window_active_frame();
+        times.window=esp_cpu_get_cycle_count();
         if(!fft.process(fft_window,complex))return false;
-        const auto t2=esp_cpu_get_cycle_count();
+        times.fft=esp_cpu_get_cycle_count();
         if constexpr (!BEAT_COMPACT){
             for(unsigned k=0;k<Bins;++k){
                 magnitudes[k]=amplitude(k);
                 if(!std::isfinite(magnitudes[k]) || magnitudes[k]<0)return false;
             }
         }
-        const auto t3=esp_cpu_get_cycle_count();
+        times.amplitude=esp_cpu_get_cycle_count();
+        return true;
+    }
+    bool record_onset(FrameTimes& times) {
         if constexpr (BEAT_COMPACT)if(!compact_features(frame_count))return false;
-        const auto t4=esp_cpu_get_cycle_count();
+        times.features=esp_cpu_get_cycle_count();
         float novelty=0;
-        if constexpr (BEAT_COMPACT){
-            if(!flux.process_values(decoded_bands,novelty))return false;
-        }else{
-            if(!flux.process_values(magnitudes,novelty))return false;
-        }
+        const auto input=BEAT_COMPACT?std::span<const float>(decoded_bands):std::span<const float>(magnitudes);
+        if(!flux.process_values(input,novelty))return false;
         if(!std::isfinite(novelty) || novelty<0)return false;
         onset_history[frame_count%Block]=novelty;
-        const auto t5=esp_cpu_get_cycle_count();
-        if((frame_count+1)%Block==0 && !finish_block(t0))return false;
-        const auto t6=esp_cpu_get_cycle_count();
-        const std::uint32_t elapsed=t6-t0+std::uint32_t(pending_resampler_cycles);
-        maximum_frame_cycles=std::max(maximum_frame_cycles,elapsed);
-        if(double(elapsed)/esp_rom_get_cpu_ticks_per_us()>15000.)++missed_deadlines;
-        if(frame_count>=Block){
-            frames.add(elapsed);fft_times.add(t2-t1);amplitude_times.add(t3-t2);
-            feature_times.add(t4-t3);flux_times.add(t5-t4);
-        }
+        times.flux=esp_cpu_get_cycle_count();
+        return true;
+    }
+    bool emit_frame() {
+        FrameTimes times{esp_cpu_get_cycle_count()};
+        if(!prepare_frame_spectrum(times) || !record_onset(times))return false;
+        if((frame_count+1)%Block==0 && !finish_block())return false;
+        record_frame(times,esp_cpu_get_cycle_count());
         pending_resampler_cycles=0;
         ++frame_count;
         return true;
+    }
+    void record_frame(const FrameTimes& times,std::uint32_t end) {
+        const std::uint32_t elapsed=end-times.start+std::uint32_t(pending_resampler_cycles);
+        maximum_frame_cycles=std::max(maximum_frame_cycles,elapsed);
+        if(double(elapsed)/esp_rom_get_cpu_ticks_per_us()>15000.)++missed_deadlines;
+        if(frame_count>=Block){
+            frames.add(elapsed);
+            fft_times.add(times.fft-times.window);
+            amplitude_times.add(times.amplitude-times.fft);
+            feature_times.add(times.features-times.amplitude);
+            flux_times.add(times.flux-times.features);
+        }
     }
     bool process(std::span<const std::int16_t,Packet> input) {
         const auto start=esp_cpu_get_cycle_count();
@@ -315,30 +367,20 @@ void memory(const char* stage){
         unsigned(pipeline.tracker.workspace_bytes()),
         unsigned(pipeline.summary.workspace_bytes()),unsigned(History*HistoryChannels));
 }
-}
-extern "C" void app_main(){
-    std::printf("BEAT_BENCH_START variant=%s notes=%u cpu_mhz=%u pcm=48k_q15 "
-        "resample=speex_q15_q5 fft=4096 hann=periodic hop=600 fps=60 "
-        "flux=essentia_L1_absolute flux_impl=%s degara=40_208_bpm block_frames=480\n",
-        BEAT_COMPACT?"compact48_uint8":"full2049_float32",unsigned(BEAT_NOTES),
-        unsigned(esp_rom_get_cpu_ticks_per_us()),
-        BEAT_MINIMAL_FLUX?"minimal":"generic");
-    memory("before");
-    if(!pipeline.init()){std::printf("BEAT_BENCH_FAIL prepare\n");return;}
-    memory("prepared");
+bool run_packets(){
     std::array<std::int16_t,Packet> values{};
     std::uint64_t sample=0;
     for(unsigned p=0;p<6000 && pipeline.frame_count<TotalFrames;++p){
         packet(values,sample);
         if(!pipeline.process(values)){
-            std::printf("BEAT_BENCH_FAIL packet=%u frame=%u\n",p,pipeline.frame_count);return;
+            std::printf("BEAT_BENCH_FAIL packet=%u frame=%u\n",p,pipeline.frame_count);
+            return false;
         }
         if((p&31)==0)vTaskDelay(1);
     }
-    memory("finished");
-    if(pipeline.frame_count!=TotalFrames || pipeline.blocks_completed!=Blocks){
-        std::printf("BEAT_BENCH_FAIL frames=%u blocks=%u\n",pipeline.frame_count,pipeline.blocks_completed);return;
-    }
+    return true;
+}
+void print_block_results(){
     for(unsigned i=0;i<Blocks;++i){
         const auto& r=pipeline.results[i];
         std::printf("BEAT_RESULT block=%u bpm=%.6f ticks=%u degara_us=%.3f\n",
@@ -346,6 +388,8 @@ extern "C" void app_main(){
         for(unsigned j=0;j<r.shown;++j)
             std::printf("BEAT_TICK block=%u local_s=%.9f\n",i,double(r.beats_s[j]));
     }
+}
+void print_summary(){
     const double mhz=double(esp_rom_get_cpu_ticks_per_us());
     pipeline.frames.print("frame_with_resampler_and_degara",mhz);
     pipeline.fft_times.print("fft",mhz);
@@ -362,4 +406,26 @@ extern "C" void app_main(){
         pipeline.clipped_codes,pipeline.missed_deadlines,
         double(pipeline.maximum_frame_cycles)/mhz,unsigned(History*HistoryChannels),
         unsigned(4800*Bins*4),unsigned(4800*Bands));
+}
+}
+extern "C" void app_main(){
+    std::printf("BEAT_BENCH_START variant=%s notes=%u cpu_mhz=%u pcm=48k_q15 "
+        "resample=speex_q15_q5 fft=4096 hann=periodic hop=600 fps=60 "
+        "flux=essentia_L1_absolute flux_impl=%s degara=40_208_bpm block_frames=480\n",
+        BEAT_COMPACT?"compact48_uint8":"full2049_float32",unsigned(BEAT_NOTES),
+        unsigned(esp_rom_get_cpu_ticks_per_us()),BEAT_MINIMAL_FLUX?"minimal":"generic");
+    memory("before");
+    if(!pipeline.init()){
+        std::printf("BEAT_BENCH_FAIL prepare\n");
+        return;
+    }
+    memory("prepared");
+    if(!run_packets())return;
+    memory("finished");
+    if(pipeline.frame_count!=TotalFrames || pipeline.blocks_completed!=Blocks){
+        std::printf("BEAT_BENCH_FAIL frames=%u blocks=%u\n",pipeline.frame_count,pipeline.blocks_completed);
+        return;
+    }
+    print_block_results();
+    print_summary();
 }

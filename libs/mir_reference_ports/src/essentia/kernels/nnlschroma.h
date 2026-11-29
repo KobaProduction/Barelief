@@ -97,6 +97,8 @@ class NNLSChroma : public Algorithm {
     void addNote(int note, Real value);
   };
   void prepareTuning();
+  void prepareWhiteningWindow();
+  Real meanTuningOffset(const std::vector<Real>& mean) const;
   std::vector<TuningShift> tuningShifts(const std::vector<Real>& mean, const std::vector<Real>& local,
                                       std::size_t frames) const;
   static TuningShift tuningShift(Real bins);

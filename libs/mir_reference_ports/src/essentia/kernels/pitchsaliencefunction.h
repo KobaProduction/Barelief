@@ -49,6 +49,7 @@ class PitchSalienceFunction : public Algorithm {
   int frequencyToCentBin(Real frequency);
   void configureWeights();
   void accumulatePeak(Real frequency, Real magnitude, std::vector<Real>& output);
+  void accumulateHarmonic(int center, int harmonic, Real factor, std::vector<Real>& output) const;
 
  public:
   PitchSalienceFunction() {

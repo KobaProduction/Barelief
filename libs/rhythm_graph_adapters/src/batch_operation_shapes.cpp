@@ -33,14 +33,20 @@ bool histogram_shapes(BatchPlan& p,std::size_t frames,std::size_t bins,std::size
     p.shape[4]=vector(samples,true);p.shape[5]=peaks(samples);p.shape[6]=scalar(DType::UInt8);p.shape[7]=p.shape[8]=peaks(observations);
     p.shape[9]={Rank::Vector,frames,1,DType::UInt64,true};p.shape[10]=vector(bins);return true;
 }
+bool fourier_candidate_shapes(BatchPlan& p,std::size_t bins) noexcept {
+    if(p.histogram.maximum_peaks==SIZE_MAX)return false;
+    p.outputs=3;
+    p.shape[0]=peaks(p.histogram.maximum_peaks);
+    p.shape[1]=peaks(p.histogram.maximum_peaks+1);
+    p.shape[2]=vector(bins);
+    return true;
+}
 bool novelty_shapes(BatchPlan& p,std::size_t bins) noexcept {
     switch(p.kind){
     case BatchKind::BandEmphasis:p.outputs=2;p.shape[0]=vector(p.rows,true);p.shape[1]=vector(p.columns,true);return true;
     case BatchKind::BandNovelty:if(p.rows<2)return false;band_shape(p);return true;
     case BatchKind::FixedCandidates:fixed_shape(p);return true;
-    case BatchKind::FourierCandidates:
-        if(p.histogram.maximum_peaks==SIZE_MAX)return false;
-        p.outputs=3;p.shape[0]=peaks(p.histogram.maximum_peaks);p.shape[1]=peaks(p.histogram.maximum_peaks+1);p.shape[2]=vector(bins);return true;
+    case BatchKind::FourierCandidates:return fourier_candidate_shapes(p,bins);
     case BatchKind::WeightedHistogram:p.outputs=3;p.shape[0]=vector(bins);p.shape[1]=peaks(bins);p.shape[2]=scalar(DType::UInt8);return true;
     default:return false;}
 }
@@ -51,6 +57,11 @@ bool final_batch_shape(BatchPlan& p) noexcept {
     if(p.kind==BatchKind::FramePath){path_shape(p);return true;}
     return false;
 }
+bool novelty_histogram_shape(BatchPlan& p,std::size_t bins) noexcept {
+    std::size_t length=0,fft=0,hop=0,frames=0;
+    if(!PreparedNoveltyTempoHistogram::dimensions(p.rows,p.novelty,length,fft,hop,frames) || !histogram_shapes(p,frames,bins,hop))return false;
+    p.outputs=13;p.shape[11]=p.shape[12]=vector(length);p.frames=frames;p.bins=fft/2+1;return true;
+}
 }
 bool batch_operation_shapes(const dataflow_runtime::NumericOperationNodeView&,BatchPlan& p) noexcept {
     if(pulse_shapes(p))return true;
@@ -58,9 +69,6 @@ bool batch_operation_shapes(const dataflow_runtime::NumericOperationNodeView&,Ba
     if(!std::isfinite(maximum) || maximum<0 || double(maximum)>=double(SIZE_MAX/sizeof(float))-2)return false;
     const auto bins=std::size_t(maximum)+1;
     if(novelty_shapes(p,bins) || final_batch_shape(p))return true;
-    if(p.kind!=BatchKind::NoveltyHistogram)return false;
-    std::size_t length=0,fft=0,hop=0,frames=0;
-    if(!PreparedNoveltyTempoHistogram::dimensions(p.rows,p.novelty,length,fft,hop,frames) || !histogram_shapes(p,frames,bins,hop))return false;
-    p.outputs=13;p.shape[11]=p.shape[12]=vector(length);p.frames=frames;p.bins=fft/2+1;return true;
+    return p.kind==BatchKind::NoveltyHistogram && novelty_histogram_shape(p,bins);
 }
 }

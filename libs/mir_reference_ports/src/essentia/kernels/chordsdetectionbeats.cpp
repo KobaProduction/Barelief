@@ -89,13 +89,19 @@ bool ChordsDetectionBeats::estimateBeat(const vector<vector<Real>>& hpcp,
   return true;
 }
 
+namespace {
+void validateBeatDimensions(std::size_t tickCount, std::size_t frameCount) {
+  if (tickCount < 2) throw EssentiaException("Ticks vector should contain at least 2 elements.");
+  if (tickCount > std::size_t(std::numeric_limits<int>::max()) ||
+      frameCount > std::size_t(std::numeric_limits<int>::max()))
+    throw EssentiaException("ChordsDetectionBeats: too many ticks or PCP frames");
+}
+}
+
 void ChordsDetectionBeats::compute() {
   const auto& hpcp = _pcp.get();
   const auto& ticks = _ticks.get();
-  if (ticks.size() < 2) throw EssentiaException("Ticks vector should contain at least 2 elements.");
-  if (ticks.size() > std::size_t(std::numeric_limits<int>::max()) ||
-      hpcp.size() > std::size_t(std::numeric_limits<int>::max()))
-    throw EssentiaException("ChordsDetectionBeats: too many ticks or PCP frames");
+  validateBeatDimensions(ticks.size(), hpcp.size());
   vector<string> chords;
   vector<Real> strength;
   ChordEstimate value;

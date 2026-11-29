@@ -1,3 +1,5 @@
+from dataclasses import replace
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -140,6 +142,26 @@ class CompilationContextTests(unittest.TestCase):
         self.assertEqual(json.loads((second / "compile_commands.json").read_text())[0]["arguments"][-1],
                          "-mcpu=esp32s3")
 
+    def test_materialized_digest_matches_loaded_database_snapshot(self):
+        self.entries[0]["arguments"].insert(1, "-DPROFILE=1")
+        self.save()
+        database = self.build / "compile_commands.json"
+        original_stat = database.stat()
+        original_digest = hashlib.sha256(database.read_bytes()).hexdigest()
+        first_context = load_contexts(self.root, [self.build])[0]
+        self.entries[0]["arguments"][1] = "-DPROFILE=2"
+        self.save()
+        os.utime(database, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+        self.assertEqual(database.stat().st_size, original_stat.st_size)
+        second_context = load_contexts(self.root, [self.build])[0]
+        first = materialize(self.owner, first_context, self.root / "contexts")
+        second = materialize(self.owner, second_context, self.root / "contexts")
+        first_digest = json.loads((first / "provenance.json").read_text())["database_sha256"]
+        second_digest = json.loads((second / "provenance.json").read_text())["database_sha256"]
+        self.assertNotEqual(first_digest, second_digest)
+        self.assertEqual(first_digest, original_digest)
+        self.assertEqual(second_digest, hashlib.sha256(second_context.database.read_bytes()).hexdigest())
+
     def test_gnu_response_multiline_flags_preserve_actual_idf_arguments(self):
         response = self.root / "cxxflags"
         response.write_bytes(b'"-specs=C:/sdk/specs/picolibc.specs"\r\n-Wno-frame-address\r\n-mlongcalls\r\n')
@@ -236,9 +258,8 @@ class CompilationContextTests(unittest.TestCase):
         if embedded:
             compiler = Path(executable).parent / "clang++.exe"
             self.assertTrue(compiler.is_file())
-            context = CompileContext(self.owner, self.root,
-                (str(compiler), "--target=xtensa-esp-elf", "-mcpu=esp32s3", "-std=c++23", "-c", str(self.owner)),
-                self.build / "compile_commands.json")
+            context = replace(context, arguments=(str(compiler), "--target=xtensa-esp-elf", "-mcpu=esp32s3",
+                                                  "-std=c++23", "-c", str(self.owner)))
         return context
 
     def _assert_policy_diagnostic(self, executable, profile, main, *, header_filter=None):
@@ -287,6 +308,17 @@ class CompilationContextTests(unittest.TestCase):
                 entry = json.loads((profile / "compile_commands.json").read_text())[0]
                 index = entry["arguments"].index(str(self.header))
                 self.assertEqual(entry["arguments"][index - 2:index], ["-x", "c++-header"])
+
+    def test_materializing_header_preserves_compile_option_operands(self):
+        original = self.entries[0]["arguments"]
+        original[1:1] = ["-include", str(self.header), "-MT", str(self.owner)]
+        original.extend(["-imacros", str(self.owner)])
+        self.save()
+        context = load_contexts(self.root, [self.build])[0]
+        profile = materialize(self.header, context, self.root / "contexts")
+        arguments = json.loads((profile / "compile_commands.json").read_text())[0]["arguments"]
+        index = original.index("-c") + 1
+        self.assertEqual(arguments, [*original[:index], "-x", "c++-header", str(self.header), *original[index + 1:]])
 
 
 if __name__ == "__main__":

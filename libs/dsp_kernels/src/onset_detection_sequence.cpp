@@ -20,6 +20,13 @@ bool envelope_activity(std::span<const float> values,bool normalize) noexcept {
     const auto [low,high]=std::minmax_element(values.begin(),values.end());
     return *low!=*high;
 }
+bool peak_configuration(const OnsetDetectionSequenceConfig& c,OnsetPeakConfig& peaks) noexcept {
+    if(!std::isfinite(c.sample_rate) || c.sample_rate<=0 || !c.hop_samples ||
+        (c.sparse && unsigned(c.units)>unsigned(EventCoordinateUnit::Seconds)))return false;
+    if(!c.peaks)return onset_detection_parameters(c.sample_rate/float(c.hop_samples),peaks);
+    peaks=*c.peaks;
+    return true;
+}
 }
 bool PreparedOnsetDetectionSequence::prepare(std::size_t frames,OnsetDetectionSequenceConfig c,std::size_t energy_frames) {
     std::size_t required=0;if(!storage_bytes(frames,c,energy_frames,required))return false;
@@ -29,11 +36,8 @@ bool PreparedOnsetDetectionSequence::prepare(std::size_t frames,OnsetDetectionSe
     *this=std::move(next);return true;
 }
 bool PreparedOnsetDetectionSequence::configure(std::size_t frames,OnsetDetectionSequenceConfig c,std::size_t energy_frames) {
-    if(!std::isfinite(c.sample_rate) || c.sample_rate<=0 || !c.hop_samples ||
-        (c.sparse && unsigned(c.units)>unsigned(EventCoordinateUnit::Seconds)))return false;
     OnsetPeakConfig peaks;
-    if(c.peaks)peaks=*c.peaks;
-    else if(!onset_detection_parameters(c.sample_rate/float(c.hop_samples),peaks))return false;
+    if(!peak_configuration(c,peaks))return false;
     // The composition owns the global any/finite guard; raw peak_pick must
     // also process zero channels when another channel makes the batch active.
     peaks.suppress_empty=false;normalize_=peaks.normalize;
@@ -48,22 +52,37 @@ bool PreparedOnsetDetectionSequence::select(std::span<const float> envelope,std:
     auto mask=std::span(mask_).first(envelope.size());
     if(!picker_.process(envelope,mask))return false;
     for(std::size_t i=0;i<mask.size();++i)if(mask[i])events_[count++]=i;
-    if(config_.backtrack && !config_.sparse &&
-        std::any_of(picker_.processed_envelope().begin(),picker_.processed_envelope().end(),[](float x){return x!=0;}))return false;
-    if(!config_.backtrack || !count)return true;
-    const auto values=energy.value_or(picker_.processed_envelope());
+    return !config_.backtrack || backtrack_events(energy,count);
+}
+bool PreparedOnsetDetectionSequence::backtrack_events(std::optional<std::span<const float>> energy,std::size_t count) noexcept {
+    const auto processed=picker_.processed_envelope();
+    if(!config_.sparse && std::any_of(processed.begin(),processed.end(),[](float x){return x!=0;}))return false;
+    if(!count)return true;
+    const auto values=energy.value_or(processed);
     if(!backtracker_.process(std::span(events_).first(count),values,std::span(backtracked_).first(count)))return false;
     std::copy_n(backtracked_.begin(),count,events_.begin());return true;
+}
+bool PreparedOnsetDetectionSequence::event_samples(std::size_t count) noexcept {
+    for(std::size_t i=0;i<count;++i){
+        if(!event_sample_position(events_[i],config_.hop_samples,samples_[i]))return false;
+    }
+    return true;
+}
+bool PreparedOnsetDetectionSequence::event_seconds(std::size_t count) noexcept {
+    for(std::size_t i=0;i<count;++i){
+        if(!event_time_position(events_[i],config_.hop_samples,config_.sample_rate,seconds_[i]))return false;
+    }
+    return true;
 }
 bool PreparedOnsetDetectionSequence::result(std::size_t frames,std::size_t count,OnsetDetectionResult& output) noexcept {
     OnsetDetectionResult value;
     if(!config_.sparse)value.dense=std::span(mask_).first(frames);
     else if(config_.units==EventCoordinateUnit::Frames)value.frames=std::span(events_).first(count);
     else if(config_.units==EventCoordinateUnit::Samples){
-        for(std::size_t i=0;i<count;++i)if(!event_sample_position(events_[i],config_.hop_samples,samples_[i]))return false;
+        if(!event_samples(count))return false;
         value.samples=std::span(samples_).first(count);
     } else {
-        for(std::size_t i=0;i<count;++i)if(!event_time_position(events_[i],config_.hop_samples,config_.sample_rate,seconds_[i]))return false;
+        if(!event_seconds(count))return false;
         value.seconds=std::span(seconds_).first(count);
     }
     output=value;return true;
@@ -110,11 +129,8 @@ bool PreparedOnsetDetectionSequence::batch_suppressed(std::span<const std::span<
 namespace dsp_kernels {
 bool PreparedOnsetDetectionSequence::storage_bytes(std::size_t n,OnsetDetectionSequenceConfig c,
     std::size_t energy,std::size_t& out) noexcept {
-    if(!std::isfinite(c.sample_rate) || c.sample_rate<=0 || !c.hop_samples ||
-       (c.sparse && unsigned(c.units)>unsigned(EventCoordinateUnit::Seconds)))return false;
     OnsetPeakConfig peaks;
-    if(c.peaks)peaks=*c.peaks;
-    else if(!onset_detection_parameters(c.sample_rate/float(c.hop_samples),peaks))return false;
+    if(!peak_configuration(c,peaks))return false;
     std::size_t bytes=0,nested=0;
     if(!PreparedOnsetPeakPicker::storage_bytes(n,peaks,bytes) ||
        !PreparedOnsetBacktracker::storage_bytes(energy?energy:n,nested) || !prepared_storage::add_bytes(bytes,nested) ||

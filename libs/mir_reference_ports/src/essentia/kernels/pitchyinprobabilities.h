@@ -39,6 +39,7 @@ class PitchYinProbabilities : public Algorithm {
   void calculatePeakProbabilities();
   Real measureRms(const std::vector<Real>& signal);
   void collectCandidates(Real rms);
+  void attenuateQuietCandidates(Real rms);
 
   std::vector<Real> _yin;
   std::vector<Real> _peakProb;

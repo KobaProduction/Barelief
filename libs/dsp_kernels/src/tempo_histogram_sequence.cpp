@@ -9,6 +9,50 @@
 #include <cstdint>
 #include <utility>
 namespace dsp_kernels {
+namespace {
+bool interval_histogram_config(std::size_t frames,const TempoHistogramSequenceConfig& config,
+    std::span<const float> alpha,IntervalHistogramConfig& histogram) noexcept {
+    if(!frames || unsigned(config.method)>unsigned(TempoHistogramEstimator::StateModel))return false;
+    if(!config.channels || (config.method!=TempoHistogramEstimator::Comb &&
+        (config.channels!=1 || !alpha.empty())))return false;
+    histogram.alpha=config.alpha;
+    histogram.channels=config.channels;
+    histogram.method=config.method==TempoHistogramEstimator::Autocorrelation?
+        IntervalHistogramMethod::Autocorrelation:IntervalHistogramMethod::Comb;
+    return interval_histogram_parameters(config.frame_rate,config.minimum_bpm,config.maximum_bpm,
+        config.history_seconds,histogram) && histogram.maximum_interval<=UINT32_MAX;
+}
+
+BeatStateDecoderConfig histogram_decoder_config(const TempoHistogramSequenceConfig& config) noexcept {
+    auto state=config.state_model;
+    state.frame_rate=config.frame_rate;
+    state.min_bpm=config.minimum_bpm;
+    state.max_bpm=config.maximum_bpm;
+    state.activation_threshold=0;
+    return state;
+}
+
+bool add_interval_histogram_storage(std::size_t frames,const IntervalHistogramConfig& histogram,
+    std::span<const float> alpha,std::size_t& bytes) noexcept {
+    std::size_t nested=0;
+    return PreparedIntervalHistogram::storage_bytes(frames,histogram,alpha,nested) &&
+        prepared_storage::add_bytes(bytes,nested) && prepared_storage::add_bytes(bytes,nested);
+}
+
+bool add_state_histogram_storage(std::size_t frames,const TempoHistogramSequenceConfig& config,
+    const IntervalHistogramConfig& histogram,std::size_t count,std::size_t& bytes) noexcept {
+    std::size_t nested=0;
+    const auto minimum=std::uint32_t(histogram.minimum_interval);
+    const auto maximum=std::uint32_t(histogram.maximum_interval);
+    // The offline decoder can use a narrower grid. Bound both histograms by the full interval range.
+    return PreparedBeatStateDecoder::storage_bytes(frames,histogram_decoder_config(config),nested) &&
+        prepared_storage::add_bytes(bytes,nested) &&
+        PreparedStateIntervalHistogram::storage_bytes(minimum,maximum,1,nested) &&
+        prepared_storage::add_bytes(bytes,nested) &&
+        PreparedStateIntervalHistogram::storage_bytes(minimum,maximum,histogram.history_frames,nested) &&
+        prepared_storage::add_bytes(bytes,nested) && prepared_storage::add_array(bytes,count,2*sizeof(float));
+}
+}
 bool PreparedTempoHistogramSequence::prepare(std::size_t frames,TempoHistogramSequenceConfig config,std::span<const float> alpha) {
     std::size_t bound=0;if(!storage_bytes(frames,config,alpha,bound))return false;
     PreparedTempoHistogramSequence next;
@@ -17,14 +61,8 @@ bool PreparedTempoHistogramSequence::prepare(std::size_t frames,TempoHistogramSe
     *this=std::move(next);return true;
 }
 bool PreparedTempoHistogramSequence::configure(std::size_t frames,TempoHistogramSequenceConfig c,std::span<const float> alpha) {
-    if(!frames || unsigned(c.method)>unsigned(TempoHistogramEstimator::StateModel))return false;
-    if(!c.channels || (c.method!=TempoHistogramEstimator::Comb && (c.channels!=1 || !alpha.empty())))return false;
-    IntervalHistogramConfig histogram;histogram.alpha=c.alpha;
-    histogram.channels=c.channels;
-    histogram.method=c.method==TempoHistogramEstimator::Autocorrelation?
-        IntervalHistogramMethod::Autocorrelation:IntervalHistogramMethod::Comb;
-    if(!interval_histogram_parameters(c.frame_rate,c.minimum_bpm,c.maximum_bpm,c.history_seconds,histogram) ||
-        histogram.maximum_interval>UINT32_MAX)return false;
+    IntervalHistogramConfig histogram;
+    if(!interval_histogram_config(frames,c,alpha,histogram))return false;
     config_=c;maximum_frames_=frames;
     coordinates_.resize(histogram.maximum_interval-histogram.minimum_interval+1);
     for(std::size_t i=0;i<coordinates_.size();++i)coordinates_[i]=float(histogram.minimum_interval+i);
@@ -32,9 +70,7 @@ bool PreparedTempoHistogramSequence::configure(std::size_t frames,TempoHistogram
     return offline_.prepare(frames,histogram,alpha) && online_.prepare(frames,histogram,alpha);
 }
 bool PreparedTempoHistogramSequence::prepare_state_model(std::size_t frames,const IntervalHistogramConfig& h) {
-    auto state=config_.state_model;state.frame_rate=config_.frame_rate;
-    state.min_bpm=config_.minimum_bpm;state.max_bpm=config_.maximum_bpm;state.activation_threshold=0;
-    if(!decoder_.prepare(frames,state))return false;
+    if(!decoder_.prepare(frames,histogram_decoder_config(config_)))return false;
     const auto grid=decoder_.intervals();
     if(grid.empty() || grid.front()<h.minimum_interval || grid.back()>h.maximum_interval)return false;
     state_coordinates_.assign(grid.begin(),grid.end());
@@ -102,24 +138,15 @@ bool PreparedTempoHistogramSequence::process_online(std::span<const float> input
 
 namespace dsp_kernels {
 bool PreparedTempoHistogramSequence::storage_bytes(std::size_t frames,TempoHistogramSequenceConfig c,std::span<const float> alpha,std::size_t& out) noexcept {
-    if(!frames || unsigned(c.method)>unsigned(TempoHistogramEstimator::StateModel) || !c.channels ||
-       (c.method!=TempoHistogramEstimator::Comb && (c.channels!=1 || !alpha.empty())))return false;
-    IntervalHistogramConfig h;h.alpha=c.alpha;h.channels=c.channels;
-    h.method=c.method==TempoHistogramEstimator::Autocorrelation?IntervalHistogramMethod::Autocorrelation:IntervalHistogramMethod::Comb;
-    if(!interval_histogram_parameters(c.frame_rate,c.minimum_bpm,c.maximum_bpm,c.history_seconds,h) || h.maximum_interval>UINT32_MAX)return false;
-    const auto count=h.maximum_interval-h.minimum_interval+1;std::size_t bytes=0,nested=0;
+    IntervalHistogramConfig histogram;
+    if(!interval_histogram_config(frames,c,alpha,histogram))return false;
+    const auto count=histogram.maximum_interval-histogram.minimum_interval+1;
+    std::size_t bytes=0;
     if(!prepared_storage::add_array(bytes,count,sizeof(float)))return false;
-    if(c.method!=TempoHistogramEstimator::StateModel){
-        if(!PreparedIntervalHistogram::storage_bytes(frames,h,alpha,nested) || !prepared_storage::add_bytes(bytes,nested) ||
-           !prepared_storage::add_bytes(bytes,nested))return false;
-    }else{
-        auto state=c.state_model;state.frame_rate=c.frame_rate;state.min_bpm=c.minimum_bpm;state.max_bpm=c.maximum_bpm;state.activation_threshold=0;
-        if(!PreparedBeatStateDecoder::storage_bytes(frames,state,nested) || !prepared_storage::add_bytes(bytes,nested) ||
-           !PreparedStateIntervalHistogram::storage_bytes(std::uint32_t(h.minimum_interval),std::uint32_t(h.maximum_interval),1,nested) ||
-           !prepared_storage::add_bytes(bytes,nested) ||
-           !PreparedStateIntervalHistogram::storage_bytes(std::uint32_t(h.minimum_interval),std::uint32_t(h.maximum_interval),h.history_frames,nested) ||
-           !prepared_storage::add_bytes(bytes,nested) || !prepared_storage::add_array(bytes,count,2*sizeof(float)))return false;
-    }
+    const bool stored=c.method==TempoHistogramEstimator::StateModel?
+        add_state_histogram_storage(frames,c,histogram,count,bytes):
+        add_interval_histogram_storage(frames,histogram,alpha,bytes);
+    if(!stored)return false;
     out=bytes;return true;
 }
 std::size_t PreparedTempoHistogramSequence::workspace_bytes() const noexcept {

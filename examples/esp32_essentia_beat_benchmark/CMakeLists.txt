@@ -11,7 +11,13 @@ set(BEAT_MINIMAL_FLUX 0 CACHE STRING "1: phase-free previous amplitudes Flux, 0:
 if(BEAT_NOTES AND NOT BEAT_COMPACT)
     message(FATAL_ERROR "Notes require the compact profile")
 endif()
-set(EXTRA_COMPONENT_DIRS "${ESP_DSP_SOURCE_DIR}")
+set(PORTABLE_SDK_ESP_DSP ON)
+set(PORTABLE_SDK_MAX_FFT_SIZE 4096)
+set(EXTRA_COMPONENT_DIRS
+    "${CMAKE_CURRENT_LIST_DIR}/../../adapters/esp_idf/bdsp"
+    "${CMAKE_CURRENT_LIST_DIR}/../../adapters/esp_idf/portable_sdk"
+    "${ESP_DSP_SOURCE_DIR}")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+idf_build_set_property(PORTABLE_SDK_ESP_DSP "${PORTABLE_SDK_ESP_DSP}")
 set(COMPONENTS main)
 project(esp32_essentia_beat_benchmark)

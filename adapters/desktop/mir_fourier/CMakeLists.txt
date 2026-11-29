@@ -13,7 +13,8 @@ set_target_properties(mir_native_fourier_backend PROPERTIES
 add_library(mir_native_pocketfft_service STATIC EXCLUDE_FROM_ALL native_pocketfft_service.cpp)
 target_include_directories(mir_native_pocketfft_service PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/mir_reference_ports/include>
-    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/dsp_kernels/vendor/pocketfft)
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/mir_reference_ports/include>)
+target_include_directories(mir_native_pocketfft_service SYSTEM PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/dsp_kernels/vendor/pocketfft)
 target_compile_features(mir_native_pocketfft_service PUBLIC cxx_std_20)
 set_target_properties(mir_native_pocketfft_service PROPERTIES AUTOMOC OFF SPDX_LICENSE_IDENTIFIER "BSD-3-Clause")

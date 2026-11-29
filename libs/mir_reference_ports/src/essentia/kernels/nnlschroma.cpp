@@ -87,15 +87,20 @@ void validateSpectrogram(const vector<vector<Real>>& frames) {
       throw EssentiaException("NNLSChroma: log spectrum size should be 256 but it is ", frame.size(), ".");
 }
 
-void normalizeChroma(vector<Real>& chroma, int mode) {
+Real chromaNorm(const vector<Real>& chroma, int mode) {
+  if (mode == 1) return *std::max_element(chroma.begin(), chroma.end());
   Real norm = 0.f;
-  if (mode == 1) norm = *std::max_element(chroma.begin(), chroma.end());
-  else if (mode == 2) {
+  if (mode == 2) {
     for (Real value : chroma) norm += value;
   } else if (mode == 3) {
     for (Real value : chroma) norm += pow(value, 2);
     norm = sqrt(norm);
   }
+  return norm;
+}
+
+void normalizeChroma(vector<Real>& chroma, int mode) {
+  const Real norm = chromaNorm(chroma, mode);
   if (norm > 0)
     for (auto& value : chroma) value /= norm;
 }
@@ -108,6 +113,10 @@ void NNLSChroma::prepareTuning() {
     _sinvalues[i] = sin(2 * M_PI * (i * 1.0 / nBPS));
     _cosvalues[i] = cos(2 * M_PI * (i * 1.0 / nBPS));
   }
+  prepareWhiteningWindow();
+}
+
+void NNLSChroma::prepareWhiteningWindow() {
   constexpr int length = nBPS * 6 + 1;
   constexpr std::array coefficients{0.54, -0.46};
   std::array<double, length> window;
@@ -149,16 +158,20 @@ NNLSChroma::TuningShift NNLSChroma::tuningShift(Real bins) {
   return {integer, bins - integer};
 }
 
-vector<NNLSChroma::TuningShift> NNLSChroma::tuningShifts(const vector<Real>& mean, const vector<Real>& local,
-                                                         std::size_t frames) const {
-  if (mean.size() < nBPS) throw EssentiaException("NNLSChroma: mean tuning needs three bins");
-  if (_tuningMode && local.size() < frames) throw EssentiaException("NNLSChroma: local tuning is shorter than the spectrogram");
+Real NNLSChroma::meanTuningOffset(const vector<Real>& mean) const {
   Real real = 0.f, imag = 0.f;
   for (int i = 0; i < nBPS; ++i) {
     real += mean[i] * _cosvalues[i];
     imag += mean[i] * _sinvalues[i];
   }
-  const Real tuning = atan2(imag, real) / (2 * M_PI);
+  return atan2(imag, real) / (2 * M_PI);
+}
+
+vector<NNLSChroma::TuningShift> NNLSChroma::tuningShifts(const vector<Real>& mean, const vector<Real>& local,
+                                                         std::size_t frames) const {
+  if (mean.size() < nBPS) throw EssentiaException("NNLSChroma: mean tuning needs three bins");
+  if (_tuningMode && local.size() < frames) throw EssentiaException("NNLSChroma: local tuning is shorter than the spectrogram");
+  const Real tuning = meanTuningOffset(mean);
   vector<TuningShift> shifts(frames, tuningShift(tuning * 3));
   if (_tuningMode)
     for (std::size_t i = 0; i < frames; ++i) shifts[i] = tuningShift(local[i] * 3.f);

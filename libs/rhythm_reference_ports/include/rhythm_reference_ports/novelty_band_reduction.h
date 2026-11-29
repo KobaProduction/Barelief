@@ -34,6 +34,7 @@ public:
 private:
     bool configure(std::size_t,std::size_t,NoveltyBandReductionConfig,std::span<const float>);
     bool prepare_weights(std::span<const float>);
+    void allocate_rows(std::size_t frames,std::size_t bands);
     bool derivatives(dsp_kernels::FloatMatrixSource,std::size_t) noexcept;
     void store_difference(std::size_t) noexcept;
     bool process_band(std::size_t,std::size_t) noexcept;

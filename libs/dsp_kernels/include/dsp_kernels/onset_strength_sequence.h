@@ -35,7 +35,9 @@ private:
     struct Writer {PreparedOnsetStrengthSequence* owner;FloatMatrixDestination output;std::size_t frames;};
     static bool write(void*,std::size_t,std::span<const float>) noexcept;
     bool configure(std::size_t,std::size_t,OnsetStrengthSequenceConfig,std::span<const OnsetFeatureGroup>,OnsetAggregationPort);
+    bool prepare_group_indices(std::span<const OnsetFeatureGroup>);
     bool prepare_groups(std::span<const OnsetFeatureGroup>);
+    bool aggregate_group(std::span<const float>,std::span<const std::size_t>,float&) noexcept;
     bool reduce_groups(std::span<const float>,bool active) noexcept;
     PreparedOnsetStrength difference_;
     OnsetStrengthSequenceConfig config_;

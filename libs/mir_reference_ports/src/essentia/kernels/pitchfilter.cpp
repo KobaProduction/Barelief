@@ -47,12 +47,18 @@ void PitchFilter::configure() {
   _confidenceThreshold = parameter("confidenceThreshold").toInt();
 }
 
-vector<Real> PitchFilter::validatedConfidence(const vector<Real>& pitch, const vector<Real>& confidence) {
-  if (pitch.size() != confidence.size())
+namespace {
+void validatePitchDimensions(std::size_t pitchCount, std::size_t confidenceCount) {
+  if (pitchCount != confidenceCount)
     throw EssentiaException("PitchFilter: Pitch and pitchConfidence vectors should be of the same size.");
-  if (pitch.empty()) throw EssentiaException("PitchFilter: Pitch and pitchConfidence vectors are empty.");
-  if (pitch.size() > std::size_t(std::numeric_limits<int>::max()))
+  if (pitchCount == 0) throw EssentiaException("PitchFilter: Pitch and pitchConfidence vectors are empty.");
+  if (pitchCount > std::size_t(std::numeric_limits<int>::max()))
     throw EssentiaException("PitchFilter: pitch exceeds the source histogram count");
+}
+}
+
+vector<Real> PitchFilter::validatedConfidence(const vector<Real>& pitch, const vector<Real>& confidence) {
+  validatePitchDimensions(pitch.size(), confidence.size());
   auto result = confidence;
   for (std::size_t i = 0; i < pitch.size(); ++i) {
     if (pitch[i] < 0) throw EssentiaException("PitchFilter: Pitch values should be non-negative.");

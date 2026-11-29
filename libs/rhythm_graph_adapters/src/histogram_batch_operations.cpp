@@ -40,14 +40,18 @@ bool write_histogram_frame(const PreparedFourierTempoHistogram& k,std::size_t fr
     for(const auto peak:peaks){if(store_element(out[7].value,{0,index,0},peak.position)!=Status::ok || store_element(out[7].value,{0,index,1},peak.value)!=Status::ok)return false;++index;}
     return true;
 }
-bool histogram_outputs(const PreparedFourierTempoHistogram& k,const BatchPlan& p,std::span<NumericOperationOutput> out) noexcept {
-    if(!batch_scalar(out[0],k.bpm()) || !batch_peaks(out[1],k.candidates()) || !batch_vector(out[2],k.frame_bpms()) ||
-       !batch_vector(out[4],k.pulse()) || !batch_peaks(out[5],k.ticks()) || !batch_status(out[6],std::uint8_t(k.status())) || !batch_peaks(out[8],k.observations()) || !batch_vector(out[10],k.histogram()))return false;
+bool write_histogram_rows(const PreparedFourierTempoHistogram& k,const BatchPlan& p,
+    std::span<NumericOperationOutput> out) noexcept {
     const auto frames=k.collected_frames();out[3].value.actual={frames,p.shape[3].columns};out[9].value.actual={frames,1};
     std::size_t peak_count=0;for(std::size_t frame=0;frame<frames;++frame)peak_count+=k.raw_peaks(frame).size();
     out[7].value.actual={peak_count,2};std::size_t index=0;
     for(std::size_t frame=0;frame<frames;++frame)if(!write_histogram_frame(k,frame,out,index))return false;
     return true;
+}
+bool histogram_outputs(const PreparedFourierTempoHistogram& k,const BatchPlan& p,std::span<NumericOperationOutput> out) noexcept {
+    return batch_scalar(out[0],k.bpm()) && batch_peaks(out[1],k.candidates()) && batch_vector(out[2],k.frame_bpms()) &&
+        batch_vector(out[4],k.pulse()) && batch_peaks(out[5],k.ticks()) && batch_status(out[6],std::uint8_t(k.status())) &&
+        batch_peaks(out[8],k.observations()) && batch_vector(out[10],k.histogram()) && write_histogram_rows(k,p,out);
 }
 class NoveltyHistogram final:public BatchKernel<NoveltyHistogram> {
 public:

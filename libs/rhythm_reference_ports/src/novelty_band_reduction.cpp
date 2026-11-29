@@ -31,8 +31,15 @@ bool PreparedNoveltyBandReduction::configure(std::size_t frames,std::size_t band
     mean_size_=std::size_t(smoothing);mean_size_+=mean_size_%2;
     config_=config;maximum_frames_=frames;bands_=bands;
     if(!prepare_weights(supplied) || !average_.prepare(mean_size_))return false;
-    row_.resize(bands);current_.resize(bands);previous_.resize(bands);
-    derived_.resize((frames-1)*bands);mixed_.resize(frames-1);return true;
+    allocate_rows(frames,bands);
+    return true;
+}
+void PreparedNoveltyBandReduction::allocate_rows(std::size_t frames,std::size_t bands) {
+    row_.resize(bands);
+    current_.resize(bands);
+    previous_.resize(bands);
+    derived_.resize((frames-1)*bands);
+    mixed_.resize(frames-1);
 }
 bool PreparedNoveltyBandReduction::prepare(std::size_t frames,std::size_t bands,NoveltyBandReductionConfig config,std::span<const float> supplied) {
     std::size_t bound=0;if(!storage_bytes(frames,bands,config,supplied,bound))return false;

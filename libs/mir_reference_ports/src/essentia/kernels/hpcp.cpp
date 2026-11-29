@@ -187,6 +187,12 @@ void HPCP::finishProfile(vector<Real>& profile) const {
   if (_maxShifted) std::rotate(profile.begin(), profile.begin() + argmax(profile), profile.end());
 }
 
+namespace {
+void sumBands(const vector<Real>& low, const vector<Real>& high, vector<Real>& result) {
+  for (std::size_t i = 0; i < result.size(); ++i) result[i] = low[i] + high[i];
+}
+}
+
 vector<Real> HPCP::contributions(const vector<Real>& frequencies, const vector<Real>& magnitudes) const {
   vector<Real> result(_size, 0.f);
   vector<Real> low(_bandPreset ? _size : 0, 0.f), high(low.size(), 0.f);
@@ -199,7 +205,7 @@ vector<Real> HPCP::contributions(const vector<Real>& frequencies, const vector<R
   if (_bandPreset) {
     normalizeProfile(low);
     normalizeProfile(high);
-    for (std::size_t i = 0; i < result.size(); ++i) result[i] = low[i] + high[i];
+    sumBands(low, high, result);
   }
   return result;
 }

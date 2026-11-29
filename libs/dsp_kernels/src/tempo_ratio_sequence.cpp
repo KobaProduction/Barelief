@@ -11,6 +11,15 @@
 #include <cmath>
 #include <utility>
 namespace dsp_kernels {
+namespace {
+void configure_tempo_ratio(TempoRatioSequenceConfig& config) noexcept {
+    config.tempo.aggregate=TempoAggregation::None;
+    config.interpolation.keep_infinite_coordinates=false;
+    config.interpolation.source_linear=true;
+    config.interpolation.fill_below=config.fill;
+    config.interpolation.fill_above=config.fill;
+}
+}
 bool PreparedTempoRatioSequence::prepare(std::size_t frames,std::size_t bins,TempoRatioSequenceConfig c,
     std::span<const float> coordinates,std::optional<std::span<const float>> factors) {
     std::size_t required=0;if(!storage_bytes(frames,bins,c,factors?factors->size():13,required))return false;
@@ -31,8 +40,7 @@ bool PreparedTempoRatioSequence::configure(std::size_t frames,std::size_t bins,T
     std::span<const float> supplied,std::optional<std::span<const float>> factors) {
     if(!frames || !bins || !std::isfinite(c.fill) || (!supplied.empty() && supplied.size()!=bins))return false;
     if(!prepare_axes(bins,c,supplied,factors))return false;
-    c.tempo.aggregate=TempoAggregation::None;c.interpolation.keep_infinite_coordinates=false;c.interpolation.source_linear=true;
-    c.interpolation.fill_below=c.fill;c.interpolation.fill_above=c.fill;
+    configure_tempo_ratio(c);
     config_=c;maximum_frames_=frames;bins_=bins;
     const bool curve=c.dynamic_frequencies?interpolation_.prepare_dynamic(bins,c.interpolation):interpolation_.prepare(coordinates_,c.interpolation);
     if(!curve || !tempo_.prepare(frames,bins,c.tempo) || !reduction_.prepare(frames,factors_.size(),c.time_reduction))return false;
@@ -76,8 +84,7 @@ bool PreparedTempoRatioSequence::process(FloatMatrixSource source,std::size_t fr
 namespace dsp_kernels {
 bool PreparedTempoRatioSequence::storage_bytes(std::size_t frames,std::size_t bins,TempoRatioSequenceConfig c,std::size_t factors,std::size_t& out) noexcept {
     if(!frames || !bins || !std::isfinite(c.fill))return false;
-    c.tempo.aggregate=TempoAggregation::None;c.interpolation.keep_infinite_coordinates=false;c.interpolation.source_linear=true;
-    c.interpolation.fill_below=c.fill;c.interpolation.fill_above=c.fill;
+    configure_tempo_ratio(c);
     std::size_t bytes=0,nested=0;
     if(!PreparedTempoEstimator::storage_bytes(frames,bins,c.tempo,bytes) ||
        !PreparedCurveInterpolation::storage_bytes(bins,c.interpolation,nested) || !prepared_storage::add_bytes(bytes,nested) ||

@@ -7,6 +7,8 @@
       "buildTargets": ["quality_embedded_headers"]
     },
     {"name": "esp32-fft", "source": "examples/esp32_fft_benchmark", "target": "esp32", "cache": {}},
+    {"name": "esp32-essentia-beat", "source": "examples/esp32_essentia_beat_benchmark", "target": "esp32",
+     "cache": {"BEAT_COMPACT": "1", "BEAT_NOTES": "1", "SDKCONFIG_DEFAULTS": "sdkconfig.defaults.240.flash80"}},
     {"name": "esp32-resampler", "source": "examples/esp32_resampler_benchmark", "target": "esp32", "cache": {}},
     {"name": "esp32-resampler-packets", "source": "examples/esp32_resampler_benchmark", "target": "esp32", "cache": {"RESAMPLER_BENCH_PACKET_SWEEP": "ON"}},
     {"name": "esp32-resampler-probe", "source": "examples/esp32_resampler_benchmark", "target": "esp32", "cache": {"RESAMPLER_BENCH_PROBE_ONLY": "ON"}},

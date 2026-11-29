@@ -27,6 +27,7 @@ public:
     std::span<const float> coordinates_bpm() const noexcept {return fourier_.coordinates_bpm();}
     std::size_t tempogram_frames(std::size_t count) const noexcept {return fourier_.frames(count);}
 private:
+    bool prepare_processors(std::size_t,EnvelopeLocalPulseConfig,std::span<const float>);
     bool process_channel(std::span<const float>,std::size_t,FloatMatrixBatchDestination,
         std::span<const float>,FloatMatrixSource) noexcept;
     struct Rows {PreparedTempogramSequence* processor;std::span<const float> envelope;};

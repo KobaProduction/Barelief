@@ -88,12 +88,17 @@ void PitchSalienceFunction::accumulatePeak(Real frequency, Real magnitude, vecto
     if (subharmonic == 0) break;
     const int center = frequencyToCentBin(subharmonic);
     if (center < 0) break;
-    const auto [first, last] = centBinInterval(center, _binsInSemitone, _numberBins);
-    if (first <= last && std::size_t(harmonic) >= _harmonicWeights.size())
-      throw EssentiaException("PitchSalienceFunction: unsupported out-of-table source contribution");
-    for (int bin = first; bin <= last; ++bin)
-      output[bin] += factor * _nearestBinsWeights[abs(bin - center)] * _harmonicWeights[harmonic];
+    accumulateHarmonic(center, harmonic, factor, output);
   }
+}
+
+void PitchSalienceFunction::accumulateHarmonic(int center, int harmonic, Real factor,
+                                               vector<Real>& output) const {
+  const auto [first, last] = centBinInterval(center, _binsInSemitone, _numberBins);
+  if (first <= last && std::size_t(harmonic) >= _harmonicWeights.size())
+    throw EssentiaException("PitchSalienceFunction: unsupported out-of-table source contribution");
+  for (int bin = first; bin <= last; ++bin)
+    output[bin] += factor * _nearestBinsWeights[abs(bin - center)] * _harmonicWeights[harmonic];
 }
 
 void PitchSalienceFunction::compute() {

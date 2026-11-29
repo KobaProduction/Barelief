@@ -25,7 +25,7 @@ void Pipeline::begin_input(RealTime timestamp,FeatureSet& output) {
 }
 vector<double> Pipeline::flatten_frame(const float* input,RealTime timestamp) {
     vector<float> flattened(m_blockSize);float gain=1.f;
-    if(input)m_flattener->process({input,m_blockSize},flattened,gain);
+    if(input)m_flattener->process({input,static_cast<std::size_t>(m_blockSize)},flattened,gain);
     m_inputGains[timestamp]=gain;
     vector<double> data;
     for (int i=0;i<m_blockSize;++i) {double value=flattened[i];data.push_back(value);}

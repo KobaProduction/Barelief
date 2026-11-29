@@ -6,6 +6,17 @@
 #include <cmath>
 
 namespace dsp_kernels {
+namespace {
+bool reference_hybrid_bin(float real,float imaginary,double sample,float& output) noexcept {
+    float magnitude=0;
+    if(!complex_polar_value(real,imaginary,&magnitude,nullptr,
+        {ZeroMagnitudePhase::Zero,ComplexMagnitudeNorm::ScaledRatioFma,false}))return false;
+    const double value=std::sqrt(std::max(0.,double(magnitude)*std::abs(sample)));
+    if(!detail::finite_float_range(value))return false;
+    output=float(value);
+    return true;
+}
+}
 bool PreparedTempogramSequence::prepare_reference_hybrid() {
     const auto length=config_.autocorrelation.window.length;
     if(length<3 || config_.interpolation.kind!=CurveInterpolation::Linear)return false;
@@ -31,12 +42,7 @@ bool PreparedTempogramSequence::combine_reference_hybrid() noexcept {
     for(std::size_t bin=0;bin<row_.size();++bin){
         double sample=0;const double query=60.*double(config_.frame_rate)*double(bin)/double(config_.autocorrelation.window.length);
         if(!interpolate_reference(query,sample))return false;
-        float magnitude=0;
-        if(!complex_polar_value(fourier_row_[2*bin],fourier_row_[2*bin+1],&magnitude,nullptr,
-            {ZeroMagnitudePhase::Zero,ComplexMagnitudeNorm::ScaledRatioFma,false}))return false;
-        const double value=std::sqrt(std::max(0.,double(magnitude)*std::abs(sample)));
-        if(!detail::finite_float_range(value))return false;
-        row_[bin]=float(value);
+        if(!reference_hybrid_bin(fourier_row_[2*bin],fourier_row_[2*bin+1],sample,row_[bin]))return false;
     }
     return true;
 }

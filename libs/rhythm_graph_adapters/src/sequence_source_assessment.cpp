@@ -32,6 +32,15 @@ bool outputs_match(const dataflow_runtime::NumericOperationNodeView& node,const 
     }
     return true;
 }
+
+void append_sequence_source_inputs(const NumericOperationNodeView& node,NumericOperationPolicy& policy) {
+    const auto* setting=node.kind=="BeatIntervalSummary"?parameter(node,"paired_confidence"):nullptr;
+    const auto* paired=setting?std::get_if<bool>(setting):nullptr;
+    for(const auto& input:node.inputs){
+        const auto use=input.id && !(paired && *paired)?NumericInputUse::HeldValue:NumericInputUse::Frame;
+        policy.inputs.push_back({input.id,use,true,ValueDomain::FiniteOnly});
+    }
+}
 }
 domain::ProcessingSupport assess_sequence_source(const dataflow_runtime::NumericOperationNodeView& node,const NumericOperationProfile& profile) noexcept {
     domain::ProcessingSupport support;SequenceSourcePlan plan;
@@ -45,12 +54,7 @@ NumericOperationPolicy sequence_source_policy(const dataflow_runtime::NumericOpe
     if(node.kind=="ActivationPeakSequence" || node.kind=="SpectralDifferenceSequence")policy.mode=NumericOperationMode::ContinuingStream;
     policy.match=NumericInputMatch::SessionSequence;policy.session=NumericInputSession::SharedProvenance;
     policy.inputs.reserve(node.inputs.size());policy.output_values.reserve(node.outputs.size());
-    const auto* setting=node.kind=="BeatIntervalSummary"?parameter(node,"paired_confidence"):nullptr;
-    const auto* paired=setting?std::get_if<bool>(setting):nullptr;
-    for(const auto& input:node.inputs){
-        const auto use=input.id && !(paired && *paired)?NumericInputUse::HeldValue:NumericInputUse::Frame;
-        policy.inputs.push_back({input.id,use,true,ValueDomain::FiniteOnly});
-    }
+    append_sequence_source_inputs(node,policy);
     for(std::size_t i=0;i<node.outputs.size();++i)policy.output_values.push_back(ValueDomain::FiniteOnly);
     return policy;
 }

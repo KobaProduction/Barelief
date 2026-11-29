@@ -97,22 +97,26 @@ template<class T> T read_tensor(Reader& reader, std::size_t& remaining) {
     });
 }
 
-template<class T> T read_payload(Reader& reader, std::size_t& remaining) {
-    if constexpr (std::is_same_v<T, rt::None>) {
-        reader.null();
-        return {};
-    } else if constexpr (complex<T>) {
+template<class T> T read_data(Reader& reader, std::size_t& remaining) {
+    if constexpr (complex<T>) {
         using Part = typename T::value_type;
         return reader.record(2, [&](Reader& body) {
             return T{read_scalar<Part>(body, remaining), read_scalar<Part>(body, remaining)};
         });
-    } else if constexpr (std::is_same_v<T, rt::BoolVector>) return {read_sequence<std::uint8_t>(reader, remaining)};
-    else if constexpr (std::is_same_v<T, rt::EventFeature>) return read_feature(reader, remaining);
-    else if constexpr (std::is_same_v<T, rt::EventGroups>) return read_groups(reader, remaining);
-    else if constexpr (requires(T& value) { value.shape; value.data; }) return read_tensor<T>(reader, remaining);
+    } else if constexpr (requires(T& value) { value.shape; value.data; }) return read_tensor<T>(reader, remaining);
     else if constexpr (requires { typename T::value_type; } && !std::is_same_v<T, std::string>)
         return read_sequence<typename T::value_type>(reader, remaining);
     else return read_scalar<T>(reader, remaining);
+}
+
+template<class T> T read_payload(Reader& reader, std::size_t& remaining) {
+    if constexpr (std::is_same_v<T, rt::None>) {
+        reader.null();
+        return {};
+    } else if constexpr (std::is_same_v<T, rt::BoolVector>) return {read_sequence<std::uint8_t>(reader, remaining)};
+    else if constexpr (std::is_same_v<T, rt::EventFeature>) return read_feature(reader, remaining);
+    else if constexpr (std::is_same_v<T, rt::EventGroups>) return read_groups(reader, remaining);
+    else return read_data<T>(reader, remaining);
 }
 
 template<class T> rt::Value read_alternative(Reader& reader, std::size_t& remaining) {
@@ -220,22 +224,25 @@ template<class T> void write_scalar(Writer& writer, const T& value) {
     else writer.text(value);
 }
 
-template<class T> void write_payload(Writer& writer, const T& value) {
-    if constexpr (std::is_same_v<T, rt::None>) writer.null();
-    else if constexpr (complex<T>) writer.array(2, [&](Writer& body) {
+template<class T> void write_data(Writer& writer, const T& value) {
+    if constexpr (complex<T>) writer.array(2, [&](Writer& body) {
         write_scalar(body, value.real());
         write_scalar(body, value.imag());
-    });
-    else if constexpr (std::is_same_v<T, rt::BoolVector>) write_sequence(writer, value.data);
-    else if constexpr (std::is_same_v<T, rt::EventFeature>) write_feature(writer, value);
-    else if constexpr (std::is_same_v<T, rt::EventGroups>) write_groups(writer, value);
-    else if constexpr (requires { value.shape; value.data; }) writer.array(2, [&](Writer& body) {
+    }); else if constexpr (requires { value.shape; value.data; }) writer.array(2, [&](Writer& body) {
         write_sequence(body, value.shape);
         write_sequence(body, value.data);
     });
     else if constexpr (requires { typename T::value_type; } && !std::is_same_v<T, std::string>)
         write_sequence(writer, value);
     else write_scalar(writer, value);
+}
+
+template<class T> void write_payload(Writer& writer, const T& value) {
+    if constexpr (std::is_same_v<T, rt::None>) writer.null();
+    else if constexpr (std::is_same_v<T, rt::BoolVector>) write_sequence(writer, value.data);
+    else if constexpr (std::is_same_v<T, rt::EventFeature>) write_feature(writer, value);
+    else if constexpr (std::is_same_v<T, rt::EventGroups>) write_groups(writer, value);
+    else write_data(writer, value);
 }
 }
 

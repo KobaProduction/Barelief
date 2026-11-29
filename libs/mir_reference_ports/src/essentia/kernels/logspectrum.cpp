@@ -52,12 +52,17 @@ void LogSpectrum::configure() {
 
 
 namespace {
-void applyRollon(vector<Real>& spectrum, Real rollon) {
+Real clipSpectrumAndMeasureEnergy(vector<Real>& spectrum, Real rollon) {
   Real energy = 0.f;
   for (auto& value : spectrum) {
     if (value > spectrum.size() * 1.0) value = spectrum.size();
     if (rollon > 0) energy += pow(value, 2);
   }
+  return energy;
+}
+
+void applyRollon(vector<Real>& spectrum, Real rollon) {
+  const Real energy = clipSpectrumAndMeasureEnergy(spectrum, rollon);
   if (rollon <= 0) return;
   Real cumulative = 0.f;
   for (std::size_t bin = 2; bin < spectrum.size(); ++bin) {
@@ -73,19 +78,24 @@ int tuningRegionEnd(int notes, int bins) {
   if (lastTone > notes - bins) throw EssentiaException("LogSpectrum: tuning region exceeds mapped bins");
   return checkedIntIndex(toneLimit, "LogSpectrum: tuning region exceeds source indexing");
 }
+
+void updateLocalTuningBins(const vector<Real>& spectrum, int tone, int bins,
+                           vector<Real>& localTunings) {
+  const Real previous = 0.997;
+  for (int bin = 0; bin < bins; ++bin) {
+    localTunings[bin] *= previous;
+    localTunings[bin] += spectrum[tone + bin] * (1 - previous);
+  }
+}
 }
 
 void LogSpectrum::updateTuning(const vector<Real>& spectrum) {
   const Real fraction = 1.0 / _frameCount;
   for (auto& value : _meanTunings) value *= float(_frameCount - 1) * fraction;
   const int end = tuningRegionEnd(_nNote, _nBPS);
-  const Real previous = 0.997;
   for (int tone = 0; tone < end; tone += _nBPS) {
     for (int bin = 0; bin < _nBPS; ++bin) _meanTunings[bin] += spectrum[tone + bin] * fraction;
-    for (int bin = 0; bin < _nBPS; ++bin) {
-      _localTunings[bin] *= previous;
-      _localTunings[bin] += spectrum[tone + bin] * (1 - previous);
-    }
+    updateLocalTuningBins(spectrum, tone, _nBPS, _localTunings);
   }
 }
 

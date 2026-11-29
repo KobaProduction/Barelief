@@ -111,6 +111,7 @@ bool PreparedCrfBeatSequence::valid_input(std::span<const float> input) const no
         std::all_of(input.begin(),input.end(),[](float x){return std::isfinite(x) && x>=0;});
 }
 bool PreparedCrfBeatSequence::decode(std::span<const float> input) noexcept {
+    if(!trials_)return no_path();
     auto smoothed=std::span(activations_).first(same_convolution_size(input.size(),config_.tempo.precision==NumericalPrecision::DesktopReference?reference_kernel_.size():activation_kernel_.size()));
     if(!smooth(input,smoothed))return fail("smoothing_failed");
     search_attempted_=true;
@@ -126,7 +127,6 @@ bool PreparedCrfBeatSequence::process(std::span<const float> input) noexcept {
     if(!tempo_.process(input))return fail("tempo_failed");
     tempo_ready_=true;if(no_tempo())return no_path();
     if(!select_intervals())return fail("invalid_intervals");
-    if(!trials_)return no_path();
     return decode(input);
 }
 }

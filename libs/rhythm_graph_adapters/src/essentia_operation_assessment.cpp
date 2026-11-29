@@ -19,6 +19,38 @@ bool valid_ports(const dataflow_runtime::NumericOperationNodeView& n,const Essen
         if(n.outputs[i].id!=i || !valid_output(n.outputs[i],p.shapes[i],limits))return false;
     return true;
 }
+
+void set_essentia_inputs(NumericOperationPolicy& policy,NumericOperationPorts inputs,std::size_t count) {
+    policy.inputs.reserve(count);
+    for(const auto& input:inputs)
+        policy.inputs.push_back({input.id,NumericInputUse::Frame,true,ValueDomain::FiniteOnly});
+}
+
+void set_shared_features_geometry(NumericOperationPolicy& policy,const EssentiaPlan& plan) {
+    const auto direction=domain::PortDirection::Input;
+    policy.trailing_extent_output=13;
+    policy.clocks.push_back({direction,0,0,NumericOperationClockKind::SampleRate,plan.adapted.sample_rate,true});
+    policy.clocks.push_back({direction,1,0,NumericOperationClockKind::MatchInput,0,false});
+    policy.clocks.push_back({direction,2,0,NumericOperationClockKind::MatchInput,0,false});
+    policy.axis_matches.push_back({direction,1,0,0,0,true,true});
+    NumericOperationAxisRule axis;
+    axis.kind=NumericOperationAxisKind::Uniform;
+    axis.unit=NumericUnit::Hertz;
+    axis.step=double(plan.adapted.sample_rate)/double(plan.adapted.fft_size);
+    axis.allow_index=true;
+    axis.allow_absent=true;
+    policy.axes.push_back(axis);
+}
+
+void set_kind_policy(NumericOperationPolicy& policy,const EssentiaPlan& plan) {
+    if(plan.kind==EssentiaKind::SharedRate && plan.inputs==2)policy.snapshot_start_output=3;
+    if(plan.kind==EssentiaKind::SharedPulse)policy.snapshot_start_output=2;
+    if(plan.kind==EssentiaKind::SharedLegacy)policy.snapshot_start_output=4;
+    if(plan.kind==EssentiaKind::SharedTrajectory)policy.snapshot_start_output=1;
+    if(plan.kind==EssentiaKind::SharedFeatures)set_shared_features_geometry(policy,plan);
+    if(plan.kind==EssentiaKind::SharedRate && plan.inputs==3)
+        policy.meanings.push_back({domain::PortDirection::Input,2,{}, {NumericUnit::Seconds},std::nullopt});
+}
 }
 domain::ProcessingSupport assess_essentia_operation(const dataflow_runtime::NumericOperationNodeView& n,
     const NumericOperationProfile& profile) noexcept {
@@ -37,25 +69,8 @@ NumericOperationPolicy essentia_operation_policy(const dataflow_runtime::Numeric
     if(p.kind==EssentiaKind::SharedFeatures)out.mode=NumericOperationMode::ContinuingStream;
     out.match=NumericInputMatch::SessionSequence;out.session=NumericInputSession::SharedProvenance;
     out.arithmetic_failure=NumericOperationFailure::ResetState;
-    out.inputs.reserve(p.inputs);
-    for(const auto& in:n.inputs)out.inputs.push_back({in.id,NumericInputUse::Frame,true,ValueDomain::FiniteOnly});
-    const auto direction=domain::PortDirection::Input;
-    if(p.kind==EssentiaKind::SharedRate && p.inputs==2)out.snapshot_start_output=3;
-    if(p.kind==EssentiaKind::SharedPulse)out.snapshot_start_output=2;
-    if(p.kind==EssentiaKind::SharedLegacy)out.snapshot_start_output=4;
-    if(p.kind==EssentiaKind::SharedTrajectory)out.snapshot_start_output=1;
-    if(p.kind==EssentiaKind::SharedFeatures){
-        out.trailing_extent_output=13;
-        out.clocks.push_back({direction,0,0,NumericOperationClockKind::SampleRate,p.adapted.sample_rate,true});
-        out.clocks.push_back({direction,1,0,NumericOperationClockKind::MatchInput,0,false});
-        out.clocks.push_back({direction,2,0,NumericOperationClockKind::MatchInput,0,false});
-        out.axis_matches.push_back({direction,1,0,0,0,true,true});
-        NumericOperationAxisRule axis;axis.kind=NumericOperationAxisKind::Uniform;axis.unit=NumericUnit::Hertz;
-        axis.step=double(p.adapted.sample_rate)/double(p.adapted.fft_size);axis.allow_index=true;axis.allow_absent=true;
-        out.axes.push_back(axis);
-    }
-    if(p.kind==EssentiaKind::SharedRate && p.inputs==3)
-        out.meanings.push_back({direction,2,{}, {NumericUnit::Seconds},std::nullopt});
+    set_essentia_inputs(out,n.inputs,p.inputs);
+    set_kind_policy(out,p);
     out.output_values.assign(p.outputs,ValueDomain::FiniteOnly);return out;
 }
 }
