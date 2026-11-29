@@ -145,8 +145,12 @@ target_link_libraries(numeric_source_format_tests PRIVATE graph_document_adapter
 add_desktop_check(music_profile_tests desktop_analysis runtime/music_profile_tests.cpp)
 target_link_libraries(music_profile_tests PRIVATE dsp_kernels)
 add_desktop_check(rhythm_pattern_data_tests desktop_analysis dsp/rhythm_pattern_data_tests.cpp)
-add_desktop_check(music_scan_tests desktop_analysis runtime/music_scan_tests.cpp)
+add_desktop_test_executable(music_scan_tests desktop_analysis runtime/music_scan_tests.cpp)
 target_link_libraries(music_scan_tests PRIVATE dsp_kernels)
+add_test(NAME music_scan_tests COMMAND music_scan_tests --analysis)
+add_test(NAME music_scan_file_enumeration_tests COMMAND music_scan_tests --file-enumeration)
+set_tests_properties(music_scan_tests music_scan_file_enumeration_tests PROPERTIES
+    BARELIEF_TEST_TARGET music_scan_tests LABELS "numeric;quick" TIMEOUT 15 RUN_SERIAL TRUE)
 add_desktop_check(music_archive_tests desktop_analysis runtime/music_archive_tests.cpp)
 set_tests_properties(music_archive_tests PROPERTIES TIMEOUT 60)
 add_desktop_check(rhythm_replay_tests rhythm_replay_support runtime/rhythm_replay_tests.cpp)

@@ -16,6 +16,7 @@
 #include <iostream>
 #include <limits>
 #include <numbers>
+#include <string_view>
 
 namespace {
 using namespace desktop_analysis::offline;
@@ -542,9 +543,32 @@ void optional_unified_native_brscan_check() {
              <<meta.processed_count<<" parts="<<meta.part_count<<'\n';
 }
 
+static void run_analysis_checks(const QString& directory) {
+    const auto quiet=signal_file(directory,"quiet.wav",1e-8f);
+    const auto zero=signal_file(directory,"zero.wav",0);
+    retained_quiet_measurements(quiet);
+    canonical_scan_counter_roundtrip(quiet,directory);
+    multi_part_archive_scan(quiet,directory);
+    silence(zero);
+    persistence(quiet,directory);
+    malformed(quiet);
+    compressed_formats();
+    native_and_fir(directory);
+    native_cadence_uses_track_clock(directory);
+    quiet_bands_roundtrip(directory);
+    corrupted_audio_does_not_invalidate_scan_archive(directory);
+    optional_real_fma_part_23_smoke(directory);
+    optional_real_small_collection_cycle();
+    optional_unified_native_brscan_check();
+    rms_boundaries();
+}
+
 int main(int argc,char** argv) {
-    QCoreApplication app(argc,argv);QTemporaryDir directory;assert(directory.isValid());large_folder_enumeration(directory.path());
-    const auto quiet=signal_file(directory.path(),"quiet.wav",1e-8f),zero=signal_file(directory.path(),"zero.wav",0);
-    retained_quiet_measurements(quiet);canonical_scan_counter_roundtrip(quiet,directory.path());multi_part_archive_scan(quiet,directory.path());silence(zero);persistence(quiet,directory.path());malformed(quiet);compressed_formats();native_and_fir(directory.path());native_cadence_uses_track_clock(directory.path());quiet_bands_roundtrip(directory.path());corrupted_audio_does_not_invalidate_scan_archive(directory.path());optional_real_fma_part_23_smoke(directory.path());optional_real_small_collection_cycle();optional_unified_native_brscan_check();rms_boundaries();
+    QCoreApplication app(argc,argv);
+    QTemporaryDir directory;
+    assert(directory.isValid());
+    const std::string_view mode=argc==2?argv[1]:"";
+    if(mode!="--analysis")large_folder_enumeration(directory.path());
+    if(mode!="--file-enumeration")run_analysis_checks(directory.path());
     std::cout<<"music_scan_tests PASS\n";
 }
