@@ -8,6 +8,7 @@
 #include <dsp_kernels/discrete_triangle.h>
 #include <dsp_kernels/frequency_bins.h>
 #include <algorithm>
+#include <cfenv>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -58,7 +59,9 @@ bool MelFilterBank::storage_bytes(std::size_t bins,const MelFilterBankConfig& c,
     if(!bins || !valid(c) || c.bands>SIZE_MAX-2 || c.bands>SIZE_MAX/bins)return false;
     std::size_t bytes=sizeof(MelFilterBank);
     if(!append_bytes(c.bands*bins,sizeof(float),bytes) ||
-       !append_bytes(c.bands+2,sizeof(double),bytes) || !append_bytes(c.bands,sizeof(float),bytes) || !append_bytes(c.bands,sizeof(FilterBandSupport),bytes) || !append_bytes(c.bands,sizeof(double),bytes))return false;
+       !append_bytes(c.bands+2,sizeof(double),bytes) || !append_bytes(c.bands,sizeof(float),bytes) ||
+       !append_bytes(c.bands,sizeof(FilterBandSupport),bytes) || !append_bytes(c.bands,sizeof(double),bytes))return false;
+    if(c.construction==MelConstruction::Continuous && !append_bytes(c.bands,sizeof(FilterBandSupport),bytes))return false;
     out=bytes;return true;
 }
 bool MelFilterBank::matrix_storage_bytes(std::size_t bins,std::size_t bands,std::size_t& out) noexcept {
@@ -104,6 +107,7 @@ void MelFilterBank::build_filter(std::size_t band,std::span<const double> freque
         weights_[band*bins_+bin]=float(std::max(0.,std::min((x-low)/(mid-low),(high-x)/(high-mid))));
     }
     normalize_filter(band);
+    generated_supports_[band]=nonzero_filter_support(std::span(weights_).subspan(band*bins_,bins_));
 }
 bool MelFilterBank::valid_boundaries() const noexcept {
     double previous=-1;
@@ -136,6 +140,7 @@ void MelFilterBank::allocate_storage(std::size_t bins,const MelFilterBankConfig&
 }
 bool MelFilterBank::build_filters(std::span<const double> frequencies) {
     build_boundaries();if(!valid_boundaries())return false;
+    generated_supports_.resize(config_.bands);
     std::copy_n(boundaries_.begin()+1,config_.bands,centers_.begin());
     for(std::size_t band=0;band<config_.bands;++band)build_filter(band,frequencies);
     return std::all_of(weights_.begin(),weights_.end(),[](float v){return std::isfinite(v);});
@@ -215,16 +220,19 @@ bool MelFilterBank::prepare(std::size_t bins,std::size_t sample_rate,std::size_t
     config.bin_hz=bins?double(sample_rate)/double(bins)/2:0;config.first_bin=0;
     return prepare(bins,config,frequencies);
 }
-bool MelFilterBank::project_band(std::span<const float> input,std::size_t band,float& output) const noexcept {
+bool MelFilterBank::project_band(std::span<const float> input,std::size_t band,float& output,bool sparse) const noexcept {
+    const auto weights=std::span(weights_).subspan(band*bins_,bins_);
+    if(sparse)return project_zero_padded_filter(input,weights,generated_supports_[band],output);
     const auto support=supports_[band];
     return project_filter_weights(input.subspan(support.first,support.count),
-        std::span(weights_).subspan(band*bins_+support.first,support.count),output,projection_);
+        weights.subspan(support.first,support.count),output,projection_);
 }
 bool MelFilterBank::process(std::span<const float> input,std::span<float> output) const noexcept {
     if(!bins_ || input.size()!=bins_ || output.size()!=staging_.size())return false;
     if(!std::all_of(input.begin(),input.end(),[](float v){return std::isfinite(v);}))return false;
+    const bool sparse=!generated_supports_.empty() && std::fegetround()==FE_TONEAREST;
     for(std::size_t band=0;band<staging_.size();++band)
-        if(!project_band(input,band,staging_[band]))return false;
+        if(!project_band(input,band,staging_[band],sparse))return false;
     std::copy(staging_.begin(),staging_.end(),output.begin());return true;
 }
 }

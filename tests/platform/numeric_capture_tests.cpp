@@ -23,6 +23,8 @@
 #include <array>
 #include <climits>
 #include <limits>
+#include <utility>
+#include <vector>
 
 using namespace pipeline;
 static void require(bool value,const char* message) {if(!value)throw std::runtime_error(message);}
@@ -385,33 +387,85 @@ static void capture_multichannel() {
     }
 }
 struct TrafficRateOracle {
+    struct Interval {std::uint64_t published=0;double seconds=0.;};
+    std::vector<Interval> intervals;
     std::uint64_t observed=0;
-    bool measured=false,idle=false;
-    static QJsonObject source(const QJsonObject& diagnostics) {
+    std::uint64_t last_sample_ns=0;
+    std::uint64_t node_published=0,node_calls=0;
+    bool measured=false,idle=false,node_rate_verified=false,retained_burst=false,window_drained=false;
+    static QJsonObject source(const QJsonObject& diagnostics,int id=1) {
         const auto nodes=diagnostics.value("node_stats").toArray();
         for(const auto& entry:nodes){
-            const auto stats=entry.toObject();if(stats["node"].toInt()==1)return stats;
+            const auto stats=entry.toObject();if(stats["node"].toInt()==id)return stats;
         }
         return {};
+    }
+    void observe_window(const QJsonObject& diagnostics,Interval latest) {
+        intervals.push_back(latest);
+        if(intervals.size()>4)intervals.erase(intervals.begin());
+        Interval expected;
+        for(const auto& interval:intervals){
+            expected.published+=interval.published;
+            expected.seconds+=interval.seconds;
+        }
+        const auto window=diagnostics.value("processing_rate_window").toObject();
+        const auto published=window["published"].toString().toULongLong();
+        const auto seconds=window["measurement_seconds"].toDouble();
+        require(published==expected.published && std::abs(seconds-expected.seconds)<1e-9,
+            "rolling rate covers exactly the four latest distinct intervals");
+        require(std::abs(window["processing_hz"].toDouble()*seconds-double(published))<1e-6,
+            "rolling Hz divides actual publications by their combined elapsed time");
+        if(observed==12 && !latest.published){
+            retained_burst|=published>0 && seconds>latest.seconds;
+            window_drained|=published==0;
+        }
+    }
+    void verify_node_rate(const QJsonObject& stats) {
+        if(!stats["counters_current"].toBool())return;
+        const auto published=stats["produced"].toString().toULongLong();
+        const auto calls=stats["calls"].toString().toULongLong();
+        require(published>=node_published && calls>=node_calls,"monotonic per-node counters");
+        const auto publication_delta=published-std::exchange(node_published,published);
+        const auto call_delta=calls-std::exchange(node_calls,calls);
+        const auto seconds=stats["measurement_seconds"].toDouble();
+        require(seconds>0 && stats["active"].toBool()==(call_delta!=0) &&
+            std::abs(stats["calls_hz"].toDouble()*seconds-double(call_delta))<1e-6 &&
+            std::abs(stats["produced_hz"].toDouble()*seconds-double(publication_delta))<1e-6,
+            "per-node rate covers its own actual calls and publications");
+        require(stats["errors_delta"].toString()=="0" && std::isfinite(stats["busy_fraction"].toDouble()) &&
+            stats["busy_fraction"].toDouble()>=0,"invalid measured node diagnostics");
+        node_rate_verified|=publication_delta!=0;
     }
     void observe(const QJsonObject& diagnostics) {
         if(!diagnostics["processing_measured"].toBool())return;
         const auto stats=source(diagnostics);require(!stats.isEmpty(),"measured source node omitted");
-        const auto produced=stats["produced"].toString().toULongLong();
+        const auto sample=diagnostics["processing_sample_ns"].toString().toULongLong();
+        require(sample && sample>=last_sample_ns,"monotonic publication measurements");
+        if(sample==last_sample_ns)return;
+        last_sample_ns=sample;
         const double seconds=diagnostics["measurement_seconds"].toDouble();
         const double hz=diagnostics["processing_hz"].toDouble();
-        if(produced==observed){if(observed==12 && hz==0)idle=true;return;}
-        const auto count=produced-observed;
-        require(produced>observed && produced<=12 && seconds>0 && diagnostics["processing_rate_node"].toInt()==1 &&
+        require(seconds>0 && hz>=0 && diagnostics["processing_rate_node"].toInt()==1 &&
             diagnostics["processing_rate_basis"]=="source_outputs","processing rate has no declared measured origin");
-        require(std::abs(hz*seconds-double(count))<1e-6,"processing Hz is not the actual output delta over its monotonic interval");
-        require(stats["active"].toBool() && std::abs(stats["calls_hz"].toDouble()*seconds-double(count))<1e-6 &&
-            std::abs(stats["produced_hz"].toDouble()*seconds-double(count))<1e-6,"per-node activity/cadence mismatches actual calls");
-        require(stats["errors_delta"].toString()=="0" && std::isfinite(stats["busy_fraction"].toDouble()) &&
-            stats["busy_fraction"].toDouble()>=0,"invalid measured node diagnostics");
-        observed=produced;measured=true;
+        const auto publications=hz*seconds;
+        require(std::isfinite(publications) && publications<=12.+1e-6,"publication delta exceeds the test traffic");
+        const auto count=std::uint64_t(std::llround(publications));
+        require(observed+count<=12 && std::abs(publications-double(count))<1e-6,"short Hz covers an exact delta of output publications");
+        observed+=count;
+        measured|=count!=0;
+        idle|=observed==12 && !count;
+        observe_window(diagnostics,{count,seconds});
+        verify_node_rate(stats);
     }
 };
+static void pace_telemetry_source(NumericEngine& engine,Probe& probe,unsigned packets,unsigned already_settled) {
+    for(std::uint64_t i=0;i<packets;++i){
+        AudioFrame frame;frame.sample_rate=48000;frame.channel_count=1;frame.frame_count=256;
+        frame.generation=1;frame.sample_position=i*256;frame.timestamp_ns=1000000;frame.samples.assign(256,.25f);probe.audio(frame);
+        require(wait([&]{return engine.scheduler_diagnostics().value("terminal").toString().toULongLong()==already_settled+i+1;}),
+            "paced telemetry capture reaches terminal acknowledgement");
+    }
+}
 static void measured_processing_telemetry() {
     using namespace signal_contracts;
     std::vector<std::shared_ptr<Probe>> probes;
@@ -422,12 +476,19 @@ static void measured_processing_telemetry() {
     require(wait([&]{return replied;})&&accepted&&probes.size()==2,"telemetry Apply");
     require(wait([&]{return !engine.snapshot().diagnostics["node_stats"].toArray().isEmpty();}),"telemetry baseline absent");
     TrafficRateOracle oracle;engine.set_snapshot_handler([&](const auto& snapshot){oracle.observe(snapshot.diagnostics);});
-    for(std::uint64_t i=0;i<12;++i){AudioFrame frame;frame.sample_rate=48000;frame.channel_count=1;frame.frame_count=256;
-        frame.generation=1;frame.sample_position=i*256;frame.timestamp_ns=1000000;frame.samples.assign(256,.25f);probes[0]->audio(frame);
-        require(wait([&]{return engine.scheduler_diagnostics().value("terminal").toString().toULongLong()==i+1;}),"paced telemetry capture reaches terminal acknowledgement");
-    }
+    pace_telemetry_source(engine,*probes[0],12,0);
     require(wait([&]{return oracle.measured && oracle.observed==12;}),"actual 12 outputs are covered by complete measured intervals");
-    require(wait([&]{return oracle.idle;}),"idle source retained stale measured activity");engine.set_snapshot_handler({});
+    require(wait([&]{return oracle.idle;}),"idle source retained stale measured activity");
+    pace_telemetry_source(engine,*probes[1],3,12);
+    require(wait([&]{
+        const auto diagnostics=engine.snapshot().diagnostics;
+        const auto second=TrafficRateOracle::source(diagnostics,2);
+        return second.value("produced").toString().toULongLong()==3 && diagnostics["processing_measured"].toBool() &&
+            diagnostics["processing_rate_node"].toInt()==1 && diagnostics["processing_hz"].toDouble()==0.;
+    }),"a busier sibling must not replace the established processing rate reference");
+    require(wait([&]{return oracle.window_drained;},3500) && oracle.retained_burst && oracle.node_rate_verified,
+        "short idle samples report zero while the rolling measure ages out earlier publications");
+    engine.set_snapshot_handler({});
 }
 static domain::NumericProcessingGraph with_opaque_capture_source(const domain::NumericProcessingGraph& graph) {
     QByteArray bytes;

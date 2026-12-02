@@ -44,6 +44,12 @@ Use `--analysis-rate 80`, `--analysis-hop 601`, `--analysis-fs`,
 An analysis rate that does not produce an integral hop requires an explicit hop.
 The actual settings are part of the profile/configuration identity.
 
+The desktop FullComparison menu selects power-of-two zero padding for the signed
+linear Librosa autocorrelation. The analysis window, lag coordinates and grid
+cadence stay the same. The diagnostic runner defaults to the source recipe's
+2/3/5-smooth size. Method settings record the choice and the desktop graph
+stores its selection explicitly.
+
 `--comparison-config path.json` reads a strict, at-most-1-MiB
 `rhythm-comparison-config.v1` object containing a `librosa` object. All accepted
 typed B controls are reachable: history/tempogram durations, Mel bands,

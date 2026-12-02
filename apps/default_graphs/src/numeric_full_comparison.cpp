@@ -28,8 +28,8 @@ Composition make(const Config& config) {
     detail::reuse_identical_aubio(result);
     detail::append_madmom(result,config);detail::append_essentia(result,config);return result;
 }
-NumericExampleGraph example(const Config& config) {
-    auto result=make(config);
+NumericExampleGraph finish_example(Composition&& result) {
     return {"full-comparison-v1","FullComparison: all classical methods",result.graph.finish()};
 }
+NumericExampleGraph example(const Config& config) {return finish_example(make(config));}
 }

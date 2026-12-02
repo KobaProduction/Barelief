@@ -84,11 +84,13 @@ void NumericEditorGraphModel::refresh_bound_parameters(QtNodes::NodeId id) {
         const auto key=application::editor_graph::numeric_parameter_key(model->numeric_node()->kind,model->port_id(QtNodes::PortType::In,edge.inPortIndex));
         if(!key.empty())keys.append(QString::fromUtf8(key.data(),int(key.size())));
     }
-    model->parameter_model()->setBoundParameters(std::move(keys));
+    model->set_bound_parameters(std::move(keys));
 }
 bool NumericEditorGraphModel::has_numeric_nodes() const {return true;}
 void NumericEditorGraphModel::set_admission_limits(std::optional<application::editor_graph::ProcessingAdmissionLimits> limits) {
     _admission_limits=std::move(limits);
+    // Refresh the parameter controls without recording changes to the saved graph.
+    const QScopedValueRollback<bool> refresh(_atomic_edit_in_progress,true);
     for(const auto id:allNodeIds())if(auto* node=delegateModel<AudioNodeModel>(id))node->set_admission_limits(_admission_limits);
 }
 application::editor_graph::ProcessingAdmissionLimits NumericEditorGraphModel::processing_limits() const {
@@ -322,11 +324,14 @@ QString NumericEditorGraphModel::connection_effects(QtNodes::ConnectionId edge) 
     return x && y?numeric_editor::conversion_effects(x->dtype,y->dtype):QString{};
 }
 void NumericEditorGraphModel::add_adapted_connection(QtNodes::ConnectionId edge) {
+    if(!_allow_connection_clock_adaptation){
+        DataFlowGraphModel::addConnection(edge);
+        return;
+    }
     // Adaptation may update explicitly connected port geometry. A failed
     // preparation must still retain the structural draft and its diagnostic.
     auto graph=numeric_graph();
-    const bool adapted=_allow_connection_clock_adaptation &&
-        (configuration_binding(edge)?adapt_configuration(edge,graph):adapt_connection_clock(edge,graph));
+    const bool adapted=configuration_binding(edge)?adapt_configuration(edge,graph):adapt_connection_clock(edge,graph);
     if(adapted)replace_clock_graph(graph);else DataFlowGraphModel::addConnection(edge);
 }
 void NumericEditorGraphModel::addConnection(QtNodes::ConnectionId edge) {
@@ -352,6 +357,8 @@ void NumericEditorGraphModel::clear_removed_clock_binding(QtNodes::ConnectionId 
     }
 }
 bool NumericEditorGraphModel::deleteConnection(QtNodes::ConnectionId edge) {
+    // A replacement rebuilds connection policy and port visibility for the new draft.
+    if(_discarding_draft)return DataFlowGraphModel::deleteConnection(edge);
     const auto binding=configuration_binding(edge);
     if(!DataFlowGraphModel::deleteConnection(edge))return false;
     refresh_connected_dc(edge.outNodeId);_edge_policies.erase(edge_key(edge));
@@ -409,8 +416,10 @@ application::editor_graph::NumericProcessingGraph NumericEditorGraphModel::graph
     }
     return graph;
 }
-void NumericEditorGraphModel::set_capture_device_provider(std::function<QJsonArray(int,QString*)> provider) {
+void NumericEditorGraphModel::set_capture_device_provider(std::function<QJsonArray(int,QString*)> provider,
+    CaptureDeviceLookup lookup) {
     _capture_device_provider=std::move(provider);
+    _capture_device_lookup=_capture_device_provider?std::move(lookup):CaptureDeviceLookup{};
     for(auto id:allNodeIds())if(auto* node=delegateModel<AudioNodeModel>(id))node->set_capture_device_provider(_capture_device_provider);
     QString error;if(!synchronize_native_sources(&error))emit edit_rejected(error);
 }
@@ -768,9 +777,8 @@ QString NumericEditorGraphModel::capture_adapter_error(const AudioNodeModel& nod
     QString error;
     const auto kind=numeric_editor::capture_source_kind(*node.numeric_node());
     if(kind<0)return ui::text("Unsupported node settings");
-    const auto choices=_capture_device_provider?_capture_device_provider(kind,&error):QJsonArray{};
-    const bool known=std::any_of(choices.begin(),choices.end(),[&](const auto& choice){return choice.toObject().value("id").toString()==selected;});
-    return known?QString{}:error.isEmpty()?ui::text("Selected capture device is unavailable"):error;
+    if(!lookup_capture_device(kind,selected,&error).isEmpty())return {};
+    return error.isEmpty()?ui::text("Selected capture device is unavailable"):error;
 }
 void NumericEditorGraphModel::commit_adapter_edit(QtNodes::NodeId id,const QJsonObject& before,const QJsonObject& after,
     const application::editor_graph::NumericProcessingGraph& oldGraph,const application::editor_graph::NumericProcessingGraph& newGraph){

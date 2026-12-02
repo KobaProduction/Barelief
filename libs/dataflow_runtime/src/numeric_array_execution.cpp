@@ -4,8 +4,10 @@
 #include "frame_access.h"
 #include "signal_time.h"
 #include <dsp_kernels/array_math.h>
+#include <signal_contracts/native_float_rows.h>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 namespace dataflow_runtime::detail {
 using namespace domain;using namespace signal_contracts;
@@ -35,15 +37,29 @@ Status store_product_value(MutableNumericView& output,std::size_t sample,double 
     if(output.contract->dtype==DType::Float64)return store_element(output,index,value);
     return std::abs(value)>std::numeric_limits<float>::max()?Status::overflow:store_element(output,index,float(value));
 }
-Status render_product(OperationKernelState& kernel,const PlanNode& node,State& state) noexcept {
-    auto output=mutable_output(node,state,0);output.actual=kernel.product_actual;
-    const auto options=arithmetic_options(kernel);
+Status render_product_elements(const OperationKernelState& kernel,const dsp_kernels::ArrayMathOptions& options,
+    MutableNumericView& output) noexcept {
     for(std::size_t sample=0;sample<output.actual[0]*output.actual[1];++sample){
         double value=0;auto status=arithmetic_value(kernel,options,sample,value);
         if(status==Status::ok)status=store_product_value(output,sample,value);
-        if(status!=Status::ok){kernel.product_pending=kernel.product_triggered=false;return status;}
+        if(status!=Status::ok)return status;
     }
     return Status::ok;
+}
+Status render_packed_product(OperationKernelState& kernel,const dsp_kernels::ArrayMathOptions& options,
+    std::span<std::byte> destination) noexcept {
+    const auto samples=std::span(kernel.output).first(destination.size()/sizeof(float));
+    const auto status=dsp_kernels::array_math_float32(options,kernel.factors,samples);
+    if(status==Status::ok)std::memcpy(destination.data(),samples.data(),destination.size());
+    return status;
+}
+Status render_product(OperationKernelState& kernel,const PlanNode& node,State& state) noexcept {
+    auto output=mutable_output(node,state,0);output.actual=kernel.product_actual;
+    const auto options=arithmetic_options(kernel);
+    const auto packed=packed_native_float32_vector_bytes(output);
+    const auto status=packed.empty()?render_product_elements(kernel,options,output):render_packed_product(kernel,options,packed);
+    if(status!=Status::ok)kernel.product_pending=kernel.product_triggered=false;
+    return status;
 }
 Status retain_product_coordinates(State& state,const NumericView& source) noexcept {
     for(std::size_t axis=0;axis<2;++axis)if(source.contract->coordinates[axis].mode==CoordinateMode::ExplicitFloat64LE){
@@ -66,7 +82,7 @@ Status load_product_value(OperationKernelState& kernel,std::size_t destination,c
     float value=0;const auto status=load_element(source,{0,index/source.actual[1],index%source.actual[1]},value);
     kernel.factors64[destination]=value;return status;
 }
-Status load_product_lane(OperationKernelState& kernel,const PlanNode& node,std::size_t lane,const NumericView& source) noexcept {
+Status copy_product_lane(OperationKernelState& kernel,const PlanNode& node,std::size_t lane,const NumericView& source) noexcept {
     const auto count=kernel.input.size(),actual=source.actual[0]*source.actual[1];
     const bool scalar=source.contract->shape.rank==Rank::Scalar;
     const bool row=source.contract->shape.rank==Rank::Vector && std::get<NumericContract>(node.numeric_input).shape.rank==Rank::Matrix;
@@ -76,7 +92,19 @@ Status load_product_lane(OperationKernelState& kernel,const PlanNode& node,std::
         const auto index=scalar?0:row?sample%actual:sample;
         const auto status=load_product_value(kernel,lane*count+sample,source,index);if(status!=Status::ok)return status;
     }
-    kernel.factor_actual[lane]=source.actual;kernel.factor_ready[lane]=true;return Status::ok;
+    return Status::ok;
+}
+bool copy_packed_product_lane(OperationKernelState& kernel,const PlanNode& node,std::size_t lane,const NumericView& source) noexcept {
+    if(kernel.factors.empty() || source.contract->shape.rank!=Rank::Vector ||
+        std::get<NumericContract>(node.numeric_input).shape.rank==Rank::Matrix)return false;
+    const auto target=std::span(kernel.factors).subspan(lane*kernel.input.size(),source.actual[0]);
+    return try_read_native_float32_row(source,0,target);
+}
+Status retain_product_lane(OperationKernelState& kernel,const PlanNode& node,std::size_t lane,const NumericView& source) noexcept {
+    const auto status=copy_packed_product_lane(kernel,node,lane,source)?Status::ok:copy_product_lane(kernel,node,lane,source);
+    if(status!=Status::ok)return status;
+    kernel.factor_actual[lane]=source.actual;kernel.factor_ready[lane]=true;
+    return Status::ok;
 }
 Status validate_product_lane(OperationKernelState& kernel,std::size_t lane,const DataFrameView& frame,const FrameLimits& limits) noexcept {
     if(lane>=kernel.factor_ready.size())return Status::invalid_argument;
@@ -118,7 +146,7 @@ Status publish_product(OperationKernelState& kernel,const PlanNode& node,State& 
 Status accept_enabled_product(OperationKernelState& kernel,const PlanNode& node,State& state,std::size_t lane,const DataFrameView& frame) noexcept {
     const auto& source=std::get<NumericView>(frame.payload);
     kernel.factor_ready[lane]=false;
-    const auto loaded=load_product_lane(kernel,node,lane,source);
+    const auto loaded=retain_product_lane(kernel,node,lane,source);
     if(loaded!=Status::ok){kernel.product_pending=kernel.product_triggered=false;return loaded;}
     if(lane==kernel.trigger_input)kernel.product_triggered=true;
     if(lane==kernel.frame_input){

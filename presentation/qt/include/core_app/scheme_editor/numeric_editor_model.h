@@ -11,6 +11,9 @@
 #include <utility>
 class QTreeWidget;
 class AudioNodeModel;
+struct DefaultCaptureFormats {
+    std::array<std::optional<pipeline::AudioCaptureDevice>,2> devices;
+};
 namespace presentation { struct PlotDescriptor; }
 #include "core_app/scheme_editor/numeric_node_operations.h"
 namespace numeric_editor {
@@ -50,8 +53,10 @@ public:
     QtNodes::ConnectionId connection_id(const application::editor_graph::Edge&) const;
     const std::string& graph_id() const noexcept {return _graph_id;}
     application::editor_graph::NumericProcessingGraph numeric_graph() const;
-    bool set_numeric_graph(const application::editor_graph::NumericProcessingGraph&,QString* error=nullptr,const QJsonObject& node_adapters={});
-    bool prepare_numeric_import(const application::editor_graph::NumericProcessingGraph&,const QJsonObject& node_adapters,application::editor_graph::NumericProcessingGraph&,QString* error=nullptr) const;
+    bool set_numeric_graph(const application::editor_graph::NumericProcessingGraph&,QString* error=nullptr,
+        const QJsonObject& node_adapters={},const DefaultCaptureFormats* formats=nullptr);
+    bool prepare_numeric_import(const application::editor_graph::NumericProcessingGraph&,const QJsonObject& node_adapters,
+        application::editor_graph::NumericProcessingGraph&,QString* error=nullptr,const DefaultCaptureFormats* formats=nullptr) const;
     void set_undo_stack(QUndoStack* stack) { _undo=stack; }
     bool edit_execution_interval(application::editor_numeric::Ratio);
     bool edit_node(QtNodes::NodeId,const application::editor_graph::ConfiguredProcessingNode&);
@@ -62,9 +67,11 @@ public:
     bool atomic_edit_in_progress() const {return _atomic_edit_in_progress;}
     // Execution resolves hardware formats; persistence retains the editor contracts.
     bool export_numeric_graph(application::editor_graph::NumericProcessingGraph&,QString* error=nullptr,bool resolve_native=true) const;
+    bool export_numeric_view_graph(application::editor_graph::NumericProcessingGraph&) const;
     using NodeValidator=std::function<std::optional<pipeline::EngineDiagnostic>(const application::editor_graph::ConfiguredProcessingNode&)>;
     void set_node_validator(NodeValidator validator) { _node_validator=std::move(validator); }
-    void set_capture_device_provider(std::function<QJsonArray(int,QString*)> provider);
+    using CaptureDeviceLookup=std::function<QJsonObject(int,const QString&,QString*)>;
+    void set_capture_device_provider(std::function<QJsonArray(int,QString*)> provider,CaptureDeviceLookup lookup={});
     void set_admission_limits(std::optional<application::editor_graph::ProcessingAdmissionLimits>);
     const std::optional<application::editor_graph::ProcessingAdmissionLimits>& admission_limits() const { return _admission_limits; }
     bool synchronize_native_sources(QString* error=nullptr);
@@ -101,7 +108,8 @@ private:
     bool load_draft_candidate(const application::editor_graph::NumericProcessingGraph&,const QJsonObject&,QString*);
     bool load_draft_edges(const application::editor_graph::NumericProcessingGraph&,QString*);
     bool load_draft_bindings(const application::editor_graph::NumericProcessingGraph&,QString*);
-    void install_draft_graph(const application::editor_graph::NumericProcessingGraph&,const NumericEditorGraphModel&);
+    void install_draft_graph(const application::editor_graph::NumericProcessingGraph&,const QJsonObject& adapters);
+    void discard_draft_nodes();
     void restore_document_nodes(const application::editor_graph::NumericProcessingGraph&);
     void load_document_policies(const QJsonObject&);
     QJsonObject document_connection(QJsonObject) const;
@@ -111,7 +119,7 @@ private:
     void append_numeric_graph_nodes(application::editor_graph::NumericProcessingGraph&,const std::vector<QtNodes::NodeId>&) const;
     void append_numeric_graph_edges(application::editor_graph::NumericProcessingGraph&,const std::vector<QtNodes::NodeId>&) const;
     bool validate_export_node_diagnostics(const application::editor_graph::NumericProcessingGraph&,QString*) const;
-    void install_draft_nodes(const application::editor_graph::NumericProcessingGraph&,const NumericEditorGraphModel&);
+    void install_draft_nodes(const application::editor_graph::NumericProcessingGraph&,const QJsonObject& adapters);
     void install_draft_edges(const application::editor_graph::NumericProcessingGraph&);
     application::editor_graph::NumericProcessingGraph graph_without_undo_edge(QtNodes::ConnectionId) const;
     bool is_parameter_connection(QtNodes::ConnectionId);
@@ -126,10 +134,13 @@ private:
     void reveal_connected_dc(const application::editor_graph::NumericProcessingGraph&);
     void refresh_connected_dc(QtNodes::NodeId);
     QJsonObject native_source_adapter(application::editor_graph::NodeId,const QJsonObject*) const;
-    bool resolve_native_sources(application::editor_graph::NumericProcessingGraph&,QString* error,const QJsonObject* imported_adapters=nullptr) const;
-    bool resolve_native_source(application::editor_graph::NumericProcessingGraph&,application::editor_graph::NodeId,const QJsonObject&,QString*) const;
+    bool resolve_native_sources(application::editor_graph::NumericProcessingGraph&,QString* error,
+        const QJsonObject* imported_adapters=nullptr,const DefaultCaptureFormats* formats=nullptr) const;
+    bool resolve_native_source(application::editor_graph::NumericProcessingGraph&,application::editor_graph::NodeId,
+        const QJsonObject&,QString*,const DefaultCaptureFormats* formats=nullptr) const;
+    QJsonObject lookup_capture_device(int,const QString&,QString*,const DefaultCaptureFormats* formats=nullptr) const;
     bool validate_export_nodes(const application::editor_graph::NumericProcessingGraph&,QString*) const;
-    bool resolve_export_graph(application::editor_graph::NumericProcessingGraph&,QString*) const;
+    bool resolve_export_graph(application::editor_graph::NumericProcessingGraph&,QString*,bool refresh_capture) const;
     QString capture_adapter_error(const AudioNodeModel&,const QJsonObject&) const;
     void commit_adapter_edit(QtNodes::NodeId,const QJsonObject&,const QJsonObject&,const application::editor_graph::NumericProcessingGraph&,const application::editor_graph::NumericProcessingGraph&);
     bool propagate_clock(application::editor_graph::NumericProcessingGraph&,application::editor_graph::NodeId) const;
@@ -140,6 +151,7 @@ private:
     void update_graph_nodes(const application::editor_graph::NumericProcessingGraph&);
     void restore_graph_connections(const application::editor_graph::NumericProcessingGraph&,const application::editor_graph::NumericProcessingGraph&);
     std::function<QJsonArray(int,QString*)> _capture_device_provider;
+    CaptureDeviceLookup _capture_device_lookup;
     std::optional<application::editor_graph::ProcessingAdmissionLimits> _admission_limits;
     QUndoStack* _undo=nullptr;
     std::string _graph_id="main";
@@ -152,6 +164,7 @@ private:
     std::optional<std::pair<application::editor_graph::Edge,pipeline::EngineDiagnostic>> _session_connection_error;
     bool _allow_connection_clock_adaptation=true;
     bool _atomic_edit_in_progress=false;
+    bool _discarding_draft=false;
     void refresh_bound_parameters(QtNodes::NodeId);
     void refresh_bound_parameters();
 };

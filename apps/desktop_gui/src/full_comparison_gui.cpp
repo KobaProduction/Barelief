@@ -4,10 +4,12 @@
 #include <core_app/numeric_snapshot_extent.h>
 #include <core_app/rhythm_comparison_view.h>
 #include <core_app/gui_presenter.h>
+#include <core_app/main_window.h>
 #include <barelief/ui_text.h>
+#include <core/telemetry.h>
 #include <QAction>
 #include <QMenu>
-#include <QPointer>
+#include <QStatusBar>
 
 namespace {
 pipeline::EndpointIdentity endpoint(const std::string& graph,rhythm_frontend::Port port) {
@@ -46,26 +48,33 @@ std::optional<core_app::RhythmComparisonWindow> snapshot_window(const pipeline::
     stamp.stream_id={};
     return core_app::RhythmComparisonWindow{stamp,frame.delivery,extent.origin_seconds,extent.frame_grid_end_seconds,extent.processed_until_seconds,extent.frames};
 }
-core_app::RhythmComparisonCatalog catalog_view(const full_comparison::Config& config,const std::string& graph) {
-    const auto composition=full_comparison::make(config);
+core_app::RhythmComparisonCatalog catalog_view(const full_comparison::Composition& composition,const std::string& graph) {
+    const auto& config=composition.configuration;
     core_app::RhythmComparisonCatalog result;
     result.configuration=configuration_text(config);result.observer=endpoint(graph,composition.observer.history);
     result.snapshot_window=[profile=config.frontend](const auto& frame){return snapshot_window(frame,profile);};
     for(const auto& method:composition.methods)result.methods.push_back(method_view(graph,method));
     return result;
 }
-void open_comparison(GuiPresenter& presenter,QWidget* parent,std::function<void(NumericExampleGraph)> load) {
-    if(presenter.graph_request_pending())return;
-    if(auto* previous=parent->findChild<QDialog*>("fullComparisonView"))previous->close();
-    const full_comparison::Config config;
-    auto example=full_comparison::example(config);
+void open_comparison(GuiPresenter& presenter,MainWindow* parent,const FullComparisonLoader& load) {
+    BARELIEF_PROFILE_FUNCTION();
+    if(presenter.graph_request_pending()){
+        parent->statusBar()->showMessage(ui::text("Wait for the current scheme update"),5000);
+        return;
+    }
+    full_comparison::Config config;
+    config.librosa.power_of_two_acf=true;
+    config.librosa.reuse_pulse_windows=true;
+    auto composition=full_comparison::make(config);
     const auto graph=presenter.graph_id().toStdString();
-    auto* view=new core_app::RhythmComparisonView(catalog_view(config,graph),presenter,parent);
-    view->setAttribute(Qt::WA_DeleteOnClose);load(std::move(example));view->show();
+    auto catalog=catalog_view(composition,graph);
+    load(full_comparison::finish_example(std::move(composition)),[&presenter,parent,catalog=std::move(catalog)]() mutable {
+        parent->show_rhythm_comparison(new core_app::RhythmComparisonView(std::move(catalog),presenter,parent));
+    });
 }
 }
-void add_full_comparison_action(QMenu* menu,QAction* anchor,GuiPresenter& presenter,QWidget* parent,
-    std::function<void(NumericExampleGraph)> load) {
+void add_full_comparison_action(QMenu* menu,QAction* anchor,GuiPresenter& presenter,MainWindow* parent,
+    FullComparisonLoader load) {
     auto* action=new QAction(menu);action->setObjectName("example-full-comparison");
     ui::bind(action,"text","FullComparison");menu->insertAction(anchor,action);
     QObject::connect(action,&QAction::triggered,parent,[&presenter,parent,load=std::move(load)]{open_comparison(presenter,parent,load);});

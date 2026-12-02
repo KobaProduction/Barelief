@@ -50,7 +50,7 @@ class GuiPresenter final : public QObject {
     void set_graph_adapter_provider(std::function<QJsonObject()> provider) { _graph_adapter_provider=std::move(provider); }
     quint64 set_node_parameters(int node, const QJsonObject &parameters);
     void select_device(const QString &uuid, const QString &host, quint16 port);
-    void update_subscription();
+    void schedule_subscription_update();
     void set_numeric_endpoints(std::vector<pipeline::EndpointIdentity>);
     void set_editor_numeric_endpoints(std::vector<pipeline::EndpointIdentity>);
     // Independent observer demand is merged with graph and editor views.
@@ -65,6 +65,7 @@ class GuiPresenter final : public QObject {
     QString device_id() const {
         return _device_id;
     }
+    std::optional<pipeline::DeliveryStamp> accepted_delivery() const { return _accepted_delivery; }
     QString graph_id() const {
         return _graph_id;
     }
@@ -77,6 +78,7 @@ class GuiPresenter final : public QObject {
     QString file_protection_warning() const { return _file_protection_warning; }
     void clear_file_protection_warning();
     const std::optional<application::editor_graph::NumericProcessingGraph>& applied_numeric_graph() const { return _applied_numeric; }
+    const QMap<std::int32_t,QString>& active_capture_devices() const noexcept {return _active_capture_devices;}
     QJsonObject active_graph_document() const;
     struct ConnectionDiagnostic {
         application::editor_graph::Edge edge;
@@ -102,7 +104,8 @@ class GuiPresenter final : public QObject {
     void numeric_history_ready(const pipeline::DeliveredNumericHistoryRow&);
     void numeric_history_snapshot_ready(const pipeline::DeliveredNumericFrame&,quint64 ordinal,quint64 filled_count);
 
-    void active_graph_changed(const QJsonObject &graph);
+    void active_graph_changed();
+    void workspace_subscription_requested(bool& ready);
     void views_cleared();
     void selected_device_changed(const QJsonObject &draft, const QJsonObject &editor_view);
     void apply_status_changed(QString status);
@@ -114,7 +117,6 @@ class GuiPresenter final : public QObject {
     void component_status_changed(QString component, int state, QString error);
 
   private:
-    quint64 _subscription_epoch = 0;
     int _numeric_preview_cadence_hz = 60;
     std::optional<quint32> _visible_views;
     quint32 _subscription = std::numeric_limits<quint32>::max();
@@ -132,11 +134,15 @@ class GuiPresenter final : public QObject {
     void bind_numeric_frame_handler(const QString& selected,quint64 generation);
     void bind_numeric_history_handler(const QString& selected,quint64 generation);
     void bind_numeric_snapshot_handler(const QString& selected,quint64 generation);
+    bool accepts_numeric_delivery(const QString& selected,quint64 generation,pipeline::DeliveryStamp);
     void dispatch_queued_graph();
     void accept_applied_graph(const pipeline::EngineReply&);
     void accept_graph_reply(const pipeline::EngineReply&);
     void record_graph_rejection(const pipeline::EngineReply&,const pipeline::SessionGraph&);
     void publish_applied_graph(const pipeline::EngineSnapshot&);
+    void publish_subscription();
+    void request_subscription(std::vector<pipeline::EndpointIdentity> endpoints);
+    void complete_subscription(quint64 request,QString error);
     void publish_component_statuses(const pipeline::EngineSnapshot&,bool incarnation_changed);
     void restore_selected_device_document();
     void switch_selected_client(const QString& uuid,const QString& host,quint16 port);
@@ -162,8 +168,10 @@ class GuiPresenter final : public QObject {
     std::optional<ConnectionDiagnostic> _rejected_connection;
     quint64 dispatch_graph(PendingGraph request);
     void set_apply_status(QString status);
-    QJsonObject _active_graph;
+    void decode_applied_graph(const pipeline::SessionGraph&);
     pipeline::SessionGraph _active_processing;
+    pipeline::SessionGraph _decoded_processing;
+    QMap<std::int32_t,QString> _active_capture_devices;
     QMap<QString, pipeline::ComponentStatus> _published_component_statuses;
     std::optional<application::editor_graph::NumericProcessingGraph> _applied_numeric;
     QString _saved_graph_warning;
@@ -183,7 +191,11 @@ class GuiPresenter final : public QObject {
     std::vector<pipeline::EndpointIdentity> _editor_numeric_endpoints;
     std::map<QObject*,std::vector<pipeline::EndpointIdentity>> _observer_numeric_endpoints;
     quint64 _binding_generation=0;
-    std::optional<quint64> _accepted_service_epoch;
+    std::optional<pipeline::DeliveryStamp> _accepted_delivery;
+    std::optional<std::vector<pipeline::EndpointIdentity>> _published_subscription;
+    quint64 _subscription_request=0;
+    bool _subscription_queued=false;
+    bool _bootstrap_rebound_client=false;
     QString visible_saved_warning() const;
 };
 #endif

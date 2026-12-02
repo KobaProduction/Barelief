@@ -1,9 +1,9 @@
 #include <dsp_graph_adapters/factory.h>
-#include <dsp_kernels/spectral_novelty.h>
 #include "common_operations.h"
 #include "execution_policy.h"
 #include "operation_support.h"
 #include "operation_constraints.h"
+#include "spectral_sequence.h"
 
 namespace dsp_graph_adapters {
 namespace {
@@ -43,12 +43,12 @@ ValueDomain output_domain(std::string_view kind,domain::PortId port) noexcept {
         ValueDomain::AnyIeee:ValueDomain::FiniteOnly;
 }
 void stream_policy(const NumericOperationNodeView& n,NumericOperationPolicy& p) noexcept {
-    p.dense_float_matrix_copy=n.kind=="SpectralNovelty";
-    if(p.dense_float_matrix_copy && required(n,1)){
+    const bool novelty=n.kind=="SpectralNovelty";
+    p.dense_float_matrix_copy=novelty || n.kind=="TempoEstimate" || n.kind=="TempoRatios";
+    if(novelty && required(n,1)){
         p.match=NumericInputMatch::SessionSequence;p.session=NumericInputSession::SharedProvenance;
-        std::size_t method=0;
-        p.prove_snapshot_overlap=detail::integer(n,"method",2,method) &&
-            method==std::size_t(dsp_kernels::SpectralNoveltyMethod::ComplexDifference);
+        dsp_kernels::SpectralNoveltyConfig config;
+        p.prove_snapshot_overlap=detail::novelty_settings(n,config) && detail::novelty_overlap_context(config)!=0;
     }
     bool online=false,reset=true;
     if(n.kind=="BeatStateSequence" && detail::flag(n,"online",false,online) &&

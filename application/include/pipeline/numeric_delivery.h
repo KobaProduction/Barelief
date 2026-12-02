@@ -15,12 +15,20 @@ struct NumericDeliveryContext {
     // destruction. Populate on the control plane, before publishing the context.
     std::shared_ptr<const void> retention_owner;
 };
+struct HistoryStorageRevision {
+    std::int32_t owner_node=-1;
+    std::uint16_t owner_port=0;
+    std::uint64_t reset_generation=0;
+};
 struct DeliveredNumericFrame {
     // Declaration order releases frame handles before their arena context.
     std::shared_ptr<const NumericDeliveryContext> context;
     DeliveryStamp delivery;
     SessionFrame frame;
     SessionStatus status=SessionStatus::unavailable;
+    // Available for proven local History rows and full snapshots. The
+    // delivery fence and presentation endpoint qualify the comparison.
+    std::optional<HistoryStorageRevision> history_storage_revision;
     DeliveredNumericFrame()=default;
     DeliveredNumericFrame(std::shared_ptr<const NumericDeliveryContext> c,DeliveryStamp d,
         SessionFrame f,SessionStatus s) noexcept
@@ -33,12 +41,14 @@ struct DeliveredNumericFrame {
         // replacing its last frame handle; destruction order alone is insufficient.
         auto previous_context=context;
         context=other.context;delivery=other.delivery;frame=other.frame;status=other.status;
+        history_storage_revision=other.history_storage_revision;
         return *this;
     }
     DeliveredNumericFrame& operator=(DeliveredNumericFrame&& other) noexcept {
         if(this==&other)return *this;
         auto previous_context=context;
         context=std::move(other.context);delivery=other.delivery;frame=std::move(other.frame);status=other.status;
+        history_storage_revision=other.history_storage_revision;
         return *this;
     }
 };
@@ -65,6 +75,18 @@ public:
     std::optional<T> pop() noexcept {
         if(!size_)return {};
         auto result=std::move(slots_[head_]);slots_[head_].reset();head_=(head_+1)%Capacity;--size_;return result;
+    }
+    // Logical FIFO indexing. The owner must keep index < size().
+    const T& operator[](std::size_t index) const noexcept {return *slots_[(head_+index)%Capacity];}
+    template<class Predicate> std::size_t erase_if(Predicate remove) noexcept {
+        std::size_t kept=0;
+        for(std::size_t index=0;index<size_;++index){
+            auto& slot=slots_[(head_+index)%Capacity];
+            if(remove(*slot)){slot.reset();continue;}
+            if(kept!=index){slots_[(head_+kept)%Capacity]=std::move(slot);slot.reset();}
+            ++kept;
+        }
+        const auto removed=size_-kept;size_=kept;return removed;
     }
     void clear() noexcept {for(auto& slot:slots_)slot.reset();head_=size_=0;}
     std::size_t size() const noexcept {return size_;}

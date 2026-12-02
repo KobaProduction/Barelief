@@ -17,11 +17,15 @@ template<typename Scalar> void write_rotation(std::span<const Scalar> input,std:
 }
 template<typename Scalar> void write_embedded_frame(std::span<const Scalar> frame,std::span<Scalar> output,
     std::size_t left,bool shifted) noexcept {
-    std::fill(output.begin(),output.end(),Scalar{});
     if(!shifted){
-        std::copy_n(frame.begin(),std::min(frame.size(),output.size()),output.begin());
+        const auto copied=std::copy_n(frame.begin(),std::min(frame.size(),output.size()),output.begin());
+        std::fill(copied,output.end(),Scalar{});
         return;
     }
+    // The shifted halves can overlap for a shorter destination, in which case
+    // the left half takes precedence. Only a gap between them needs clearing.
+    const auto right=frame.size()-left;
+    if(frame.size()<output.size())std::fill(output.begin()+std::ptrdiff_t(right),output.end()-std::ptrdiff_t(left),Scalar{});
     std::copy(frame.begin()+std::ptrdiff_t(left),frame.end(),output.begin());
     std::copy_n(frame.begin(),left,output.end()-std::ptrdiff_t(left));
 }

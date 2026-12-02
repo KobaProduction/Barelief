@@ -12,7 +12,9 @@ std::string settings(const librosa_rhythm::Config& c) {
        <<",\"detrend\":"<<c.detrend<<",\"onset_center\":"<<c.onset_center<<",\"lag\":"<<c.lag<<",\"frequency_maximum\":"<<c.frequency_maximum
        <<",\"onset_aggregation\":"<<c.onset_aggregation<<",\"tempo_aggregation\":"<<c.tempo_aggregation<<",\"selected_group\":"<<c.selected_group
        <<",\"start_bpm\":"<<c.start_bpm<<",\"tempo_spread\":"<<c.tempo_spread<<",\"maximum_bpm\":"<<c.maximum_bpm<<",\"tightness\":"<<c.tightness
-       <<",\"trim\":"<<c.trim<<",\"selected_acf_evidence\":"<<int(librosa_rhythm::selected_acf_evidence(c))<<"}";
+       <<",\"trim\":"<<c.trim<<",\"selected_acf_evidence\":"<<int(librosa_rhythm::selected_acf_evidence(c))
+       <<",\"acf_fft_length\":\""<<(c.power_of_two_acf?"power_of_two":"smooth235")<<"\""
+       <<",\"reuse_complete_windows\":"<<c.reuse_pulse_windows<<"}";
     return out.str();
 }
 Method base(std::string name,const librosa_rhythm::Config& config) {return method("librosa",std::move(name),settings(config));}

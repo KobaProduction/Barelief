@@ -1,8 +1,31 @@
 #pragma once
 #include <graph_core/frame.h>
+#include <array>
+#include <optional>
 
 namespace graph_core::frame_exchange {
+// BDSP V1 has a five-bit packet ID field.
+inline constexpr std::uint8_t ClearSelectionId=19,ClearSelectionAckId=20;
 inline constexpr std::uint8_t SubscribeId=26,AckId=27,EventsId=28,QueryId=29,SnapshotId=30,FragmentId=31;
+struct ClearSelection {
+    std::uint64_t nonce=0,session=0,epoch=0,revision=0,generation=0;
+    bool operator==(const ClearSelection&) const=default;
+    bool valid() const noexcept {return nonce && session && epoch && generation;}
+};
+using ClearSelectionBytes=std::array<std::uint8_t,40>;
+inline ClearSelectionBytes encode_clear_selection(const ClearSelection& value) noexcept {
+    const std::array fields{value.nonce,value.session,value.epoch,value.revision,value.generation};
+    ClearSelectionBytes bytes{};
+    for(std::size_t i=0;i<bytes.size();++i)bytes[i]=std::uint8_t(fields[i/8]>>(8*(i%8)));
+    return bytes;
+}
+inline std::optional<ClearSelection> decode_clear_selection(std::span<const std::uint8_t> bytes) noexcept {
+    if(bytes.size()!=ClearSelectionBytes{}.size())return std::nullopt;
+    std::array<std::uint64_t,5> fields{};
+    for(std::size_t i=0;i<bytes.size();++i)fields[i/8]|=std::uint64_t(bytes[i])<<(8*(i%8));
+    const ClearSelection value{fields[0],fields[1],fields[2],fields[3],fields[4]};
+    return value.valid()?std::optional{value}:std::nullopt;
+}
 inline constexpr std::uint16_t PayloadVersion=7,DeliveryVersion=1;
 inline constexpr std::size_t StreamFragmentBytes=60000,MaxFrameBytes=2*1024*1024;
 enum class Feature : std::uint32_t {Numeric=1,Structured=2,Rows=4,Query=8};

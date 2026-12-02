@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace pipeline {
@@ -13,6 +14,8 @@ enum class AudioSourceKind { SystemOutput = 0, Microphone = 1, TestSignal = 2 };
 // Cold platform discovery. Empty device_id in source settings follows the OS
 // default; nonempty IDs select an explicit endpoint, independently of its name.
 std::vector<AudioCaptureDevice> enumerate_audio_capture_devices(AudioSourceKind kind, QString *error = nullptr);
+std::optional<AudioCaptureDevice> query_audio_capture_device(AudioSourceKind kind,const QString& device_id,
+    QString* error=nullptr);
 struct AudioSourceDiagnostics {
     QString backend, device, endpoint_id;
     QString native_format, backend_format, delivered_format;

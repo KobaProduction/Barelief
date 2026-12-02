@@ -95,6 +95,7 @@ constexpr ParameterDescriptor beat[]{
     {"maximum_bpm",C::Processing,V::Number,0,1e6,300,{}},
     {"sample_rate",C::Processing,V::Number,1,192000,44100,{}},
     {"hop_samples",C::Processing,V::Integer,1,65536,512,{}},
+    {"reuse_complete_windows",C::Processing,V::Boolean,0,1,0,{}},
     {"sparse",C::Processing,V::Boolean,0,1,1,{}},
     {"units",C::Processing,V::Integer,0,2,0,{}}
 };
@@ -197,7 +198,7 @@ constexpr auto crf_params=join(histogram_base,select(histogram,std::array{"minim
 constexpr auto strength=select(onset,std::array{"frame_rate"sv,"lag"sv,"max_size"sv,"n_fft"sv,"hop_samples"sv,"center"sv,"detrend"sv,"aggregate"sv,"aggregate_features"sv,"group_offsets"sv,"group_indices"sv});
 constexpr auto detection=select(onset,std::array{"sample_rate"sv,"hop_samples"sv,"sparse"sv,"backtrack"sv,"units"sv,"custom_peaks"sv,"pre_max"sv,"post_max"sv,"pre_average"sv,"post_average"sv,"wait"sv,"delta"sv,"normalize"sv,"selection"sv});
 constexpr auto ratio_params=select(tempo,std::array{"frame_rate"sv,"start_bpm"sv,"std_bpm"sv,"max_tempo"sv,"limit_max_tempo"sv,"factors"sv,"coordinates"sv,"fill"sv,"interpolation"sv,"spline_order"sv,"reduction"sv,"dynamic_frequencies"sv});
-constexpr auto envelope_pulse=select(beat,std::array{"sample_rate"sv,"hop_samples"sv,"window_length"sv,"hop"sv,"center"sv,"coefficients"sv,"minimum_bpm"sv,"maximum_bpm"sv});
+constexpr auto envelope_pulse=select(beat,std::array{"sample_rate"sv,"hop_samples"sv,"window_length"sv,"hop"sv,"center"sv,"coefficients"sv,"minimum_bpm"sv,"maximum_bpm"sv,"reuse_complete_windows"sv});
 constexpr ParameterDescriptor search_params[]{
     {"frame_rate",C::Processing,V::Number,.000001,192000,200,{}},
     {"minimum_interval",C::Processing,V::Integer,1,65536,48,{}},

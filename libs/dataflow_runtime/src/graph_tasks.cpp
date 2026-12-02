@@ -308,9 +308,7 @@ void GraphTasks::prepare_admission_tables() {
     history_.resize(nodes_.size());accepted_valid_.resize(nodes_.size());
 }
 Status GraphTasks::prepare_scheduler() {
-    if(records_<compute_workspaces || records_>ReadyTaskQueue::maximum_slots ||
-       nodes_.size()>(SIZE_MAX-ReadyTaskQueue::maximum_slots)/records_)return Status::incompatible_contract;
-    if(profile_.projection_slots>ReadyTaskQueue::maximum_slots)return Status::incompatible_contract;
+    if(!valid_scheduler_storage())return Status::incompatible_contract;
     if(profile_.ready_task_executor && profile_.ready_task_slots<std::min(profile_.ready_task_workers,nodes_.size()))return Status::exhausted;
     adapter_=profile_.ready_task_executor?profile_.ready_task_executor:&inline_adapter_;
     prepare_writer_strands();
@@ -319,6 +317,13 @@ Status GraphTasks::prepare_scheduler() {
     const auto status=prepare_storage(graph_,aliases_,budget_);
     record_storage_capacity();
     return status;
+}
+bool GraphTasks::valid_scheduler_storage() const noexcept {
+    constexpr auto maximum=ReadyTaskQueue::maximum_slots;
+    const auto source_slots=profile_.source_terminal_slots.value_or(records_);
+    if(records_<compute_workspaces || records_>maximum || !source_slots ||
+        source_slots>maximum || profile_.projection_slots>maximum)return false;
+    return nodes_.size()<=(SIZE_MAX-maximum)/records_ && nodes_.size()<=SIZE_MAX/source_slots;
 }
 Status GraphTasks::allocate_scheduler() {
     const auto records=nodes_.size()*records_,capacity=std::max(std::size_t{1},records)+profile_.projection_slots;
@@ -984,7 +989,7 @@ Status GraphTasks::accept_packet(std::size_t source,PortId port,const DataFrameV
     const OwnedDataFrame* owned,std::optional<std::uint64_t> ordinal,std::shared_ptr<const void> retention,
     std::optional<std::uint64_t> filled) noexcept {
     if(source>=nodes_.size() || port>=nodes_[source].numeric_outputs.size())return Status::invalid_argument;
-    const bool boundary=source_boundary(source,port,input.stamp) || source_packet_gap(source,port,input.stamp) || gaps_[source][port];
+    const bool boundary=packet_boundary(source,port,input.stamp);
     {const auto status=admit_ingress(source,port,boundary);if(status!=Status::ok)return status;}
     auto* task=free_task(source);if(!task)return Status::would_block;
     const auto captured=capture_packet(*task,port,input,owned,ordinal,std::move(retention),filled);
@@ -998,7 +1003,8 @@ void GraphTasks::commit_packet(GraphTask& task,std::size_t source,PortId port,co
 }
 std::size_t GraphTasks::free_ingress(std::size_t node) const noexcept {
     const auto begin=ingress_bases_[node];if(begin==absent)return absent;
-    for(std::size_t slot=begin;slot<begin+records_;++slot)
+    const auto end=begin+ingress_capacity_for(node);
+    for(std::size_t slot=begin;slot<end;++slot)
         if(!ingress_roots_[slot].refs)return slot;
     return absent;
 }
@@ -1012,8 +1018,12 @@ void GraphTasks::prepare_ingress_registry() {
     for(std::size_t node=0;node<nodes_.size();++node) {
         const auto operation=nodes_[node].operation;
         if(operation!=ProcessingOperation::Source && operation!=ProcessingOperation::Mixer && !clock_ingress(node))continue;
-        ingress_bases_[node]=ingress_slots_;ingress_slots_+=records_;
+        ingress_bases_[node]=ingress_slots_;ingress_slots_+=ingress_capacity_for(node);
     }
+}
+std::size_t GraphTasks::ingress_capacity_for(std::size_t node) const noexcept {
+    return nodes_[node].operation==ProcessingOperation::Source
+        ? profile_.source_terminal_slots.value_or(records_) : records_;
 }
 void GraphTasks::register_ingress(GraphTask& task,const FrameStamp& lineage,bool known,bool clock) noexcept {
     task.root=free_ingress(task.node);
@@ -1026,9 +1036,153 @@ void GraphTasks::register_ingress(GraphTask& task,const FrameStamp& lineage,bool
 Status GraphTasks::admit_ingress(std::size_t node,PortId port,bool boundary) noexcept {
     if(servicing_)return Status::would_block;
     if(read_.held)release_reads();
-    if(admission_fenced(node,port,boundary) || (resume_barrier_ && pending()) || free_ingress(node)==absent)return Status::would_block;
+    if(ingress_state(node,port,boundary)!=SourceRetryState::Ready)return Status::would_block;
     if(event_==UINT64_MAX || window_==UINT64_MAX)return Status::exhausted;
     resume_barrier_=false;return Status::ok;
+}
+SourceRetryState GraphTasks::ingress_state(std::size_t node,PortId port,bool boundary) const noexcept {
+    if(admission_fenced(node,port,boundary))return SourceRetryState::HistoryFence;
+    if(resume_barrier_ && pending())return SourceRetryState::ResumeBarrier;
+    if(free_ingress(node)==absent)return SourceRetryState::TerminalCredit;
+    return SourceRetryState::Ready;
+}
+bool GraphTasks::packet_boundary(std::size_t source,PortId port,const FrameStamp& stamp) const noexcept {
+    return source_boundary(source,port,stamp) || source_packet_gap(source,port,stamp) || gaps_[source][port];
+}
+SourceRetryState GraphTasks::source_retry_state(std::size_t source,PortId port,const FrameStamp& stamp) const noexcept {
+    if(servicing_)return SourceRetryState::Servicing;
+    // Submitting can release a held read and return its ingress credit.
+    if(read_.held && !read_.detached)return SourceRetryState::Ready;
+    const auto admission=ingress_state(source,port,packet_boundary(source,port,stamp));
+    if(admission!=SourceRetryState::Ready)return admission;
+    return free_task_slot(source)==absent?SourceRetryState::TaskCredit:SourceRetryState::Ready;
+}
+namespace {
+constexpr std::size_t source_witness_scan_limit=64;
+void append_source_link(SourceResultWitness& witness,const SourceResultLink& link) noexcept {
+    if(witness.links_used==witness.links.size()){witness.links_truncated=true;return;}
+    witness.links[witness.links_used++]=link;
+}
+SourceResultLinkKind source_route_kind(unsigned char progress) noexcept {
+    switch(progress) {
+    case RouteWaiting:return SourceResultLinkKind::RouteCausalWait;
+    case RouteWaitingResult:return SourceResultLinkKind::RouteResultWait;
+    default:return SourceResultLinkKind::RoutePending;
+    }
+}
+}
+SourceResultWitness GraphTasks::source_result_witness(std::size_t source) const noexcept {
+    SourceResultWitness witness;
+    if(servicing_)return witness;
+    for(std::size_t slot=source*records_;slot<(source+1)*records_;++slot) {
+        const auto& task=work_->tasks[slot];
+        if(task.phase==GraphTask::Phase::Free)continue;
+        const auto ordinal=witness.occupied++;
+        if(ordinal>=witness.records.size())continue;
+        witness.records[ordinal]=describe_source_record(task);
+        describe_source_links(task,witness);
+    }
+    return witness;
+}
+TaskWorkState GraphTasks::observed_work(const GraphTask& task) const noexcept {
+    return task.phase==GraphTask::Phase::Computing && task.ticket?scheduler_->work_state(*task.ticket):TaskWorkState::None;
+}
+NodeId GraphTasks::source_wait_node(std::size_t key) const noexcept {
+    if(key>=task_key(0) && key<space_key(0))return nodes_[(key-task_key(0))/records_].node.id;
+    if(key>=space_key(0) && key<workspace_key(0))return nodes_[key-space_key(0)].node.id;
+    if(key>=workspace_key(0) && key<strand_key(0))return nodes_[key-workspace_key(0)].node.id;
+    return -1;
+}
+SourceResultRecord GraphTasks::describe_source_record(const GraphTask& task) const noexcept {
+    const auto& stamp=task.input.stamp;
+    const auto wait=events_->tasks.key(task.slot);
+    return {task.slot,task.readers,task.pending_inputs,wait,task.event,task.ticket?task.execution_ticket:0,
+        stamp.epoch,stamp.graph_revision,stamp.producer_epoch,stamp.generation,stamp.sequence,stamp.sample_count,
+        stamp.sample_begin,stamp.timestamp_ticks,source_wait_node(wait),task.ingress_port,task.phase,observed_work(task),
+        task.published,stamp.has_sample_interval,stamp.discontinuity};
+}
+void GraphTasks::describe_source_links(const GraphTask& task,SourceResultWitness& witness) const noexcept {
+    if(task.readers) {
+        const auto before=witness.links_used;
+        describe_projection_readers(task,witness);
+        describe_source_children(task,witness);
+        if(witness.links_used-before!=task.readers)witness.links_truncated=true;
+    }
+    if(task.phase==GraphTask::Phase::Routing)describe_source_routes(task,witness);
+}
+void GraphTasks::describe_source_routes(const GraphTask& task,SourceResultWitness& witness) const noexcept {
+    std::size_t scanned=0;
+    for(std::size_t ordinal=0;ordinal<task.output_count;++ordinal) {
+        if(ordinal==source_witness_scan_limit){witness.links_truncated=true;return;}
+        const auto& output=task.outputs[task.output_order[ordinal]];
+        if(!describe_source_output_routes(task,output,scanned,witness)){witness.links_truncated=true;return;}
+    }
+}
+bool GraphTasks::describe_source_output_routes(const GraphTask& task,const GraphTaskOutput& output,std::size_t& scanned,
+    SourceResultWitness& witness) const noexcept {
+    if(!output.pending_routes)return true;
+    for(std::size_t at=0;at<output.route_progress.size();++at) {
+        if(scanned++==source_witness_scan_limit)return false;
+        if(output.route_progress[at]!=RouteDelivered)describe_source_route(task,output,at,witness);
+    }
+    return true;
+}
+void GraphTasks::describe_source_route(const GraphTask& task,const GraphTaskOutput& output,std::size_t at,
+    SourceResultWitness& witness) const noexcept {
+    const auto& route=routes_[task.node][output.route_port][at];
+    const auto edge=events_->edge_id(task,output,at);
+    const auto wait=events_->edges.key(edge);
+    append_source_link(witness,{task.slot,edge,route.lane,wait,events_->edge_space.key(edge),0,
+        nodes_[route.node].node.id,source_wait_node(wait),output.port,source_route_kind(output.route_progress[at])});
+}
+struct GraphTasks::SourceWitnessChildren {
+    std::array<std::size_t,source_witness_scan_limit> targets;
+    std::size_t scanned=0,used=0,budget=source_witness_scan_limit;
+};
+void GraphTasks::describe_source_children(const GraphTask& task,SourceResultWitness& witness) const noexcept {
+    // Use prepared direct targets. Delivered outputs can already have been
+    // discarded on a timeline change while their children still own leases.
+    SourceWitnessChildren scan;
+    const auto& ports=routes_[task.node];
+    for(std::size_t port=0;port<ports.size();++port) {
+        if(port==source_witness_scan_limit || !describe_source_child_routes(task,ports[port],scan,witness)) {
+            witness.links_truncated=true;return;
+        }
+    }
+}
+bool GraphTasks::describe_source_child_routes(const GraphTask& task,std::span<const GraphTaskRoute> routes,
+    SourceWitnessChildren& scan,SourceResultWitness& witness) const noexcept {
+    for(const auto& route:routes) {
+        if(scan.scanned++==source_witness_scan_limit)return false;
+        const auto end=scan.targets.begin()+scan.used;
+        if(std::find(scan.targets.begin(),end,route.node)!=end)continue;
+        scan.targets[scan.used++]=route.node;
+        if(!describe_source_readers(task,route.node,scan.budget,witness))return false;
+    }
+    return true;
+}
+bool GraphTasks::describe_source_readers(const GraphTask& task,std::size_t node,std::size_t& budget,
+    SourceResultWitness& witness) const noexcept {
+    for(std::size_t slot=node*records_;slot<(node+1)*records_;++slot) {
+        if(!budget)return false;
+        --budget;
+        const auto& child=work_->tasks[slot];
+        if(child.phase==GraphTask::Phase::Free || child.parent!=task.slot)continue;
+        const auto wait=events_->tasks.key(child.slot);
+        const auto port=child.parent_output==absent?std::optional<PortId>{}:task.outputs[child.parent_output].port;
+        append_source_link(witness,{task.slot,slot,child.lane,wait,absent,child.ticket?child.execution_ticket:0,
+            nodes_[node].node.id,source_wait_node(wait),port,SourceResultLinkKind::TaskReader,child.phase,
+            observed_work(child),child.parent_reads_ring});
+    }
+    return true;
+}
+void GraphTasks::describe_projection_readers(const GraphTask& task,SourceResultWitness& witness) const noexcept {
+    for(const auto& projection:work_->projections) {
+        if(!projection.active || projection.parent!=task.slot)continue;
+        const auto state=projection.ticket?scheduler_->work_state(*projection.ticket):TaskWorkState::None;
+        append_source_link(witness,{task.slot,projection.slot,0,absent,absent,projection.order,projection.node,-1,
+            projection.port,SourceResultLinkKind::ProjectionReader,GraphTask::Phase::Free,state,projection.reads_publication});
+    }
 }
 void GraphTasks::initialize_packet(GraphTask& task,std::size_t source,PortId port,const DataFrameView& input,DeliveryStamp delivery) noexcept {
     initialize(task,source,0,task.ingress[port].view(),Status::ok,delivery,++event_,0);
@@ -1514,12 +1668,26 @@ void GraphTasks::commit_publications(GraphTask& task) noexcept {
         commit_publication(task,task.node,sink.identity.port,sink.frame,task.sink_histories[at]);
     }
 }
+namespace {
+void freeze_history_rows(GraphTask& task,const PlanNode& owner,PortId port,const HistoryPublication& history) noexcept {
+    const PortIdentity endpoint{owner.node.id,port};
+    if(!history.known || !history.stamp.available || history.storage!=endpoint || history.origin!=endpoint)return;
+    const auto storage=direct_history_storage(owner,port,history.storage_generation);
+    if(!storage.reset_generation)return;
+    for(std::size_t i=0;i<task.history_count;++i) {
+        auto& row=task.histories[i].event;
+        if(row.event==NumericHistoryEventKind::Row && row.endpoint.identity==endpoint &&
+           row.accepted_row_ordinal==history.row_ordinal && row.filled_count==history.filled)row.storage=storage;
+    }
+}
+}
 void GraphTasks::commit_publication(GraphTask& task,std::size_t node,PortId port,const DataFrameView& frame,
     HistoryPublication& history) noexcept {
     const auto* numeric=std::get_if<NumericView>(&frame.payload);
     const auto status=commit_history_publication(nodes_[node],(*work_->states)[node],port,history,frame.stamp.stream_id,
         numeric?numeric->planes:std::span<const PlaneLayout>{});
     if(status!=Status::ok){task.status=status;task.terminal=TaskTerminal::Failed;}
+    else if(nodes_[node].operation==ProcessingOperation::History)freeze_history_rows(task,nodes_[node],port,history);
 }
 void GraphTasks::publish_output(GraphTask& task,std::size_t ordinal,NumericRuntimeCallbacks callbacks) noexcept {
     std::uint64_t elapsed=0;PortDelivery delivery{profile_,task.aliases,callbacks,elapsed};

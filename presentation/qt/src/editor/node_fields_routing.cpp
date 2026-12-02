@@ -14,13 +14,13 @@ int geometry_limit(std::optional<std::size_t> ports,std::size_t parallel_ports) 
 void NodeParameterModel::appendSelectorFields() {
     integer("Stream count","numericInputs",1,geometry_limit(profilePortLimit(),application::editor_graph::data_outputs(_node).size()),
         [](const auto& node){return int(selector_streams(node));},
-        [](auto& node,int value){if(!numeric_editor::set_input_count(node,std::uint16_t(value)))throw std::invalid_argument("count");});
+        [this](auto& node,int value){if(!numeric_editor::set_input_count(node,std::uint16_t(value),*_admission_limits))throw std::invalid_argument("count");});
     requireProfile();
     const auto bounds=application::editor_graph::processing_parameter_numeric_bounds(_node,"channels_per_stream");if(!bounds)return;
     const int maximum=std::min(int(bounds->maximum),geometry_limit(profilePortLimit(),selector_streams(_node)));
     integer("Values per stream","numericSelectorChannels",int(bounds->minimum),maximum,
         [](const auto& node){return int(application::editor_graph::data_outputs(node).size());},
-        [](auto& node,int value){if(!numeric_editor::set_selector_channels(node,std::uint16_t(value)))throw std::invalid_argument("channels");});
+        [this](auto& node,int value){if(!numeric_editor::set_selector_channels(node,std::uint16_t(value),*_admission_limits))throw std::invalid_argument("channels");});
     requireProfile();
 }
 void NodeParameterModel::appendRoutingOutputCount() {
@@ -29,7 +29,7 @@ void NodeParameterModel::appendRoutingOutputCount() {
     const int maximum=std::min(int(bounds->maximum),geometry_limit(profilePortLimit(),route.channels_per_stream));
     integer(_node.kind=="Switch"?"Stream count":"Output count","numericOutputs",int(bounds->minimum),maximum,
         [](const auto& node){return int(std::get<application::editor_graph::RouteProcessingParameters>(node.parameters).outputs);},
-        [](auto& node,int value){if(!numeric_editor::set_output_count(node,std::uint16_t(value)))throw std::invalid_argument("count");});
+        [this](auto& node,int value){if(!numeric_editor::set_output_count(node,std::uint16_t(value),*_admission_limits))throw std::invalid_argument("count");});
     requireProfile();
 }
 void NodeParameterModel::appendSwitchFields() {
@@ -37,7 +37,7 @@ void NodeParameterModel::appendSwitchFields() {
     const auto& route=std::get<application::editor_graph::RouteProcessingParameters>(_node.parameters);
     integer("Channels per stream","numericRouteChannels",int(bounds->minimum),std::min(int(bounds->maximum),geometry_limit(profilePortLimit(),route.outputs)),
         [](const auto& node){return std::get<application::editor_graph::RouteProcessingParameters>(node.parameters).channels_per_stream;},
-        [](auto& node,int value){if(!numeric_editor::set_route_channels(node,std::uint16_t(value)))throw std::invalid_argument("channels");});
+        [this](auto& node,int value){if(!numeric_editor::set_route_channels(node,std::uint16_t(value),*_admission_limits))throw std::invalid_argument("channels");});
     requireProfile();
     QStringList groups;for(unsigned i=0;i<route.outputs;++i)groups.push_back(QString::number(i+1));
     choice("Active output stream","numericSelected",groups,
@@ -47,7 +47,7 @@ void NodeParameterModel::appendSwitchFields() {
 void NodeParameterModel::appendFactorCount() {
     integer("Factor count","factorCount",2,int(std::min(application::editor_graph::max_variadic_inputs,profilePortLimit().value_or(application::editor_graph::max_variadic_inputs))),
         [](const auto& node){return int(application::editor_graph::data_inputs(node).size());},
-        [](auto& node,int count){if(!numeric_editor::set_input_count(node,std::uint16_t(count)))throw std::invalid_argument("factors");});requireProfile();
+        [this](auto& node,int count){if(!numeric_editor::set_input_count(node,std::uint16_t(count),*_admission_limits))throw std::invalid_argument("factors");});requireProfile();
 }
 void NodeParameterModel::append_routing_fields() {
     if(_node.kind=="ArrayMultiply")appendFactorCount();

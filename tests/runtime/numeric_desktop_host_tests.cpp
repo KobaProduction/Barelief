@@ -13,10 +13,12 @@
 #include <condition_variable>
 #include <chrono>
 #include <atomic>
+#include <exception>
 #include <new>
 #include <string_view>
 #include <thread>
 #include <QTimer>
+#include <QSemaphore>
 using namespace transport_fixture;
 namespace {
 thread_local std::size_t* maximum_preflight_allocation=nullptr;
@@ -45,24 +47,34 @@ static void selective_snapshot_query() {
  const auto first=sink(g);const EndpointIdentity second{g.graph_id,2,pipeline::PortDirection::Input,0};
  require(host.subscribe_numeric_frames({first,second}),"selective snapshot subscription");
  std::array<unsigned,4> delivered{};
- host.set_numeric_frame_handler([&](auto frame){if(frame.context && frame.frame && frame.status==Status::ok)++delivered[frame.context->endpoint.node];});
+ std::vector<domain::NodeId> order;
+ host.set_numeric_frame_handler([&](auto frame){if(frame.context && frame.frame && frame.status==Status::ok){
+  const auto node=frame.context->endpoint.node;++delivered[node];order.push_back(node);
+ }});
  feed_query_matrix(host,g);
  require(wait([&]{return delivered[1] && delivered[2];}),"selective fixture current values");settle(30);delivered={};
- for(unsigned i=0;i<100;++i)host.request_numeric_snapshot(first);
+ for(unsigned i=0;i<100;++i)host.request_numeric_preview_snapshot(first);
  require(wait([&]{return delivered[1]!=0;}),"targeted cold return without new ingress");settle(30);
  require(delivered[1]==1 && delivered[2]==0,"targeted refresh repeated or queried an unrelated endpoint");
+ order.clear();
+ host.request_numeric_preview_snapshot(first);
+ host.request_numeric_preview_snapshot(second);
+ host.request_numeric_snapshot(second);
+ require(wait([&]{return order.size()>=2;}),"ordered and preview endpoints must both return");settle(30);
+ require(order==std::vector<domain::NodeId>{2,1},"ordered demand must supersede matching preview and run before unrelated preview");
+ const auto before=delivered;
  host.request_numeric_snapshots();
- require(wait([&]{return delivered[1]>1 && delivered[2]!=0;}),"full cold recovery lost selected endpoints");
+ require(wait([&]{return delivered[1]>before[1] && delivered[2]>before[2];}),"full cold recovery lost selected endpoints");
 }
-static domain::NumericProcessingGraph number_accumulator_graph() {
+static domain::NumericProcessingGraph number_accumulator_graph(std::size_t capacity=4) {
  auto g=graph("number-accumulator-preview");
  const domain::ProcessingAdmissionLimits admission{32,64,16,16,256,65536,
      sdk_frame_limits()};
- domain::NodeFactorySettings settings;settings.history_capacity=4;
+ domain::NodeFactorySettings settings;settings.history_capacity=capacity;
  domain::ConfiguredProcessingNode history;
  require(bool(domain::make_processing_node("NumberAccumulator",2,admission,history,settings)),
          "NumberAccumulator existing factory");
- history.parameters=domain::HistoryProcessingParameters{4};
+ history.parameters=domain::HistoryProcessingParameters{capacity};
  require(bool(domain::configure_processing_input(history,g.nodes[0].outputs[0].contract.view(),admission)),
          "NumberAccumulator scalar input contracts");
  g.nodes[1].inputs[0].contract=history.outputs[0].contract;
@@ -83,13 +95,14 @@ static void verify_vector_history(const DeliveredNumericFrame& snapshot,std::uin
              "One incoming number shifts existing history values");
  }
 }
-static void verify_selective_vector_history(NumericDesktopHost& observer,const EndpointIdentity& selected) {
+static void verify_selective_vector_history(NumericDesktopHost& observer,const EndpointIdentity& selected,bool latest=false) {
  struct Snapshot {DeliveredNumericFrame frame;std::uint64_t ordinal=0,filled=0;};
  std::map<EndpointIdentity,Snapshot> received;
  observer.set_numeric_history_snapshot_handler([&](auto frame,std::uint64_t ordinal,std::uint64_t filled){
      if(frame.context){const auto endpoint=frame.context->endpoint;received[endpoint]={std::move(frame),ordinal,filled};}
  });
- observer.request_numeric_snapshot(selected);
+ if(latest)observer.request_numeric_preview_snapshot(selected);
+ else observer.request_numeric_snapshot(selected);
  require(wait([&]{return received.contains(selected);}),"selected vector History snapshot missing");
  settle();observer.set_numeric_history_snapshot_handler({});
  require(received.size()==1,"selective query restored an unrelated vector History port");
@@ -112,6 +125,105 @@ static void number_accumulator_vector_history_snapshot(bool remote) {
  if(remote){Replies ready(observer);ready.accepted(command(EngineCommand::Snapshot));}
  for(std::uint64_t i=1;i<=6;++i)feed(*producer.local_engine(),1,i,i);
  settle();verify_selective_vector_history(observer,selected);
+ if(!remote)verify_selective_vector_history(observer,selected,true);
+}
+static domain::NumericProcessingGraph independent_history_graph() {
+ auto g=number_accumulator_graph(12);
+ for(std::size_t index=0;index<3;++index){
+  auto node=g.nodes[index];node.id+=10;g.nodes.push_back(std::move(node));
+ }
+ g.edges.push_back({10,12,0,0});
+ g.edges.push_back({12,11,0,0});
+ return g;
+}
+static void verify_overflow_history_values(const DeliveredNumericFrame& frame,std::uint64_t filled) {
+ require(frame.frame && filled==9,"retained full history must cover all nine real rows");
+ const auto view=std::get<NumericView>(pipeline::frame_view(frame.frame).payload);
+ require(view.actual[0]>=filled,"snapshot has storage for every recovered value");
+ const auto start=view.actual[0]-std::size_t(filled);
+ for(std::size_t i=0;i<filled;++i){
+  std::uint64_t value=0;
+  require(load_element(view,{0,start+i,0},value)==Status::ok && value==i+1,
+      "owning recovery must include the evicted second value and every current suffix value in order");
+ }
+}
+static void send_new_history_generation(NumericEngine& engine,std::uint64_t sequence) {
+ auto c=contract();const std::uint64_t value=100+sequence;const PlaneLayout plane{0,{8,0}};
+ auto stamp=feed_stamp(engine.snapshot(),sequence);stamp.generation=2;stamp.discontinuity=sequence==1;
+ const DataFrameView frame{stamp,NumericView{&c,std::as_bytes(std::span(&value,1)),std::span(&plane,1),{1,1}}};
+ auto status=Status::would_block;
+ require(wait([&]{status=desktop_frame_fixture::feed(engine,0,frame);return status!=Status::would_block;},3000,nullptr,false) &&
+     status==Status::ok,"publish new History generation without draining the GUI");
+}
+static void verify_queued_history_boundary(NumericEngine& engine,const std::atomic_uint64_t& published,
+    const DeliveredNumericFrame& snapshot,const std::uint64_t& ordinal,const std::uint64_t& filled) {
+ // The old ordinary notice is ahead of this real, lower-ordinal generation
+ // boundary when the eight-slot mailbox finally evicts it.
+ for(std::uint64_t sequence=1;sequence<=8;++sequence){
+  send_new_history_generation(engine,sequence);
+  require(wait([&]{return published.load()==sequence;},3000,nullptr,false),"new generation History row must enter delivery");
+ }
+ require(wait([&]{return snapshot.frame&&snapshot.frame.stamp().generation==2&&ordinal==8;}),
+     "ordered boundary recovery must not be hidden behind the older eviction");
+ const auto view=std::get<NumericView>(pipeline::frame_view(snapshot.frame).payload);
+ std::uint64_t first=0,last=0;
+ require(filled==8&&view.actual[0]>=filled&&load_element(view,{0,view.actual[0]-8,0},first)==Status::ok&&
+     load_element(view,{0,view.actual[0]-1,0},last)==Status::ok&&first==101&&last==108,
+     "recovered snapshot must contain only the new generation's actual suffix");
+}
+static std::uint64_t observe_independent_history_publications(NumericEngine& engine,const EndpointIdentity& first,
+    const EndpointIdentity& second,const std::shared_ptr<std::array<std::atomic_uint64_t,2>>& published) {
+ const auto tap=engine.subscribe_numeric_tap({first,second},{},[published](const auto& row){
+  if(row.event!=NumericHistoryEvent::Row || !row.compact.context)return;
+  const auto index=row.compact.context->endpoint.node==1?0:1;
+  (*published)[index].store(row.accepted_row_ordinal);
+ });
+ require(tap!=0,"observe both independent History ports before preview queuing");
+ return tap;
+}
+static void selective_history_overflow_recovery() {
+ auto g=independent_history_graph();
+ NumericDesktopHost host;{Replies replies(host);replies.accepted(apply(g));}
+ auto& engine=*host.local_engine();
+ const auto first=sink(g);const EndpointIdentity second{g.graph_id,11,pipeline::PortDirection::Input,0};
+ const auto published=std::make_shared<std::array<std::atomic_uint64_t,2>>();
+ const auto tap=observe_independent_history_publications(engine,first,second,published);
+ const auto send=[&](int branch,std::uint64_t ordinal) {
+  feed(engine,1,ordinal,ordinal,branch*10,nullptr,false);
+  require(wait([&]{return (*published)[branch].load()==ordinal;},3000,nullptr,false),
+      "accepted History row must reach its producer tap while the GUI is paused");
+ };
+ send(0,1);send(1,1);
+ std::array<std::uint64_t,2> snapshots{},rows{};
+ DeliveredNumericFrame recovered;std::uint64_t filled=0;
+ host.set_numeric_history_snapshot_handler([&](auto frame,std::uint64_t ordinal,std::uint64_t count){
+  if(!frame.context||!frame.frame)return;
+  if(frame.context->endpoint==first){snapshots[0]=ordinal;recovered=std::move(frame);filled=count;}
+  else snapshots[1]=ordinal;
+ });
+ host.set_numeric_history_handler([&](auto row){
+  if(row.compact.context && row.event==NumericHistoryEvent::Row)
+   rows[row.compact.context->endpoint==first?0:1]=row.accepted_row_ordinal;
+ });
+ require(host.subscribe_numeric_frames({first,second}),"subscribe to both histories");
+ require(wait([&]{return snapshots[0]==1 && snapshots[1]==1;}),"establish a snapshot for each history");
+ snapshots={};rows={};
+ // Nine rows reach an eight-slot GUI queue. The first port loses its first row.
+ // The second port's only update stays in the queued suffix.
+ send(0,2);send(1,2);
+ for(std::uint64_t ordinal=3;ordinal<=9;++ordinal)send(0,ordinal);
+ host.set_numeric_preview_cadence_hz(240);
+ require(QMetaObject::invokeMethod(&engine,[]{},Qt::BlockingQueuedConnection),
+     "wait for the preview dispatch queued by the cadence update");
+ require(wait([&]{return snapshots[0]==9;}),"lost row must recover from its authoritative history");
+ verify_overflow_history_values(recovered,filled);
+ require(rows[1]==2 && snapshots[1]==0,"overflow must deliver the unrelated row without polling its history");
+ send(0,10);
+ require(wait([&]{return rows[0]==10;}),"incremental delivery resumes with the unseen history suffix");
+ send(0,11);
+ verify_queued_history_boundary(engine,(*published)[0],recovered,snapshots[0],filled);
+ engine.unsubscribe_numeric_tap(tap);
+ host.set_numeric_history_handler({});host.set_numeric_history_snapshot_handler({});
 }
 struct PreviewHold {
  bool open=true;
@@ -331,6 +443,103 @@ static void live_replies(){
  }
  require(correlated==submitted,"each submitted request has exactly one correlated newest-state reply");
 }
+static void rebound_reply_handler_ignores_obsolete_request() {
+ NumericDesktopHost host;
+ std::vector<quint64> previous,current;
+ host.set_reply_handler([&](const auto& reply){previous.push_back(reply.request_id);});
+ const auto obsolete=host.submit(command(EngineCommand::Snapshot));
+ host.set_reply_handler([&](const auto& reply){current.push_back(reply.request_id);});
+ const auto retained=host.submit(command(EngineCommand::Snapshot));
+ require(obsolete && retained && wait([&]{return std::ranges::find(current,retained)!=current.end();}),
+     "replacement handler did not receive its correlated completion");
+ require(previous.empty() && current==std::vector{retained},"completion from a previous owner escaped to the rebound handler");
+}
+struct PreviewPublication {
+ static inline std::weak_ptr<PreviewPublication> next_factory_gate;
+ QSemaphore ready;
+ std::atomic_bool armed=false;
+ static bool before_flush(void* owner) noexcept {
+  auto& gate=*static_cast<PreviewPublication*>(owner);
+  if(gate.armed.exchange(false))gate.ready.release();
+  return true;
+ }
+ static std::unique_ptr<NumericEngine> make_engine(AudioSourceFactory source,unsigned workers) {
+  const auto self=next_factory_gate.lock();
+  NumericEngine::ProjectionHooks hooks{nullptr,self.get(),self,nullptr,before_flush};
+  return std::make_unique<NumericEngine>(std::move(source),nullptr,NumericEngine::ProfileDecorator{},4*1024*1024,workers,hooks);
+ }
+ static NumericDesktopHost::LocalEngineFactory factory(const std::shared_ptr<PreviewPublication>& gate) {
+  next_factory_gate=gate;
+  return make_engine;
+ }
+};
+static bool finish_preview_publication(NumericDesktopHost& host,PreviewPublication& publication,std::uint64_t sample) {
+ publication.armed=true;
+ feed(*host.local_engine(),1,1,sample,0,nullptr,false);
+ if(!publication.ready.tryAcquire(1,3000))return false;
+ // The hook can precede a cadence delay. Reset that delay and wait behind the
+ // flush queued on the engine, keeping the host's owner loop paused.
+ host.set_numeric_preview_cadence_hz(240);
+ return QMetaObject::invokeMethod(host.local_engine(),[]{},Qt::BlockingQueuedConnection);
+}
+static bool wait_for_worker_revision(NumericDesktopHost& host,quint64 expected) {
+ QElapsedTimer deadline;deadline.start();
+ while(host.snapshot().graph_revision<expected && !deadline.hasExpired(3000))
+  if(!QMetaObject::invokeMethod(host.local_engine(),[]{},Qt::BlockingQueuedConnection))return false;
+ return host.snapshot().graph_revision==expected;
+}
+static void snapshot_before_new_revision_data() {
+ auto publication=std::make_shared<PreviewPublication>();
+ NumericDesktopHost host({}, {},0,{},nullptr,PreviewPublication::factory(publication));
+ const auto g=graph();
+ {Replies replies(host);replies.accepted(apply(g));}
+ require(host.subscribe_numeric_frames({sink(g)}),"control cutoff preview subscription");
+ const auto original=host.snapshot().graph_revision;
+ std::vector<char> order;
+ std::exception_ptr failure;
+ bool queued=false;
+ host.set_numeric_frame_handler([&](const auto& frame){
+  if(frame.frame && frame.frame.stamp().available && frame.delivery.graph_revision==original+1 && value(frame)==41)order.push_back('D');
+ });
+ host.set_snapshot_handler([&](const auto& snapshot){
+  if(snapshot.graph_revision==original+1){if(order.empty()||order.back()!='S')order.push_back('S');return;}
+  if(snapshot.graph_revision!=original||queued||failure)return;
+  try {
+   require(host.submit(apply(g)) && wait_for_worker_revision(host,original+1),"new revision committed during the old snapshot callback");
+   queued=finish_preview_publication(host,*publication,41);
+  } catch(...) {failure=std::current_exception();}
+ });
+ require(wait([&]{return queued||failure;}),"held old snapshot never observed new frame publication");
+ if(failure)std::rethrow_exception(failure);
+ require(wait([&]{return std::ranges::find(order,'D')!=order.end();}),"one queued new-revision frame never reached its owner");
+ require(order.size()>=2 && order[0]=='S' && order[1]=='D',"new-revision data escaped ahead of its snapshot");
+}
+static void rejected_apply_preserves_preview() {
+ auto publication=std::make_shared<PreviewPublication>();
+ NumericDesktopHost host({}, {},0,{},nullptr,PreviewPublication::factory(publication));
+ const auto g=graph();
+ {Replies replies(host);replies.accepted(apply(g));}
+ require(host.subscribe_numeric_frames({sink(g)}),"rejected Apply preview subscription");
+ const auto revision=host.snapshot().graph_revision;
+ std::vector<char> order;
+ quint64 target=0;
+ host.set_reply_handler([&](const auto& reply){
+  if(reply.request_id==target && !reply.accepted && reply.snapshot.graph_revision==revision)order.push_back('R');
+ });
+ host.set_numeric_frame_handler([&](const auto& frame){
+  if(frame.frame && frame.frame.stamp().available && frame.delivery.graph_revision==revision && value(frame)==41)order.push_back('D');
+ });
+ require(finish_preview_publication(host,*publication,41),"one scalar enqueued while the owner was paused");
+ auto gate=std::make_shared<QSemaphore>();
+ require(QMetaObject::invokeMethod(host.local_engine(),[gate]{gate->tryAcquire(1,3000);},Qt::QueuedConnection),"worker Apply hold queued");
+ auto rejected=apply(g);rejected.expected_revision=revision+1;target=host.submit(std::move(rejected));
+ QCoreApplication::sendPostedEvents(&host,QEvent::MetaCall);
+ gate->release();
+ require(target && order.empty(),"preview escaped while the rejected Apply was pending");
+ require(wait([&]{return order.size()>=2;}),"same-revision rejection discarded the only queued scalar");
+ QCoreApplication::sendPostedEvents(&host,QEvent::MetaCall);
+ require(order==std::vector<char>{'R','D'},"rejected Apply must release its scalar exactly once after the correlated reply");
+}
 static void apply_does_not_block_owner() {
  NumericDesktopHost host;const auto graph=transport_fixture::graph("asynchronous-apply");
  std::atomic_bool preparing=false,release=false,timed_out=false;
@@ -392,6 +601,85 @@ static void feed_query_matrix(NumericDesktopHost& host,const domain::NumericProc
  std::array<std::uint64_t,6> values{41,42,43,44,45,46};PlaneLayout plane{0,{24,8}};FrameStamp stamp;
  stamp.producer_epoch=host.snapshot().epoch;stamp.generation=1;stamp.sequence=stamp.source_sequence=1;
  require(desktop_frame_fixture::feed(host,0,{stamp,NumericView{&c,std::as_bytes(std::span(values)),std::span(&plane,1),{2,3}}})==Status::ok,"async Matrix feed");
+}
+
+struct SubscriptionWorkerGate {
+ QSemaphore entered,release;
+ std::atomic_bool expired=false;
+};
+
+static std::shared_ptr<SubscriptionWorkerGate> hold_subscription_worker(NumericDesktopHost& host) {
+ auto gate=std::make_shared<SubscriptionWorkerGate>();
+ require(QMetaObject::invokeMethod(host.local_engine(),[gate]{
+  gate->entered.release();
+  gate->expired=!gate->release.tryAcquire(1,5000);
+ },Qt::QueuedConnection),"subscription worker gate queued");
+ require(gate->entered.tryAcquire(1,5000),"subscription worker gate entered");
+ return gate;
+}
+
+static std::vector<EndpointIdentity> oversized_subscriptions(const std::string& graph_id) {
+ std::vector<EndpointIdentity> endpoints;
+ for(int id=4096;id<4096+2049;++id)endpoints.push_back({graph_id,id,pipeline::PortDirection::Input,0});
+ return endpoints;
+}
+
+static void verify_rejected_subscription_recovery(NumericDesktopHost& host,const EndpointIdentity& retained,
+ unsigned& received,unsigned& failures,const EnginePort::SubscriptionRejection& reject) {
+ host.request_numeric_snapshot(retained);
+ QCoreApplication::sendPostedEvents(&host,QEvent::MetaCall);
+ const auto before=received;
+ auto gate=hold_subscription_worker(host);
+ host.request_numeric_frame_subscription(oversized_subscriptions(retained.graph_id),reject);
+ QCoreApplication::sendPostedEvents(&host,QEvent::MetaCall);
+ const bool withheld=received==before;
+ gate->release.release();
+ require(withheld,"a superseded Matrix was delivered before the rejection");
+ require(wait([&]{return failures==1;},6000),"latest subscription rejection was lost");
+ require(wait([&]{return received>before;},6000),"a rejected change did not restore the retained preview");
+}
+
+static void async_subscription() {
+ NumericDesktopHost host;
+ auto g=matrix_query_graph();
+ auto other=g.nodes[1];other.id=2;g.nodes.push_back(std::move(other));g.edges.push_back({0,2,0,0});
+ {Replies replies(host);replies.accepted(apply(g));}
+ const auto first=sink(g);
+ const EndpointIdentity second{g.graph_id,2,pipeline::PortDirection::Input,0};
+ require(host.subscribe_numeric_frames({first,second}),"initial Matrix subscriptions");
+ std::array<unsigned,3> received{};
+ host.set_numeric_frame_handler([&](const auto& frame){
+  if(frame.context&&frame.frame&&frame.status==Status::ok&&value(frame)==41)++received.at(frame.context->endpoint.node);
+ });
+ feed_query_matrix(host,g);
+ require(wait([&]{return received[1]>0&&received[2]>0;},6000),"both Matrix ports have observed source data");
+ {DeliveredNumericFrame cached;
+  const auto status=desktop_frame_fixture::query_until_ready(host,second,cached);
+  if(status!=Status::ok)std::fprintf(stderr,"retained Matrix query status=%d\n",int(status));
+  require(status==Status::ok&&value(cached)==41,"retained Matrix supports cold recovery before changing subscribers");}
+ received={};
+ host.request_numeric_snapshot(first);
+ QCoreApplication::processEvents();
+ const auto before_retiring=received[1];
+ auto gate=hold_subscription_worker(host);
+ unsigned failures=0;
+ auto reject=[&](QString error){
+  require(QThread::currentThread()==QCoreApplication::instance()->thread()&&!error.isEmpty(),"subscription error delivery contract");
+  ++failures;
+ };
+ host.request_numeric_frame_subscription(oversized_subscriptions(g.graph_id),reject);
+ host.request_numeric_frame_subscription({second,second},reject);
+ QCoreApplication::processEvents();
+ const bool worker_was_held=!gate->expired;
+ const auto retired_frames=received[1];
+ received[2]=0;
+ gate->release.release();
+ require(worker_was_held,"submitting a changed subscription waited for the occupied worker");
+ require(retired_frames==before_retiring,"a removed endpoint was delivered while the subscription was pending");
+ require(wait([&]{return received[2]>0;},6000),"latest subscription did not recover its existing Matrix");
+ require(received[1]==retired_frames&&failures==0,"a superseded subscription was exposed to the presentation");
+
+ verify_rejected_subscription_recovery(host,second,received[2],failures,reject);
 }
 static void worker_queries_do_not_wait(){
  NumericDesktopHost host;auto g=matrix_query_graph();{Replies replies(host);replies.accepted(apply(g));}
@@ -762,9 +1050,23 @@ static void active_remote_rebind(){NumericDesktopHost producer;auto g=graph();g.
  deliver(20);require(retained.size()==60,"active rebind60 renderer owners");require(receiver.subscribe_numeric_frames(selected),"same60 active arena admission refused");deliver(21);for(const auto& [node,f]:retained)require(value(f)==21,"same60 rebind lost retained renderer or latest delivery");
 }
 
+static void preview_mailbox_wrap() {
+ pipeline::NumericDeliveryMailbox<int,4> mailbox;
+ require(mailbox.push(1) && mailbox.push(2) && mailbox.push(3),"fill preview mailbox prefix");
+ require(mailbox.pop()==1 && mailbox.pop()==2,"advance physical mailbox head");
+ require(mailbox.push(4) && mailbox.push(5) && mailbox.push(6),"wrap full preview mailbox");
+ require(mailbox.erase_if([](int value){return value%2==0;})==2,"erase across wrap without dropping retained owners");
+ require(mailbox.size()==2 && mailbox[0]==3 && mailbox[1]==5,"coalescing preserves logical order");
+ require(mailbox.push(7) && mailbox.push(8) && !mailbox.push(9) && mailbox.dropped()==1,"compaction preserves bounded credit");
+ require(mailbox.pop()==3 && mailbox.pop()==5 && mailbox.pop()==7 && mailbox.pop()==8 && !mailbox.pop(),"FIFO remains intact after wrapped compaction");
+}
 static void async_delivery() {
+ preview_mailbox_wrap();
  apply_does_not_block_owner();
  live_replies();
+ rebound_reply_handler_ignores_obsolete_request();
+ snapshot_before_new_revision_data();
+ rejected_apply_preserves_preview();
  reentrant("apply");
  reentrant("subscribe");
  lifetime();
@@ -831,13 +1133,55 @@ static void delivery_resources() {
 static void local_history() {
  slow_history_preview_preserves_taps();
  compact_history_tap_retention_isolated_from_preview();
+ selective_history_overflow_recovery();
  owning_history_ingress();
  history_resume(false);
 }
 
+static void remote_data_clear_keeps_control() {
+ NumericEngine producer;
+ const auto g=graph();const auto selected=sink(g);
+ {Replies replies(producer);replies.accepted(apply(g));}
+ NumericControlServer server(producer);
+ require(server.listen(QHostAddress::LocalHost,0),"DATA selection clear server");
+ NumericDesktopHost released({},"127.0.0.1",server.port());
+ NumericRemoteEndpoint other("127.0.0.1",server.port());
+ std::uint64_t released_value=0,other_value=0;
+ released.set_numeric_frame_handler([&](const auto& f){if(f.frame)released_value=value(f);});
+ other.set_numeric_frame_handler([&](const auto& f){if(f.frame)other_value=value(f);});
+ const auto binding_count=[&]{return server.diagnostics().value("data_bindings").toInt();};
+ const auto sessions=[&]{return server.diagnostics().value("sessions_created").toString();};
+ require(other.subscribe_numeric_frames({selected}),"independent peer selects one DATA endpoint");
+ other.connect_remote();
+ require(wait([&]{return binding_count()==1;}),"independent peer's initial DATA binding is active");
+ released.request_numeric_frame_subscription({});
+ released.connect_remote();
+ // Snapshot completes after selection admission and all requested DATA ACKs.
+ {Replies replies(released);replies.accepted(command(EngineCommand::Snapshot));}
+ require(binding_count()==1,"initial explicit empty Host request leaves only the independent DATA binding");
+ feed(producer,1,1,13);
+ require(wait([&]{return other_value==13;}) && released_value==0,"initial empty Host still permits the other TCP peer to receive DATA");
+ require(released.subscribe_numeric_frames({selected}),"initially empty Host can subscribe in the same session");
+ require(wait([&]{return binding_count()==2;}),"both DATA routes reach the actual server");
+ const auto original_sessions=sessions();
+ feed(producer,1,2,17);
+ require(wait([&]{return released_value==17 && other_value==17;}),"both peers receive DATA before release");
+ require(released.subscribe_numeric_frames({}),"explicit empty selection admitted locally");
+ require(wait([&]{return binding_count()==1;}),"server removes only the requesting peer's DATA demand");
+ {Replies replies(released);replies.accepted(command(EngineCommand::Snapshot));}
+ feed(producer,1,3,23);
+ require(wait([&]{return other_value==23;}) && released_value==17,"CONTROL and independent peer survive DATA clear");
+ require(released.subscribe_numeric_frames({selected}),"release can be reversed on the same connection");
+ require(wait([&]{return binding_count()==2;}),"server restores exactly one DATA binding");
+ feed(producer,1,4,29);
+ require(wait([&]{return released_value==29 && other_value==29;}) && sessions()==original_sessions,
+     "both clients receive the fresh frame without a new CONTROL session");
+ released.set_numeric_frame_handler({});other.set_numeric_frame_handler({});
+}
 static void remote_delivery() {
  all_selected_remote_ports();
  active_remote_rebind();
+ remote_data_clear_keeps_control();
 }
 
 static void remote_history() {
@@ -851,7 +1195,7 @@ int main(int argc,char** argv) {
  std::setvbuf(stderr,nullptr,_IONBF,0);
  QCoreApplication app(argc,argv);
  if(argc!=2){
-  std::fputs("Select one host scenario: --async-delivery, --async-snapshot, --preview-cadence, "
+  std::fputs("Select one host scenario: --async-delivery, --async-snapshot, --async-subscription, --preview-cadence, "
              "--wide-preview, --delivery-resources, --eviction-gap, --vector-history, "
              "--local-history, --remote-delivery, --remote-history\n",stderr);
   return 2;
@@ -860,6 +1204,7 @@ int main(int argc,char** argv) {
  try {
   if(scenario=="--async-delivery")async_delivery();
   else if(scenario=="--async-snapshot")async_snapshots();
+  else if(scenario=="--async-subscription")async_subscription();
   else if(scenario=="--preview-cadence")preview_cadence();
   else if(scenario=="--wide-preview")wide_host_preview_fairness();
   else if(scenario=="--delivery-resources")delivery_resources();

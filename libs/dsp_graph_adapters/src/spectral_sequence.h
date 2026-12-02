@@ -16,6 +16,8 @@ struct SpectralOutputShape {
     signal_contracts::DType dtype=signal_contracts::DType::Float32;
 };
 bool spectral_sequence_plan(const dataflow_runtime::NumericOperationNodeView&,SpectralSequencePlan&) noexcept;
+bool novelty_settings(const dataflow_runtime::NumericOperationNodeView&,dsp_kernels::SpectralNoveltyConfig&) noexcept;
+std::size_t novelty_overlap_context(const dsp_kernels::SpectralNoveltyConfig&) noexcept;
 bool spectral_supports(const dataflow_runtime::NumericOperationNodeView&,std::size_t features,std::size_t bins) noexcept;
 std::vector<dsp_kernels::FilterBandSupport> own_spectral_supports(const dataflow_runtime::NumericOperationNodeView&);
 SpectralOutputShape spectral_output_shape(const SpectralSequencePlan&,domain::PortId) noexcept;

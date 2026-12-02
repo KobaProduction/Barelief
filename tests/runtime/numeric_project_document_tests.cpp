@@ -397,6 +397,41 @@ static bool file_bytes_equal(const QString& path,const QByteArray& expected) {
     CHECK(file.readAll()==expected);
     return true;
 }
+static QString active_save_alias(const QTemporaryDir& directory,const QString& path) {
+    const auto alias=directory.filePath("PROJECT.json");
+#ifdef _WIN32
+    if(QFile::exists(alias))return alias;
+    if(CreateHardLinkW(alias.toStdWString().c_str(),path.toStdWString().c_str(),nullptr))return alias;
+#else
+    if(QFile::link(path,alias))return alias;
+#endif
+    return {};
+}
+static bool save_as_active_alias_conflicts() {
+    QTemporaryDir directory;
+    const auto path=directory.filePath("project.json"),different=directory.filePath("other.json");
+    CHECK(directory.isValid());
+    NumericProjectDocument document;
+    CHECK(create_numeric_project(sample(),{},document));
+    CHECK(save_numeric_project(document,path));
+    const auto alias=active_save_alias(directory,path);
+    CHECK(!alias.isEmpty() && same_numeric_project_target(path,alias));
+    const auto baseline=document.disk_baseline;
+    const auto external=baseline+'\n';
+    QFile changed(path);
+    CHECK(changed.open(QIODevice::WriteOnly));
+    CHECK(changed.write(external)==external.size());
+    changed.close();
+    NumericProjectDocument verification;
+    CHECK(read_numeric_project(external,verification));
+    const auto result=save_numeric_project(document,alias);
+    CHECK(!result && result.error.startsWith("SourceChanged"));
+    CHECK(document.active_path==path && document.disk_baseline==baseline);
+    CHECK(file_bytes_equal(path,external) && file_bytes_equal(alias,external));
+    CHECK(save_numeric_project(document,different));
+    CHECK(document.active_path==different && file_bytes_equal(path,external));
+    return true;
+}
 #ifdef _WIN32
 static bool locked_save_refused(NumericProjectDocument& document,const QString& path) {
     const auto wide=path.toStdWString();
@@ -2361,6 +2396,7 @@ static int run_document_scenarios() {
     failures+=!spectral_quantity_roundtrip();
     failures+=!selective_node_settings();
     failures+=!configuration_binding_identity_matrix();
+    failures+=!save_as_active_alias_conflicts();
     for(auto test:{malformed_position_projection,typed_array_storage_roundtrip,typed_array_storage_refusal,string_encoded_array_project_roundtrip,malformed_string_array_project_refused,confirmed_replacement,explicit_binding_storage,exact_clipboard_and_file,refusal_and_output_rollback,unsupported_version_diagnostics,alternatives_and_commit_failure,draft_applied_and_atomic_publication,editor_snapshot_boundary,retained_layout_identity_oracles,settings_arrays_and_opaque_refusal,fresh_project_and_node_presentation,view_axis_presentation_roundtrip,node_display_name_persistence,preset_display_snapshot_roundtrip,node_adapter_storage_and_projection,presentation_vertical,visual_preset_options_refusal,network_projection_boundary,document_version_boundary})failures+=!test();
     return failures;
 }

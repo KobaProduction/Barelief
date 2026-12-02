@@ -9,6 +9,7 @@
 #include <mutex>
 #include <thread>
 #include <cstring>
+#include <span>
 #include <stdexcept>
 #if defined(_WIN32)
 #include "default_device_watcher_windows.h"
@@ -488,39 +489,59 @@ AudioCaptureDevice capture_endpoint(ma_context& context,AudioSourceKind kind,con
     return endpoint;
 }
 
+bool matches_endpoint(const ma_device_info& entry,const QString& device_id) {
+    return device_id.isEmpty()?bool(entry.isDefault):QString::fromWCharArray(entry.id.wasapi)==device_id;
+}
 std::vector<AudioCaptureDevice> collect_capture_endpoints(ma_context& context,AudioSourceKind kind,
-    ma_device_info* playback,ma_uint32 playback_count,ma_device_info* capture,ma_uint32 capture_count) {
-    const auto* entries=kind==AudioSourceKind::SystemOutput?playback:capture;
-    const auto count=kind==AudioSourceKind::SystemOutput?playback_count:capture_count;
+    std::span<const ma_device_info> entries,const QString* wanted) {
     std::vector<AudioCaptureDevice> devices;
-    devices.reserve(count);
-    for(ma_uint32 i=0;i<count;++i)devices.push_back(capture_endpoint(context,kind,entries[i]));
+    devices.reserve(wanted?1:entries.size());
+    for(const auto& entry:entries) {
+        if(wanted && !matches_endpoint(entry,*wanted))continue;
+        devices.push_back(capture_endpoint(context,kind,entry));
+        if(wanted)break;
+    }
     return devices;
 }
-std::vector<AudioCaptureDevice> discover_context_devices(ma_context& context,AudioSourceKind kind,QString* error) {
+std::vector<AudioCaptureDevice> discover_context_devices(ma_context& context,AudioSourceKind kind,
+    const QString* wanted,QString* error) {
     ma_device_info *playback=nullptr,*capture=nullptr;ma_uint32 playback_count=0,capture_count=0;
     const auto result=ma_context_get_devices(&context,&playback,&playback_count,&capture,&capture_count);
-    if(result==MA_SUCCESS)return collect_capture_endpoints(context,kind,playback,playback_count,capture,capture_count);
+    if(result==MA_SUCCESS) {
+        const std::span<const ma_device_info> entries=kind==AudioSourceKind::SystemOutput?
+            std::span<const ma_device_info>(playback,playback_count):std::span<const ma_device_info>(capture,capture_count);
+        return collect_capture_endpoints(context,kind,entries,wanted);
+    }
     if(error)*error=QStringLiteral("Audio endpoint enumeration: ")+QString::fromUtf8(ma_result_description(result));
     return {};
 }
-std::vector<AudioCaptureDevice> enumerate_wasapi_capture_devices(AudioSourceKind kind,QString* error) {
+std::vector<AudioCaptureDevice> query_wasapi_capture_devices(AudioSourceKind kind,const QString* wanted,QString* error) {
     ma_context context{};const ma_backend backend=ma_backend_wasapi;
     auto result=ma_context_init(&backend,1,nullptr,&context);
     if(result!=MA_SUCCESS){if(error)*error=QStringLiteral("Audio device discovery: ")+QString::fromUtf8(ma_result_description(result));return {};}
-    auto devices=discover_context_devices(context,kind,error);
+    auto devices=discover_context_devices(context,kind,wanted,error);
     ma_context_uninit(&context);return devices;
 }
 }
 #endif
-std::vector<AudioCaptureDevice> enumerate_audio_capture_devices(AudioSourceKind kind, QString *error) {
+namespace {
+std::vector<AudioCaptureDevice> query_capture_devices(AudioSourceKind kind,[[maybe_unused]] const QString* wanted,QString* error) {
     if(error)error->clear();
     if(kind==AudioSourceKind::TestSignal)return {};
 #if defined(_WIN32)
-    return enumerate_wasapi_capture_devices(kind,error);
+    return query_wasapi_capture_devices(kind,wanted,error);
 #else
     if(error)*error=QStringLiteral("Explicit audio endpoint discovery is unavailable on this platform");
     return {};
 #endif
+}
+}
+std::vector<AudioCaptureDevice> enumerate_audio_capture_devices(AudioSourceKind kind,QString* error) {
+    return query_capture_devices(kind,nullptr,error);
+}
+std::optional<AudioCaptureDevice> query_audio_capture_device(AudioSourceKind kind,const QString& device_id,QString* error) {
+    auto devices=query_capture_devices(kind,&device_id,error);
+    if(devices.empty())return {};
+    return std::move(devices.front());
 }
 }

@@ -1,5 +1,6 @@
 #include "operation_support.h"
 #include <dsp_kernels/kernel_support.h>
+#include <signal_contracts/native_float_rows.h>
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -90,12 +91,14 @@ NumericOperationOutput* output_at(std::span<NumericOperationOutput> outputs,doma
 bool read_row(const void* context,std::size_t row,std::span<float> out) noexcept {
     const auto& i=*static_cast<const NumericOperationInput*>(context);
     if(row>=i.value.actual[0] || out.size()!=i.value.actual[1])return false;
+    if(try_read_native_float32_row(i.value,row,out))return true;
     for(std::size_t k=0;k<out.size();++k)if(load_element(i.value,{0,row,k},out[k])!=Status::ok)return false;
     return true;
 }
 bool write_row(void* context,std::size_t row,std::span<const float> values) noexcept {
     auto& o=*static_cast<NumericOperationOutput*>(context);
     if(row>=o.value.actual[0] || values.size()!=o.value.actual[1])return false;
+    if(try_write_native_float32_row(o.value,row,values))return true;
     for(std::size_t k=0;k<values.size();++k)if(store_element(o.value,{0,row,k},values[k])!=Status::ok)return false;
     return true;
 }
@@ -244,14 +247,12 @@ bool contiguous_values_match(const NumericOperationInput& input) noexcept {
 bool supplied_span_matches(const NumericOperationInput& i) noexcept {
     if(i.value.contract->dtype!=DType::Float32)return true;
     if(i.value.contract->shape.rank==Rank::Matrix && i.contiguous_float32.empty())return true;
+    if(!native_matrix_values(i).empty())return true;
     std::size_t count=0;if(!numeric_operation_mul_bytes(i.value.actual[0],i.value.actual[1],count) || i.contiguous_float32.size()!=count)return false;
+    if(const auto packed=match_native_float32_vector(i.value,i.contiguous_float32))return *packed;
     return contiguous_values_match(i);
 }
-bool finite_input(const NumericOperationInput& i,ValueDomain domain,bool allow_native_matrix) noexcept {
-    if(allow_native_matrix && domain==ValueDomain::FiniteOnly){
-        const auto values=native_matrix_values(i);
-        if(!values.empty())return std::all_of(values.begin(),values.end(),[](float value){return std::isfinite(value);});
-    }
+bool finite_input(const NumericOperationInput& i,ValueDomain domain) noexcept {
     constexpr FrameLimits structural{SIZE_MAX,SIZE_MAX,SIZE_MAX,SIZE_MAX,SIZE_MAX,SIZE_MAX};
     return validate_values(i.value,domain,structural)==Status::ok && supplied_span_matches(i);
 }
@@ -273,7 +274,7 @@ Status sequence_input_status(const dataflow_runtime::NumericOperationNodeView& n
     const auto* input=available_input_at(inputs,rule.port);if(!input)return rule.required?Status::unavailable:Status::ok;
     const auto c=contract(node,domain::PortDirection::Input,rule.port);
     if(!input->value.contract || !c || !same_contract(*input->value.contract,*c))return Status::incompatible_contract;
-    if(validate_view(input->value,limits)!=Status::ok || !finite_input(*input,rule.values,node.kind=="SpectralNovelty"))return Status::invalid_argument;
+    if(validate_view(input->value,limits)!=Status::ok || !finite_input(*input,rule.values))return Status::invalid_argument;
     return Status::ok;
 }
 bool sequence_output_disjoint(std::span<const NumericOperationInput> inputs,std::span<NumericOperationOutput> outputs,std::size_t at) noexcept {

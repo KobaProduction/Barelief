@@ -17,6 +17,7 @@ class NodeParameterModel final : public QObject {
   public:
     enum class Section { Route, Processing, Contract, Additional };
     enum class Editor { Literal, Choice, Boolean, Text, Integer, Caption, Action };
+    enum class FieldActivation { Immediate, OnDemand };
     using Value = std::variant<application::editor_numeric::NumericLiteral, int, bool, QString>;
     struct Option {
         QString label;
@@ -48,7 +49,8 @@ class NodeParameterModel final : public QObject {
     };
     explicit NodeParameterModel(QObject *parent=nullptr,
                                 std::span<const application::editor_graph::ParameterDescriptor> research_parameters={},
-                                bool fixed_source_contract=false);
+                                bool fixed_source_contract=false, FieldActivation activation=FieldActivation::Immediate);
+    void activateFields();
     void setNode(const application::editor_graph::ConfiguredProcessingNode &, bool rebuild);
     void setAdapter(QJsonObject);
     void setPresentation(QJsonObject);
@@ -84,6 +86,7 @@ class NodeParameterModel final : public QObject {
     application::editor_graph::ConfiguredProcessingNode _node;
     std::vector<application::editor_graph::ParameterDescriptor> _research_parameters;
     bool _fixed_source_contract=false;
+    bool _fields_active;
     QStringList _bound_parameters;
     QJsonObject _adapter, _presentation;
     std::vector<Field> _fields;
@@ -132,7 +135,7 @@ class NodeParameterModel final : public QObject {
     QString mixerShare(application::editor_graph::PortId) const;
     void append_music_fields();
     void append_coefficient_summary();
-    void appendReadout(QString,QString,std::function<QString()>,bool primary=false);
+    void appendReadout(QString,QString,std::function<QString()>);
     QString musicRowLayout() const;
     QString noteGridDescription() const;
     QString frequencyProfileStatus() const;

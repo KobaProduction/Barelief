@@ -147,20 +147,23 @@ bool GraphTasks::pin_read_endpoint(PortIdentity endpoint) noexcept {
     if(scheduler_->strand_busy(strand) || read_.pins.size()==read_.pins.capacity() || !scheduler_->pin_strand(strand))return false;
     read_.pins.push_back(strand);return true;
 }
-bool GraphTasks::pin_read_empty(std::size_t at,PortId port) noexcept {
+bool GraphTasks::pin_read_empty(std::size_t at,PortId port,bool pin_path) noexcept {
     for(std::size_t step=0;step<nodes_.size() && at<nodes_.size();++step){
         const auto& node=nodes_[at];const auto& state=(*work_->states)[at];
         if(node.operation==ProcessingOperation::History)return port || pin_read_endpoint({node.node.id,port});
+        // Latest did not drain its predecessors. Guard reads of publication
+        // locators as well as the storage for any returned empty History.
+        if(pin_path && !pin_read_endpoint({node.node.id,port}))return false;
         const auto slot=history_port_slot(node,port);
         if(slot<state.history_sources.size() && state.history_sources[slot].known)return true;
         const auto parent=empty_binding(node,port);at=parent.node;port=parent.port;
     }
     return true;
 }
-bool GraphTasks::pin_read_publication() noexcept {
-    const auto& node=nodes_[read_.node];const auto& state=(*work_->states)[read_.node];
-    const auto slot=history_port_slot(node,read_.port);
-    if(slot>=state.history_sources.size() || !state.history_sources[slot].known)return pin_read_empty(read_.node,read_.port);
+bool GraphTasks::pin_read_publication(std::size_t at,PortId port,bool pin_empty_path) noexcept {
+    const auto& node=nodes_[at];const auto& state=(*work_->states)[at];
+    const auto slot=history_port_slot(node,port);
+    if(slot>=state.history_sources.size() || !state.history_sources[slot].known)return pin_read_empty(at,port,pin_empty_path);
     const auto& publication=state.history_sources[slot];
     if(!pin_read_endpoint(publication.storage))return false;
     const auto storage=index(nodes_,publication.storage.node);
@@ -178,7 +181,8 @@ void GraphTasks::unpin_read_owners() noexcept {
 }
 Status GraphTasks::begin_read(std::size_t node,PortId port) noexcept {
     if(writer_strand(node,port)==absent)return Status::invalid_argument;
-    if(read_.node!=absent && (read_.node!=node || read_.port!=port))return Status::would_block;
+    if(read_.detached || read_.latest || (read_.node!=absent && (read_.node!=node || read_.port!=port)))
+        return Status::would_block;
     if(read_.node==absent)start_read(node,port);
     if(read_.held)return Status::ok;
     for(const auto& task:work_->tasks)if(read_task_pending(task))return Status::would_block;
@@ -188,15 +192,28 @@ void GraphTasks::start_read(std::size_t node,PortId port) noexcept {
     read_.node=node;read_.port=port;read_.watermark=event_;read_.held=false;
     std::fill(read_reachability_.begin(),read_reachability_.end(),0);
 }
-Status GraphTasks::pin_read_owners(std::size_t node,PortId port) noexcept {
-    if(!pin_read_endpoint({nodes_[node].node.id,port}) || !pin_read_publication()){
+Status GraphTasks::pin_read_owners(std::size_t node,PortId port,bool pin_empty_path) noexcept {
+    if(!pin_read_endpoint({nodes_[node].node.id,port}) || !pin_read_publication(node,port,pin_empty_path)){
         unpin_read_owners();return Status::would_block;
     }
     note_peak();return Status::ok;
 }
-Status GraphTasks::query_history(std::size_t node,PortId port,DataFrameView& output,std::uint64_t* filled,std::uint64_t* ordinal) noexcept {
+Status GraphTasks::query_history(std::size_t node,PortId port,DataFrameView& output,std::uint64_t* filled,std::uint64_t* ordinal,
+    graph_core::frames::HistoryStorageRevision* storage) noexcept {
     const auto ready=begin_read(node,port);if(ready!=Status::ok)return ready;
-    const auto status=query_history_publication(nodes_,*work_->states,node,port,output,filled,ordinal);
+    return read_history(node,port,output,filled,ordinal,storage);
+}
+Status GraphTasks::query_latest_history(std::size_t node,PortId port,DataFrameView& output,std::uint64_t* filled,std::uint64_t* ordinal,
+    graph_core::frames::HistoryStorageRevision* storage) noexcept {
+    if(servicing_ || read_.node!=absent)return Status::would_block;
+    if(writer_strand(node,port)==absent)return Status::invalid_argument;
+    const auto ready=pin_read_owners(node,port,true);if(ready!=Status::ok)return ready;
+    read_.node=node;read_.port=port;read_.latest=true;
+    return read_history(node,port,output,filled,ordinal,storage);
+}
+Status GraphTasks::read_history(std::size_t node,PortId port,DataFrameView& output,std::uint64_t* filled,std::uint64_t* ordinal,
+    graph_core::frames::HistoryStorageRevision* storage) noexcept {
+    const auto status=query_history_publication(nodes_,*work_->states,node,port,output,filled,ordinal,storage);
     if(status==Status::ok)read_complete(node);else release_reads();
     return status;
 }
@@ -216,8 +233,19 @@ bool GraphTasks::read_recovering(std::size_t node) const noexcept {
     return false;
 }
 void GraphTasks::release_reads() noexcept {
+    if(read_.detached)return;
     const bool active=read_.node!=absent;
-    unpin_read_owners();read_.node=absent;read_.port=0;read_.watermark=0;read_.held=false;
+    unpin_read_owners();read_.node=absent;read_.port=0;read_.watermark=0;read_.held=false;read_.latest=false;
     if(active)adapter_->completed();
+}
+bool GraphTasks::detach_history_read() noexcept {
+    if(!read_.held || read_.detached)return false;
+    read_.detached=true;
+    return true;
+}
+void GraphTasks::release_detached_history_read() noexcept {
+    if(!read_.detached)return;
+    read_.detached=false;
+    release_reads();
 }
 }

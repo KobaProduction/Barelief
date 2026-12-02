@@ -4,6 +4,7 @@
 #include <QPointer>
 #include <QLabel>
 #include <QJsonArray>
+#include <QStringList>
 #include "pipeline/engine_models.h"
 #include <optional>
 #include <span>
@@ -44,6 +45,7 @@ public:
         QString count_source="Values", exact_value, description, failure;
         std::int64_t timestamp_ticks=0;
         std::uint64_t count=0,epoch=0,revision=0,producer_epoch=0,generation=0,sequence=0;
+        std::optional<pipeline::HistoryStorageRevision> history_storage_revision;
         bool sequence_seen=false,sequence_reset=false;
     };
     bool preview(const pipeline::DeliveredNumericFrame&);
@@ -56,7 +58,10 @@ public:
     bool processing_measured() const {return _activity_measured;}
     bool processing_active() const {return _activity_active;}
     QWidget *parameter_widget(QWidget *parent = nullptr);
-    NodeParameterModel* parameter_model() const { return _parameters; }
+    NodeParameterModel* parameter_model() const;
+    bool supports_bypass() const;
+    bool bypassed() const;
+    void set_bound_parameters(QStringList keys);
     void set_admission_limits(std::optional<application::editor_graph::ProcessingAdmissionLimits>);
     QWidget *preview_widget(QWidget *parent = nullptr,bool compact=false);
     const application::editor_graph::ConfiguredProcessingNode* numeric_node() const { return _numeric ? &*_numeric : nullptr; }
@@ -110,6 +115,7 @@ private:
     QString _kind;
     QString _research_caption_key,_source_library;
     QPointer<QWidget> _widget;
+    QPointer<QWidget> _inline_form;
     QPointer<QLabel> _processing_activity;
     bool _activity_measured=false,_activity_active=false;
     double _activity_hz=0;
@@ -123,6 +129,15 @@ private:
     std::function<bool(const application::editor_graph::ConfiguredProcessingNode&)> _numeric_edit;
     QJsonObject _presentation;
     bool _dc_connections_visible=false;
+    struct PortDisplay {
+        std::optional<QtNodes::NodeDataType> type;
+        QString caption;
+    };
+    mutable std::vector<PortDisplay> _input_port_display,_output_port_display;
+    PortDisplay* port_display(QtNodes::PortType,QtNodes::PortIndex) const;
+    void invalidate_port_display();
+    QtNodes::NodeDataType describe_port_type(QtNodes::PortType,QtNodes::PortIndex) const;
+    QString describe_port_caption(QtNodes::PortType,QtNodes::PortIndex) const;
     unsigned visible_numeric_ports(QtNodes::PortType,const application::editor_graph::ConfiguredProcessingNode&) const;
     void update_dc_visibility(bool shown,bool connected);
     void publish_dc_port_visibility(unsigned before,unsigned after,bool shown,bool connected);
@@ -141,9 +156,10 @@ private:
     void append_view_axis_editors(QVBoxLayout*,QWidget*);
     void append_view_axis_editor(QFormLayout*,QWidget*,const char*,const char*,double,int,double);
     QWidget* numeric_parameter_widget(QWidget* parent,bool inline_form=false);
+    void ensure_inline_parameter_form();
     QWidget* selector_parameter_widget(QWidget* parent,QWidget* form);
     QWidget* scalar_parameter_widget(QWidget* parent,QWidget* form,bool inline_form);
-    bool can_add_configured_input() const;
+    std::optional<application::editor_graph::ConfiguredProcessingNode> configured_input_candidate(QString* error=nullptr) const;
     bool add_configured_input();
     bool remove_configured_input(application::editor_graph::PortId);
     void append_stream_menu(QMenu*);
@@ -159,6 +175,7 @@ private:
     void bind_scalar_input_updates(QWidget*,bool);
     void append_scalar_input(QVBoxLayout*,application::editor_graph::PortId,const QJsonObject&,bool);
     void append_scalar_input_action(QVBoxLayout*,bool);
+    void remove_port_side(QtNodes::PortType,unsigned visible);
     void replace_port_side(QtNodes::PortType,const application::editor_graph::ConfiguredProcessingNode&);
     void publish_numeric_change(const std::optional<application::editor_graph::ConfiguredProcessingNode>&,bool);
     bool edit_numeric(application::editor_graph::ConfiguredProcessingNode);

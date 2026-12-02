@@ -5,6 +5,7 @@
 #include <type_traits>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -74,6 +75,30 @@ void numerical_contracts() {
     auto invalid=input;invalid[8]=std::numeric_limits<float>::infinity();const auto old=out;
     check(!transform(db,invalid,3,3,out) && old==out,"entire input validated before writer gets a row");
     c.amin=0;check(!db.prepare(3,3,c) && transform(db,input,3,3,out),"invalid dB preparation preserves old plan");
+}
+void sparse_mel_matches_dense() {
+    MelFixture config;config.n_fft=4096;config.bands=128;
+    constexpr std::size_t bins=2049;
+    MelFilterBank mel,dense;
+    check(mel.prepare(bins,kernel_config(config)) &&
+          dense.prepare_matrix(bins,config.bands,mel.weights()),"Mel dense evaluation oracle");
+    std::array<float,bins> spectrum{};
+    std::array<float,128> actual{},expected{};
+    std::uint32_t bits=0x42c63985u;
+    for(unsigned frame=0;frame<32;++frame){
+        for(auto& sample:spectrum){
+            bits=1664525u*bits+1013904223u;
+            sample=std::ldexp(float(std::int32_t(bits&65535u)-32768),int(bits>>25)-110);
+        }
+        spectrum[0]=-0.f;spectrum[1]=-std::numeric_limits<float>::denorm_min();
+        check(mel.process(spectrum,actual) && dense.process(spectrum,expected),"finite signed Mel spectra");
+        check(std::bit_cast<std::array<std::uint32_t,128>>(actual)==
+              std::bit_cast<std::array<std::uint32_t,128>>(expected),"sparse Mel changes a Float32 result bit");
+    }
+    spectrum.fill(-0.f);
+    check(mel.process(spectrum,actual) && dense.process(spectrum,expected),"signed-zero Mel spectrum");
+    check(std::bit_cast<std::array<std::uint32_t,128>>(actual)==
+          std::bit_cast<std::array<std::uint32_t,128>>(expected),"sparse Mel changes the zero sign");
 }
 void set(ConfiguredProcessingNode& node,std::string_view key,ProcessingParameterValue value) {
     auto& fields=std::get<TransformProcessingParameters>(node.parameters).values;
@@ -232,5 +257,5 @@ void operator delete(void* p) noexcept{std::free(p);}void operator delete[](void
 void operator delete(void* p,std::size_t) noexcept{std::free(p);}void operator delete[](void* p,std::size_t) noexcept{std::free(p);}
 int main(int argc,char** argv) {
     if(argc>1)return std::string_view(argv[1])=="db"?db_fixture(argc,argv):mel_fixture(argc,argv,std::string_view(argv[1])=="graph");
-    numerical_contracts();runtime_contracts();ring_history();scalar_db();std::puts("native Mel/dB kernels, explicit graph stages, coordinates, geometry, ring, scalar, profile, no-allocation PASS");
+    numerical_contracts();sparse_mel_matches_dense();runtime_contracts();ring_history();scalar_db();std::puts("native Mel/dB kernels, explicit graph stages, coordinates, geometry, ring, scalar, profile, no-allocation PASS");
 }

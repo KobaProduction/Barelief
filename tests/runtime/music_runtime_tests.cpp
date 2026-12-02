@@ -126,6 +126,39 @@ void packet_queue(){
     check(queue.push(samples,stamp(108,8,6))==graph_core::frames::Status::would_block,"duplicate stamp rejected");check(allocations==before,"packet queue allocation-free");
     std::printf("PCM packet queue PASS: capacity_samples16 capacity_packets4 owned_heap_bytes%zu, fragment timestamps/overflow/gap/no allocations\n",queue.workspace_bytes());
 }
+graph_core::frames::Stamp pcm_interval(std::uint64_t packet,std::int64_t begin,std::size_t count) {
+    graph_core::frames::Stamp stamp;
+    stamp.sequence=stamp.source_sequence=packet;
+    stamp.producer_epoch=3;stamp.generation=1;
+    stamp.timestamp_ticks=stamp.sample_begin=begin;
+    stamp.sample_count=count;stamp.has_sample_interval=true;
+    return stamp;
+}
+void contiguous_capture_queue() {
+    using CaptureStatus=graph_core::frames::Status;
+    PcmPacketQueue queue;
+    check(queue.prepare(48000,16,2,PcmQueueOverflow::PreserveQueued,PcmQueuePacketization::CoalesceIntervals),
+        "prepare a sample-bounded capture queue");
+    const auto before=allocations;
+    const std::array<float,16> prefix{0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};
+    for(std::size_t i=0;i<prefix.size();i+=2)
+        check(queue.push(std::span(prefix).subspan(i,2),pcm_interval(i/2+1,std::int64_t(i),2))==CaptureStatus::ok,
+            "contiguous short callbacks fit the sample budget despite having only two descriptors");
+    check(queue.stats().queued_samples==16 && queue.stats().queued_packets==1,"combine contiguous capture intervals");
+    const std::array<float,2> later{18,19};
+    check(queue.push(later,pcm_interval(9,16,2))==CaptureStatus::exhausted,"explicit overflow at the sample limit");
+    std::array<float,16> result{};std::size_t count=0;graph_core::frames::Stamp stamp;
+    check(queue.pop(std::span(result).first(6),count,stamp)==CaptureStatus::ok && count==6 && stamp.sample_begin==0 &&
+        stamp.discontinuity && stamp.source_sequence==1 && std::equal(result.begin(),result.begin()+6,prefix.begin()),
+        "first fragment retains the source sequence and exact samples");
+    check(queue.push(later,pcm_interval(10,18,2))==CaptureStatus::ok && queue.stats().queued_packets==2,
+        "overflow marks a separate interval after the owned prefix");
+    check(queue.pop(result,count,stamp)==CaptureStatus::ok && count==10 && stamp.sample_begin==6 && !stamp.discontinuity &&
+        std::equal(result.begin(),result.begin()+10,prefix.begin()+6),"prior owned samples remain unchanged and ordered");
+    check(queue.pop(result,count,stamp)==CaptureStatus::ok && count==2 && stamp.sample_begin==18 && stamp.discontinuity &&
+        stamp.source_sequence==10 && std::equal(later.begin(),later.end(),result.begin()),"the gap belongs to the first new sample");
+    check(queue.stats().dropped_samples==2 && allocations==before,"bounded audio loss without processing allocations");
+}
 void retained_feature_geometry(Running& whole){
     for(std::int64_t at=32768;at<16*32768;at+=1024)whole.feed(at,1024);
     check(whole.filled(9)==400 && whole.filled(12)==400,"typed History capacity400 retains bounded rows");
@@ -417,4 +450,4 @@ void* operator new(std::size_t n){++allocations;if(auto* p=std::malloc(n?n:1))re
 void* operator new[](std::size_t n){return ::operator new(n);}
 void operator delete(void* p) noexcept{std::free(p);}void operator delete[](void* p) noexcept{std::free(p);}
 void operator delete(void* p,std::size_t) noexcept{std::free(p);}void operator delete[](void* p,std::size_t) noexcept{std::free(p);}
-int main(){packet_queue();partition_and_cadence();declared_spectral_window();complex_frequency_binding();independent_view_inputs();flux_boundaries();salience_grid_and_units();salience_endpoint_policy();new_projection_contracts();calibrated_magnitude_admission();normalizer_magnitude_admission();broadband_quantity_admission();disconnected_product_after_clear();}
+int main(){packet_queue();contiguous_capture_queue();partition_and_cadence();declared_spectral_window();complex_frequency_binding();independent_view_inputs();flux_boundaries();salience_grid_and_units();salience_endpoint_policy();new_projection_contracts();calibrated_magnitude_admission();normalizer_magnitude_admission();broadband_quantity_admission();disconnected_product_after_clear();}

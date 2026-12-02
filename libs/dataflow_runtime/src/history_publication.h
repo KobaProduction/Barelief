@@ -14,5 +14,6 @@ HistoryPublication capture_history_publication(const PlanNode&,State&,PortId,con
     const DataFrameView&,HistoryPublication,DeliveryStamp,std::uint64_t) noexcept;
 Status commit_history_publication(const PlanNode&,State&,PortId,HistoryPublication&,std::string_view,std::span<const PlaneLayout>,bool advance_version=true) noexcept;
 Status query_history_publication(std::span<const PlanNode>,std::span<const State>,std::size_t,PortId,
-    DataFrameView&,std::uint64_t*,std::uint64_t*) noexcept;
+    DataFrameView&,std::uint64_t*,std::uint64_t*,graph_core::frames::HistoryStorageRevision* =nullptr) noexcept;
+graph_core::frames::HistoryStorageRevision direct_history_storage(const PlanNode&,PortId,std::uint64_t) noexcept;
 }

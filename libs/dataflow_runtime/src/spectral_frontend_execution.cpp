@@ -3,6 +3,7 @@
 #include "preparation_support.h"
 #include <domain/music/contracts.h>
 #include <domain/signal/contracts.h>
+#include <signal_contracts/native_float_rows.h>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -42,6 +43,7 @@ ElementIndex element(Rank rank,std::size_t row,std::size_t column) noexcept {
 }
 bool read_row(const void* user,std::size_t row,std::span<float> values) noexcept {
     const auto& source=*static_cast<const NumericView*>(user);
+    if(try_read_native_float32_row(source,row,values))return true;
     for(std::size_t column=0;column<values.size();++column){
         const auto status=load_element(source,element(source.contract->shape.rank,row,column),values[column]);
         if(status!=Status::ok)return false;
@@ -60,6 +62,7 @@ bool read_linear_u8_power(const void* user,std::size_t row,std::span<float> valu
 }
 bool write_row(void* user,std::size_t row,std::span<const float> values) noexcept {
     auto& destination=*static_cast<MutableNumericView*>(user);
+    if(try_write_native_float32_row(destination,row,values))return true;
     for(std::size_t column=0;column<values.size();++column){
         const auto status=store_element(destination,element(destination.contract->shape.rank,row,column),values[column]);
         if(status!=Status::ok)return false;

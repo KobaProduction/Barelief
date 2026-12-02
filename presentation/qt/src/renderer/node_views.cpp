@@ -22,6 +22,7 @@
 #include <core_app/scheme_editor/editor_widget.h>
 #include <QLabel>
 #include <QLayout>
+#include <DockAreaWidget.h>
 #include <barelief/numeric_metrics_view.h>
 
 Q_DECLARE_LOGGING_CATEGORY(core_app_window)
@@ -92,7 +93,8 @@ QString MainWindow::install_new_node_view(NodeView view,const QString& key,const
     _node_views[key] = view;
     initialize_node_view_surface(dock, key);
     if (existing) {
-        set_graph_exposed(key, dock, dock->property("renderExposed").toBool());
+        panel->set_render_visible(graph_subscription_exposed(key));
+        schedule_workspace_reconciliation();
         return key;
     }
     place_new_node_view(dock, key, view.device, view.graph, view.node, kind, open, preferences);
@@ -148,8 +150,11 @@ GraphPanel *MainWindow::create_node_view_panel(NodeView& view,const QString& key
     view.chart->set_auto_gain(true, 1, -1);
     const auto descriptor = presentation::plot_descriptor_from_preferences(
         preferences, numeric_editor::plot_descriptor_for_kind(kind));
+    const auto settledExposure=[dock=QPointer<WorkspaceDock>(view.dock)] {
+        return settled_graph_exposure(dock.data());
+    };
     auto *panel = new GraphPanel(key, view.chart, preferences, view.dock, nullptr,
-                                 presentation::plot_capabilities(descriptor));
+                                 presentation::plot_capabilities(descriptor),settledExposure);
     panel->set_render_fps(_render_fps);
     view.chart->set_render_fps(_render_fps);
     return panel;
@@ -177,9 +182,8 @@ void MainWindow::on_node_renderer_changed(GraphPanel *panel,const QString& key) 
             _application.state().file_configs.ui.graph_rendering,
             _application.state().file_configs.ui.graph_views.value(key).toObject()));
     }
-    refresh_vector_delivery_queues();
-    _numeric_render_dirty = true;
-    render_numeric_views();
+    schedule_workspace_reconciliation();
+    request_view_render(key);
 }
 
 void MainWindow::update_node_view_preferences(const QString& key,const QJsonObject& updates) {
@@ -191,7 +195,7 @@ void MainWindow::update_node_view_preferences(const QString& key,const QJsonObje
     _application.state().file_configs.ui.graph_views[key] = preferences;
     // Camera navigation is retained in memory and persisted with Save/close.
     if(updates.size()==1 && updates.contains("camera"))return;
-    _numeric_render_dirty = true;
+    request_view_render(key);
     _workspace_save_timer.start();
 }
 
@@ -206,15 +210,9 @@ void MainWindow::initialize_node_view_surface(WorkspaceDock *dock,const QString&
 
 void MainWindow::place_new_node_view(WorkspaceDock *dock,const QString& key,const QString& device,
     const QString& graph,int node,const QString& kind,bool open,QJsonObject preferences) {
-    set_graph_exposed(key, dock, false);
-    connect(dock, &WorkspaceDock::visibilityChanged, this, [this, key, dock](bool visible) {
-        set_graph_exposed(key, dock, visible);
-        refresh_subscriptions();
-    });
-    if (auto *anchor = _panels.value("spectrogram"); anchor && in_editor_window(anchor))
-        tabifyDockWidget(anchor, dock);
-    else
-        placeDock(dock, _panels.value("dataFlow"), Qt::TopDockWidgetArea);
+    update_graph_exposure(dock, false);
+    connect(dock, &WorkspaceDock::visibilityChanged, this, &MainWindow::schedule_workspace_reconciliation);
+    place_graph_tab(dock);
     const auto selected_graph = _view_draft ? QString::fromStdString(_view_draft->graph_id) : _application.graph_id();
     dock->toggleView(device == _application.device_id() && graph == selected_graph &&
                      preferences.value("open").toBool(open));
@@ -226,15 +224,12 @@ void MainWindow::place_new_node_view(WorkspaceDock *dock,const QString& key,cons
     _application.state().file_configs.ui.graph_views[key] = preferences;
     connect(dock, &WorkspaceDock::viewToggled, this,
             [this, key](bool) { record_node_view_visibility(key); });
-    dock->installEventFilter(this);
 }
 
 void MainWindow::record_node_view_visibility(const QString& key) {
     if (_restoring_layout) return;
-    auto preferences = _application.state().file_configs.ui.graph_views[key].toObject();
-    preferences["open"] = !_node_views[key].dock->isClosed();
-    _application.state().file_configs.ui.graph_views[key] = preferences;
-    refresh_subscriptions();
+    project_node_open(key,!_node_views[key].dock->isClosed());
+    schedule_workspace_reconciliation();
     _workspace_save_timer.start();
 }
 
@@ -285,20 +280,21 @@ void MainWindow::sync_node_view_graphs(const application::editor_graph::NumericP
     rebuild_node_view_bindings(graph,runtime_graph,applied);
     complete_node_view_sync(previous);
 }
-void MainWindow::sync_node_views(const QJsonObject& document) {
+void MainWindow::sync_node_views() {
+    BARELIEF_PROFILE_FUNCTION();
     const auto& applied=_application.applied_numeric_graph();
     if(_view_draft && _view_draft_device!=_application.device_id())_view_draft.reset();
-    if(document.isEmpty() && !applied && !_view_draft){retire_node_view_session();return;}
-    if(!applied && !_view_draft)return;
+    if(!applied && !_view_draft){retire_node_view_session();return;}
     const application::editor_graph::NumericProcessingGraph empty;
     const auto& runtime_graph=applied?*applied:empty;
-    update_view_draft();
+    if(!_restoring_preset)update_view_draft();
     const auto& graph=_view_draft?*_view_draft:runtime_graph;
     sync_node_view_graphs(graph,runtime_graph,bool(applied));
 }
 
 void MainWindow::rebuild_node_view_bindings(const application::editor_graph::NumericProcessingGraph& graph,
     const application::editor_graph::NumericProcessingGraph& runtime_graph,bool runtime_available) {
+    BARELIEF_PROFILE_FUNCTION();
     QSet<QString> used;
     QMap<QString, NumericBinding> bindings;
     bind_primary_node_views(graph, runtime_graph, runtime_available, used, bindings);
@@ -313,9 +309,10 @@ void MainWindow::rebuild_node_view_bindings(const application::editor_graph::Num
 
 void MainWindow::complete_node_view_sync(const QMap<int,QString>& previous) {
     refresh_graph_navigation(previous);
+    if(_restoring_preset)return;
     apply_surface_settings();
-    refresh_subscriptions();
-    render_numeric_views();
+    _numeric_render_dirty=true;
+    schedule_workspace_reconciliation();
 }
 void MainWindow::retire_node_view_session() {
     reset_numeric_view_endpoints();
@@ -327,7 +324,7 @@ void MainWindow::retire_node_view_session() {
     _view_axis_bindings.clear();
     _active_node_views.clear();
     refresh_graph_navigation(previous);
-    refresh_subscriptions();
+    schedule_workspace_reconciliation();
 }
 void MainWindow::release_node_view_bindings() {
     for (const auto& binding : std::as_const(_numeric_bindings)) _numeric_views.unbind(binding.endpoint, binding.plane);
@@ -340,7 +337,7 @@ void MainWindow::update_view_draft() {
     auto *editor = data_flow_editor();
     if (!editor) return;
     application::editor_graph::NumericProcessingGraph current;
-    if (editor->numeric_draft(current)) _view_draft = std::move(current);
+    if (editor->numeric_view_draft(current)) _view_draft = std::move(current);
 }
 
 bool MainWindow::admits_view_binding(const NumericBinding& binding,const application::editor_graph::ProcessingPort& shown,
@@ -375,12 +372,12 @@ void MainWindow::bind_primary_node_view(const application::editor_graph::Configu
     const application::editor_graph::NumericProcessingGraph& graph,const application::editor_graph::NumericProcessingGraph& runtime_graph,
     bool runtime_available,const QMap<QString,QString>& fixed_views,
     QSet<QString>& used,QMap<QString,NumericBinding>& bindings) {
-    const QString kind = QString::fromStdString(node.kind);
-    application::editor_graph::ResolvedProcessingNode resolved;
-    if (!application::editor_graph::resolve_processing_node(node,numeric_editor::limits(),resolved)) return;
     const auto node_kind = application::editor_graph::node_kind(node.kind);
-    if (resolved.role != application::editor_graph::NodeRole::Sink || !node_kind ||
-        !application::editor_graph::is_view(*node_kind) || node.inputs.empty()) return;
+    if (!node_kind || !application::editor_graph::is_view(*node_kind) || node.inputs.empty()) return;
+    application::editor_graph::ResolvedProcessingNode resolved;
+    if (!application::editor_graph::resolve_processing_node(node,numeric_editor::limits(),resolved) ||
+        resolved.role != application::editor_graph::NodeRole::Sink) return;
+    const QString kind = QString::fromStdString(node.kind);
     QString key = fixed_views.value(kind);
     if (key.isEmpty() || used.contains(key))
         key = ensure_node_view(node.id,kind,_application.device_id(),
@@ -586,6 +583,7 @@ void MainWindow::sync_metric_bindings(const application::editor_graph::NumericPr
 
 void MainWindow::clear_unbound_view_targets(const QSet<QString>& targets,
     const QMap<QString,NumericBinding>& bindings) {
+    BARELIEF_PROFILE_FUNCTION();
     for (const auto& key : targets) {
         if (bindings.contains(key) || _metric_bindings.contains(key)) continue;
         clear_unbound_view_target(key);
@@ -667,6 +665,7 @@ void MainWindow::apply_view_axis(const QString& key,const ViewAxisBinding& axis)
 MainWindow::ViewAxisBinding MainWindow::view_axis_settings(const NumericBinding& binding,
     const application::editor_graph::ConfiguredProcessingNode& node) const {
     ViewAxisBinding axis;
+    axis.data_endpoint=binding.endpoint;
     axis.piano=node.kind=="PianoView";
     const auto options=view_axis_options(_application.state().data_flow_graph.get(),binding.endpoint,node.kind);
     axis.fallback=axis.piano?options.value("first_midi").toDouble(21):options.value("bin_hz").toDouble(0);
@@ -677,15 +676,18 @@ MainWindow::ViewAxisBinding MainWindow::view_axis_settings(const NumericBinding&
 }
 void MainWindow::configure_view_axis(const QString& key,const NumericBinding& binding,
     const application::editor_graph::ConfiguredProcessingNode& node,
-    const application::editor_graph::NumericProcessingGraph& runtime_graph,bool applied) {
+    const application::editor_graph::NumericProcessingGraph& runtime_graph,bool applied,
+    const QMap<QString,ViewAxisBinding>& previous_axes) {
     if(node.kind!="PianoView" && !audio_frequency_view(node.kind)){apply_view_axis(key,{});return;}
     auto axis=view_axis_settings(binding,node);
     const pipeline::EndpointIdentity endpoint{binding.endpoint.graph_id,node.id,pipeline::PortDirection::Input,
         axis.piano?application::editor_graph::note_first_input:application::editor_graph::frequency_step_input};
     if(applied && connected_axis(runtime_graph,endpoint)) {
         axis.endpoint=endpoint;
-        const auto previous=_view_axis_bindings.constFind(key);
-        if(previous!=_view_axis_bindings.cend() && previous->endpoint==endpoint)axis.observed=previous->observed;
+        const auto previous=std::find_if(previous_axes.cbegin(),previous_axes.cend(),[&](const auto& candidate){
+            return candidate.endpoint==endpoint && candidate.data_endpoint==axis.data_endpoint && candidate.piano==axis.piano;
+        });
+        if(previous!=previous_axes.cend())axis.observed=previous->observed;
         _view_axis_bindings.insert(key,axis);
     }
     apply_view_axis(key,axis);
@@ -693,7 +695,6 @@ void MainWindow::configure_view_axis(const QString& key,const NumericBinding& bi
 
 void MainWindow::update_view_axis_frame(const QString& key,ViewAxisBinding& axis,
     const pipeline::DeliveredNumericFrame& frame) {
-    if(!graph_subscription_exposed(key))return;
     const auto value=axis_frame_value(frame);
     const bool valid=value && std::isfinite(*value) && *value>=0 &&
         (axis.piano?*value<=127 && std::floor(*value)==*value:*value<=UINT32_MAX);
@@ -701,10 +702,10 @@ void MainWindow::update_view_axis_frame(const QString& key,ViewAxisBinding& axis
     if(axis.observed==observed)return;
     axis.observed=observed;
     apply_view_axis(key,axis);
-    request_numeric_render(_numeric_bindings.value(key).endpoint);
+    if(graph_subscription_exposed(key))request_numeric_render(axis.data_endpoint);
 }
 bool MainWindow::consume_view_axis_frame(const pipeline::DeliveredNumericFrame& frame) {
-    if(!frame.context)return false;
+    if(!frame.context || _view_axis_delivery!=frame.delivery)return false;
     bool handled=false;
     for(auto it=_view_axis_bindings.begin();it!=_view_axis_bindings.end();++it) {
         if(it->endpoint!=frame.context->endpoint)continue;
@@ -723,7 +724,7 @@ void MainWindow::refresh_view_axis_options() {
             return candidate.id==it->endpoint.node;
         });
         if(node==graph->nodes.end() || (node->kind!="PianoView" && !audio_frequency_view(node->kind)))continue;
-        configure_view_axis(it.key(),*it,*node,*graph,true);
+        configure_view_axis(it.key(),*it,*node,*graph,true,_view_axis_bindings);
         if(graph_subscription_exposed(it.key()))request_numeric_render(it->endpoint);
     }
 }
@@ -751,7 +752,7 @@ void MainWindow::configure_numeric_panel(GraphPanel *panel,const QString& key,co
 
 void MainWindow::configure_numeric_binding(const QString& key,const NumericBinding& binding,
     const application::editor_graph::NumericProcessingGraph& graph,const application::editor_graph::NumericProcessingGraph& runtime_graph,
-    bool runtime_available) {
+    bool runtime_available,const QMap<QString,ViewAxisBinding>& previous_axes) {
     _numeric_views.bind(binding.endpoint,binding.plane);
     auto *dock = _node_views.contains(key) ? _node_views[key].dock : _panels.value(key);
     if (dock) dock->setProperty("numericEndpoint",QVariantMap{
@@ -767,8 +768,8 @@ void MainWindow::configure_numeric_binding(const QString& key,const NumericBindi
         return candidate.id == binding.endpoint.node;
     });
     if (node == graph.nodes.end()) return;
-    configure_view_axis(key,binding,*node,runtime_graph,applied);
     configure_numeric_panel(panel,key,binding,*node);
+    configure_view_axis(key,binding,*node,runtime_graph,applied,previous_axes);
 }
 
 void MainWindow::sync_numeric_bindings(const application::editor_graph::NumericProcessingGraph& graph,
@@ -781,13 +782,17 @@ void MainWindow::sync_numeric_bindings(const application::editor_graph::NumericP
         if (!has_metric_binding(old,_metric_bindings) && !retained)
             _numeric_views.unbind(old.endpoint,old.plane);
     }
-    _view_axis_bindings.clear();
+    auto previous_axes=std::exchange(_view_axis_bindings,{});
+    const auto accepted=_application.accepted_delivery();
+    if(std::exchange(_view_axis_delivery,accepted)!=accepted)previous_axes.clear();
     _numeric_bindings = std::move(bindings);
     for (auto it = _numeric_bindings.cbegin(); it != _numeric_bindings.cend(); ++it)
-        configure_numeric_binding(it.key(),it.value(),graph,runtime_graph,runtime_available);
+        configure_numeric_binding(it.key(),it.value(),graph,runtime_graph,runtime_available,previous_axes);
 }
 
 void MainWindow::clear_node_views() {
+    _view_axis_bindings.clear();
+    _view_axis_delivery.reset();
     _numeric_changed_endpoints.clear();
     _vector_delivery_queues.clear();
     _numeric_views.clear();
@@ -808,8 +813,6 @@ void MainWindow::refresh_vector_delivery_queues() {
             append_vector_delivery_queue(prepared,it.key(),it.value(),capacity);
     _vector_delivery_queues = std::move(prepared);
     _vector_delivery_device = _application.device_id();
-    for (const auto& queue : _vector_delivery_queues)
-        if (queue.count) _numeric_render_dirty = true;
 }
 std::vector<pipeline::EndpointIdentity> MainWindow::selected_vector_endpoints() const {
     std::vector<pipeline::EndpointIdentity> selected;
@@ -848,8 +851,7 @@ void MainWindow::append_vector_delivery_queue(std::vector<VectorDeliveryQueue>& 
     if (binding.device != _application.device_id()) return;
     auto *dock = _node_views.contains(key) ? _node_views[key].dock : _panels.value(key);
     auto *panel = dock ? qobject_cast<GraphPanel *>(dock->widget()) : nullptr;
-    if (!panel || !panel->active_chart() || dock->isHidden() ||
-        !dock->property("renderExposed").toBool()) return;
+    if (!panel || !panel->active_chart() || !graph_subscription_exposed(key)) return;
     if (std::any_of(prepared.begin(),prepared.end(),[&](const auto& queue) {
         return queue.endpoint == binding.endpoint;
     })) return;
@@ -926,16 +928,30 @@ void MainWindow::request_numeric_render(const pipeline::EndpointIdentity& endpoi
     // Individual views retain their configured publication cadence.
     QMetaObject::invokeMethod(this,[this]{
         _numeric_render_queued=false;
-        if(_restoring_preset)return;
-        const bool all=_numeric_render_dirty;
-        _numeric_render_dirty=false;render_numeric_views(true,!all);
+        flush_numeric_render();
     },Qt::QueuedConnection);
+}
+void MainWindow::request_view_render(const QString& key) {
+    const auto binding=_numeric_bindings.constFind(key);
+    if(binding!=_numeric_bindings.cend())request_numeric_render(binding->endpoint);
+    const auto metrics=_metric_bindings.constFind(key);
+    if(metrics!=_metric_bindings.cend())
+        for(const auto& input:*metrics)request_numeric_render(input.endpoint);
+}
+void MainWindow::flush_numeric_render() {
+    if(_restoring_preset)return;
+    const bool all=std::exchange(_numeric_render_dirty,false);
+    if(all || !_numeric_changed_endpoints.empty())render_numeric_views(!all);
 }
 void MainWindow::consume_numeric_history(const pipeline::DeliveredNumericHistoryRow& row) {
     core::perf::Scope profile(core::perf::Stage::NumericHistoryReceive);
-    // The host coalesces owning queries off GUI. A changed History must not
-    // refresh every scalar metric or a different graph's history as well.
-    if(row.compact.context)_application.client().request_numeric_snapshot(row.compact.context->endpoint);
+    // Only an invalidated workspace binding needs an owning snapshot. Other
+    // subscribers, such as comparison plots, may draw the row directly.
+    if(_numeric_views.accept(row)!=pipeline::SessionStatus::would_block)return;
+    const auto& endpoint=row.compact.context->endpoint;
+    if(pipeline::can_refresh_history_preview(row))
+        _application.client().request_numeric_preview_snapshot(endpoint);
+    else _application.client().request_numeric_snapshot(endpoint);
 }
 void MainWindow::consume_numeric_history_snapshot(const pipeline::DeliveredNumericFrame& frame,quint64 ordinal,quint64 filled_count) {
     core::perf::Scope profile(core::perf::Stage::NumericSnapshotReceive);
@@ -947,19 +963,13 @@ void MainWindow::consume_numeric_history_snapshot(const pipeline::DeliveredNumer
     // cadence; a second GUI timer wait only adds latency to this response.
     if(frame.context)request_numeric_render(frame.context->endpoint);
 }
-void MainWindow::render_numeric_views(bool consumeQueuedFrames,bool changedOnly) {
+void MainWindow::render_numeric_views(bool changed_only) {
     core::perf::Scope profile(core::perf::Stage::NumericRenderViews);
-    if (_restoring_preset) return;
     auto changed = std::move(_numeric_changed_endpoints);
     _numeric_changed_endpoints.clear();
-    if (consumeQueuedFrames) consume_queued_vector_frames(changed);
-    prepare_numeric_render();
-    render_bound_views(changed,changedOnly);
-    render_metric_views(changed,changedOnly);
-}
-void MainWindow::prepare_numeric_render() {
-    for (const auto& queue : _vector_delivery_queues)
-        if (queue.count) _numeric_render_dirty = true;
+    consume_queued_vector_frames(changed);
+    render_bound_views(changed,changed_only);
+    render_metric_views(changed,changed_only);
 }
 void MainWindow::consume_queued_vector_frames(std::vector<pipeline::EndpointIdentity>& changed) {
     for (auto& queue : _vector_delivery_queues) {
@@ -988,7 +998,7 @@ void MainWindow::render_bound_views(const std::vector<pipeline::EndpointIdentity
         auto *dock = _node_views.contains(it.key()) ? _node_views[it.key()].dock : _panels.value(it.key());
         auto *panel = dock ? qobject_cast<GraphPanel *>(dock->widget()) : nullptr;
         if (!panel) continue;
-        auto target = panel->render_target(!dock->isHidden() && dock->property("renderExposed").toBool());
+        auto target = panel->render_target(graph_subscription_exposed(it.key()));
         _numeric_views.render(it->endpoint,it->plane,target);
     }
 }
@@ -1002,7 +1012,7 @@ void MainWindow::render_metric_view(const QString& key,const QList<NumericBindin
         auto *dock = _node_views.contains(key) ? _node_views[key].dock : _panels.value(key);
         auto *panel = dock ? qobject_cast<GraphPanel *>(dock->widget()) : nullptr;
         if (!panel || !panel->metrics_view()) return;
-        auto target = panel->render_target(!dock->isHidden() && dock->property("renderExposed").toBool());
+    auto target = panel->render_target(graph_subscription_exposed(key));
         for (const auto& binding : bindings) {
             if (binding.device != _application.device_id()) continue;
             if (changed_only && std::find(changed.begin(),changed.end(),binding.endpoint) == changed.end()) continue;
@@ -1019,7 +1029,7 @@ void MainWindow::select_numeric_plane(const QString& key,std::size_t plane) {
     _numeric_views.bind(found->endpoint,plane);
     auto preferences=_application.state().file_configs.ui.graph_views[key].toObject();
     preferences["plane"]=int(plane);_application.state().file_configs.ui.graph_views[key]=preferences;
-    render_numeric_views();_workspace_save_timer.start();
+    request_numeric_render(found->endpoint);_workspace_save_timer.start();
 }
 void MainWindow::set_display_refresh_rate_provider(std::function<double(QScreen*)> provider) {
     _display_refresh_rate_provider=std::move(provider);
@@ -1112,8 +1122,11 @@ void MainWindow::update_graph_surface_settings() {
         auto *panel = qobject_cast<GraphPanel *>(dock->widget());
         auto *surface = panel ? panel->active_spectrogram() : nullptr;
         if (!surface || surface == _spectrogram_view) continue;
+        const auto key=dock->property("graphViewKey").toString();
+        const auto view=_node_views.constFind(key);
+        if(view!=_node_views.cend() && view->spectrogram==surface)continue;
         surface->set_surface_settings(SurfaceSettings::effective(
-            ui.graph_rendering,ui.graph_views.value(dock->property("graphViewKey").toString()).toObject()));
+            ui.graph_rendering,ui.graph_views.value(key).toObject()));
     }
 }
 

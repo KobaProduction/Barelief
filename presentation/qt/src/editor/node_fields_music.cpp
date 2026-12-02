@@ -10,8 +10,8 @@ QString note_caption(int midi,double a4) {
     return QStringLiteral("%1 (%2%3, %4 Hz)").arg(midi).arg(names[(midi%12+12)%12]).arg(midi/12-1).arg(application::display_analysis::note_frequency_hz(midi,a4),0,'f',2);
 }
 }
-void NodeParameterModel::appendReadout(QString label,QString key,std::function<QString()> read,bool primary) {
-    auto field=makeField(std::move(label),std::move(key),Editor::Caption);field.primary=primary;
+void NodeParameterModel::appendReadout(QString label,QString key,std::function<QString()> read) {
+    auto field=makeField(std::move(label),std::move(key),Editor::Caption);
     field.read=[read=std::move(read)]()->Value{return read();};_fields.push_back(std::move(field));
 }
 QString NodeParameterModel::musicRowLayout() const {
@@ -45,11 +45,11 @@ void NodeParameterModel::append_coefficient_summary() {
     if(_node.kind!="ArrayFill")return;
     std::size_t count=0;
     if(application::editor_graph::array_generator_values(_node,{},count)==application::editor_numeric::Status::ok && count)
-        appendReadout("Array coefficients","coefficientSummary",[this]{std::size_t count=0;application::editor_graph::array_generator_values(_node,{},count);return ui::text("Explicit coefficients: %1").arg(count);},true);
+        appendReadout("Array coefficients","coefficientSummary",[this]{std::size_t count=0;application::editor_graph::array_generator_values(_node,{},count);return ui::text("Explicit coefficients: %1").arg(count);});
 }
 void NodeParameterModel::append_music_fields() {
-    if(_node.kind=="MusicalSpectrogram" || _node.kind=="BroadbandRow" || _node.kind=="NoteSpectrum")appendReadout("Row layout","rowLayoutReadout",[this]{return musicRowLayout();},true);
-    if(_node.kind=="NoteSalience")appendReadout("Note grid","noteGridReadout",[this]{return noteGridDescription();},true);
+    if(_node.kind=="MusicalSpectrogram" || _node.kind=="BroadbandRow" || _node.kind=="NoteSpectrum")appendReadout("Row layout","rowLayoutReadout",[this]{return musicRowLayout();});
+    if(_node.kind=="NoteSalience")appendReadout("Note grid","noteGridReadout",[this]{return noteGridDescription();});
     append_coefficient_summary();
     if(_node.kind=="FrequencyNormalizer")appendReadout("Frequency profile","frequencyProfileStatus",[this]{return frequencyProfileStatus();});
 }

@@ -17,6 +17,7 @@
 #include <QAbstractButton>
 #include <QPushButton>
 #include <QSettings>
+#include <QScopedValueRollback>
 #include <core_app/workspace/workspace_window.h>
 #include <core_app/workspace/ui_command_registry.h>
 #include "../support/shipped_examples_probe.h"
@@ -144,7 +145,8 @@ static void report_overwrite_wait(const QString& expectedTarget) {
     std::fprintf(stderr,"overwrite wait: modal=%s object=%s target=%s\n",modal?modal->metaObject()->className():"none",modal?qPrintable(modal->objectName()):"",qPrintable(expectedTarget));
 }
 
-static bool respond_to_overwrite(bool accept,const std::function<void()>& save,const QString& expectedTarget={}) {
+static bool respond_to_overwrite(bool accept,const std::function<void()>& save,const QString& expectedTarget={},
+                                 const std::function<void()>& on_modal={}) {
     QTimer timer;timer.setInterval(5);bool seen=false,defaults=false;
     QElapsedTimer elapsed;elapsed.start();bool reported=false;
     QObject::connect(&timer,&QTimer::timeout,&timer,[&]{
@@ -152,6 +154,7 @@ static bool respond_to_overwrite(bool accept,const std::function<void()>& save,c
             seen=true;defaults=dialog->defaultButton()==dialog->button(QMessageBox::Cancel) && dialog->escapeButton()==dialog->button(QMessageBox::Cancel) && dialog->icon()==QMessageBox::Warning && dialog->testOption(QMessageBox::Option::DontUseNativeDialog) && (expectedTarget.isEmpty() || dialog->text().contains(expectedTarget));timer.stop();
             auto* button=dialog->button(QMessageBox::Cancel);
             if(accept)for(const auto buttons=dialog->buttons();auto* candidate:buttons)if(dialog->buttonRole(candidate)==QMessageBox::AcceptRole)button=candidate;
+            if(on_modal)on_modal();
             button->click();return;
         }
         if(!reported && elapsed.elapsed()>1000){
@@ -1460,6 +1463,10 @@ static int scenario_builtin_labels(const QString& path) {
     MainWindow* window=nullptr;
     for(const auto widgets=QApplication::topLevelWidgets();auto* item:widgets)if(auto* found=qobject_cast<MainWindow*>(item))window=found;
     CHECK(window);auto* editor=window->findChild<SchemeEditorWidget*>();CHECK(editor);
+    window->setAttribute(Qt::WA_ShowWithoutActivating);
+    window->setWindowFlag(Qt::WindowDoesNotAcceptFocus);
+    window->show();
+    CHECK(wait_until([&]{return !editor->initial_layout_pending();}));
     auto* model=dynamic_cast<NumericEditorGraphModel*>(app._ctx.data_flow_graph.get());CHECK(model);
     return builtin_label_batch(app,model,editor,path);
 }
@@ -2144,9 +2151,19 @@ auto* diagnosticEditor=diagnosticWindow->findChild<SchemeEditorWidget*>();CHECK(
         CHECK(!diagnosticWindow->findChild<QLabel*>("savedPipelineWarning") && !diagnosticWindow->findChild<QLabel*>("graphApplyStatus"));
         diagnosticWindow->statusBar()->clearMessage();
         CHECK(!warning->isHidden() && !warning->toolTip().isEmpty());
+        const auto source_warning=app.presenter().file_protection_warning();
         app.save_configuration_as(next);
         CHECK(!QFile::exists(next) && read(path)==rejected);
-        CHECK(diagnosticWindow->findChild<QLabel*>("configurationSaveStatus")->property("saveState").toInt()==int(MainWindow::ConfigurationSaveState::LoadError));
+        auto* save_status=diagnosticWindow->findChild<QLabel*>("configurationSaveStatus");
+        CHECK(save_status && save_status->property("saveState").toInt()==int(MainWindow::ConfigurationSaveState::LoadError));
+        const auto failed_save=save_status->toolTip();
+        CHECK(failed_save.startsWith(QFileInfo(next).absoluteFilePath()+"\n") && !failed_save.contains(source_warning));
+        CHECK(!source_warning.isEmpty() && warning->toolTip().contains(source_warning));
+        {
+            const QScopedValueRollback autosave(app._ctx.file_configs.ui.autosave_enabled,false);
+            emit diagnosticWindow->settings_change_requested({ui::SettingsChangeScope::SessionWorkspace,false});
+            CHECK(save_status->toolTip()==failed_save);
+        }
         return rejected_example_recovery(path,next,app,rejected,diagnosticWindow,saveAction,diagnosticEditor);
 }
 
@@ -2346,6 +2363,34 @@ static int check_startup_saved_layout(const QByteArray& bytes) {
     CHECK(exact_policy(*applied));
     return 0;
 }
+static int cancel_save_as_preserves_new_apply(CoreApplication& app,MainWindow* window,SchemeEditorWidget* editor,
+    const QString& source,const QString& target,application::editor_graph::NumericProcessingGraph draft) {
+    const QByteArray protected_bytes="{\"schema_version\":100}";
+    QFile destination(target);
+    CHECK(destination.open(QIODevice::WriteOnly));
+    CHECK(destination.write(protected_bytes)==protected_bytes.size());
+    destination.close();
+    auto& presenter=app.presenter();
+    const auto revision=presenter.client().snapshot().graph_revision;
+    const auto source_before=read(source);
+    bool applied=false;
+    const auto during_modal=[&]{
+        draft.nodes.front().enabled=false;
+        if(!editor->load_numeric_draft(draft))return;
+        if(!presenter.apply_pipeline_graph({}))return;
+        applied=wait_until([&]{return !presenter.graph_request_pending() && presenter.client().snapshot().graph_revision>revision;});
+    };
+    CHECK(respond_to_overwrite(false,[&]{app.save_configuration_as(target);},target,during_modal));
+    CHECK(applied);
+    CHECK(wait_for_saved(window));
+    CHECK(read(target)==protected_bytes && read(source)!=source_before);
+    desktop::NumericProjectDocument saved;
+    CHECK(desktop::read_numeric_project(read(source),saved));
+    std::optional<application::editor_graph::NumericProcessingGraph> active;
+    CHECK(desktop::read_numeric_applied(saved,active));
+    CHECK(active && active->nodes.size()==1 && !active->nodes.front().enabled);
+    return 0;
+}
 
 static bool wait_for_startup_apply(GuiPresenter& presenter) {
     std::optional<bool> accepted;
@@ -2372,7 +2417,7 @@ static int default_restored_state(auto& path,auto& next,auto& document,auto& gra
     const auto& active=app.presenter().applied_numeric_graph();
     CHECK(active.has_value());
     CHECK(exact_policy(*active));
-    const auto startup_revision=app.presenter().client().snapshot().graph_revision;
+    auto startup_revision=app.presenter().client().snapshot().graph_revision;
     CHECK(wait_for_saved(window));
     if(const auto failure=check_startup_saved_layout(read(path));failure)return failure;
 
@@ -2381,6 +2426,8 @@ static int default_restored_state(auto& path,auto& next,auto& document,auto& gra
     CHECK(app.presenter().client().snapshot().graph_revision==startup_revision);
     CHECK(editor->numeric_draft(graph,&error));
     CHECK(exact_policy(graph));
+    if(const auto failure=cancel_save_as_preserves_new_apply(app,window,editor,path,next+".cancel",graph);failure)return failure;
+    startup_revision=app.presenter().client().snapshot().graph_revision;
     return default_autosave(path,next,document,graph,manager,error,presentation,app,model,window,editor,startup_revision);
 }
 

@@ -40,12 +40,14 @@
 #include <QVBoxLayout>
 #include <QSignalBlocker>
 #include <QStyle>
+#include <QSplitter>
 #include <QStatusBar>
 #include <QTabBar>
 #include <QToolButton>
 #include <QToolBar>
 #include <algorithm>
 #include <FloatingDockContainer.h>
+#include <AutoHideDockContainer.h>
 #include <QSet>
 
 Q_DECLARE_LOGGING_CATEGORY(core_app_window)
@@ -80,11 +82,57 @@ Qt::DockWidgetArea graph_edge(const QString& position) {
     if(position=="right")return Qt::LeftDockWidgetArea;
     return Qt::TopDockWidgetArea;
 }
+bool can_anchor_dock(const WorkspaceDock* candidate) {
+    return candidate && !candidate->isClosed() && !candidate->isAutoHide() && candidate->dockAreaWidget();
+}
+WorkspaceDock* main_dock_anchor(const MainWindow& window,const WorkspaceDock* moving) {
+    for(const auto docks=window.workspaceDocks();auto* candidate:docks)
+        if(candidate!=moving && can_anchor_dock(candidate) && candidate->dockContainer()==window.workspace())
+            return candidate;
+    return nullptr;
+}
+Qt::DockWidgetArea placement_split_edge(int placement) {
+    return placement==3?Qt::BottomDockWidgetArea:Qt::RightDockWidgetArea;
+}
+void place_data_flow(MainWindow& window,WorkspaceDock* flow,WorkspaceDock* anchor,
+                     int placement,Qt::DockWidgetArea fallback_edge) {
+    if(placement!=1 && !can_anchor_dock(anchor))anchor=main_dock_anchor(window,flow);
+    if(placement!=1 && anchor) {
+        window.placeDock(flow,anchor,placement_split_edge(placement));
+        return;
+    }
+    if(flow->dockContainer()!=window.workspace())window.placeDock(flow,nullptr,fallback_edge);
+}
+QList<std::pair<WorkspaceDock*,bool>> graph_dock_visibility(const QList<WorkspaceDock*>& docks) {
+    QList<std::pair<WorkspaceDock*,bool>> result;
+    for(auto* dock:docks)
+        if(dock->property("graphViewKey").isValid() || dock->objectName()=="fullComparisonDock")
+            result.append({dock,!dock->isClosed()});
+    return result;
+}
 }
 
 SchemeEditorWidget *MainWindow::data_flow_editor() const {
     auto *dock=_panels.value("dataFlow");
     return dock ? qobject_cast<SchemeEditorWidget *>(dock->widget()) : nullptr;
+}
+void MainWindow::show_rhythm_comparison(QWidget* view) {
+    clear_rhythm_comparison();
+    auto* dock=new WorkspaceDock(ui::text("FullComparison"),this);
+    dock->setObjectName("fullComparisonDock");
+    dock->setFeatures(WorkspaceDock::DockWidgetClosable);
+    dock->setWidget(view);
+    ui::bind(dock,"windowTitle","FullComparison");
+    place_graph_tab(dock);
+    dock->toggleView(true);
+    dock->raise();
+}
+void MainWindow::clear_rhythm_comparison() {
+    auto* dock=workspaceDock("fullComparisonDock");
+    if(!dock)return;
+    dock->toggleView(false);
+    removeDockWidget(dock);
+    dock->deleteLater();
 }
 WorkspaceDock *MainWindow::add_panel(const QString &id, const QString &title, QWidget *view,
                                    bool UIApplicationConfig::*flag) {
@@ -100,7 +148,6 @@ WorkspaceDock *MainWindow::add_panel(const QString &id, const QString &title, QW
         dock->setProperty("graphTitleSource",title);
     }
     dock->setWidget(make_panel_content(id,view,dock));
-    dock->installEventFilter(this);
     _panels[id] = dock;
     addDockWidget(Qt::LeftDockWidgetArea, dock);
     if (id != "dataFlow") setup_graph_dock_controls(dock);
@@ -117,21 +164,24 @@ QWidget *MainWindow::make_panel_content(const QString& id,QWidget *view,Workspac
     _application.state().file_configs.ui.graph_views[id]=preferences;
     if(supplied_surface && !preferences.contains("display_mode"))preferences["display_mode"]="surface3d";
     auto* panel=new GraphPanel(id,chart,preferences,dock,supplied_surface,presentation::plot_capabilities(descriptor));
-    bind_panel_presentation(panel);
+    bind_panel_presentation(panel,id);
     return panel;
 }
-void MainWindow::bind_panel_presentation(GraphPanel *panel) {
+void MainWindow::bind_panel_presentation(GraphPanel *panel,const QString& id) {
     connect(panel,&GraphPanel::presentation_changed,this,[this](const QString& key,const QJsonObject& prefs){
         save_graph_panel_preferences(key,prefs);
     });
-    connect(panel,&GraphPanel::renderer_changed,this,[this]{refresh_vector_delivery_queues();_numeric_render_dirty=true;render_numeric_views();});
+    connect(panel,&GraphPanel::renderer_changed,this,[this,id]{
+        schedule_workspace_reconciliation();
+        request_view_render(id);
+    });
 }
 void MainWindow::save_graph_panel_preferences(const QString& id,const QJsonObject& prefs) {
     auto saved=_application.state().file_configs.ui.graph_views.value(id).toObject();
     for(auto it=prefs.constBegin();it!=prefs.constEnd();++it)saved[it.key()]=it.value();
     _application.state().file_configs.ui.graph_views[id]=saved;
     if(prefs.size()==1 && prefs.contains("camera"))return;
-    _numeric_render_dirty=true;
+    request_view_render(id);
     _workspace_save_timer.start();
 }
 void MainWindow::sync_panel_toggle_controls(const QString& id,bool open) {
@@ -148,9 +198,8 @@ void MainWindow::bind_panel_visibility(WorkspaceDock *dock,const QString& id,boo
     connect(dock, &WorkspaceDock::viewToggled, this, [this, flag, id](bool open) {
         panel_view_toggled(id,flag,open);
     });
-    connect(dock, &WorkspaceDock::visibilityChanged, this, [this, id](bool visible) {
-        set_graph_exposed(id, _panels[id], visible);
-        refresh_subscriptions();
+    connect(dock, &WorkspaceDock::visibilityChanged, this, [this] {
+        schedule_workspace_reconciliation();
         if (!_restoring_layout)
             _workspace_save_timer.start();
     });
@@ -173,9 +222,14 @@ void MainWindow::panel_view_toggled(const QString& id,bool UIApplicationConfig::
     _application.state().file_configs.ui.*flag=open;
     sync_panel_toggle_controls(id,open);
     _workspace_save_timer.start();
-    refresh_subscriptions();
+    schedule_workspace_reconciliation();
 }
 void MainWindow::restore_default_dock_groups() {
+    if(!_default_workspace_state.isEmpty()){
+        // ADS restores the group topology atomically, including floated static docks.
+        restoreState(_default_workspace_state,1);
+        return;
+    }
     for(auto* dock:std::as_const(_panels))removeDockWidget(dock);
     addDockWidget(Qt::LeftDockWidgetArea,_panels["spectrogram"]);
     splitDockWidget(_panels["spectrogram"],_panels["dataFlow"],Qt::Vertical);
@@ -192,48 +246,67 @@ void MainWindow::reset_workspace_flags() {
     update_chart_visibility(ui);
 }
 void MainWindow::reset_workspace() {
+    const auto graph_visibility=graph_dock_visibility(workspaceDocks());
     const bool restoring = _restoring_layout;
     _restoring_layout = true;
-    if (!_default_workspace_state.isEmpty()) {
-        // Let ADS restore its tab groups atomically instead of removing and reusing
-        // docks while old floating/tab layouts still refer to them.
-        restoreState(_default_workspace_state, 1);
-    } else restore_default_dock_groups();
+    restore_default_dock_groups();
     reset_workspace_flags();
     _panels["spectrogram"]->raise();
     resizeDocks({_panels["spectrogram"], _panels["dataFlow"]}, {560, 320}, Qt::Vertical);
     if (_default_workspace_state.isEmpty())
         _default_workspace_state = saveState(1);
+    for(const auto& [dock,open]:graph_visibility)restore_graph_dock_open(dock,open);
     _restoring_layout = restoring;
-    refresh_subscriptions();
+    schedule_workspace_reconciliation();
+}
+void MainWindow::restore_graph_dock_open(WorkspaceDock* dock,bool open) {
+    // ADS floats an unassigned dock when it is opened.
+    if(!dock->dockAreaWidget() && !dock->isAutoHide())place_graph_tab(dock);
+    // A redundant open would replace the tab selected in the saved layout.
+    if(dock->isClosed()==open)dock->toggleView(open);
+}
+void MainWindow::place_graph_tab(WorkspaceDock* dock) {
+    const auto main_tab=[this,dock](WorkspaceDock* candidate) {
+        return candidate && candidate!=dock && candidate->dockAreaWidget() &&
+            candidate->dockContainer()==workspace() && !candidate->isAutoHide();
+    };
+    if(auto* anchor=_panels.value("spectrogram");main_tab(anchor)){
+        tabifyDockWidget(anchor,dock);
+        return;
+    }
+    for(const auto docks=workspaceDocks();auto* candidate:docks)
+        if(main_tab(candidate) && candidate->property("graphViewKey").isValid()){
+            tabifyDockWidget(candidate,dock);
+            return;
+        }
+    placeDock(dock,nullptr,Qt::TopDockWidgetArea);
 }
 void MainWindow::save_panel_visibility(QJsonObject& visibility) {
     for(auto it=_panels.begin();it!=_panels.end();++it)visibility[it.key()]=!it.value()->isClosed();
-    auto& ui=_application.state().file_configs.ui;
     for(auto it=_node_views.begin();it!=_node_views.end();++it){
         const bool open=!it.value().dock->isClosed();
-        visibility["nodeView_"+it.key()]=open;
-        auto preferences=ui.graph_views[it.key()].toObject();
-        preferences["open"]=open;ui.graph_views[it.key()]=preferences;
+        visibility[node_view_visibility_key(it.key())]=open;
+        project_node_open(it.key(),open);
     }
 }
-void MainWindow::save_workspace_flags(const QJsonObject& visibility) {
-    auto& ui=_application.state().file_configs.ui;
-    ui.show_spectrogram=visibility["spectrogram"].toBool();
-    ui.show_data_flow=visibility["dataFlow"].toBool();
-    ui.show_amplitudes=visibility["fft"].toBool();
-    ui.show_test_amplitudes=visibility["mel"].toBool();
-    ui.show_raw_samples=visibility["rawSamples"].toBool();
-    ui.show_window_signal=visibility["windowSignal"].toBool();
-    ui.show_windowed_signal=visibility["windowedSignal"].toBool();
-    ui.show_window_function=visibility["windowFunction"].toBool();
+QString MainWindow::node_view_visibility_key(const QString& key) {
+    return "nodeView_"+key;
+}
+bool MainWindow::saved_dock_open(const QJsonObject& visibility,const QString& id,bool fallback) {
+    return visibility.value(id).toBool(fallback);
+}
+void MainWindow::project_node_open(const QString& key,bool open) {
+    auto& views=_application.state().file_configs.ui.graph_views;
+    auto preferences=views.value(key).toObject();
+    preferences["open"]=open;
+    views[key]=preferences;
 }
 void MainWindow::save_workspace() {
     BARELIEF_PROFILE_FUNCTION();
     QJsonObject visibility;
     save_panel_visibility(visibility);
     auto &ui = _application.state().file_configs.ui;
-    save_workspace_flags(visibility);
+    sync_workspace_config_visibility(visibility);
     auto workspace = ui.workspace;
     workspace["version"] = 1;
     workspace["layout_version"] = 5;
@@ -262,6 +335,7 @@ QJsonObject MainWindow::capture_preset_presentation() {
     return result;
 }
 void MainWindow::clear_preset_node_views() {
+    BARELIEF_PROFILE_FUNCTION();
     // Dock identities and saved ADS groups belong to the selected preset.
     // Endpoint states survive until the new binding set removes incompatible ones.
     // ADS removal emits visibility notifications for neighbouring docks. Detach
@@ -271,8 +345,7 @@ void MainWindow::clear_preset_node_views() {
     _node_views.clear();_active_node_views.clear();
     for(const auto& view:previousViews)disconnect(view.dock,nullptr,this,nullptr);
     for(auto it=previousViews.cbegin();it!=previousViews.cend();++it) {
-        _numeric_bindings.remove(it.key());_metric_bindings.remove(it.key());
-        _render_visible.remove(it.key());_surface_errors.remove(it.key());
+        _surface_errors.remove(it.key());
     }
     for(const auto& view:previousViews) {
         removeDockWidget(view.dock);delete view.dock;
@@ -292,35 +365,46 @@ void MainWindow::restore_preset_graph_preferences(const QJsonObject& presentatio
     ui.workspace.remove("geometry");
     if (!session_geometry.isUndefined()) ui.workspace["geometry"]=session_geometry;
 }
-void MainWindow::restore_preset_node_visibility(bool restored) {
+void MainWindow::restore_preset_node_visibility() {
     auto& ui=_application.state().file_configs.ui;
     const auto choices=ui.workspace.value("visibility").toObject();
     for(auto it=_node_views.begin();it!=_node_views.end();++it) {
         const auto prefs=ui.graph_views.value(it.key()).toObject();
         const bool current=it->device==_application.device_id() && it->graph==QString::fromStdString(_view_draft->graph_id);
-        const bool open=current && (restored && choices.value("nodeView_"+it.key()).isBool()
-            ?choices.value("nodeView_"+it.key()).toBool():prefs.value("open").toBool(true));
+        const bool open=current && saved_dock_open(choices,node_view_visibility_key(it.key()),prefs.value("open").toBool(true));
         if(it->dock->isClosed()==open)it->dock->toggleView(open);
     }
 }
-void MainWindow::restore_preset_dock_layout(bool& restored) {
-    auto& ui=_application.state().file_configs.ui;
-    const auto state=QByteArray::fromBase64(ui.workspace.value("ads_state").toString().toLatin1());
-    restored=ui.workspace.value("version").toInt()==1 && ui.workspace.value("layout_version").toInt()==5 && !state.isEmpty() && restoreState(state,1);
-    if(restored)return;
-    restore_default_graph_docks();
+namespace {
+bool graphs_above_data_flow(const WorkspaceDock& flow,const WorkspaceDock& anchor) {
+    if(flow.isFloating() || !flow.sharesHost(&anchor) || flow.isAutoHide() || anchor.isAutoHide())return false;
+    const auto* flow_area=flow.dockAreaWidget();
+    const auto* graph_area=anchor.dockAreaWidget();
+    if(!flow_area || !graph_area || flow_area==graph_area)return false;
+    const auto* split=qobject_cast<const QSplitter*>(flow_area->parentWidget());
+    return split && split->orientation()==Qt::Vertical && split->count()==2 &&
+        split->widget(0)==graph_area && split->widget(1)==flow_area;
+}
+void select_preset_primary_tab(WorkspaceDock* primary,const WorkspaceDock* anchor) {
+    if(primary && !primary->isClosed() && !primary->isFloating() && !primary->isAutoHide() && primary->dockAreaWidget() &&
+       primary->dockAreaWidget()==anchor->dockAreaWidget())primary->setAsCurrentTab();
+}
 }
 void MainWindow::restore_default_graph_docks() {
-    auto* flow=_panels.value("dataFlow");placeDock(flow,nullptr,Qt::BottomDockWidgetArea);
-    WorkspaceDock* anchor=nullptr;
-    const auto docks=graph_docks();
-    for(auto* dock:docks) {
-        if(!anchor){placeDock(dock,flow,Qt::TopDockWidgetArea);anchor=dock;}
-        else tabifyDockWidget(anchor,dock);
+    BARELIEF_PROFILE_FUNCTION();
+    auto* flow=_panels.value("dataFlow");
+    auto* anchor=_panels.value("spectrogram");
+    if(workspace()->dockAreaCount()!=2 || !graphs_above_data_flow(*flow,*anchor)){
+        placeDock(flow,nullptr,Qt::BottomDockWidgetArea);
+        placeDock(anchor,flow,Qt::TopDockWidgetArea);
     }
-    if(anchor)anchor->raise();
+    for(auto* dock:std::as_const(_panels))
+        if(dock!=flow && dock->dockAreaWidget()!=anchor->dockAreaWidget())tabifyDockWidget(anchor,dock);
+    for(const auto& view:std::as_const(_node_views))
+        if(view.dock->dockAreaWidget()!=anchor->dockAreaWidget())tabifyDockWidget(anchor,view.dock);
 }
 void MainWindow::restore_preset_surface() {
+    BARELIEF_PROFILE_FUNCTION();
     auto& ui=_application.state().file_configs.ui;
     for(auto it=_panels.begin();it!=_panels.end();++it)
         if(auto* panel=qobject_cast<GraphPanel*>(it.value()->widget()))
@@ -344,9 +428,10 @@ void MainWindow::finish_preset_restore(bool previous_layout) {
     for(auto* dock:docks)refresh_graph_title(dock);
     if(auto* settings=findChild<SettingsWidget*>())settings->refresh_graph_preferences();
     _restoring_preset=false;_restoring_layout=previous_layout;
+    _numeric_render_dirty=true;
     auto& ui=_application.state().file_configs.ui;
     ui.workspace["graph_navigation_version"]=1;
-    save_workspace();refresh_subscriptions();_workspace_save_timer.start();
+    save_workspace();schedule_workspace_reconciliation();_workspace_save_timer.start();
 }
 void MainWindow::restore_preset_visibility_flags(const QJsonObject& presentation) {
     auto& ui=_application.state().file_configs.ui;
@@ -357,27 +442,34 @@ void MainWindow::restore_preset_visibility_flags(const QJsonObject& presentation
     ui.show_raw_samples=visible("show_raw_samples","rawSamples");ui.show_window_signal=visible("show_window_signal","windowSignal");
     ui.show_windowed_signal=visible("show_windowed_signal","windowedSignal");ui.show_window_function=visible("show_window_function","windowFunction");
     ui.show_amplitudes=visible("show_amplitudes","fft");ui.show_test_amplitudes=visible("show_test_amplitudes","mel");
-    ui.show_spectrogram=visible("show_spectrogram","spectrogram");ui.show_data_flow=visible("show_data_flow","dataFlow");
+    ui.show_spectrogram=visible("show_spectrogram","spectrogram");
+    ui.show_data_flow=true;
+    ui.workspace["data_flow_position"]="bottom";
 }
 void MainWindow::begin_preset_restore(application::editor_graph::NumericProcessingGraph&& draft,const QJsonObject& presentation) {
+    BARELIEF_PROFILE_FUNCTION();
     _restoring_layout=_restoring_preset=true;
     _workspace_save_timer.stop();_camera_save_timer.stop();_last_graph_slot.clear();
+    clear_rhythm_comparison();
     clear_preset_node_views();
     _view_draft=std::move(draft);_view_draft_device=_application.device_id();
     restore_preset_graph_preferences(presentation);
-    restore_node_views();sync_node_views(_application.active_graph_document());
+    sync_node_views();
     restore_preset_visibility_flags(presentation);
 }
-void MainWindow::restore_preset_presentation(const QJsonObject& supplied) {
+void MainWindow::restore_preset_presentation(const QJsonObject& supplied,int initial_graph_node) {
+    BARELIEF_PROFILE_FUNCTION();
     QJsonObject presentation;
     if(!supplied.isEmpty() && !desktop::decode_numeric_preset_presentation(QJsonDocument(supplied).toJson(QJsonDocument::Compact),presentation))return;
     application::editor_graph::NumericProcessingGraph draft;
-    auto* editor=data_flow_editor();if(!editor || !editor->numeric_draft(draft))return;
+    // The workspace needs the editable graph. Core admits it when Apply is issued.
+    auto* editor=data_flow_editor();if(!editor || !editor->numeric_draft(draft,nullptr,false))return;
     const bool restoring=_restoring_layout;
     begin_preset_restore(std::move(draft),presentation);
-    bool restored=false;restore_preset_dock_layout(restored);
-    restore_preset_node_visibility(restored);
+    restore_default_graph_docks();
+    restore_preset_node_visibility();
     restore_preset_surface();
+    if(initial_graph_node>=0)select_preset_primary_tab(graph_dock(initial_graph_node),_panels.value("spectrogram"));
     finish_preset_restore(restoring);
 }
 void MainWindow::collect_numeric_subscription_endpoints(std::vector<pipeline::EndpointIdentity>& endpoints) const {
@@ -395,8 +487,8 @@ void MainWindow::collect_numeric_subscription_endpoints(std::vector<pipeline::En
     collect_metric_subscription_endpoints(endpoints);
 }
 bool MainWindow::graph_subscription_exposed(const QString& key) const {
-    auto* dock=_node_views.contains(key)?_node_views[key].dock:_panels.value(key);
-    return dock && !dock->isHidden() && dock->property("renderExposed").toBool();
+    const auto* dock=_node_views.contains(key)?_node_views[key].dock:_panels.value(key);
+    return settled_graph_exposure(dock) && dock->property("renderExposed").toBool();
 }
 void MainWindow::collect_metric_subscription_endpoints(std::vector<pipeline::EndpointIdentity>& endpoints) const {
     for(auto it=_metric_bindings.cbegin();it!=_metric_bindings.cend();++it)if(graph_subscription_exposed(it.key()))for(const auto& binding:it.value()) {
@@ -404,14 +496,23 @@ void MainWindow::collect_metric_subscription_endpoints(std::vector<pipeline::End
             endpoints.push_back(binding.endpoint);
     }
 }
-void MainWindow::refresh_subscriptions() {
-    // A restoration publishes one complete binding set after ADS has settled.
-    if(_restoring_preset)return;
+void MainWindow::schedule_workspace_reconciliation() {
+    _workspace_exposure_dirty=true;
+    if(!_restoring_layout)_application.schedule_subscription_update();
+}
+void MainWindow::reconcile_workspace_subscription(bool& ready) {
+    if(_workspace_closed)return;
+    if(_restoring_layout || workspace()->isRestoringState()) {
+        ready=false;
+        return;
+    }
+    if(!_workspace_exposure_dirty)return;
+    _workspace_exposure_dirty=false;
+    reconcile_graph_exposure();
     refresh_vector_delivery_queues();
     std::vector<pipeline::EndpointIdentity> endpoints;
     collect_numeric_subscription_endpoints(endpoints);
     _application.set_numeric_endpoints(std::move(endpoints));
-    if(!_restoring_layout)render_numeric_views();
 }
 void MainWindow::recover_floating_panel(QWidget *dock,const QList<QScreen *>& screens) {
     QScreen *target=nullptr;
@@ -449,12 +550,28 @@ void MainWindow::remember_graph_slot(QObject *watched) {
     }
 }
 bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
+    if(affects_workspace_exposure(watched,event->type()))schedule_workspace_reconciliation();
     if (!_restoring_layout && (event->type()==QEvent::MouseButtonPress || event->type()==QEvent::FocusIn))
         remember_graph_slot(watched);
-    if (!_restoring_layout && qobject_cast<WorkspaceDock *>(watched) &&
-        (event->type() == QEvent::Move || event->type() == QEvent::Resize))
-        _workspace_save_timer.start();
+    if (!_restoring_layout && (event->type() == QEvent::Move || event->type() == QEvent::Resize)) {
+        auto *floating = qobject_cast<ads::CFloatingDockContainer *>(watched);
+        if (qobject_cast<WorkspaceDock *>(watched) || (floating && workspace()->floatingWidgets().contains(floating)))
+            _workspace_save_timer.start();
+    }
     return QMainWindow::eventFilter(watched, event);
+}
+bool MainWindow::affects_workspace_exposure(QObject* watched,QEvent::Type type) const {
+    if(type!=QEvent::Show && type!=QEvent::Hide && type!=QEvent::WindowStateChange &&
+       type!=QEvent::ParentChange)return false;
+    if(watched==this)return true;
+    if(auto* dock=qobject_cast<WorkspaceDock*>(watched))return dock->dockManager()==workspace();
+    if(auto* floating=qobject_cast<ads::CFloatingDockContainer*>(watched))
+        return workspace()->floatingWidgets().contains(floating);
+    if(auto* drawer=qobject_cast<ads::CAutoHideDockContainer*>(watched)) {
+        const auto* dock=drawer->dockWidget();
+        return dock && dock->dockManager()==workspace();
+    }
+    return false;
 }
 void MainWindow::closeEvent(QCloseEvent *event) {
     _workspace_save_timer.stop();
@@ -466,6 +583,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         emit settings_change_requested({ui::SettingsChangeScope::SessionWorkspace, false});
     _workspace_closed = true;
     _restoring_layout = true;
+    _application.set_numeric_endpoints({});
     QMainWindow::closeEvent(event);
 }
 void MainWindow::moveEvent(QMoveEvent *event) {
@@ -492,10 +610,10 @@ WorkspaceDock *MainWindow::graph_open_slot() const {
 }
 WorkspaceDock *MainWindow::find_editor_graph_slot() const {
     for(auto it=_active_node_views.cbegin();it!=_active_node_views.cend();++it)
-        if(_render_visible.value(it.value()) && in_editor_window(graph_dock(it.key())))return graph_dock(it.key());
+        if(graph_subscription_exposed(it.value()) && in_editor_window(graph_dock(it.key())))return graph_dock(it.key());
     const auto candidates=graph_docks();
     for(auto *candidate:candidates)
-        if(in_editor_window(candidate) && candidate->property("renderExposed").toBool())return candidate;
+        if(in_editor_window(candidate) && settled_graph_exposure(candidate))return candidate;
     return nullptr;
 }
 bool MainWindow::focus_existing_graph(int node) {
@@ -528,7 +646,7 @@ void MainWindow::focus_or_place_graph(WorkspaceDock *dock,WorkspaceDock *slot,in
     _last_graph_slot=dock;
     // Activation from the editor must not steal keyboard focus during dragging
     // or prevent subsequent copy/paste shortcuts from reaching the editor.
-    _workspace_save_timer.start();refresh_subscriptions();
+    _workspace_save_timer.start();schedule_workspace_reconciliation();
 }
 void MainWindow::open_graph_node(int node) {
     auto *dock=graph_dock(node);
@@ -563,25 +681,24 @@ bool MainWindow::graph_for_view(int node,application::editor_graph::NumericProce
     const auto contains=[node](const auto& candidate) {
         return std::any_of(candidate.nodes.begin(),candidate.nodes.end(),[node](const auto& entry){return entry.id==node;});
     };
-    const auto document=_application.active_graph_document();
     if(_view_draft) {
         auto* editor=data_flow_editor();
         if(editor && editor->numeric_draft(graph) && contains(graph))return true;
     }
-    if(desktop::decode_numeric_graph(QJsonDocument(document).toJson(QJsonDocument::Compact),graph) && contains(graph))return true;
+    const auto& active=_application.applied_numeric_graph();
+    if(active && contains(*active)){graph=*active;return true;}
     auto* editor=data_flow_editor();
     return editor && editor->numeric_draft(graph) && contains(graph);
 }
 WorkspaceDock *MainWindow::create_graph_view_instance(int node,std::optional<application::editor_graph::PortId> port,
-    const application::editor_graph::NumericProcessingGraph& graph,const application::editor_graph::ConfiguredProcessingNode& found,
-    const QJsonObject& document) {
+    const application::editor_graph::NumericProcessingGraph& graph,const application::editor_graph::ConfiguredProcessingNode& found) {
     const auto instance=_next_view_instance++;
     const auto identity=QString::fromLatin1(QJsonDocument(QJsonArray{_application.device_id(),QString::fromStdString(graph.graph_id),node,instance}).toJson(QJsonDocument::Compact).toHex());
     if(port){auto preferences=_application.state().file_configs.ui.graph_views[identity].toObject();preferences["port"]=int(*port);_application.state().file_configs.ui.graph_views[identity]=preferences;}
     const auto key=ensure_node_view(node,QString::fromStdString(found.kind),_application.device_id(),QString::fromStdString(graph.graph_id),false,instance,&found);
     // Only the authoritative snapshot binds data. Opening an unapplied draft
     // creates an unavailable presentation, never applies or starts processing.
-    if(!document.isEmpty())sync_node_views(document);
+    if(_application.applied_numeric_graph())sync_node_views();
     if(!_active_node_views.contains(node))_active_node_views[node]=key;
     return _node_views.value(key).dock;
 }
@@ -594,7 +711,6 @@ bool requested_view_port(const application::editor_graph::ConfiguredProcessingNo
 }
 }
 WorkspaceDock *MainWindow::new_graph_view(int node,std::optional<application::editor_graph::PortId> port) {
-    const auto document=_application.active_graph_document();
     application::editor_graph::NumericProcessingGraph graph;
     if(!graph_for_view(node,graph))return nullptr;
     const auto found=std::find_if(graph.nodes.begin(),graph.nodes.end(),[&](const auto& candidate){return candidate.id==node;});
@@ -602,7 +718,7 @@ WorkspaceDock *MainWindow::new_graph_view(int node,std::optional<application::ed
     application::editor_graph::ResolvedProcessingNode resolved;
     if(!application::editor_graph::resolve_processing_node(*found,numeric_editor::limits(),resolved) ||
        !requested_view_port(*found,resolved.role,port))return nullptr;
-    return create_graph_view_instance(node,port,graph,*found,document);
+    return create_graph_view_instance(node,port,graph,*found);
 }
 void MainWindow::append_graph_port_action(QMenu* menu,int node,application::editor_graph::PortId port,bool input,int ordinal) {
     auto* action=menu->addAction(ui::text(input?"Input port %1":"Output port %1").arg(ordinal));
@@ -679,27 +795,38 @@ void MainWindow::add_graph_node(int node,int placement) {
     place_graph(dock,placement);
     if(in_editor_window(dock)) _last_graph_slot=dock;
 }
-void MainWindow::update_graph_exposure(const QString& key,WorkspaceDock *dock,bool exposed) {
-    const bool changed=dock->property("renderExposed").toBool()!=exposed;
-    _render_visible[key] = exposed;
+bool MainWindow::update_graph_exposure(WorkspaceDock *dock,bool exposed) {
+    const auto prior=dock->property("renderExposed");
+    if(prior.isValid() && prior.toBool()==exposed)return false;
     dock->setProperty("renderExposed", exposed);
     if (auto *surface = qobject_cast<SpectrogramGraph *>(dock->widget())) surface->set_render_visible(exposed);
     if (auto *panel = qobject_cast<GraphPanel *>(dock->widget())) panel->set_render_visible(exposed);
-    // Hidden tabs do not need transport previews or owning history snapshots.
-    // DSP continues in the executor; subscription admission restores current
-    // data when a tab returns, including without any new source ingress.
-    if(changed)refresh_subscriptions();
-    else if(exposed)render_numeric_views();
+    return true;
 }
-void MainWindow::set_graph_exposed(const QString &key, WorkspaceDock *dock, bool exposed) {
-    update_graph_exposure(key,dock,exposed);
-    // ADS emits Show while the returning tab can still have its offscreen
-    // geometry. Resolve exposure after the tab selection/layout has settled.
-    QTimer::singleShot(0,dock,[this,key,dock] {
-        auto* area=dock->dockAreaWidget();
-        const bool settled=!dock->isClosed() && dock->isVisible() && area && area->currentDockWidget()==dock;
-        if(dock->property("renderExposed").toBool()!=settled)set_graph_exposed(key,dock,settled);
+bool MainWindow::settled_graph_exposure(const WorkspaceDock* dock) {
+    if(!dock || dock->isClosed() || !dock->isVisible() || dock->window()->isMinimized())return false;
+    const auto* area=dock->dockAreaWidget();
+    return area && area->currentDockWidget()==dock;
+}
+void MainWindow::reconcile_graph_exposure() {
+    for(auto it=_panels.cbegin();it!=_panels.cend();++it)
+        if(it.key()!="dataFlow")reconcile_dock_exposure(it.key(),it.value());
+    for(auto it=_node_views.cbegin();it!=_node_views.cend();++it)
+        reconcile_dock_exposure(it.key(),it->dock);
+}
+void MainWindow::reconcile_dock_exposure(const QString& key,WorkspaceDock* dock) {
+    const bool exposed=settled_graph_exposure(dock);
+    if(update_graph_exposure(dock,exposed) && exposed)request_view_render(key);
+}
+void MainWindow::bind_workspace_exposure() {
+    // Both participants live on the GUI thread. ADS restoration can defer the
+    // entire subscription update until it has applied the final layout.
+    connect(&_application,&GuiPresenter::workspace_subscription_requested,
+            this,&MainWindow::reconcile_workspace_subscription,Qt::DirectConnection);
+    connect(workspace(),&ads::CDockManager::dockAreaCreated,this,[this](ads::CDockAreaWidget* area) {
+        connect(area,&ads::CDockAreaWidget::currentChanged,this,&MainWindow::schedule_workspace_reconciliation);
     });
+    connect(workspace(),&ads::CDockManager::stateRestored,this,&MainWindow::schedule_workspace_reconciliation);
 }
 void MainWindow::rebuild_graph_areas(WorkspaceDock *dock,WorkspaceDock *anchor,int placement) {
     auto *flow=_panels.value("dataFlow");
@@ -708,12 +835,16 @@ void MainWindow::rebuild_graph_areas(WorkspaceDock *dock,WorkspaceDock *anchor,i
         moveDockToHostEdge(flow,flow_edge(position));
         return;
     }
+    if(dock==flow) {
+        place_data_flow(*this,flow,anchor,placement,flow_edge(position));
+        return;
+    }
     // A new representation is initially tabbed with the fixed graph area.
     // Keep that group when all older graph tabs are closed: opening a new tab
     // must not turn it into a separate area or reopen a closed representation.
     if(placement==1 && !anchor && in_editor_window(dock) && !tabifiedDockWidgets(dock).isEmpty())return;
     if(anchor && placement==1)tabifyDockWidget(anchor,dock);
-    else if(anchor)placeDock(dock,anchor,placement==3 ? Qt::BottomDockWidgetArea : Qt::RightDockWidgetArea);
+    else if(anchor)placeDock(dock,anchor,placement_split_edge(placement));
     else placeDock(dock,flow,graph_edge(position));
 }
 WorkspaceDock *MainWindow::graph_placement_anchor(WorkspaceDock *dock) const {
@@ -725,12 +856,6 @@ WorkspaceDock *MainWindow::graph_placement_anchor(WorkspaceDock *dock) const {
             if(candidate!=dock && in_editor_window(candidate) && !candidate->isHidden()){anchor=candidate;break;}
     }
     return anchor;
-}
-void MainWindow::expose_floating_graph(WorkspaceDock *dock) {
-    QString key;
-    for(auto it=_active_node_views.cbegin();it!=_active_node_views.cend();++it)
-        if(graph_dock(it.key())==dock){key=it.value();break;}
-    if(!key.isEmpty())set_graph_exposed(key,dock,dock->isVisible());
 }
 void MainWindow::place_graph(WorkspaceDock *dock, int placement) {
     const bool restoring = _restoring_layout;
@@ -747,11 +872,8 @@ void MainWindow::place_graph(WorkspaceDock *dock, int placement) {
     layout()->activate();
     dock->raise();
     if(in_editor_window(dock)) _last_graph_slot=dock;
-    // Floating an inactive tab can retain its previous tab visibility signal.
-    // A shown top-level dock is exposed independently of that former group.
-    if(dock->isFloating())expose_floating_graph(dock);
     _restoring_layout = restoring;
-    _workspace_save_timer.start(); refresh_subscriptions();
+    _workspace_save_timer.start(); schedule_workspace_reconciliation();
 }
 void MainWindow::bind_graph_dock_placement(WorkspaceDock *dock) {
     // ADS owns the single caption, tab dragging, pin button and floating frame.
@@ -771,15 +893,8 @@ void MainWindow::bind_graph_dock_placement(WorkspaceDock *dock) {
     dock->setTitleBarActions({placement});
 }
 void MainWindow::bind_graph_dock_visibility(WorkspaceDock *dock) {
-    connect(dock,&WorkspaceDock::topLevelChanged,this,[this,dock](bool) {
-        QTimer::singleShot(0,dock,[this,dock] {
-            QString key=_panels.key(dock);
-            if(key.isEmpty())for(auto it=_node_views.cbegin();it!=_node_views.cend();++it)
-                if(it->dock==dock){key=it.key();break;}
-            if(!key.isEmpty())set_graph_exposed(key,dock,dock->isVisible());
-            refresh_subscriptions();
-        });
-    });
+    connect(dock,&WorkspaceDock::topLevelChanged,this,&MainWindow::schedule_workspace_reconciliation);
+    connect(dock,&WorkspaceDock::dockLocationChanged,this,&MainWindow::schedule_workspace_reconciliation);
 }
 void MainWindow::setup_graph_dock_controls(WorkspaceDock *dock) {
     bind_graph_dock_placement(dock);
@@ -898,7 +1013,7 @@ void MainWindow::bind_graph_caption(WorkspaceDock *dock,AudioNodeModel *model,co
         refresh_graph_title(dock);_workspace_save_timer.start();
         const auto kind=application::editor_graph::node_kind(dock->property("graphKind").toString().toStdString());
         if(kind && application::editor_graph::is_scalar_view(*kind))
-            QTimer::singleShot(0,this,[this]{sync_node_views(_application.active_graph_document());});
+            QTimer::singleShot(0,this,&MainWindow::sync_node_views);
     });
 }
 void MainWindow::save_graph_display_name(const QString& key,const QString& title) {

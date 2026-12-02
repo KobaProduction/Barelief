@@ -43,16 +43,12 @@ CoreApplication::CoreApplication(int &argc,char *argv[],pipeline::AudioSourceFac
     StartupState state;
     _initialize_display(std::move(display_api));_initialize_identity();
     _prepare_startup(state);_create_editor_models();
+    _compose_engine(state,std::move(source_factory));
 #if defined(BARELIEF_MIR_PREPARED_OPERATIONS)
-    _compose_engine(state,std::move(source_factory));
     _bind_research_editor_catalogue();
-    _load_initial_model(state);
-#else
-    _load_initial_model(state);
-    _compose_engine(state,std::move(source_factory));
 #endif
     _bind_editor_capabilities();
-    _create_main_window();_bind_window_actions(state);_bind_configuration_events(state);
+    _create_main_window(state);_bind_window_actions(state);_bind_configuration_events(state);
     _start_runtime(state);_start_heartbeat();
 }
 void CoreApplication::_prepare_startup(StartupState& state) {
@@ -176,22 +172,19 @@ void CoreApplication::_create_editor_models() {
             [kind] { return std::make_unique<AudioNodeModel>(kind); }, numeric_editor::category(kind));
     }
 }
-void CoreApplication::_load_initial_model(StartupState& state) {
+void CoreApplication::_load_initial_model(StartupState& state,SchemeEditorWidget& editor) {
+    BARELIEF_PROFILE_FUNCTION();
     if (!_numeric_draft_loaded) {
         state.numeric_draft.graph_id="main";
         _numeric_draft_loaded=true;
     }
-    {
-        auto* model=static_cast<NumericEditorGraphModel*>(_ctx.data_flow_graph.get());
-        desktop::NumericDraftPresentation initial_presentation;
-        if(_numeric_document) {
-            const auto result=desktop::read_numeric_presentation(*_numeric_document,initial_presentation);
-            if(!result)state.startup_error=result.error;
-        }
-        if (!model->set_numeric_graph(state.numeric_draft,&state.load_error,initial_presentation.node_adapters))
-            state.startup_error=state.load_error;
-        _ctx.file_configs.scene_graph=model->save();
+    if(_numeric_document) {
+        const auto result=desktop::read_numeric_presentation(*_numeric_document,state.draft_presentation);
+        if(!result){state.startup_error=result.error;return;}
     }
+    if (!editor.load_startup_draft(state.numeric_draft,&state.load_error,state.draft_presentation.node_adapters))
+        state.startup_error=state.load_error;
+    _ctx.file_configs.scene_graph=_ctx.data_flow_graph->save();
 }
 void CoreApplication::_compose_engine(StartupState& state,pipeline::AudioSourceFactory source_factory) {
 #ifdef BARELIEF_RHYTHM_REFERENCE_GUI
@@ -224,10 +217,20 @@ void CoreApplication::_bind_research_editor_catalogue() {
     model->set_research_catalogue(research_gui_catalogue(host?host->local_engine():nullptr));
 }
 #endif
+namespace {
+QJsonObject capture_device_json(const pipeline::AudioCaptureDevice& device) {
+    return {{"id",device.id},{"name",device.name},{"is_default",device.is_default},
+        {"native_sample_rate",int(device.native_sample_rate)},{"native_channels",int(device.native_channels)}};
+}
+}
 void CoreApplication::_bind_editor_capabilities() {
     auto* model=dynamic_cast<NumericEditorGraphModel*>(_ctx.data_flow_graph.get());if(!model)return;
     model->set_admission_limits(pipeline::editor_admission(_presenter->client().admission_limits()));
-    model->set_capture_device_provider([this](int kind,QString* error){return _capture_devices(kind,error);});
+    model->set_capture_device_provider([this](int kind,QString* error){return _capture_devices(kind,error);},
+        [this](int kind,const QString& id,QString* error){
+            const auto device=_presenter->client().capture_device(kind,id,error);
+            return device?capture_device_json(*device):QJsonObject{};
+        });
     model->set_node_validator([this](const application::editor_graph::ConfiguredProcessingNode& node){
         return pipeline::check_editor_node(_presenter->client(),node);
     });
@@ -235,30 +238,28 @@ void CoreApplication::_bind_editor_capabilities() {
 QJsonArray CoreApplication::_capture_devices(int kind,QString* error) const {
     QJsonArray choices;
     for(const auto& device:_presenter->client().capture_devices(kind,error))
-        choices.append(QJsonObject{{"id",device.id},{"name",device.name},{"is_default",device.is_default},
-            {"native_sample_rate",int(device.native_sample_rate)},{"native_channels",int(device.native_channels)}});
+        choices.append(capture_device_json(device));
     return choices;
 }
-void CoreApplication::_create_main_window() {
+void CoreApplication::_create_main_window(StartupState& state) {
+    BARELIEF_PROFILE_FUNCTION();
     _processor_discovery = std::make_shared<desktop::ProcessorDiscoveryAdapter>();
     _engine_provider->set_registry(_processor_discovery->client());
-    _main_window = new MainWindow(*_presenter, _processor_discovery);
+    _main_window = new MainWindow(*_presenter,_processor_discovery,[this,&state](SchemeEditorWidget& editor){
+        _load_initial_model(state,editor);
+    });
     barelief::install_product_information(*_main_window);
 }
 
 void CoreApplication::_restore_startup_draft(StartupState& state,SchemeEditorWidget* editor) {
     if(!_numeric_draft_loaded || !state.startup_error.isEmpty())return;
-    desktop::NumericDraftPresentation presentation;
-    const auto result=_numeric_document?desktop::read_numeric_presentation(*_numeric_document,presentation):desktop::NumericDocumentResult{};
-    if(!result){state.startup_error=result.error;return;}
-    if(!editor->load_numeric_draft(state.numeric_draft,&state.load_error,presentation.node_adapters)){state.startup_error=state.load_error;return;}
-    _restore_startup_presentation(state,editor,presentation);
+    _restore_startup_presentation(state,editor,state.draft_presentation);
 }
 void CoreApplication::_bind_configuration_events(StartupState& state) {
     connect(this,&QCoreApplication::aboutToQuit,this,&CoreApplication::_flush_autosave);
     _configuration_load_error=state.startup_error;
     _configuration_project_dirty = !state.existing_config;
-    _configuration_save_error = state.startup_error;
+    _configuration_save_failure = {state.startup_error,{}};
     _update_configuration_save_status();
     connect(_main_window, &MainWindow::on_config_updated, this, [this] { _save_configuration(true); });
     connect(_main_window, &MainWindow::settings_change_requested, this,
@@ -321,6 +322,7 @@ void CoreApplication::_restore_startup_presentation(StartupState& state,SchemeEd
                 for(auto it=presentation.node_presentations.begin();it!=presentation.node_presentations.end();++it)
                     if(auto* node=_ctx.data_flow_graph->delegateModel<AudioNodeModel>(it.key().toUInt()))
                         node->set_presentation(it.value().toObject());
-                if(state.first_run_demo || presentation.positions.isEmpty())editor->initialize_default_layout();
+                if(state.first_run_demo)editor->initialize_default_layout();
+                else if(presentation.positions.isEmpty())editor->initialize_default_layout(presentation.editor_view);
                 _ctx.editor_draft_modified=false;
 }

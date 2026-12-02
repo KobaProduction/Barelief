@@ -240,7 +240,7 @@ add_desktop_check(qt_sourcefix_tests "desktop_numeric_routing;desktop_numeric_de
 set_tests_properties(qt_sourcefix_tests PROPERTIES TIMEOUT 90 LABELS "numeric;runtime;integration;scheduler")
 add_desktop_check(qt_cold_retirement_tests "desktop_compute_workers;Qt6::Core" runtime/qt_cold_retirement_tests.cpp)
 set_tests_properties(qt_cold_retirement_tests PROPERTIES TIMEOUT 30 LABELS "numeric;runtime;integration;scheduler")
-foreach(mode IN ITEMS async-delivery async-snapshot wide-preview
+foreach(mode IN ITEMS async-delivery async-snapshot async-subscription wide-preview
         delivery-resources eviction-gap vector-history local-history)
     add_desktop_test_mode(numeric_desktop_host_tests ${mode} "numeric;runtime;integration" 30)
 endforeach()

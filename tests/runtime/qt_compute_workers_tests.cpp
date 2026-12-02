@@ -415,10 +415,16 @@ static void capture_gap_preserves_owned_prefix(bool explicit_gap) {
     require(capture!=nullptr,"controlled physical provider opened");capture->send(0,256,-.25f,true);
     require(wait([&]{return gate->entered && counter(engine.scheduler_diagnostics(),"not_accepted")>0;}),
         "real worker pressure leaves an exact PCM retry staged with more capture already queued");
+    const auto blocked=counter(engine.scheduler_diagnostics(),"not_accepted");
     const std::uint64_t incomplete=explicit_gap?0:32;
     if(incomplete)capture->send(256,incomplete,-.125f,false);
     const std::int64_t start=explicit_gap?256:352;
     capture->send(std::uint64_t(start),128,-.5f,explicit_gap);
+    QEventLoop posted;
+    QMetaObject::invokeMethod(&posted,&QEventLoop::quit,Qt::QueuedConnection);
+    posted.exec();
+    require(counter(engine.scheduler_diagnostics(),"not_accepted")==blocked,
+        "a posted capture drain leaves the retained head alone while the worker holds its credit");
     const auto queue=capture_queue(engine);
     require(!counter(queue,"overflow_packets") && frames.empty(),"the gap arrives with queue capacity and before any held processing is visible");
     gate->release();await_terminal(engine,6);
@@ -543,6 +549,9 @@ int main(int argc,char** argv) {
     QCoreApplication app(argc,argv);
     try {
         if(argc>1 && std::string_view(argv[1])=="--live-overload-plateau"){live_overload_recovers_and_prepared_storage_plateaus();return 0;}
+        if(argc>1 && std::string_view(argv[1])=="--capture-credit"){
+            local_compute_budget();capture_gap_preserves_owned_prefix(true);capture_gap_preserves_owned_prefix(false);return 0;
+        }
         local_compute_budget();compute_worker_start_failure_recovers();reentrant_command_and_delivery();cold_preparation_does_not_hold_coordinator();prepared_contexts_retire_on_cold_thread();cold_refresh_retries_after_retirement_credit_ack();shutdown_retires_working_context_on_cold_thread();late_cold_result_retires_during_shutdown();failed_cold_preparation_preserves_working_graph();failed_device_retries_the_same_fallback_interval();generated_test_signal_retries_under_pressure();generated_head_crosses_compatible_apply();capture_gap_preserves_owned_prefix(true);capture_gap_preserves_owned_prefix(false);live_overload_recovers_and_prepared_storage_plateaus();return 0;
     }
     catch(const std::exception& error){std::fprintf(stderr,"%s\n",error.what());return 1;}

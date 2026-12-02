@@ -57,7 +57,8 @@ ParameterChoices parameter_choices(const application::editor_graph::ConfiguredPr
     return parameter_choices(QString::fromStdString(node.kind),key);
 }
 
-bool parameter_is_primary(const QString& kind,const QString& key) {
+namespace {
+const QMap<QString,QStringList>& primary_parameters() {
     static const QMap<QString,QStringList> fields{
         {"AudioSource",{"source"}},{"WindowFunction",{"function","periodic"}},{"InputSelector",{"numericSelected","selected_input"}},
         {"Switch",{"numericSelected","numericOutputs"}},{"Gate",{"numericGate"}},{"Splitter",{"numericOutputs"}},
@@ -80,18 +81,27 @@ bool parameter_is_primary(const QString& kind,const QString& key) {
         {"TempoEstimate",{"sample_rate","hop_samples","start_bpm","max_tempo"}},
         {"DynamicBeatPath",{"sample_rate","hop_samples","tightness","trim"}},
         {"SpectrumProjection",{"representation","normalize"}},{"AmplitudePhase",{"representation","normalize","positive_half"}},
-        {"ArrayFill",{"value"}},{"ArrayMultiply",{"factorCount","operation"}},
+        {"ArrayFill",{"value","coefficientSummary"}},{"ArrayMultiply",{"factorCount","operation"}},
         {"Converter",{"output0Dtype","numericScaling"}},
         {"SpectrumPeak",{"bin_hz","first_bin"}},
         {"FrequencyNormalizer",{"mode","manual_gain"}},{"BroadbandFeatures",{"statistic","bin_hz"}},
-        {"NoteSalience",{"notes","input_representation","first_bin","include_nyquist"}},
-        {"BroadbandRow",{"input_representation","peak_weight"}},
-        {"MusicalSpectrogram",{"first_midi","last_midi","input_representation","peak_weight"}},
-        {"NoteSpectrum",{"first_midi","last_midi","input_representation","peak_weight"}},
+        {"NoteSalience",{"notes","input_representation","first_bin","include_nyquist","noteGridReadout"}},
+        {"BroadbandRow",{"input_representation","peak_weight","rowLayoutReadout"}},
+        {"MusicalSpectrogram",{"first_midi","last_midi","input_representation","peak_weight","rowLayoutReadout"}},
+        {"NoteSpectrum",{"first_midi","last_midi","input_representation","peak_weight","rowLayoutReadout"}},
         {"SpectralQuantize",{"bits"}},{"Number",{"value"}},{"Fs",{"value"}},{"UInt32Constant",{"value"}},
         {"RhythmAnalyzer",{"feature_rate_fps","feature_bins","mode"}},{"RhythmFeatures",{"feature_bins"}}
     };
-    return fields.value(kind).contains(key);
+    return fields;
+}
+}
+bool parameter_is_primary(const QString& kind,const QString& key) {
+    const auto& fields=primary_parameters();
+    const auto match=fields.constFind(kind);
+    return match!=fields.cend() && match.value().contains(key);
+}
+bool has_primary_parameters(const QString& kind) {
+    return primary_parameters().contains(kind);
 }
 QString numeric_array_text(const application::editor_graph::NumericArray& array) {
     QStringList values;values.reserve(int(array.values.size()));
@@ -197,6 +207,7 @@ static const QMap<QString, const char *> titles{{"start_bpm","Preferred tempo, B
 {"silence","Silence threshold, dB"},
 {"every_n","Emit every N input frames"},{"silence_zero","Return zero tempo without activity"},
 {"center","Center onset envelope"},{"detrend","Remove onset DC trend"},{"aggregate","Feature aggregation"},
+{"reuse_complete_windows","Reuse identical pulse windows"},
 {"fmin_hz","Mel minimum frequency, Hz"},{"fmax_hz","Mel maximum frequency, Hz (0: Nyquist)"},
 {"scale","Mel scale"},{"norm","Mel filter normalization"},{"norm_p","Mel Lp exponent"},
 {"reference_mode","dB reference mode"},{"amin","Minimum power for logarithm"},

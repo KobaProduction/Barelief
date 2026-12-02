@@ -26,6 +26,9 @@ struct SpectralNoveltyConfig {
 ComplexFluxConfig spectral_phase_mask_parameters(SpectralNoveltyConfig) noexcept;
 bool spectral_novelty_uses_phase(SpectralNoveltyMethod) noexcept;
 bool spectral_novelty_uses_overlap_lag(SpectralNoveltyMethod) noexcept;
+// Preceding rows required for exact phase-based novelty reuse. Zero means
+// that the operation has no supported reuse path.
+std::size_t spectral_novelty_phase_context(SpectralNoveltyMethod,std::size_t lag) noexcept;
 // Source madmom spectral onset functions, decomposed over shared descriptors,
 // positive/max differences, phase mask and correlation alignment. Feature/phase
 // rows are explicit synchronous borrowed readers. No spectrum inference, FFT,

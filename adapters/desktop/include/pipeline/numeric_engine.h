@@ -110,6 +110,7 @@ public:
     std::optional<SessionAdmissionLimits> admission_limits() const override;
     std::optional<EngineDiagnostic> check_node(SessionNodeView) const override;
     std::vector<AudioCaptureDevice> capture_devices(int,QString* error=nullptr) const override;
+    std::optional<AudioCaptureDevice> capture_device(int,const QString&,QString* error=nullptr) const override;
     std::uint64_t subscribe_numeric_tap(std::vector<EndpointIdentity>,
         std::function<void(DeliveredNumericFrame)>,std::function<void(DeliveredNumericHistoryRow)>);
     void unsubscribe_numeric_tap(std::uint64_t);
@@ -121,8 +122,13 @@ public:
     };
     SessionStatus query_numeric(const EndpointIdentity&,DeliveredNumericFrame&,std::uint64_t* history_ordinal=nullptr,
         std::uint64_t* filled_count=nullptr,bool* is_history=nullptr,std::optional<QueryIdentity> identity={});
+    SessionStatus query_preview_numeric(const EndpointIdentity&,DeliveredNumericFrame&,std::uint64_t* history_ordinal,
+        std::uint64_t* filled_count,bool* is_history,QueryIdentity);
     void cancel_numeric_queries(std::optional<QueryIdentity> identity={});
+    void cancel_preview_numeric_query(QueryIdentity);
 private:
+    SessionStatus query_numeric_impl(const EndpointIdentity&,DeliveredNumericFrame&,std::uint64_t*,std::uint64_t*,bool*,
+        std::optional<QueryIdentity>,bool latest);
     domain::ProcessingDiagnostic validate_numeric_node(const domain::ConfiguredProcessingNode&) const;
     struct Impl;
     std::unique_ptr<Impl> impl_;

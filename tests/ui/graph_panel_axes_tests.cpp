@@ -13,16 +13,19 @@
 #include "barelief/numeric_image_view.h"
 #include "barelief/numeric_pie_view.h"
 #include "barelief/numeric_metrics_view.h"
+#include <barelief/render_preparation_policy.h>
 #include <QComboBox>
 #include <QAbstractItemModel>
 #include <QApplication>
 #include <QCheckBox>
 #include <QDoubleSpinBox>
+#include <QScopedValueRollback>
 #include <QSlider>
 #include <QLabel>
 #include <QScrollArea>
 #include <QVBoxLayout>
 #include <barelief/quick/quick_ui.h>
+#include <barelief/quick/scene_host.h>
 #include <QQuickItem>
 #include <QElapsedTimer>
 #include <QThread>
@@ -51,7 +54,7 @@ static bool image_navigation(const auto& check,const auto& wait) {
     const auto crop=image.viewport();
     if(!check(crop==QRectF(.125,.375,.5,.5),"image crop differs from cursor anchored zoom"))return false;
     if(!check(image.presentation_model()->state().value("viewTop").toDouble()==.375 && image.projection_storage_identity()==identity && image.numeric_raster()==raster,"navigation rebuilt/mutated matrix or failed to publish crop"))return false;
-    if(!check(wait([&]{auto* raster=image.rootObject()->findChild<QQuickItem*>("numericRaster");return raster && raster->width()>image.width();}),"QML raster did not apply viewport scale"))return false;
+    if(!check(wait([&]{auto* root=image.rootObject();auto* raster=root?root->findChild<QQuickItem*>("numericRaster"):nullptr;return raster && raster->width()>image.width();}),"QML raster did not apply viewport scale"))return false;
     const auto ticks=image.presentation_model()->axes().value("xTicks").toList();
     if(!check(!ticks.empty() && ticks.front().toMap().value("text").toString()=="125" && ticks.back().toMap().value("text").toString()=="225","image frequency labels do not follow crop"))return false;
     image.set_reverse_axes(true,true);const auto beforePan=image.viewport();
@@ -65,6 +68,90 @@ static bool image_navigation(const auto& check,const auto& wait) {
     image.presentation_model()->navigate("reset",0,0);
     if(!check(image.viewport()==QRectF(0,0,1,1),"image reset"))return false;
 return true;
+}
+
+static bool image_background_raster(const auto& check,const auto& wait) {
+    NumericImageView image;
+    image.set_y_range(false,0.,1.,10.);
+    image.set_matrix({{0.f,1.f}});
+    const auto base=image.numeric_raster().pixel(0,0),accent=image.numeric_raster().pixel(1,0);
+    image.show();
+    const auto first=NumericMatrixSnapshot::take(NumericMatrixSnapshot::Matrix(256,std::vector<float>(256,1.f)));
+    const auto second=NumericMatrixSnapshot::take(NumericMatrixSnapshot::Matrix(260,std::vector<float>(256,1.f)));
+    image.set_snapshot(first);
+    if(!check(image.numeric_raster().size()==QSize(2,1),"large visible raster must defer publication"))return false;
+    image.hide();
+    image.set_snapshot(second);
+    image.set_y_range(false,1.,2.,10.);
+    if(!check(image.numeric_raster().size()==QSize(256,260) && image.numeric_raster().pixel(0,0)==base,
+        "hidden image preserves synchronous raster and latest range"))return false;
+    image.show();
+    image.set_y_range(false,0.,1.,10.);
+    const auto final=NumericMatrixSnapshot::take(NumericMatrixSnapshot::Matrix(262,std::vector<float>(256,1.f)));
+    SpectrogramAxisMetadata axes;axes.column_title_key="Latest raster columns";
+    image.set_axis_metadata(axes);
+    image.set_snapshot(final);
+    const auto title=[&]{return image.presentation_model()->state().value("xTitle").toString();};
+    if(!check(title()!="Latest raster columns","pending axes must not relabel an older raster"))return false;
+    if(!check(wait([&]{return image.numeric_raster().size()==QSize(256,262) &&
+        image.numeric_raster().pixel(0,0)==accent && title()=="Latest raster columns";}) &&
+        image.projection_storage_identity()==final.storage_identity(),
+        "only a current-generation raster and its axes replace stale geometry and range after reveal"))return false;
+    axes.column_title_key="Following raster columns";
+    image.set_axis_metadata(axes);
+    image.set_snapshot(first);
+    if(!check(title()=="Latest raster columns","new axis metadata must wait for its incoming frame"))return false;
+    return check(wait([&]{return image.numeric_raster().size()==QSize(256,256) &&
+        title()=="Following raster columns";}),"the next raster and axes publish together");
+}
+
+static bool image_scale_then_range(const auto& check,const auto& wait) {
+    NumericImageView control,image;
+    auto values=NumericMatrixSnapshot::Matrix(256,std::vector<float>(256,.1f));
+    values[0][1]=1.f;
+    const auto matrix=NumericMatrixSnapshot::take(std::move(values));
+    control.set_snapshot(matrix);
+    image.show();image.set_snapshot(matrix);
+    if(!check(wait([&]{return image.numeric_raster().size()==QSize(256,256);}),"initial automatic raster missing"))return false;
+    SpectrogramAxisMetadata axes;axes.value_scale.mode=ValueDisplayScale::Mode::Decibels;
+    control.set_axis_metadata(axes);control.set_y_range(true,-120.,0.,10.);
+    auto* model=image.presentation_model();
+    const auto previous_source=model->state().value("imageSource");
+    QImage first_result;
+    QObject receipt;
+    QObject::connect(model,&QuickPlotModel::changed,&receipt,[&]{
+        if(first_result.isNull() && model->state().value("imageSource")!=previous_source)
+            first_result=image.numeric_raster();
+    });
+    // GraphPanel::apply_array_preferences uses this exact setter order.
+    image.set_axis_metadata(axes);image.set_y_range(true,-120.,0.,10.);
+    if(!check(image.y_range()==control.y_range() && image.y_range().first<0,
+        "same-turn range setting saw the provisional autoscale bounds"))return false;
+    return check(wait([&]{return !first_result.isNull();}) && first_result==control.numeric_raster(),
+        "the first raster after a scale and range update must use observed automatic bounds");
+}
+
+static bool image_raster_minimize_restore(const auto& check,const auto& wait) {
+    QWidget top;
+    NumericImageView image(&top);
+    top.show();image.show();
+    const auto before=NumericMatrixSnapshot::take(NumericMatrixSnapshot::Matrix(256,std::vector<float>(256,1.f)));
+    const auto after=NumericMatrixSnapshot::take(NumericMatrixSnapshot::Matrix(260,std::vector<float>(256,2.f)));
+    image.set_snapshot(before);
+    if(!check(wait([&]{return image.numeric_raster().size()==QSize(256,256);}),"initial raster missing"))return false;
+    image.set_snapshot(after);
+    top.showMinimized();QCoreApplication::processEvents();
+    if(!check(top.isMinimized(),"parent window did not minimize"))return false;
+    image.set_snapshot(after);
+    // Drain both the old worker and a resubmit if one was triggered by its completion.
+    for(int pass=0;pass<2;++pass){
+        if(!check(barelief::rendering::preparationPool().waitForDone(1500),"raster worker did not settle"))return false;
+        QCoreApplication::sendPostedEvents(&image,QEvent::MetaCall);
+    }
+    if(!check(image.numeric_raster().size()==QSize(256,256),"minimized parent allowed raster publication"))return false;
+    top.showNormal();
+    return check(wait([&]{return image.numeric_raster().size()==QSize(256,260);}),
+        "restoring the parent resumes the latest image even without another matrix");
 }
 
 static bool vector_drag_navigation(LineChartView& chart,const QPointF& cursor,const QRectF& v,const auto& check,const auto& wait) {
@@ -106,7 +193,8 @@ static bool plot_navigation_oracles() {
     chart.update({1,2,3,4,5,6,7,8,9,10,0});
     if(!check(chart.viewport()==v && chart.x_range()==baseX && chart.y_range()==baseY,"incoming frame or navigation altered configured ranges"))return false;
     if(!vector_drag_navigation(chart,cursor,v,check,wait))return false;
-    if(!image_navigation(check,wait))return false;
+    if(!image_navigation(check,wait) || !image_background_raster(check,wait))return false;
+    if(!image_scale_then_range(check,wait) || !image_raster_minimize_restore(check,wait))return false;
     return true;
 }
 
@@ -153,17 +241,83 @@ static bool qml_density_controls(GraphPanel& panel,QQuickWidget* settings,const 
     QQuickItem* axisMenu=nullptr;
     wait([&]{axisMenu=findItem(settings->rootObject(),"axisMenuX");return axisMenu!=nullptr;});
     if(!check(axisMenu && !settings->rootObject()->property("axisXOpen").toBool() && !settings->rootObject()->property("axisYOpen").toBool() && !settings->rootObject()->property("scaleOpen").toBool(),"settings menus must start closed"))return false;
-    auto* closedContent=findItem(settings->rootObject(),"axisSettingsX");
-    if(!check(closedContent && !closedContent->isVisible() && QMetaObject::invokeMethod(axisMenu,"clicked"),"axis menu did not open on click"))return false;
+    auto* root=settings->rootObject();
+    if(!check(!findItem(root,"axisSettingsX") && !findItem(root,"axisSettingsY") && !findItem(root,"grid_lines_x"),
+              "closed axis settings were constructed before disclosure"))return false;
+    if(!check(QMetaObject::invokeMethod(axisMenu,"clicked"),"axis menu did not open on click"))return false;
     QQuickItem* gridField=nullptr;
     wait([&]{gridField=findItem(settings->rootObject(),"grid_lines_x");return gridField!=nullptr;});
-    if(!check(gridField && gridField->setProperty("text","17") && QMetaObject::invokeMethod(gridField,"editingFinished"),"QML density editor unavailable"))return false;
+    if(!check(gridField && gridField->property("text").toString()=="11","axis did not load the saved X density"))return false;
+    if(!check(gridField->setProperty("text","17") && QMetaObject::invokeMethod(gridField,"editingFinished"),"QML density editor unavailable"))return false;
     if(!check(panel.preferences().value("grid_lines_x").toInt()==17,"QML density edit did not reach preferences"))return false;
     if(!check(settings->rootObject()->property("axisXOpen").toBool() && !settings->rootObject()->property("axisYOpen").toBool(),"editing reset menu expansion or opened the other axis"))return false;
     axisMenu=findItem(settings->rootObject(),"axisMenuX");
-    if(!check(axisMenu && QMetaObject::invokeMethod(axisMenu,"clicked") && !settings->rootObject()->property("axisXOpen").toBool(),"axis menu did not close on second click"))return false;
+    if(!check(axisMenu && QMetaObject::invokeMethod(axisMenu,"clicked") && !root->property("axisXOpen").toBool(),"axis menu did not close on second click"))return false;
+    const auto* collapsed=findItem(root,"grid_lines_x");
+    if(!check(collapsed && !collapsed->isVisible() && !findItem(root,"axisSettingsY"),
+              "closing the X axis exposed unrelated controls"))return false;
+    if(!check(QMetaObject::invokeMethod(axisMenu,"clicked"),"axis menu did not reopen"))return false;
+    const auto* reopened=findItem(root,"grid_lines_x");
+    return check(reopened && reopened->isVisible() && reopened->property("text").toString()=="17" &&
+                 panel.preferences().value("grid_lines_x").toInt()==17,"reopening the X axis lost the committed density");
+}
+static bool roundtrip_axis_layout(GraphPanel& panel,QQuickItem* root,const auto& findItem,const auto& wait) {
+    panel.set_display_mode("pie");
+    if(!wait([&]{return !findItem(root,"axisMenuX") && !findItem(root,"axisMenuY");}))return false;
+    panel.set_display_mode("line");
+    return wait([&]{return findItem(root,"axisMenuX") && findItem(root,"axisMenuY");});
+}
+static bool qml_rebuilt_axes(GraphPanel& panel,QQuickItem* root,const auto& findItem,const auto& check,const auto& wait) {
+    auto* menuX=findItem(root,"axisMenuX");
+    if(!check(menuX && QMetaObject::invokeMethod(menuX,"clicked") && roundtrip_axis_layout(panel,root,findItem,wait),
+              "could not rebuild collapsed X axis"))return false;
+    if(!check(!findItem(root,"axisSettingsX") && !findItem(root,"axisSettingsY"),
+              "recreated closed axis controls were loaded eagerly"))return false;
+    if(!check(QMetaObject::invokeMethod(findItem(root,"axisMenuX"),"clicked") &&
+              roundtrip_axis_layout(panel,root,findItem,wait),"could not rebuild expanded X axis"))return false;
+    const auto* x=findItem(root,"grid_lines_x");
+    if(!check(x && x->isVisible() && x->property("text").toString()=="17" && !findItem(root,"axisSettingsY"),
+              "recreated axis lost X disclosure or bypassed Y disclosure"))return false;
+    if(!check(QMetaObject::invokeMethod(findItem(root,"axisMenuY"),"clicked"),"Y axis did not open"))return false;
+    const auto* y=findItem(root,"grid_lines_y");
+    return check(y && y->isVisible() && y->property("text").toString()=="9","recreated Y axis lost its saved density");
+}
+static bool qml_value_scale_controls(GraphPanel& panel,QQuickItem* root,const auto& findItem,const auto& check,const auto& wait) {
+    auto* menu=findItem(root,"valueScaleMenu");
+    if(!check(menu && !findItem(root,"valueScale") && !findItem(root,"dbFactor"),
+              "closed value scale settings were constructed before disclosure"))return false;
+    if(!check(QMetaObject::invokeMethod(menu,"clicked"),"value scale menu did not open"))return false;
+    const auto* scale=findItem(root,"valueScale");
+    if(!check(scale && scale->isVisible() && !findItem(root,"dbFactor"),"source scale constructed conversion controls"))return false;
+    if(!check(QMetaObject::invokeMethod(menu,"clicked"),"value scale menu did not close"))return false;
 
-return true;
+    const auto source=QJsonObject::fromVariantMap(panel.preferences());
+    auto restored=source;
+    restored["db_reference"]=2;
+    restored["db_floor"]=-83;
+    for(const auto* mode:{"linear","db"}) {
+        restored["value_scale"]=mode;
+        panel.restore_presentation(restored);
+        QCoreApplication::processEvents();
+        if(!check(!findItem(root,"dbFactor") && !findItem(root,"db_reference"),
+                  "restoring a conversion while collapsed instantiated its controls"))return false;
+    }
+    if(!check(QMetaObject::invokeMethod(menu,"clicked"),"value scale menu did not reopen"))return false;
+    QQuickItem* reference=nullptr;
+    if(!check(wait([&]{return (reference=findItem(root,"db_reference"))!=nullptr;}) &&
+              reference->property("text").toString()=="2","decibel reference did not load its restored value"))return false;
+    const auto* floor=findItem(root,"db_floor");
+    if(!check(floor && floor->property("text").toString()=="-83" && reference->setProperty("text","3") &&
+              QMetaObject::invokeMethod(reference,"editingFinished"),"decibel controls lost restored preferences or edits"))return false;
+    if(!check(QMetaObject::invokeMethod(menu,"clicked"),"value scale did not collapse"))return false;
+    const auto* collapsed=findItem(root,"db_reference");
+    if(!check(collapsed && !collapsed->isVisible() && QMetaObject::invokeMethod(menu,"clicked"),"value scale did not reopen"))return false;
+    const auto* reopened=findItem(root,"db_reference");
+    const bool retained=reopened && reopened->isVisible() && reopened->property("text").toString()=="3" &&
+        panel.preferences().value("db_reference").toDouble()==3;
+    QMetaObject::invokeMethod(menu,"clicked");
+    panel.restore_presentation(source);
+    return check(retained,"reopening value scale lost its committed reference");
 }
 
 static bool numeric_value_scales(const auto& check) {
@@ -194,13 +348,22 @@ static bool waveform_density(auto& waveform,int density,const auto& samples,cons
 }
 
 static bool panel_density_scale(const auto& check,const auto& wait) {
-    auto* chart=new FreqChartView;GraphPanel panel("fft",chart,{{"kind","FFTView"}},nullptr,nullptr,presentation::plot_capabilities(presentation::PlotDescriptor{{"line","points","bars","pie"},{},true}));panel.resize(900,500);panel.show();
+    auto* chart=new FreqChartView;
+    GraphPanel panel("fft",chart,{{"kind","FFTView"},{"grid_lines_x",11},{"grid_lines_y",9}},nullptr,nullptr,
+        presentation::plot_capabilities(presentation::PlotDescriptor{{"line","points","bars","pie"},{},true}));
+    panel.resize(900,500);panel.show();
     auto target=panel.all_render_targets();target.chart->set_value_source(false,20);target.chart->set_axis_title_keys("Frequency, Hz (X)","Amplitude (Y)");target.chart->update({1,.1f,0});
-    auto* settings=panel.findChild<QQuickWidget*>("numericGraphSettings");
+    QQuickWidget* settings=nullptr;
+    if(!check(wait([&]{
+        settings=panel.findChild<QQuickWidget*>("numericGraphSettings");
+        return settings && settings->status()==QQuickWidget::Ready && settings->rootObject();
+    }),"Visible settings scene did not become ready"))return false;
     std::function<QQuickItem*(QQuickItem*,const QString&)> findItem=[&](QQuickItem* root,const QString& name)->QQuickItem*{
         if(root->objectName()==name)return root;const auto children=root->childItems();for(auto* child:children)if(auto* found=findItem(child,name))return found;return nullptr;
     };
     if(!qml_density_controls(panel,settings,findItem,check,wait))return false;
+    if(!qml_rebuilt_axes(panel,settings->rootObject(),findItem,check,wait))return false;
+    if(!qml_value_scale_controls(panel,settings->rootObject(),findItem,check,wait))return false;
     if(!chart_density_and_value_scale(panel,chart,target,check,wait))return false;
     if(!matrix_value_scales(check))return false;
     return true;
@@ -763,6 +926,53 @@ static int surface_adoption_oracles() {
     return 0;
 }
 
+static bool reselected_surface_is_retained(GraphPanel& panel,SpectrogramGraph* surface,
+                                           const QPointer<ui::quick::SceneHost>& firstScene) {
+    panel.set_display_mode("line");QCoreApplication::processEvents();
+    panel.set_display_mode("surface3d");QCoreApplication::processEvents();
+    return panel.active_spectrogram()==surface && firstScene &&
+        surface->findChild<ui::quick::SceneHost*>("spectrogramQuickView")==firstScene.data();
+}
+
+static int lazy_native_surface_oracle() {
+    using presentation::PlotHost;
+    const QScopedValueRollback nativeHost(presentation::RenderPreparationPolicy::plot_host,PlotHost::NativeWindow);
+    bool selected=false;
+    QWidget top;
+    GraphPanel panel("lazySurface",new LineChartView,{{"display_mode","surface3d"}},&top,nullptr,
+        {{"surface3d","line"},false},[&selected]{return selected;});
+    auto* surface=panel.active_spectrogram();
+    if(!surface || panel.surface_model()!=surface)return failure(131,__LINE__);
+    const auto scene=[surface]{return surface->findChild<ui::quick::SceneHost*>("spectrogramQuickView");};
+    SpectrogramAxisMetadata axes;
+    axes.columns={100,200};axes.column_coordinates=true;
+    if(!surface->set_axis_metadata(axes))return failure(132,__LINE__);
+    surface->set_history_dimensions(2,2);
+    surface->update_frame_history({{1,2},{3,8}});
+    surface->set_camera_state({{"version",2},{"position",QJsonArray{2,3,4}},{"quaternion",QJsonArray{1,0,0,0}}});
+    const auto camera=surface->camera_state();
+    surface->set_paused(true);
+    const auto range=surface->projected_scene_geometry();
+    if(scene() || range.yMax<=1)return failure(133,__LINE__);
+
+    top.resize(600,400);panel.resize(top.size());top.show();panel.show();
+    panel.set_render_visible(true);QCoreApplication::processEvents();
+    if(scene())return failure(134,__LINE__);
+    top.showMinimized();QCoreApplication::processEvents();
+    selected=true;
+    panel.set_render_visible(true);QCoreApplication::processEvents();
+    if(!top.isMinimized() || scene())return failure(135,__LINE__);
+    top.showNormal();
+    if(!plot_wait([&]{return scene() && scene()->rootObject();}))return failure(136,__LINE__);
+    const QPointer<ui::quick::SceneHost> firstScene=scene();
+    float sample=0;
+    if(surface->projected_scene_geometry().yMax!=range.yMax || surface->camera_state()!=camera ||
+       !surface->paused() || surface->projected_axis_metadata().column(1)!=200 ||
+       !surface->projected_history_sample(1,1,sample) || sample!=8)return failure(137,__LINE__);
+
+    return reselected_surface_is_retained(panel,surface,firstScene)?0:failure(138,__LINE__);
+}
+
 static int surface_range_oracles() {
     TimedSpectrogram spectrogram;
     spectrogram.update_frame_history(std::vector<std::vector<float>>(400,std::vector<float>(50,0)));
@@ -914,7 +1124,7 @@ int main(int argc, char **argv) {
     QApplication app(argc,argv);
     if(const auto result=independent_plot_oracles(app))return result;
     for(auto oracle:{piano_setting_oracles,decibel_source_oracles,vector_panel_oracles,matrix_panel_oracles,
-        scalar_panel_oracles,surface_adoption_oracles,surface_range_oracles,adaptive_image_oracles})
+        scalar_panel_oracles,surface_adoption_oracles,lazy_native_surface_oracle,surface_range_oracles,adaptive_image_oracles})
         if(const auto result=oracle())return result;
     if(const auto result=axis_control_oracles(app))return result;
     std::puts("GraphPanel axes: restore, dynamic FFT range, reverse, precision, validation; retained camera speed, automatic Line/Freq bounds and pixel aggregation passed");

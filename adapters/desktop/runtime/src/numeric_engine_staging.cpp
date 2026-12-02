@@ -269,7 +269,8 @@ Status SourceIngress::prepare_capture_storage(CaptureInput& input,std::uint32_t 
     input.bytes.resize(input.block*sizeof(float));input.planes[0]={0,{sizeof(float),0}};
     input.packet_scratch.resize(input.block);
     if(!queue.samples || !input.packets.prepare(rate,queue.samples,queue.packets,
-        dataflow_runtime::PcmQueueOverflow::PreserveQueued))return Status::incompatible_contract;
+        dataflow_runtime::PcmQueueOverflow::PreserveQueued,
+        dataflow_runtime::PcmQueuePacketization::CoalesceIntervals))return Status::incompatible_contract;
     return Status::ok;
 }
 Status SourceIngress::configure_capture_input(const domain::ConfiguredProcessingNode& node,
@@ -442,6 +443,7 @@ void DeliveryHub::update_wled_timer() {
     } else wled_timer.stop();
 }
 void DeliveryHub::commit(Staged&& staged) {
+    output_rates.swap(staged.output_rates_candidate);
     contexts.swap(staged.contexts_candidate);history_ordinals.swap(staged.history_ordinals_candidate);
     latest_matrices.swap(staged.latest_matrices_candidate);delivery_gaps.swap(staged.delivery_gaps_candidate);wled_outputs.swap(staged.wled_outputs_candidate);
     update_wled_timer();
@@ -449,6 +451,7 @@ void DeliveryHub::commit(Staged&& staged) {
     update_tap_budget();
 }
 void DeliveryHub::clear() {
+    output_rates.clear();
     ++delivery_generation;preview_scheduled=false;preview_last_flush_ns=0;
     frames.clear();previews.clear();rows.clear();preview_rows.clear();wled_outputs.clear();
     contexts.clear();history_ordinals.clear();latest_matrices.clear();delivery_gaps.clear();

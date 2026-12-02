@@ -9,8 +9,8 @@
 #include "numeric_thread_environment.h"
 
 namespace pipeline::numeric_engine_detail {
-// One cold slot, never a second DSP pool. Admission remains paused while it
-// reads the pinned committed base; all computing permits are otherwise idle.
+// One cold slot, never a second DSP pool. Graph preparation needs quiescence.
+// A History copy only pins the scheduler strands backing its borrowed view.
 class NumericColdThread final {
     QThread thread_;
     QPointer<QObject> receiver_=new QObject;

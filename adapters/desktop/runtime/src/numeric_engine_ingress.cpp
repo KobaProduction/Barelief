@@ -15,6 +15,9 @@ QString external_status(domain::NodeId node,domain::PortId port) {
 }
 SourceIngress::SourceIngress(ExecutionBoundary& boundary,DeliveryHub& hub,AudioSourceFactory source)
     :execution(boundary),delivery(hub),owner(boundary.owner),mutex(boundary.mutex),state(boundary.state),executor(boundary.executor),factory(std::move(source)) {
+#if BARELIEF_DEV_TELEMETRY
+    capture_pressure=NumericCapturePressureTrace::prepare(owner);
+#endif
     if(!factory){native_capture_backend=true;factory=default_audio_source_factory();}
     clock_timer.setTimerType(Qt::PreciseTimer);
     QObject::connect(&clock_timer,&QTimer::timeout,&owner,[this]{advance_clocks();});clock_timer.start(1);
@@ -29,14 +32,81 @@ void SourceIngress::clear() {
 Status SourceIngress::emit_input(CaptureInput& input) {
         core::perf::Scope input_trace(core::perf::Stage::NumericInputProcess);
         if(input.sequence==UINT64_MAX){input.gap=true;input.filled=0;return Status::overflow;}
-        auto stamp=input.retry_stamp.value_or(input_stamp(input,input.ticks,input.filled,input.gap));
-        // A compatible Apply keeps the pending source interval but changes its delivery identity.
-        stamp.epoch=state.epoch;stamp.graph_revision=state.graph_revision;
+        const auto stamp=current_delivery(input.retry_stamp.value_or(input_stamp(input,input.ticks,input.filled,input.gap)));
         frames::NumericView numeric{input.contract,input.bytes,frames::PlaneLayouts(input.planes),{std::size_t(stamp.sample_count),1}};
+#if BARELIEF_DEV_TELEMETRY
+        const bool origin=capture_pressure && capture_pressure->origin_enabled();
+        const auto started=input.pressure_episode || origin?steady_ns():0;
+#endif
         const auto submitted=executor.submit_frame(input.node,input.port,{stamp,numeric},
             {state.graph_revision,state.epoch},delivery.callbacks());
+#if BARELIEF_DEV_TELEMETRY
+        if(capture_pressure)trace_capture_result(input,stamp,submitted,started);
+#endif
         return finish_capture_submission(input,stamp,submitted);
     }
+#if BARELIEF_DEV_TELEMETRY
+void SourceIngress::trace_capture_result(CaptureInput& input,const frames::Stamp& stamp,const frames::Submission& submitted,
+                                         std::uint64_t started) noexcept {
+    const bool origin=capture_pressure->origin_enabled();
+    const bool episode=input.pressure_episode || (!input.retry_stamp && submitted.admission==frames::Admission::NotAccepted);
+    if(!origin && !episode)return;
+    const NumericCapturePressureTrace::SubmitTime time{started,steady_ns()};
+    if(episode)trace_capture_submission(input,stamp,submitted,time);
+    if(origin)capture_pressure->origin_submit(capture_origin_key(input,stamp.producer_epoch,stamp.generation),
+        stamp,submitted,time,input.packets.stats(),execution.admission_hold_mask());
+}
+NumericCapturePressureTrace::OriginKey SourceIngress::capture_origin_key(const CaptureInput& input,
+    std::uint64_t producer,std::uint64_t generation) const noexcept {
+    return {input.node,input.port,state.epoch,state.graph_revision,producer,generation};
+}
+Status SourceIngress::push_capture_packet(CaptureInput& input,std::span<const float> samples,const frames::Stamp& stamp) noexcept {
+    if(!capture_pressure || !capture_pressure->origin_enabled())return input.packets.push(samples,stamp);
+    const auto key=capture_origin_key(input,stamp.producer_epoch,stamp.generation);
+    const auto before=input.packets.stats();
+    const auto holds=execution.admission_hold_mask();
+    capture_pressure->origin_offer(key,stamp,before,holds);
+    const auto status=input.packets.push(samples,stamp);
+    if(status==Status::exhausted)trace_capture_overflow(input,key,stamp,before,holds);
+    return status;
+}
+void SourceIngress::trace_capture_overflow(const CaptureInput& input,const NumericCapturePressureTrace::OriginKey& key,
+    const frames::Stamp& stamp,const NumericCapturePressureTrace::QueueStats& before,unsigned holds) noexcept {
+    const auto at=capture_pressure->origin_overflow(key,stamp,before,input.packets.stats(),holds);
+    if(!at || !capture_pressure->downstream_enabled())return;
+    auto head=input.retry_stamp;
+    if(head)*head=current_delivery(*head);
+    capture_pressure->downstream_overflow(key,stamp,{at,input.pressure_episode,holds},head,executor);
+}
+void SourceIngress::trace_capture_visit(const CaptureInput& input) noexcept {
+    if(!capture_pressure || !capture_pressure->origin_enabled())return;
+    if(!input.retry_stamp && !input.packets.stats().queued_samples)return;
+    capture_pressure->origin_visit(capture_origin_key(input,input.producer_epoch,input.generation));
+}
+NumericCapturePressureTrace::Witness SourceIngress::capture_witness(const CaptureInput& input) const noexcept {
+    const auto queue=input.packets.stats();
+    return {queue.queued_samples,queue.queued_packets,queue.overflow_packets,queue.dropped_samples+input.dropped_samples,
+        capture_pressure->core_witness(executor)};
+}
+void SourceIngress::trace_capture_submission(CaptureInput& input,const frames::Stamp& stamp,
+                                             const frames::Submission& submitted,
+                                             NumericCapturePressureTrace::SubmitTime time) noexcept {
+    if(input.pressure_episode) {
+        capture_pressure->submit(*input.pressure_episode,stamp,submitted,time,capture_witness(input));
+        if(submitted.admission!=frames::Admission::NotAccepted)input.pressure_episode.reset();
+    }else input.pressure_episode=capture_pressure->hold(input.node,input.port,stamp,submitted.status,time.finished,capture_witness(input));
+}
+void SourceIngress::abandon_capture_pressure(CaptureInput& input) noexcept {
+    if(!input.pressure_episode)return;
+    capture_pressure->abandon(*input.pressure_episode,capture_witness(input));
+    input.pressure_episode.reset();
+}
+#endif
+frames::Stamp SourceIngress::current_delivery(frames::Stamp stamp) const noexcept {
+    // Compatible Apply keeps the source interval and changes its delivery identity.
+    stamp.epoch=state.epoch;stamp.graph_revision=state.graph_revision;
+    return stamp;
+}
 Status SourceIngress::finish_capture_submission(CaptureInput& input,const frames::Stamp& stamp,const frames::Submission& submitted) {
         // Hardware drop-new belongs at the capture queue boundary. This block
         // is already owned, so transient Core pressure keeps its exact head.
@@ -74,28 +144,67 @@ void SourceIngress::process_admitted_capture(domain::NodeId node,std::uint64_t f
 }
 void SourceIngress::post_capture_drain() noexcept {
     if(capture_drain_posted.exchange(true,std::memory_order_acq_rel))return;
-    QMetaObject::invokeMethod(&owner,[this]{
-        std::lock_guard lock(mutex);capture_drain_posted.store(false,std::memory_order_release);
-        if(execution.admission_closed())return;
-        drain_capture_turn();
-        if(capture_pending())post_capture_drain();
-    },Qt::QueuedConnection);
+#if BARELIEF_DEV_TELEMETRY
+    const auto posted=capture_pressure?steady_ns():0;
+    const bool queued=QMetaObject::invokeMethod(&owner,[this,posted]{run_capture_drain(posted,posted?steady_ns():0);},Qt::QueuedConnection);
+    if(posted && queued)capture_pressure->origin_post(posted);
+#else
+    QMetaObject::invokeMethod(&owner,[this]{run_capture_drain(0,0);},Qt::QueuedConnection);
+#endif
+}
+void SourceIngress::run_capture_drain(std::uint64_t posted,std::uint64_t entered) {
+#if BARELIEF_DEV_TELEMETRY
+    if(posted)capture_pressure->dispatch_callback_entry(posted,entered);
+#endif
+    std::lock_guard lock(mutex);capture_drain_posted.store(false,std::memory_order_release);
+#if BARELIEF_DEV_TELEMETRY
+    if(posted)capture_pressure->origin_enter(posted,entered,execution.admission_hold_mask());
+#endif
+    if(execution.admission_closed()){
+#if BARELIEF_DEV_TELEMETRY
+        if(posted)capture_pressure->closed_drain();
+#endif
+        return;
+    }
+    service_capture_drain(posted,entered);
+    if(capture_pending())post_capture_drain();
+}
+void SourceIngress::service_capture_drain([[maybe_unused]] std::uint64_t posted,[[maybe_unused]] std::uint64_t entered) {
+#if BARELIEF_DEV_TELEMETRY
+    if(posted)capture_pressure->begin_drain({posted,entered,steady_ns()});
+#endif
+    drain_capture_turn();
+#if BARELIEF_DEV_TELEMETRY
+    if(posted)capture_pressure->end_drain();
+#endif
 }
 void SourceIngress::resume_capture_after_ready() noexcept {
-    if(execution.admission_closed())return;
-    const bool work=std::any_of(inputs.begin(),inputs.end(),[](const auto& input){
-        return input.retry_stamp || input.packets.stats().queued_samples!=0;
-    });
-    if(work)post_capture_drain();
+    if(execution.admission_closed() || capture_drain_posted.load(std::memory_order_relaxed))return;
+    if(capture_pending())post_capture_drain();
 }
 void SourceIngress::drain_capture_turn() {
     if(inputs.empty())return;
+#if BARELIEF_DEV_TELEMETRY
+    if(capture_pressure)capture_pressure->origin_drain_turn();
+#endif
     for(std::size_t count=0;count<std::min(std::size_t{8},inputs.size());++count){
         capture_cursor%=inputs.size();drain_capture_packets(inputs[capture_cursor]);++capture_cursor;
     }
 }
 bool SourceIngress::capture_pending() const noexcept {
-    return std::any_of(inputs.begin(),inputs.end(),[](const auto& input){return !input.retry_stamp && input.packets.stats().queued_samples!=0;});
+    return std::any_of(inputs.begin(),inputs.end(),[this](const auto& input){
+        return input.retry_stamp?capture_retry_ready(input):input.packets.stats().queued_samples!=0;
+    });
+}
+bool SourceIngress::capture_retry_ready(const CaptureInput& input) const noexcept {
+    const auto stamp=current_delivery(*input.retry_stamp);
+#if BARELIEF_DEV_TELEMETRY
+    if(input.pressure_episode){
+        const auto reason=capture_pressure->probe(*input.pressure_episode,input.node,input.port,stamp,executor);
+        return reason==dataflow_runtime::SourceRetryState::Ready;
+    }
+#endif
+    return executor.source_retry_ready(input.node,input.port,stamp);
 }
 bool SourceIngress::capture_admitted(domain::NodeId node,std::uint64_t fence) const {
     const auto token=source_tokens.find(node);
@@ -153,6 +262,9 @@ void SourceIngress::process_capture_input(CaptureInput& input,domain::NodeId nod
     const bool new_timeline=input.synthetic || frame.generation!=input.generation ||
         (resumed_epoch && resumed_epoch!=input.producer_epoch);
     if(new_timeline){
+#if BARELIEF_DEV_TELEMETRY
+        abandon_capture_pressure(input);
+#endif
         input.dropped_samples+=input.filled;
         input.packets.clear();input.retry_stamp.reset();input.filled=0;input.gap=true;
     }
@@ -171,7 +283,11 @@ void SourceIngress::enqueue_capture_packets(CaptureInput& input,const AudioFrame
         const auto count=std::min(input.block,frame.frame_count-offset);
         if(input.packet_sequence==UINT64_MAX){abandon_unstaged_capture(input);break;}
         const auto packet=capture_packet_stamp(input,frame,offset,count,capture_gap);
+#if BARELIEF_DEV_TELEMETRY
+        const auto pushed=push_capture_packet(input,{samples+offset,count},packet);
+#else
         const auto pushed=input.packets.push({samples+offset,count},packet);
+#endif
         if(pushed!=Status::ok && pushed!=Status::exhausted){
             reject_capture_packet(input,frame.frame_count-offset);
             break;
@@ -198,7 +314,10 @@ void SourceIngress::append_capture_samples(CaptureInput& input,std::size_t writt
         input.filled+=written;
 }
 void SourceIngress::drain_capture_packets(CaptureInput& input) {
-    if(input.retry_stamp){emit_input(input);return;}
+#if BARELIEF_DEV_TELEMETRY
+    trace_capture_visit(input);
+#endif
+    if(input.retry_stamp){if(capture_retry_ready(input))emit_input(input);return;}
     const auto minimum=input.contract.shape.extents[0].minimum;
     gather_capture_samples(input,minimum);
     // The maximum reserves capacity; variable-size contracts do not require
@@ -316,7 +435,7 @@ void SourceIngress::advance_clocks() {
         // Reclaim queued PCM alongside clock work with one block per input.
         // Capture callbacks share this bounded drain after each accepted packet.
         drain_capture_turn();
-        if(capture_pending())post_capture_drain();
+        resume_capture_after_ready();
         advance_sample_clocks(now);
         advance_missing_inputs(now);
         advance_failed_sources(now);

@@ -96,7 +96,9 @@ void CoreApplication::_populate_example_menu(SchemeEditorWidget* editor) {
 
 #ifdef BARELIEF_RHYTHM_REFERENCE_GUI
 void CoreApplication::_populate_research_menu(QMenu* menu,QAction* anchor,SchemeEditorWidget* editor) {
-    add_full_comparison_action(menu,anchor,*_presenter,_main_window,[this,editor](auto example){_load_example(editor,std::move(example));});
+    add_full_comparison_action(menu,anchor,*_presenter,_main_window,[this,editor](auto example,auto shown){
+        _load_example(editor,std::move(example),std::move(shown));
+    });
 }
 #endif
 void CoreApplication::_add_example_action(QMenu* menu,QAction* anchor,SchemeEditorWidget* editor,NumericExampleGraph example) {

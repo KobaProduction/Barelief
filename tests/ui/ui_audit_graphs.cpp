@@ -92,20 +92,25 @@ QJsonObject state(GraphPanel& panel,QQuickWidget* controls) {
 void open_axis_settings(QQuickWidget* controls) {
     for (const auto* suffix : {"X", "Y"}) {
         auto* button = named(controls->rootObject(), QString("axisMenu") + suffix);
-        auto* settings = named(controls->rootObject(), QString("axisSettings") + suffix);
-        if (!button || !settings || settings->isVisible()) continue;
-        if (!button->isVisible() || !QMetaObject::invokeMethod(button, "clicked"))
+        const QString settingsName = QString("axisSettings") + suffix;
+        const auto expanded = [&] {
+            const auto* settings = named(controls->rootObject(), settingsName);
+            return settings && settings->isVisible();
+        };
+        if (!button || expanded()) continue;
+        if (!button->isVisible() || !button->isEnabled() || !QMetaObject::invokeMethod(button, "clicked"))
             throw std::runtime_error("Axis settings could not be opened through their menu");
-        QCoreApplication::processEvents();
-        if (!settings->isVisible()) throw std::runtime_error("Axis settings remain collapsed");
+        if (!settle(expanded)) throw std::runtime_error("Axis settings remain collapsed");
     }
 }
 bool prepare(GraphPanel& panel,Recorder& recorder,const QString& id,QQuickWidget*& controls) {
     panel.setAttribute(Qt::WA_ShowWithoutActivating);
     panel.setWindowFlag(Qt::WindowDoesNotAcceptFocus);
     panel.resize(1000,700); panel.show();
-    controls=panel.findChild<QQuickWidget*>("numericGraphSettings");
-    const bool ready=controls && settle([&]{return controls->status()!=QQuickWidget::Loading;})
+    const bool ready=settle([&]{
+        controls=panel.findChild<QQuickWidget*>("numericGraphSettings");
+        return controls && controls->status()!=QQuickWidget::Loading && controls->status()!=QQuickWidget::Null;
+    })
         && controls->status()==QQuickWidget::Ready && controls->rootObject();
     if(!ready)recorder.finding(id+".qml","error","construction","Graph settings QML did not become ready",
                              "Actual graph sidebar must load before transition audit",state(panel,controls));
@@ -454,7 +459,9 @@ void audit_graph_mode_input(GraphPanel& input,Recorder& recorder,QQuickWidget*& 
             && selector && selector->property("currentIndex").toInt()==expectedIndex
             && popup() && !popup()->property("visible").toBool()?QStringList{}:QStringList{"Keyboard mode choice did not commit exact next mode and close popup"};},"qt_input_mouse_keyboard");
         input.set_display_mode("line");QCoreApplication::processEvents();
-audit_graph_axis_input(input,recorder,inputHost,root,press);
+        open_axis_settings(inputHost);
+        root=inputHost->rootObject();
+        audit_graph_axis_input(input,recorder,inputHost,root,press);
 }
 
 void audit_graph_input(Recorder& recorder,auto& originalLanguage,auto& originalTheme) {

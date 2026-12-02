@@ -6,6 +6,7 @@
 #include <barelief/ui_text.h>
 #include <QComboBox>
 #include <QFile>
+#include <QFileInfo>
 #include <QMenuBar>
 #include <QToolBar>
 #include <QEventLoop>
@@ -264,20 +265,32 @@ QString blocked_save_path(gui_fixture::App &fixture) {
 }
 void failed_save_checks(gui_fixture::App &fixture, const QByteArray &savedBytes) {
     const auto blockedPath = blocked_save_path(fixture);
+    bool workspaceChanged = false;
+    QObject receiver;
+    QObject::connect(fixture.window, &MainWindow::settings_change_requested, &receiver,
+                     [&workspaceChanged](const ui::SettingsChangeRequest &request) {
+        if (request.scope == ui::SettingsChangeScope::SessionWorkspace)
+            workspaceChanged = true;
+    });
     fixture.window->resize(1020, 720);
     fixture.application->save_configuration_as(blockedPath);
-    check(status_is(fixture, MainWindow::ConfigurationSaveState::Error), "failed disk commit reports save error");
-    QElapsedTimer deferredEdits;
-    deferredEdits.start();
-    gui_fixture::wait([&] { return deferredEdits.elapsed() >= 650; });
-    check(status_is(fixture, MainWindow::ConfigurationSaveState::Error), "queued unsaved workspace notification retains save error");
+    const auto failureTooltip = save_status(fixture)->toolTip();
+    check(status_is(fixture, MainWindow::ConfigurationSaveState::Error) &&
+          failureTooltip.startsWith(QFileInfo(blockedPath).absoluteFilePath() + "\n"),
+          "failed Save As reports its attempted path and disk error");
+    check(gui_fixture::wait([&] { return workspaceChanged; }, 4500), "workspace did not publish its resize");
+    check(status_is(fixture, MainWindow::ConfigurationSaveState::Error) &&
+          save_status(fixture)->toolTip() == failureTooltip, "workspace notification retains failed Save As details");
     check(read_saved_bytes(project_path(fixture)) == savedBytes, "failed Save As preserves original file");
     fixture.application->save_configuration_as({});
-    check(status_is(fixture, MainWindow::ConfigurationSaveState::Error), "cancelled retry retains save error");
+    check(status_is(fixture, MainWindow::ConfigurationSaveState::Error) &&
+          save_status(fixture)->toolTip() == failureTooltip, "cancelled retry retains failed Save As details");
 }
 void retry_save_checks(gui_fixture::App &fixture) {
     save_action(fixture)->trigger();
-    check(status_is(fixture, MainWindow::ConfigurationSaveState::Saved), "successful retry clears save error");
+    check(status_is(fixture, MainWindow::ConfigurationSaveState::Saved) &&
+          save_status(fixture)->toolTip() == QFileInfo(project_path(fixture)).absoluteFilePath(),
+          "successful retry clears the error and restores the active project path");
     desktop::NumericProjectDocument after;
     domain::NumericProcessingGraph persisted;
     check(bool(desktop::load_numeric_project(project_path(fixture), after, persisted)), "read successful retry");

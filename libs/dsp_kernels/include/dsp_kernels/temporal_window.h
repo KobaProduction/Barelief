@@ -88,6 +88,7 @@ public:
     bool uses_explicit_coefficients() const noexcept {return explicit_window_;}
     std::size_t workspace_bytes() const noexcept {return window_.capacity()*sizeof(float)+reference_window_.capacity()*sizeof(double);}
 private:
+    template<typename T> void render(std::span<const float>,std::ptrdiff_t,std::span<T>,std::span<const T>,TemporalPadding) const noexcept;
     bool read_at_impl(std::span<const float>,std::ptrdiff_t,std::span<float>,TemporalPadding,bool ieee) const noexcept;
     bool configure_reference(std::span<const float>,std::span<const double>);
     std::size_t geometry_frames(std::size_t) const noexcept;

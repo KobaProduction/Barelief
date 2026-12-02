@@ -4,9 +4,10 @@
 
 class QMenu;
 class QAction;
-class QWidget;
+class MainWindow;
 class GuiPresenter;
 struct NumericExampleGraph;
 
-void add_full_comparison_action(QMenu*,QAction*,GuiPresenter&,QWidget*,
-    std::function<void(NumericExampleGraph)> load);
+using FullComparisonLoader=std::function<void(NumericExampleGraph,std::function<void()>)>;
+void add_full_comparison_action(QMenu*,QAction*,GuiPresenter&,MainWindow*,
+    FullComparisonLoader load);

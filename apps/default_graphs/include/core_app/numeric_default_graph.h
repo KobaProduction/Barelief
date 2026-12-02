@@ -1,5 +1,6 @@
 #pragma once
 #include <domain/processing_contracts.h>
+#include <optional>
 #include <utility>
 // Product default: self-clocked generator, sample window and generic line view.
 domain::NumericProcessingGraph numeric_basic_signal_graph(std::uint32_t sample_rate=48000,std::uint64_t window_size=500);
@@ -69,6 +70,7 @@ struct NumericExampleGraph {
     std::vector<NumericExamplePortOrder> port_orders;
     std::vector<NumericExampleCompactLayout> compact_layouts;
     std::vector<std::pair<domain::NodeId,unsigned>> piano_first_notes;
+    std::optional<domain::NodeId> initial_graph_node;
 };
 std::vector<NumericExampleGraph> numeric_example_graphs();
 // One pinned-library live recipe. All rates are explicit; no hidden resampling.

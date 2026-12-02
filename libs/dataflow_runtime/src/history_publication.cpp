@@ -20,6 +20,11 @@ std::size_t history_port_slot(const PlanNode& node,PortId port) noexcept {
 std::uint64_t history_owner_generation(const PlanNode& node,const State& state,PortId port) noexcept {
     const auto slot=history_port_slot(node,port);return slot<state.history_generations.size()?state.history_generations[slot]:0;
 }
+graph_core::frames::HistoryStorageRevision direct_history_storage(const PlanNode& node,PortId port,std::uint64_t generation) noexcept {
+    if(node.operation==ProcessingOperation::History && port==0 && generation && generation!=UINT64_MAX)
+        return {node.node.id,port,generation};
+    return {};
+}
 std::uint64_t history_owner_version(const PlanNode& node,const State& state,PortId port) noexcept {
     const auto slot=history_port_slot(node,port);return slot<state.history_versions.size()?state.history_versions[slot]:0;
 }

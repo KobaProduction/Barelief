@@ -30,6 +30,7 @@
 #include <array>
 #include <span>
 #include <utility>
+#include <filesystem>
 
 namespace desktop {
 namespace {
@@ -1456,6 +1457,13 @@ QString numeric_project_path(const QString& explicit_path) {
     const auto path=explicit_path.isEmpty()?QDir(QCoreApplication::applicationDirPath()).filePath("config.json"):explicit_path;
     return QFileInfo(QDir::cleanPath(QDir::fromNativeSeparators(path))).absoluteFilePath();
 }
+bool same_numeric_project_target(const QString& first,const QString& second) {
+    if(first.isEmpty() || second.isEmpty())return false;
+    const QFileInfo left(numeric_project_path(first)),right(numeric_project_path(second));
+    if(left.absoluteFilePath()==right.absoluteFilePath())return true;
+    std::error_code error;
+    return std::filesystem::equivalent(left.filesystemAbsoluteFilePath(),right.filesystemAbsoluteFilePath(),error);
+}
 NumericDocumentResult encode_numeric_node(const ConfiguredProcessingNode& v,QByteArray& out) {return write_snapshot(v,out);}
 NumericDocumentResult decode_numeric_node(QByteArrayView bytes,ConfiguredProcessingNode& out) {return read_snapshot(bytes,out);}
 NumericDocumentResult encode_numeric_graph(const NumericProcessingGraph& v,QByteArray& out) {return write_snapshot(v,out);}
@@ -1646,7 +1654,7 @@ class DraftPresentationReader {
         if(!handle.source)return {};
         QJsonObject values;
         const auto result=read_presentation_fields(source,handle,{"x","y"},values);
-        if(result)candidate.positions[key]=values;
+        if(result && !values.isEmpty())candidate.positions[key]=values;
         return result;
     }
     NumericDocumentResult presentation(Handle owner,const QString& key) {
@@ -2191,6 +2199,12 @@ public:
         }
         return true;
     }
+    bool remove(Handle target) {
+        if(!target.source)return true;
+        if(edits.size()>=limit)return fail("Settings edit limit");
+        edits.push_back({EditKind::Remove,target,{}, {},node(source(),target).raw,{}});
+        return true;
+    }
     bool object(Handle parent,std::string_view key,const QJsonObject& update) {
         const auto known=QJsonDocument(update).toJson(QJsonDocument::Compact);Source fresh;
         if(!diagnostic(parse_project_source(view(known),fresh)))return false;
@@ -2299,6 +2313,21 @@ NumericDocumentResult validate_editor_update(const QJsonObject& update) {
 }
 class NodePresentationDelta {
     PresentationEditBatch batch;
+    bool has_other_position_field(Handle position,Handle x,Handle y) const {
+        const auto& source=batch.source();
+        for(auto child=node(source,position).first_child;child.source;child=node(source,child).next_sibling)
+            if(child!=x && child!=y)return true;
+        return false;
+    }
+    bool clear_position(Handle owner) {
+        Handle position,x,y;
+        if(!batch.find(owner,"position",position))return false;
+        if(!position.source)return true;
+        if(!batch.find(position,"x",x) || !batch.find(position,"y",y))return false;
+        if(!x.source && !y.source)return true;
+        if(has_other_position_field(position,x,y))return batch.remove(x) && batch.remove(y);
+        return batch.remove(position);
+    }
     bool find_node(std::int64_t id,Handle& matched,bool adapter) {
         const auto graph=member(batch.source(),batch.source().root(),"scene_graph");const auto nodes=member(batch.source(),graph,"nodes");
         for(auto child=node(batch.source(),nodes).first_child;child.source;child=node(batch.source(),child).next_sibling){
@@ -2329,6 +2358,24 @@ class NodePresentationDelta {
     }
 public:
     NodePresentationDelta(const NumericProjectDocument& source,std::size_t capacity):batch(source,capacity){}
+    NumericDocumentResult clear_positions(NumericProjectDocument& out) {
+        const auto& source=batch.source();
+        const auto graph=member(source,source.root(),"scene_graph");
+        const auto nodes=member(source,graph,"nodes");
+        for(auto child=node(source,nodes).first_child;child.source;child=node(source,child).next_sibling)
+            if(!clear_position(child))return batch.result;
+        return batch.commit(out);
+    }
+    NumericDocumentResult clear_editor_camera(NumericProjectDocument& out) {
+        const auto& source=batch.source();
+        const auto ui=member(source,source.root(),"ui");
+        const auto view=member(source,ui,"editor_view");
+        if(view.source)for(const auto* key:{"version","scale","center_x","center_y"}) {
+            Handle field;
+            if(!batch.find(view,key,field) || !batch.remove(field))return batch.result;
+        }
+        return batch.commit(out);
+    }
     NumericDocumentResult stage(const NumericDraftPresentation& presentation,NumericProjectDocument& out) {
         if(!update_nodes(presentation.positions,"position",&validate_position_update) || !update_nodes(presentation.node_presentations,"presentation",&validate_presentation_update) || !update_nodes(presentation.node_adapters,"adapter",&validate_adapter_update) || !editor_view(presentation.editor_view))return batch.result;
         return batch.commit(out);
@@ -2391,11 +2438,23 @@ NumericDocumentResult stage_application_presentation(const NumericProjectDocumen
     remaining.application_settings={};
     return stage_numeric_presentation(candidate,remaining,out);
 }
+NumericDocumentResult stage_positionless_presentation(const NumericProjectDocument& source,const NumericDraftPresentation& presentation,NumericProjectDocument& out) {
+    NumericProjectDocument candidate;
+    auto result=NodePresentationDelta(source,8192).clear_positions(candidate);
+    if(!result)return result;
+    if(presentation.clear_editor_camera)result=NodePresentationDelta(candidate,4).clear_editor_camera(candidate);
+    if(!result)return result;
+    auto remaining=presentation;
+    remaining.clear_positions=false;
+    remaining.clear_editor_camera=false;
+    return stage_numeric_presentation(candidate,remaining,out);
+}
 }
 NumericDocumentResult stage_numeric_presentation(const NumericProjectDocument& source,const NumericDraftPresentation& presentation,NumericProjectDocument& out) {
     const DocumentPhaseTrace trace("stage_presentation");
     if(presentation.applied_graph)return stage_applied_presentation(source,presentation,out);
     if(!presentation.application_settings.isEmpty())return stage_application_presentation(source,presentation,out);
+    if(presentation.clear_positions)return stage_positionless_presentation(source,presentation,out);
     const auto count=std::size_t(presentation.positions.size())+std::size_t(presentation.node_presentations.size())+std::size_t(presentation.node_adapters.size());
     if(count>8192)return failure("Presentation edit limit");
     return NodePresentationDelta(source,count+1).stage(presentation,out);
@@ -2446,9 +2505,10 @@ class NumericSaveTransaction {
     const NumericSaveConsent* consent;
     QString resolved;
     QByteArray existing;
-    bool exists=false;
+    bool exists=false,active_target=false;
     NumericDocumentResult read_destination() {
         exists=QFileInfo::exists(resolved);
+        active_target=same_numeric_project_target(resolved,source.active_path);
         if(!exists)return {};
         QFile file(resolved);
         if(!file.open(QIODevice::ReadOnly))return failure(file.errorString(),resolved);
@@ -2456,26 +2516,24 @@ class NumericSaveTransaction {
     }
     NumericDocumentResult validate_unconfirmed_destination() const {
         if(!exists) {
-            if(resolved==source.active_path && !source.disk_baseline.isEmpty())
+            if(active_target && !source.disk_baseline.isEmpty())
                 return failure("SourceChanged: original file was removed",resolved);
             return {};
         }
-        NumericProjectDocument destination;
-        const auto result=read_numeric_project(existing,destination);
-        if(!result)return result;
-        if((resolved==source.active_path && existing!=source.disk_baseline)
-            || (source.active_path.isEmpty() && requested.isEmpty()))
+        if((active_target && existing!=source.disk_baseline) || (source.active_path.isEmpty() && requested.isEmpty()))
             return failure("SourceChanged: explicit reload or SaveAs required",resolved);
-        return {};
+        NumericProjectDocument destination;
+        return read_numeric_project(existing,destination);
     }
     NumericDocumentResult validate_destination() const {
         if(!consent)return validate_unconfirmed_destination();
         if(consent->path!=resolved || consent->existed!=exists || consent->bytes!=existing)
             return failure("SourceChanged after overwrite confirmation",resolved);
+        if(active_target && resolved!=source.active_path)return validate_unconfirmed_destination();
         return {};
     }
     bool destination_unchanged() const {
-        if(QFileInfo::exists(resolved)!=exists)return false;
+        if(QFileInfo::exists(resolved)!=exists || same_numeric_project_target(resolved,source.active_path)!=active_target)return false;
         if(!exists)return true;
         QFile before_commit(resolved);
         if(!before_commit.open(QIODevice::ReadOnly))return false;

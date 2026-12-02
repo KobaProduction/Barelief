@@ -192,6 +192,7 @@ class HistoryHandoffPublisher {
     remote_numeric::Binding binding;
     std::uint64_t graph_revision=0,sequence=1;
     bool acknowledged=false;
+    std::vector<std::uint64_t> clear_acknowledgements;
 
     static remote_numeric::nc::SessionConfig config() {
         auto value=remote_numeric::desktop_session_config();value.endpoint_authorized=true;value.device_identity="numeric-desktop";return value;
@@ -208,10 +209,14 @@ class HistoryHandoffPublisher {
         }),"replacement DATA bytes reach the native socket");
     }
     static void receive(graph_core::PacketView packet,void* user) {
-        if(packet.id==remote_numeric::nd::AckId)static_cast<HistoryHandoffPublisher*>(user)->acknowledged=true;
+        auto& self=*static_cast<HistoryHandoffPublisher*>(user);
+        if(packet.id==remote_numeric::nd::AckId)self.acknowledged=true;
+        if(packet.id==remote_numeric::nd::ClearSelectionAckId)
+            if(const auto ack=remote_numeric::nd::decode_clear_selection(packet.payload))
+                self.clear_acknowledgements.push_back(ack->generation);
     }
 public:
-    void connect_to(quint16 port,const domain::NumericProcessingGraph& graph,std::uint64_t revision) {
+    void connect_to(quint16 port,const domain::NumericProcessingGraph& graph,std::uint64_t revision,std::uint64_t generation=1) {
         graph_revision=revision;session.set_packet_handler(receive,this);
         socket.connectToHost(QHostAddress::LocalHost,port);
         require(wait([&]{return socket.state()==QAbstractSocket::ConnectedState;}),"replacement peer real TCP connection");
@@ -220,9 +225,19 @@ public:
         const auto target=endpoint(graph,1);
         require(remote_numeric::make_binding(target,graph.nodes.front().outputs[1].contract,1,arena,binding)==graph_core::frames::Status::ok,"replacement History binding");
         const auto identity=session.identity();auto selected=remote_numeric::handshake(binding,session.nonce(),identity.session,revision,identity.epoch);
-        selected.delivery.delivery_generation=1;
+        selected.delivery.delivery_generation=generation;
         require(codec.encode(selected,remote_numeric::nd::SubscribeId)==graph_core::frames::Status::ok,"send replacement History subscription");
         flush();require(wait([&]{poll();return acknowledged;}),"replacement History binding ACK");
+    }
+    void clear(std::uint64_t revision,std::uint64_t generation) {
+        const auto identity=session.identity();
+        const auto bytes=remote_numeric::nd::encode_clear_selection({session.nonce(),identity.session,identity.epoch,revision,generation});
+        require(session.send_packet(remote_numeric::nd::ClearSelectionId,bytes)==graph_core::frames::Status::ok,"encode DATA clear on real CONTROL stream");
+        flush();
+    }
+    bool only_clear_ack(std::uint64_t generation) {
+        return wait([&]{poll();return !clear_acknowledgements.empty();}) &&
+            clear_acknowledgements==std::vector<std::uint64_t>{generation};
     }
     void send(const DeliveredNumericFrame& frame) {
         const auto identity=session.identity();const auto request=++sequence;
@@ -231,6 +246,21 @@ public:
         flush();
     }
 };
+static void control_refuses_stale_data_selection_clear() {
+    const std::array contracts{history_contract(4,2),history_contract(3,3)};
+    const auto graph=source_graph("clear-selection-generation",contracts);
+    NumericEngine engine;Replies replies(engine);replies.accepted(apply(graph));
+    NumericControlServer server(engine);
+    require(server.listen(QHostAddress::LocalHost,0),"raw DATA clear test listener");
+    HistoryHandoffPublisher peer;
+    const auto revision=engine.snapshot().graph_revision;
+    peer.connect_to(server.port(),graph,revision,3);
+    peer.clear(revision,2);
+    peer.clear(revision+1,99);
+    peer.clear(revision,4);
+    require(peer.only_clear_ack(4),"only the higher generation from the current revision gets a clear ACK");
+    require(server.diagnostics().value("data_bindings").toInt(-1)==0,"valid clear retires the real binding");
+}
 struct HistoryHandoffProbe {
     struct Event {
         NumericHistoryEvent kind;SessionStatus status;
@@ -473,6 +503,94 @@ static void remote_history_snapshot_precedes_newer_live_unavailable() {
 static QJsonObject route_state(NumericDesktopHost& host) {
     return host.routing_diagnostics().value("routes").toArray().at(0).toObject();
 }
+static void router_retires_removed_port_on_same_connection() {
+    const std::array remote_contracts{contract(),contract()};
+    const auto remote_graph=source_graph("same-session-provider",remote_contracts);
+    NumericDesktopHost provider;Replies provider_replies(provider);
+    provider_replies.accepted(apply(remote_graph));
+    require(provider.listen(QHostAddress::LocalHost,0),"same-session route listener");
+    const std::array local_contracts{contract()};const auto graph=source_graph("same-session-consumer",local_contracts);
+    NumericDesktopHost host;Replies replies(host);replies.accepted(apply(graph));
+    const auto local=endpoint(graph,0),remote=endpoint(remote_graph,1);
+    std::vector<std::uint64_t> events;
+    host.set_numeric_frame_handler([&](const auto& frame){
+        if(!frame.context || frame.context->endpoint!=local)return;
+        events.push_back(frame.frame && frame.frame.stamp().available?first_numeric_value(frame):0);
+    });
+    require(host.subscribe_numeric_frames({local}),"observe local route publications");
+    require(host.configure_network(route_to(remote_graph,provider.server_port())),"configure same-TCP route");
+    const auto bindings=[&]{return provider.control_diagnostics().value("data_bindings").toInt();};
+    require(wait([&]{return bindings()==1;}),"remote route binding is installed");
+    feed_owned(provider,1,packet(provider.snapshot(),remote,remote_contracts[1],61,42));
+    require(wait([&]{return events==std::vector<std::uint64_t>{61};}),"warm route receives its first real value");
+    const auto first=route_state(host);
+    const auto sessions=counter(provider.control_diagnostics(),"sessions_created");
+    auto removed=remote_graph;removed.nodes.front().outputs.pop_back();
+    provider_replies.accepted(apply(removed));
+    require(wait([&]{const auto state=route_state(host);return !state.value("available").toBool() &&
+        state.value("error").toString().contains("port is missing") && events.size()>=2;}),"removed port retires old data without a TCP disconnect");
+    require(events==std::vector<std::uint64_t>{61,0} && bindings()==0,"one ordered unavailable follows the original accepted frame");
+    provider_replies.accepted(apply(remote_graph));
+    require(wait([&]{return bindings()==1;}),"the restored port is selected in the same session");
+    feed_owned(provider,1,packet(provider.snapshot(),remote,remote_contracts[1],73,43,true));
+    require(wait([&]{return events.size()>=3 && route_state(host).value("error").toString().isEmpty();}),"the first new frame restores the route and clears the error");
+    const auto restored=route_state(host);
+    require(events==std::vector<std::uint64_t>{61,0,73} && restored.value("available").toBool() &&
+        counter(restored,"accepted")==counter(first,"accepted")+1 && counter(provider.control_diagnostics(),"sessions_created")==sessions,
+        "no duplicate deliveries or replacement CONTROL session");
+    host.set_numeric_frame_handler({});
+}
+static QJsonObject many_routes(const domain::NumericProcessingGraph& graph,quint16 port,int count) {
+    QJsonArray routes;
+    for(int i=0;i<count;++i) {
+        const QJsonObject endpoint{{"graph_id",QString::fromStdString(graph.graph_id)},{"node_id",i},
+            {"direction","output"},{"port_index",0}};
+        routes.append(QJsonObject{{"node_id",i},{"host","127.0.0.1"},{"port",int(port)},{"remote_endpoint",endpoint}});
+    }
+    return {{"network",QJsonObject{{"routes",routes}}}};
+}
+static domain::NumericProcessingGraph wide_route_graph(std::string id,const NumericContract& numeric) {
+    auto graph=source_graph(std::move(id),std::span(&numeric,1));
+    const auto input=graph.nodes.front();
+    for(int node_id=1;node_id<61;++node_id) {
+        auto next=input;next.id=node_id;graph.nodes.push_back(std::move(next));
+    }
+    return graph;
+}
+static void router_keeps_admitted_bindings_on_budget_refusal() {
+    const auto numeric=contract();
+    const auto remote_graph=wide_route_graph("wide-route-provider",numeric);
+    NumericDesktopHost provider;Replies provider_replies(provider);
+    provider_replies.accepted(apply(remote_graph));
+    require(provider.listen(QHostAddress::LocalHost,0),"wide route listener");
+    const auto graph=wide_route_graph("wide-route-consumer",numeric);
+    NumericDesktopHost host;Replies replies(host);replies.accepted(apply(graph));
+    const auto selected=endpoint(graph,0),remote=endpoint(remote_graph,0);
+    std::uint64_t received=0;
+    host.set_numeric_frame_handler([&](const auto& frame){
+        if(frame.context && frame.context->endpoint==selected && frame.frame && frame.frame.stamp().available)
+            received=first_numeric_value(frame);
+    });
+    require(host.subscribe_numeric_frames({selected}),"observe the retained route");
+    const auto initial=many_routes(remote_graph,provider.server_port(),60);
+    require(host.configure_network(initial),"request the initial sixty routes");
+    const auto bindings=[&]{return provider.control_diagnostics().value("data_bindings").toInt();};
+    require(wait([&]{return bindings()==60;},6000),"establish the first sixty DATA bindings");
+    feed_owned(provider,0,packet(provider.snapshot(),remote,numeric,41,1));
+    require(wait([&]{return received==41;}),"initial test route is active");
+    require(host.configure_network(many_routes(remote_graph,provider.server_port(),61)),"request a one-port expansion");
+    require(wait([&]{
+        const auto routes=host.routing_diagnostics().value("routes").toArray();
+        return routes.size()==61 && routes.at(60).toObject().value("error").toString().contains("budget exhausted");
+    }),"failed local reservation is visible for the new route");
+    feed_owned(provider,0,packet(provider.snapshot(),remote,numeric,43,2));
+    require(wait([&]{return received==43;}) && bindings()==60 && route_state(host).value("error").toString().isEmpty(),
+        "the refused expansion leaves the prior bindings live");
+    require(host.configure_network(initial),"restore the accepted demand");
+    require(wait([&]{return host.routing_diagnostics().value("error").toString().isEmpty();}) && bindings()==60,
+        "returning to admitted demand clears the reservation warning without discarding bindings");
+    host.set_numeric_frame_handler({});
+}
 static void router_preserves_replacement_behind_pending_disconnect() {
     const std::array remote_contracts{history_contract(4,2),history_contract(3,3)};
     const auto remote_graph=source_graph("cold-router-provider",remote_contracts);NumericDesktopHost provider;Replies provider_replies(provider);
@@ -533,6 +651,9 @@ static void large_projection_shares_fanout_and_leaves_other_branch_running() {
     require(counter(diagnostics,"prepared_reserved_bytes")==reserved && counter(diagnostics,"active_projections")==0 && counter(diagnostics,"peak_projections")<=counter(diagnostics,"projection_capacity"),"long-run projection reservation and credits reach a bounded plateau");
     require(probe->large_copies==161,"preview and tap never duplicate any large publication copy");
 }
+static bool history_copy_pinned(const NumericEngine& engine) {
+    return engine.scheduler_diagnostics().value("history_read_pin").toObject().value("active").toBool();
+}
 static void verify_cancelled_query_releases_after_ack(NumericEngine& engine,const EndpointIdentity& target,const std::shared_ptr<CopyProbe>& probe) {
     probe->gate=std::make_shared<cold_fixture::Gate>();probe->large_copies=0;cold_fixture::Release release{probe->gate};
     const NumericEngine::QueryIdentity cancelled{{},814},next{{},815};
@@ -540,18 +661,35 @@ static void verify_cancelled_query_releases_after_ack(NumericEngine& engine,cons
     const auto query=[&](NumericEngine::QueryIdentity owner){return engine.query_numeric(target,frame,&ordinal,&filled,nullptr,owner);};
     require(wait([&]{query(cancelled);return probe->gate->entered.load();}),"owner has an actual active History copy to cancel");
     engine.cancel_numeric_queries(cancelled);
-    require(engine.scheduler_diagnostics().value("admission_closed").toBool() && query(next)==SessionStatus::would_block,
-        "cancelled copy keeps its pin and hold until the participant acknowledges");
+    require(history_copy_pinned(engine) && query(next)==SessionStatus::would_block,
+        "cancelled copy keeps its local pin until the participant acknowledges");
     probe->gate->release();
-    require(wait([&]{return !engine.scheduler_diagnostics().value("admission_closed").toBool();}),"cancelled owner releases the hold after acknowledgement");
+    require(wait([&]{return !history_copy_pinned(engine);}),"cancelled owner releases the pin after acknowledgement");
     require(!frame.frame && query(next)==SessionStatus::would_block,"cancelled copy cannot publish or be reused as the next owner's result");
-    require(wait([&]{return query(next)==SessionStatus::ok;}) && ordinal==707 && filled==128 && probe->large_copies==2,
+    require(wait([&]{return query(next)==SessionStatus::ok;}) && ordinal==708 && filled==128 && probe->large_copies==2,
         "next owner runs its own bounded copy and receives exact History");
+    verify(frame,128,512,710);
+}
+static domain::NumericProcessingGraph history_with_independent_branch(const NumericContract& history) {
+    auto graph=source_graph("cold-owning-query",std::span(&history,1));
+    auto sibling=transport_fixture::graph(graph.graph_id);
+    sibling.nodes[0].id=2;sibling.nodes[1].id=3;
+    graph.nodes.push_back(std::move(sibling.nodes[0]));graph.nodes.push_back(std::move(sibling.nodes[1]));
+    graph.edges.push_back({2,3,0,0});
+    return graph;
+}
+static void feed_during_history_copy(NumericEngine& engine,const domain::NumericProcessingGraph& graph,const NumericContract& history) {
+    FrameProbe sibling(engine,{graph.graph_id,3,PortDirection::Input,0});
+    const auto next=large_history_packet(engine.snapshot(),endpoint(graph,0),history,710,43,0,1,1);
+    require(engine.feed_owned_frame(0,FrameLeaseAccess::lease(next.frame),708,next.context->retention_owner,128,0)==graph_core::frames::Status::ok,
+        "scheduler accepts a successor for the pinned History endpoint");
+    feed(engine,1,2,123,2);
+    require(wait([&]{return sibling.equals(123);}) && history_copy_pinned(engine),"independent branch commits while the owning copy is paused");
 }
 static void full_history_query_copies_on_bounded_cold_participant() {
     auto probe=std::make_shared<CopyProbe>();cold_fixture::Release release{probe->gate};
     NumericEngine engine({},nullptr,{},4*1024*1024,2,probe->hooks(probe));Replies replies(engine);
-    const auto c=history_contract(128,512);const std::array contracts{c};const auto graph=source_graph("cold-owning-query",contracts);replies.accepted(apply(graph));
+    const auto c=history_contract(128,512);const auto graph=history_with_independent_branch(c);replies.accepted(apply(graph));
     NumericControlServer server(engine);require(server.listen(QHostAddress::LocalHost,0),"independent peer for cold query cancellation");
     NumericRemoteEndpoint peer("127.0.0.1",server.port());connect(peer,&server);
     const auto input=large_history_packet(engine.snapshot(),endpoint(graph,0),c);
@@ -564,10 +702,12 @@ static void full_history_query_copies_on_bounded_cold_participant() {
     peer.disconnect_remote();
     require(wait([&]{return server.diagnostics().value("peer_count").toInt()==0;}),"unrelated real peer retires during the held copy");
     engine.cancel_numeric_queries(foreign);
-    require(engine.scheduler_diagnostics().value("admission_closed").toBool(),"foreign cancellation cannot release the History hold");
+    require(history_copy_pinned(engine) && !engine.scheduler_diagnostics().value("admission_closed").toBool(),
+        "foreign cancellation leaves the local pin and ingress stays open");
+    feed_during_history_copy(engine,graph,c);
     require(replies.submit(command(EngineCommand::Snapshot)).accepted && !probe->gate->timed_out,"Snapshot does not wait for full History memcpy");
     require(!result.frame,"no bare query spans are delivered asynchronously");probe->gate->release();
-    require(wait([&]{return !engine.scheduler_diagnostics().value("admission_closed").toBool();}),"the actual History acknowledgement releases its hold");
+    require(wait([&]{return !history_copy_pinned(engine);}),"the actual History acknowledgement releases its pin");
     DeliveredNumericFrame unrelated;
     require(engine.query_numeric(endpoint(graph,0),unrelated,nullptr,nullptr,nullptr,foreign)==SessionStatus::would_block && !unrelated.frame,
         "only the original request can consume an acknowledged History result");
@@ -696,6 +836,9 @@ int main(int argc,char** argv) {
         marker_only_disconnect_survives_due_sibling_after_cold_reopen,
         history_handoff_orders_known_markers_and_fences_superseded_owners,
         remote_history_snapshot_precedes_newer_live_unavailable,
+        control_refuses_stale_data_selection_clear,
+        router_retires_removed_port_on_same_connection,
+        router_keeps_admitted_bindings_on_budget_refusal,
         router_preserves_replacement_behind_pending_disconnect,large_projection_shares_fanout_and_leaves_other_branch_running,
         full_history_query_copies_on_bounded_cold_participant,query_cancel_cannot_reopen_an_admitted_graph_transition,
         retained_observers_exhaust_only_observation_pool_then_recover,

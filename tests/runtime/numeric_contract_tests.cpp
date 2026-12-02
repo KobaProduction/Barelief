@@ -1,5 +1,6 @@
 #include <signal_contracts/data_frame.h>
 #include <signal_contracts/numeric_policy.h>
+#include <signal_contracts/native_float_rows.h>
 #include <array>
 #include <algorithm>
 #include <cassert>
@@ -89,6 +90,161 @@ void layout_and_values() {
     require(validate_values(f.view(),ValueDomain::FiniteOnly,limits)!=Status::ok);
     auto bad=f;bad.actual[0]=0;require(load_element(bad.view(),{},loaded)==Status::invalid_argument);
     c.representation.alignment=8;auto misaligned=f;misaligned.storage=std::span(data).subspan(1);require(validate_mutable(misaligned,limits)!=Status::ok);
+}
+template<class T> void packed_float_validation() {
+    const auto contract=base(dtype_of<T>(),Rank::Matrix);
+    const NumericBufferContract physical{contract.dtype,{contract.shape.rank,contract.shape.extents},contract.representation,1};
+    std::array<T,8> values{};
+    values.front()=values.back()=std::numeric_limits<T>::quiet_NaN();
+    const auto storage=std::as_bytes(std::span(values));
+    const PlaneLayout layout{sizeof(T),{3*sizeof(T),sizeof(T)}};
+    NumericView semantic{&contract,storage,std::span(&layout,1),{2,3},{},{}};
+    NumericBufferView buffer{&physical,storage,std::span(&layout,1),{2,3},{}};
+    require(validate_values(semantic,ValueDomain::FiniteOnly,limits)==Status::ok);
+    require(validate_values(buffer,ValueDomain::FiniteOnly,limits)==Status::ok);
+    values[6]=std::numeric_limits<T>::infinity();
+    require(validate_values(semantic,ValueDomain::FiniteOnly,limits)==Status::invalid_argument);
+    require(validate_values(buffer,ValueDomain::FiniteOnly,limits)==Status::invalid_argument);
+    require(validate_values(semantic,ValueDomain::AnyIeee,limits)==Status::ok);
+    require(validate_values(buffer,ValueDomain::AnyIeee,limits)==Status::ok);
+    semantic.actual[1]=buffer.actual[1]=2;
+    require(validate_values(semantic,ValueDomain::FiniteOnly,limits)==Status::ok);
+    require(validate_values(buffer,ValueDomain::FiniteOnly,limits)==Status::ok);
+    semantic.actual[1]=buffer.actual[1]=3;
+    semantic.semantic_silence=buffer.semantic_silence=true;
+    require(validate_values(semantic,ValueDomain::FiniteOnly,limits)==Status::ok);
+    require(validate_values(buffer,ValueDomain::FiniteOnly,limits)==Status::ok);
+    values[1]=3;
+    const auto writable=std::as_writable_bytes(std::span(values));
+    MutableNumericBufferView first_row{&physical,writable,std::span(&layout,1),{1,3},{}};
+    require(fill_silence(first_row,limits)==Status::ok && values[1]==0 && std::isinf(values[6]));
+    MutableNumericView all_rows{&contract,writable,std::span(&layout,1),{2,3},{},{}};
+    require(fill_silence(all_rows,limits)==Status::ok && values[6]==0);
+    require(std::isnan(values.front()) && std::isnan(values.back()));
+}
+template<class T> void verify_cleared_ring(const std::array<T,14>& storage,T silence,T marker) {
+    require(storage.front()==marker && storage.back()==marker);
+    for(std::size_t row=0;row<4;++row)
+        for(std::size_t column=0;column<3;++column)
+            require(storage[1+row*3+column]==(row==2?marker:silence));
+}
+template<class T> void packed_ring_silence(T silence) {
+    auto contract=base(dtype_of<T>(),Rank::Matrix);
+    contract.semantic=Semantic::History;contract.history_element=Semantic::Numeric;
+    contract.shape.extents[0]={1,4};
+    if(silence!=0)contract.representation.normalization=Normalization::UnsignedUnit;
+    const NumericBufferContract physical{contract.dtype,{contract.shape.rank,contract.shape.extents},contract.representation,1};
+    constexpr T marker=17;
+    std::array<T,14> storage;storage.fill(marker);
+    const auto bytes=std::as_writable_bytes(std::span(storage));
+    const PlaneLayout layout{sizeof(T),{3*sizeof(T),sizeof(T)}};
+    const std::array mask{std::byte{1},std::byte{0},std::byte{0},std::byte{0}};
+    const RingRows ring{4,3,mask};
+    MutableNumericView semantic{&contract,bytes,std::span(&layout,1),{3,3},ring,{}};
+    require(fill_silence(semantic,limits)==Status::ok);
+    verify_cleared_ring(storage,silence,marker);
+    storage.fill(marker);
+    MutableNumericBufferView buffer{&physical,bytes,std::span(&layout,1),{3,3},ring};
+    require(fill_silence(buffer,limits)==Status::ok);
+    verify_cleared_ring(storage,silence,marker);
+}
+void native_matrix_row_paths() {
+    auto contract=base(DType::Float32,Rank::Matrix);
+    contract.semantic=Semantic::History;contract.history_element=Semantic::MelEnergy;
+    const NumericBufferContract physical{contract.dtype,{contract.shape.rank,contract.shape.extents},contract.representation,1};
+    const std::array<float,6> source{91,92,93,10,-0.f,12};
+    std::array<float,8> destination;destination.fill(99);
+    const auto storage=std::as_writable_bytes(std::span(destination));
+    const PlaneLayout source_plane{0,{12,4}},target_plane{0,{16,4}};
+    const std::array mask{std::byte{0},std::byte{1}};
+    const NumericView input{&contract,std::as_bytes(std::span(source)),std::span(&source_plane,1),{2,3},{2,1,mask},{}};
+    MutableNumericView output{&contract,storage,std::span(&target_plane,1),{2,3},{},{}};
+    std::array<float,3> row{};
+    require(try_read_native_float32_row(input,0,row) && row==std::array<float,3>{10,0,12} && std::signbit(row[1]));
+    require(try_read_native_float32_row(input,1,row) && row==std::array<float,3>{0,0,0});
+    const NumericBufferView physical_input{&physical,input.storage,input.planes,input.actual,input.ring};
+    require(try_read_native_float32_row(physical_input,0,row) && row==std::array<float,3>{10,0,12} && std::signbit(row[1]));
+    require(try_read_native_float32_row(physical_input,1,row) && row==std::array<float,3>{0,0,0});
+    auto short_input=physical_input;short_input.storage=short_input.storage.first(20);
+    require(!try_read_native_float32_row(short_input,0,row) && row==std::array<float,3>{0,0,0});
+    require(try_copy_native_float_matrix(input,output));
+    require(destination==std::array<float,8>{10,0,12,99,0,0,0,99} && std::signbit(destination[1]));
+    MutableNumericBufferView physical_output{&physical,storage,std::span(&target_plane,1),{2,3},{}};
+    const std::array<float,6> interleaved{20,-0.f,21,1,22,2};
+    require(!try_write_native_float32_row(physical_output,1,std::span(interleaved).first(4),2));
+    require(try_write_native_float32_row(physical_output,1,std::span(interleaved).subspan(1),2));
+    require(destination==std::array<float,8>{10,0,12,99,0,1,2,99} && std::signbit(destination[4]));
+}
+void native_vector_row_paths() {
+    const auto contract=base(DType::Float32,Rank::Vector);
+    std::array<float,4> values{91,10,-0.f,12};
+    const PlaneLayout plane{4,{4,0}};
+    MutableNumericView frame{&contract,std::as_writable_bytes(std::span(values)),std::span(&plane,1),{3,1},{},{}};
+    std::array<float,3> copied{};
+    require(try_read_native_float32_row(frame.view(),0,copied) &&
+        copied==std::array<float,3>{10,0,12} && std::signbit(copied[1]));
+    auto truncated=frame.view();truncated.storage=truncated.storage.first(12);
+    require(!try_read_native_float32_row(truncated,0,copied) && copied[2]==12);
+    const std::array<float,3> update{20,21,-0.f};
+    require(try_write_native_float32_row(frame,0,update) &&
+        values==std::array<float,4>{91,20,21,0} && std::signbit(values[3]));
+    const std::array<float,5> interleaved{30,99,-0.f,99,32};
+    const auto before=values;
+    require(!try_write_native_float32_row(frame,0,std::span(interleaved).first(4),2) && values==before);
+    require(try_write_native_float32_row(frame,0,interleaved,2) &&
+        values==std::array<float,4>{91,30,0,32} && std::signbit(values[2]));
+    const NumericBufferContract physical{contract.dtype,{contract.shape.rank,contract.shape.extents},contract.representation,1};
+    MutableNumericBufferView buffer{&physical,frame.storage,frame.planes,frame.actual,{}};
+    require(try_write_native_float32_row(buffer,0,interleaved,2) && values[0]==91);
+    const std::array<float,3> matching{30,-0.f,32},wrong_zero{30,0.f,32};
+    require(match_native_float32_vector(buffer.view(),matching)==true);
+    require(match_native_float32_vector(buffer.view(),wrong_zero)==false);
+    auto silent=buffer.view();silent.semantic_silence=true;
+    require(!match_native_float32_vector(silent,matching).has_value());
+    auto short_view=buffer.view();short_view.storage=short_view.storage.first(12);
+    require(!match_native_float32_vector(short_view,matching).has_value());
+}
+void packed_native_vector_storage() {
+    const auto contract=base(DType::Float32,Rank::Vector);
+    std::array<float,4> values{91,10,-0.f,12};
+    const PlaneLayout plane{sizeof(float),{sizeof(float),0}};
+    MutableNumericView frame{&contract,std::as_writable_bytes(std::span(values)),std::span(&plane,1),{3,1},{},{}};
+    const auto expected=std::as_bytes(std::span(values).subspan(1));
+    const auto packed=packed_native_float32_vector_bytes(frame.view());
+    require(packed.data()==expected.data() && packed.size()==expected.size());
+    const auto writable=packed_native_float32_vector_bytes(frame);
+    require(writable.data()==expected.data() && writable.size()==expected.size());
+    auto truncated=frame.view();truncated.storage=truncated.storage.first(3*sizeof(float));
+    require(packed_native_float32_vector_bytes(truncated).empty());
+    auto silent=frame.view();silent.semantic_silence=true;
+    require(packed_native_float32_vector_bytes(silent).empty());
+}
+template<class T> void packed_vector_to_matrix_row() {
+    const auto vector=base(dtype_of<T>(),Rank::Vector),matrix=base(dtype_of<T>(),Rank::Matrix);
+    const std::array<T,4> samples{T{91},T{10},-T{0},std::numeric_limits<T>::quiet_NaN()};
+    std::array<T,9> rows;rows.fill(T{99});
+    const PlaneLayout source_plane{sizeof(T),{sizeof(T),0}},target_plane{sizeof(T),{4*sizeof(T),sizeof(T)}};
+    const NumericView input{&vector,std::as_bytes(std::span(samples)),std::span(&source_plane,1),{3,1},{},{}};
+    MutableNumericView target{&matrix,std::as_writable_bytes(std::span(rows)),std::span(&target_plane,1),{2,3},{},{}};
+    const auto initial=rows;
+    const auto before=allocations;
+    require(try_copy_native_float_vector_to_row(input,target,1) && allocations==before);
+    const auto expected=std::as_bytes(std::span(samples).subspan(1));
+    require(std::ranges::equal(expected,std::as_bytes(std::span(rows).subspan(5,3))));
+    require(std::ranges::equal(std::span(initial).first(5),std::span(rows).first(5)) && rows[8]==initial[8]);
+
+    auto short_input=input;short_input.storage=short_input.storage.first(3*sizeof(T));
+    auto short_target=target;short_target.storage=short_target.storage.first(7*sizeof(T));
+    auto silent=input;silent.semantic_silence=true;
+    auto other_layout=source_plane;other_layout.stride_bytes[0]=2*sizeof(T);
+    auto strided=input;strided.planes=std::span(&other_layout,1);
+    const auto saved=std::bit_cast<std::array<std::byte,sizeof(rows)>>(rows);
+    require(!try_copy_native_float_vector_to_row(short_input,target,0));
+    require(!try_copy_native_float_vector_to_row(input,short_target,1));
+    require(!try_copy_native_float_vector_to_row(silent,target,0));
+    require(!try_copy_native_float_vector_to_row(strided,target,0));
+    require(!try_copy_native_float_vector_to_row(input,target,2));
+    require(saved==std::bit_cast<std::array<std::byte,sizeof(rows)>>(rows) && allocations==before);
 }
 void history_and_owner() {
     auto c=base(DType::UInt64,Rank::Matrix);c.semantic=Semantic::History;c.history_element=Semantic::MelEnergy;c.shape.extents[0]={0,2};c.quantity=Quantity::MelEnergy;
@@ -287,4 +443,7 @@ static void scalar_history_row_projection(){
 }
 int main(){scalar_history_row_projection();silence_alias_refusals();truncated_history_row_atomicity();history_integrity_repairs::run();
     literal_identity();metadata_and_failures();per_plane_history();primitive_roundtrips();
+    packed_float_validation<float>();packed_float_validation<double>();native_matrix_row_paths();native_vector_row_paths();packed_native_vector_storage();
+    packed_vector_to_matrix_row<float>();packed_vector_to_matrix_row<double>();
+    packed_ring_silence(0.f);packed_ring_silence(std::uint8_t{128});
     pcm();layout_and_values();history_and_owner();structured();std::puts("numeric foundation tests passed");}

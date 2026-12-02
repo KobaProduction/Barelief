@@ -15,6 +15,10 @@
 #include <core_app/gui_event_profile.h>
 #include "core_application_state.h"
 #include <barelief/ui_text.h>
+#if BARELIEF_DEV_TELEMETRY
+#include <barelief/quick/scene_host.h>
+#include <cstdio>
+#endif
 #include <array>
 #include <optional>
 #include <cstdint>
@@ -40,20 +44,62 @@ uint64_t gui_thread_cycles() noexcept {
 Q_LOGGING_CATEGORY(core_app_main, "core_app.main")
 #if BARELIEF_DEV_TELEMETRY
 namespace {
+struct NativeQuickEventAnnotation {
+    QByteArray identity;
+    std::uint64_t started=0;
+    QEvent::Type type=QEvent::None;
+    const char* mapping=nullptr;
+
+    bool prepare(QObject& receiver,const char* name,QEvent::Type event_type) {
+        if(std::strcmp(name,"QQuickView")!=0 || !ui::quick::native_scene_trace_requested() ||
+            !core::telemetry::active() || receiver.thread()!=QThread::currentThread())return false;
+        identity=receiver.property(ui::quick::native_scene_trace_property).toByteArray();
+        if(identity.isEmpty())return false;
+        type=event_type;
+        const auto& view=static_cast<const QQuickView&>(receiver);
+        if(type==QEvent::Show)mapping="Show";
+        if(type==QEvent::Expose)mapping=view.isExposed()?"Expose":"Unexpose";
+        if(!mapping)started=core::perf::now();
+        return true;
+    }
+    bool shouldAnnotate() const {
+        return mapping || core::perf::now()-started>=50'000'000;
+    }
+    void label(core::telemetry::Zone& zone,bool annotate) const {
+        if(!annotate) {
+            zone.text("QQuickView",sizeof("QQuickView")-1);
+            return;
+        }
+        char label[80];
+        const int length=std::snprintf(label,sizeof(label),"QQuickView/%s %s type=%d",
+            identity.constData(),mapping?mapping:"slow",int(type));
+        if(length>0 && std::size_t(length)<sizeof(label))zone.text(label,std::size_t(length));
+    }
+};
 struct GuiTelemetryScope {
     static inline const ___tracy_source_location_data source{"Qt event","CoreApplication::notify",__FILE__,__LINE__,0};
     core::telemetry::Zone zone{source};
     std::optional<core::perf::Scope> event_time,backing_store;
+    NativeQuickEventAnnotation native_quick_event;
     GuiTelemetryScope(QObject* receiver,QEvent* event) {
         const bool bounded=core::perf::enabled.load(std::memory_order_relaxed);
         if(core::telemetry::enabled() && receiver) {
-            const auto* name=receiver->metaObject()->className();zone.text(name,std::strlen(name));
+            const auto* name=receiver->metaObject()->className();
+            if(!native_quick_event.prepare(*receiver,name,event->type()))zone.text(name,std::strlen(name));
         }
         if(!bounded)event_time.emplace(core::perf::Stage::GuiEvent);
         if(!core::telemetry::enabled() || !receiver)return;
         const auto* name=receiver->metaObject()->className();
         if(!bounded && event->type()==QEvent::UpdateRequest && std::strcmp(name,"MainWindow")==0)
             backing_store.emplace(core::perf::Stage::QtBackingStoreSync);
+    }
+    ~GuiTelemetryScope() {
+        if(native_quick_event.identity.isEmpty())return;
+        const bool annotate=native_quick_event.shouldAnnotate();
+        // The C API accepts zone text only for the current thread's top zone.
+        backing_store.reset();
+        event_time.reset();
+        native_quick_event.label(zone,annotate);
     }
 };
 struct GuiEventScope {

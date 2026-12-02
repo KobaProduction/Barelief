@@ -1,4 +1,5 @@
 #include <application/editor_contracts.h>
+#include <pipeline/numeric_projection.h>
 #include <core/telemetry.h>
 #include "barelief/ui_text.h"
 #include "core/performance.h"
@@ -65,6 +66,7 @@
 #include <QUuid>
 #include <QtNodes/internal/NodeGraphicsObject.hpp>
 #include <QtNodes/internal/ConnectionGraphicsObject.hpp>
+#include <QtNodes/internal/ConnectionIdHash.hpp>
 #include <QtNodes/internal/ConnectionIdUtils.hpp>
 #include <QtNodes/internal/UndoCommands.hpp>
 #include <QTreeWidget>
@@ -79,6 +81,8 @@ static bool graph_available(const AudioNodeModel*);
 #include <queue>
 #include <algorithm>
 #include <array>
+#include <unordered_map>
+#include <unordered_set>
 namespace {
 class InspectorStepTrace {
     const char* step;
@@ -246,9 +250,67 @@ static bool trim_clipboard_connections(DataFlowGraphModel& graph) {
     return install_trimmed_clipboard(document,connections);
 }
 
+constexpr std::size_t sliced_canvas_threshold=128;
+
 class LocalizedDataFlowScene final : public DataFlowGraphicsScene {
 public:
-    using DataFlowGraphicsScene::DataFlowGraphicsScene;
+    explicit LocalizedDataFlowScene(DataFlowGraphModel& model,QObject* parent)
+        : DataFlowGraphicsScene(model,parent) {
+        _canvas_timer.setSingleShot(true);
+        _canvas_timer.setTimerType(Qt::PreciseTimer);
+        connect(&_canvas_timer,&QTimer::timeout,this,&LocalizedDataFlowScene::build_canvas_slice);
+    }
+    void onModelReset() override {
+        BARELIEF_PROFILE_FUNCTION();
+        _canvas_timer.stop();
+        _retiring.reset();
+        _canvas.reset();
+        _defer_inline_controls=false;
+        DataFlowGraphicsScene::onModelReset();
+        if(!_inline_controls_visible)refresh_inline_controls();
+    }
+    bool retiring_canvas() const noexcept {return _retiring.has_value();}
+    bool building_canvas() const noexcept {return retiring_canvas() || _canvas.has_value();}
+    bool needs_sliced_rebuild() const {
+        return building_canvas() || graphModel().allNodeIds().size()>=sliced_canvas_threshold;
+    }
+    void schedule_canvas_rebuild() {
+        _canvas_timer.stop();
+        const QSignalBlocker blocker(this);
+        resetDraftConnection();
+        _canvas.reset();
+        _defer_inline_controls=true;
+        _retiring=current_canvas_items();
+        _canvas_timer.start(0);
+    }
+    // Old graphics objects still refer to this scene's model. Updates for
+    // reused ids belong to the new canvas, which reads the current model.
+    void onNodeUpdated(QtNodes::NodeId id) override {
+        if(!retiring_canvas())DataFlowGraphicsScene::onNodeUpdated(id);
+    }
+    void onNodePositionUpdated(QtNodes::NodeId id) override {
+        if(!retiring_canvas())DataFlowGraphicsScene::onNodePositionUpdated(id);
+    }
+    void onNodeCreated(QtNodes::NodeId id) override {
+        if(retiring_canvas())return;
+        DataFlowGraphicsScene::onNodeCreated(id);
+        if(!inline_controls_visible())update_inline_controls(id);
+    }
+    void onConnectionCreated(QtNodes::ConnectionId id) override {
+        if(!retiring_canvas())DataFlowGraphicsScene::onConnectionCreated(id);
+    }
+    void update_detail_scale(double scale) {
+        const auto& geometry=static_cast<const EditorNodeGeometry&>(nodeGeometry());
+        const bool visible=EditorNodeGeometry::details_visible(scale,geometry.label_font());
+        if(visible==_inline_controls_visible)return;
+        _inline_controls_visible=visible;
+        if(!retiring_canvas() && !_defer_inline_controls)refresh_inline_controls();
+    }
+    void resume_inline_controls() {
+        if(building_canvas() || !std::exchange(_defer_inline_controls,false))return;
+        if(_inline_controls_visible)refresh_inline_controls();
+    }
+    std::function<void()> canvas_ready;
     std::function<void(int)> focus_graph;
     std::function<void(int,int)> open_graph;
     std::function<void(int,QMenu *)> graph_menu;
@@ -367,7 +429,113 @@ public:
         connect(search,&QLineEdit::textChanged,tree,[tree](const QString& query){numeric_editor::filter_catalog(tree,query);});
         connect(tree,&QTreeWidget::itemDoubleClicked,this,[this,menu,scene_position](QTreeWidgetItem* item){const auto kind=item->data(0,Qt::UserRole).toString();if(kind.isEmpty())return;undoStack().push(new QtNodes::CreateCommand(this,kind,scene_position));menu->close();});
     }
+private:
+    struct CanvasItems {
+        std::vector<QtNodes::NodeId> nodes;
+        std::vector<QtNodes::ConnectionId> edges;
+        std::size_t next_node=0,next_edge=0;
+    };
+    std::optional<CanvasItems> _retiring,_canvas;
+    QTimer _canvas_timer;
+    bool _inline_controls_visible=true;
+    bool _defer_inline_controls=false;
+    bool inline_controls_visible() const noexcept {return _inline_controls_visible && !_defer_inline_controls;}
+    void refresh_inline_controls() {
+        for(auto id:graphModel().allNodeIds())update_inline_controls(id);
+    }
+    void update_inline_controls(QtNodes::NodeId id) {
+        const auto* node=nodeGraphicsObject(id);
+        if(!node)return;
+        for(const auto items=node->childItems();auto* item:items)
+            if(auto* proxy=qgraphicsitem_cast<QGraphicsProxyWidget*>(item))proxy->setVisible(inline_controls_visible());
+    }
+    CanvasItems collect_canvas_items() {
+        CanvasItems canvas;
+        const auto nodes=graphModel().allNodeIds();
+        canvas.nodes.assign(nodes.begin(),nodes.end());
+        std::sort(canvas.nodes.begin(),canvas.nodes.end());
+        for(auto node:canvas.nodes)
+            for(const auto& edge:graphModel().allConnectionIds(node))
+                if(edge.outNodeId==node)canvas.edges.push_back(edge);
+        std::sort(canvas.edges.begin(),canvas.edges.end(),[](const auto& first,const auto& second){
+            return std::tie(first.outNodeId,first.outPortIndex,first.inNodeId,first.inPortIndex)<
+                   std::tie(second.outNodeId,second.outPortIndex,second.inNodeId,second.inPortIndex);
+        });
+        return canvas;
+    }
+    CanvasItems current_canvas_items() const {
+        CanvasItems previous;
+        for(const auto entries=items();auto* item:entries){
+            if(auto* edge=qgraphicsitem_cast<QtNodes::ConnectionGraphicsObject*>(item))
+                previous.edges.push_back(edge->connectionId());
+            else if(auto* node=qgraphicsitem_cast<QtNodes::NodeGraphicsObject*>(item))
+                previous.nodes.push_back(node->nodeId());
+        }
+        return previous;
+    }
+    bool retire_canvas_item(CanvasItems& canvas) {
+        BARELIEF_PROFILE_FUNCTION();
+        if(canvas.next_edge<canvas.edges.size()){
+            onConnectionDeleted(canvas.edges[canvas.next_edge++]);
+            return true;
+        }
+        if(canvas.next_node<canvas.nodes.size()){
+            onNodeDeleted(canvas.nodes[canvas.next_node++]);
+            return true;
+        }
+        return false;
+    }
+    bool build_canvas_item(CanvasItems& canvas) {
+        if(canvas.next_node<canvas.nodes.size()){
+            build_canvas_node(canvas.nodes[canvas.next_node++]);
+            return true;
+        }
+        if(canvas.next_edge<canvas.edges.size()){
+            build_canvas_edge(canvas.edges[canvas.next_edge++]);
+            return true;
+        }
+        return false;
+    }
+    void build_canvas_node(QtNodes::NodeId node) {
+        BARELIEF_PROFILE_FUNCTION();
+        if(!graphModel().nodeExists(node) || nodeGraphicsObject(node))return;
+        auto& geometry=static_cast<EditorNodeGeometry&>(nodeGeometry());
+        geometry.during_node_creation(node,[this,node]{onNodeCreated(node);});
+    }
+    void build_canvas_edge(QtNodes::ConnectionId edge) {
+        BARELIEF_PROFILE_FUNCTION();
+        if(graphModel().connectionExists(edge) && !connectionGraphicsObject(edge) &&
+           nodeGraphicsObject(edge.outNodeId) && nodeGraphicsObject(edge.inNodeId))onConnectionCreated(edge);
+    }
+    bool advance_canvas_rebuild() {
+        if(_retiring){
+            if(retire_canvas_item(*_retiring))return true;
+            _retiring.reset();
+            _canvas=collect_canvas_items();
+        }
+        return build_canvas_item(*_canvas);
+    }
+    bool continue_canvas_rebuild() {
+        BARELIEF_PROFILE_FUNCTION();
+        const QSignalBlocker blocker(this);
+        QElapsedTimer budget;budget.start();
+        for(unsigned added=0;added<32;++added){
+            if(!advance_canvas_rebuild())return false;
+            if(budget.hasExpired(6))break;
+        }
+        return true;
+    }
+    void build_canvas_slice() {
+        if(!building_canvas())return;
+        if(continue_canvas_rebuild()){_canvas_timer.start(0);return;}
+        _canvas.reset();
+        if(canvas_ready)canvas_ready();
+    }
 };
+
+static QtNodes::NodeGraphicsObject* editor_canvas_node(DataFlowGraphicsScene& scene,QtNodes::NodeId id) {
+    return static_cast<LocalizedDataFlowScene&>(scene).retiring_canvas()?nullptr:scene.nodeGraphicsObject(id);
+}
 
 void SchemeEditorWidget::set_graph_menu_provider(std::function<void(int,QMenu *)> provider) {
     static_cast<LocalizedDataFlowScene *>(_scene)->graph_menu=std::move(provider);
@@ -482,7 +650,8 @@ class ProfiledGraphicsView final : public GraphicsView {
             action->setShortcuts({}); // Shared File menu owns history shortcuts.
     }
     void remember_camera() {
-        if (!_restoring && isVisible()) _center=mapToScene(viewport()->rect().center());
+        if (!_restoring && isVisible() && !static_cast<LocalizedDataFlowScene*>(nodeScene())->building_canvas())
+            _center=mapToScene(viewport()->rect().center());
     }
     QPointF camera_center() const { return _center; }
     void bind_canvas_bounds(DataFlowGraphModel& model) {
@@ -510,10 +679,11 @@ class ProfiledGraphicsView final : public GraphicsView {
         });
     }
     QRectF content_bounds() {
-        if(!_bounds_dirty)return _content_bounds;
+        auto* scene=static_cast<LocalizedDataFlowScene*>(nodeScene());
+        if(!_bounds_dirty || scene->building_canvas())return _content_bounds;
         _content_bounds={};
-        for(auto id:nodeScene()->graphModel().allNodeIds())
-            if(auto* item=nodeScene()->nodeGraphicsObject(id))
+        for(auto id:scene->graphModel().allNodeIds())
+            if(auto* item=scene->nodeGraphicsObject(id))
                 _content_bounds=_content_bounds.united(item->sceneBoundingRect());
         _bounds_dirty=false;
         return _content_bounds;
@@ -646,9 +816,10 @@ class ProfiledGraphicsView final : public GraphicsView {
     bool handle_node_control_press(QMouseEvent* event) {
         if(event->button()!=Qt::LeftButton || event->modifiers()!=Qt::NoModifier ||
            _pressed_node==QtNodes::InvalidNodeId)return false;
+        auto& geometry=static_cast<EditorNodeGeometry&>(nodeScene()->nodeGeometry());
+        if(!EditorNodeGeometry::details_visible(getScale(),geometry.label_font()))return false;
         auto* node=nodeScene()->nodeGraphicsObject(_pressed_node);
         const auto point=node->mapFromScene(mapToScene(event->position().toPoint()));
-        auto& geometry=static_cast<EditorNodeGeometry&>(nodeScene()->nodeGeometry());
         if(geometry.bypassRect(_pressed_node).contains(point)) {
             toggle_node_bypass(geometry,event);
             return true;
@@ -962,10 +1133,10 @@ static void setStyle__() {
 }
 
 static bool graph_available(const AudioNodeModel* model) {
-    if(!model || !model->numeric_node())return false;
+    if(!model || !model->numeric_node() || !numeric_editor::is_graph_view(model->name()))return false;
     application::editor_graph::ResolvedProcessingNode resolved;
     if(!application::editor_graph::resolve_processing_node(*model->numeric_node(),numeric_editor::limits(),resolved))return false;
-    return numeric_editor::is_graph_view(model->name()) && !resolved.inputs.empty();
+    return !resolved.inputs.empty();
 }
 static bool owned_processing_document(const QJsonObject& document,application::editor_graph::NumericProcessingGraph& out,QString* error=nullptr) {
     // Snapshot decoding is separate from the canonical-only project writer.
@@ -974,17 +1145,21 @@ static bool owned_processing_document(const QJsonObject& document,application::e
     if(!result && error)*error=result.error;
     return bool(result);
 }
-static QJsonObject processing_document(const QJsonObject& document) {
-    application::editor_graph::NumericProcessingGraph graph;
-    if(!owned_processing_document(document,graph))return {{"invalid",true}};
+using EditorProcessingGraph=application::editor_graph::NumericProcessingGraph;
+static EditorProcessingGraph processing_identity(EditorProcessingGraph graph) {
+    BARELIEF_PROFILE_FUNCTION();
     application::editor_graph::remove_presentation_configuration(graph);
     std::sort(graph.nodes.begin(),graph.nodes.end(),[](const auto& a,const auto& b){return a.id<b.id;});
     std::sort(graph.edges.begin(),graph.edges.end(),[](const auto& a,const auto& b){return std::tie(a.from,a.output_port,a.to,a.input_port)<std::tie(b.from,b.output_port,b.to,b.input_port);});
     // Qt enumerates connections without ordering. Configuration wires belong to
     // the same processing identity as data wires, independently of enumeration.
     std::sort(graph.configuration_bindings.begin(),graph.configuration_bindings.end(),[](const auto& a,const auto& b){return std::tie(a.from,a.output,a.to,a.input)<std::tie(b.from,b.output,b.to,b.input);});
-    QByteArray bytes;if(!desktop::encode_numeric_graph(graph,bytes))return {{"invalid",true}};
-    return QJsonDocument::fromJson(bytes).object();
+    return graph;
+}
+static bool same_processing_identity(const std::optional<EditorProcessingGraph>& first,
+                                     const std::optional<EditorProcessingGraph>& second) {
+    if(first && second)return application::editor_graph::same_numeric_processing_graph(*first,*second);
+    return !first && !second;
 }
 void SchemeEditorWidget::changeEvent(QEvent *event) {
     QWidget::changeEvent(event);
@@ -994,6 +1169,8 @@ void SchemeEditorWidget::changeEvent(QEvent *event) {
         _scene->invalidate();
         _view->viewport()->update();
     }
+    if(event->type()==QEvent::FontChange && _view && _scene && _view->scene()==_scene)
+        static_cast<LocalizedDataFlowScene*>(_scene)->update_detail_scale(_view->getScale());
 }
 static QJsonArray editable_nodes(const QJsonObject& document,bool& unsupported,QSet<int>& ids,
                                  const NodeDelegateModelRegistry& registry) {
@@ -1103,6 +1280,7 @@ void SchemeEditorWidget::setup_graph_shortcut(const char* label,const char* id,c
     connect(action,&QAction::triggered,this,[this,placement]{open_selected_graph(placement);});
 }
 void SchemeEditorWidget::open_selected_graph(int placement) {
+    if(static_cast<LocalizedDataFlowScene*>(_scene)->building_canvas())return;
     if(const auto id=selected_graph();id>=0)emit graph_open_requested(id,placement);
 }
 void SchemeEditorWidget::setup_canvas_actions(QHBoxLayout* bar,QPushButton* fit) {
@@ -1118,7 +1296,14 @@ void SchemeEditorWidget::bind_view_interactions() {
     bind_view_camera_saving();
     _view->viewport()->installEventFilter(this);
     static_cast<ProfiledGraphicsView *>(_view)->on_connection_rejected=[this]{set_status(ui::text("Connection rejected: incompatible or unsupported ports"));};
-    static_cast<ProfiledGraphicsView *>(_view)->on_interaction = [this] { if (!_loading) {_initial_layout_pending=false;_save_timer.start();} };
+    static_cast<ProfiledGraphicsView *>(_view)->on_interaction = [this] {
+        if(_loading)return;
+        _initial_layout_pending=false;
+        _document_view={};
+        refresh_canvas_controls();
+        static_cast<LocalizedDataFlowScene*>(_scene)->resume_inline_controls();
+        _save_timer.start();
+    };
     static_cast<ProfiledGraphicsView *>(_view)->synchronize_positions=[this] {synchronize_moved_positions();};
 }
 void SchemeEditorWidget::bind_view_camera_saving() {
@@ -1128,7 +1313,7 @@ void SchemeEditorWidget::bind_view_camera_saving() {
 }
 void SchemeEditorWidget::synchronize_moved_positions() {
     BARELIEF_PROFILE_FUNCTION();
-    if(_loading)return;
+    if(_loading || static_cast<LocalizedDataFlowScene*>(_scene)->building_canvas())return;
     auto& graph=*_application.state().data_flow_graph;
     std::map<QtNodes::NodeId,QPointF> moved;
     for(const auto id:graph.allNodeIds()) {
@@ -1180,7 +1365,7 @@ void SchemeEditorWidget::bind_apply_timer() {
     sync_preferences();
 }
 void SchemeEditorWidget::bind_save_timer() {
-    _last_processing_document = processing_document(_application.state().data_flow_graph->save());
+    set_draft_processing(draft_processing_identity());
     _last_adapter_metadata=graph_adapter_metadata();
     // Merge notifications from the current event. Persistence owns a background
     // snapshot; it must not block a gesture or wait for an inactivity timeout.
@@ -1207,17 +1392,28 @@ static void set_zoom_display(QDoubleSpinBox* zoom,double scale) {
 }
 void SchemeEditorWidget::setup_zoom_control(QHBoxLayout* bar) {
     auto *zoom=new QDoubleSpinBox(this); zoom->setObjectName("pipelineZoom");
+    _zoom=zoom;
     zoom->setMaximumWidth(72); zoom->setFixedHeight(24);
     zoom->setDecimals(0); zoom->setRange(0,300); zoom->setSuffix(" %"); zoom->setSingleStep(10); zoom->setValue(100);
     bar->addWidget(ui::make<QLabel>("Zoom",this)); bar->addWidget(zoom);
     connect(zoom,&QDoubleSpinBox::valueChanged,this,[this,zoom](double percent) {
-        const auto center=_view->mapToScene(_view->viewport()->rect().center());
-        static_cast<ProfiledGraphicsView *>(_view)->camera(percent/100,center);
+        if(!canvas_presentation_pending()) {
+            const auto center=_view->mapToScene(_view->viewport()->rect().center());
+            static_cast<ProfiledGraphicsView *>(_view)->camera(percent/100,center);
+        }
         set_zoom_display(zoom,_view->getScale());
     });
     connect(_view,&GraphicsView::scaleChanged,zoom,[zoom](double value) {
         set_zoom_display(zoom,value);
     });
+}
+bool SchemeEditorWidget::canvas_presentation_pending() const {
+    return _initial_layout_pending || static_cast<LocalizedDataFlowScene*>(_scene)->building_canvas();
+}
+void SchemeEditorWidget::refresh_canvas_controls() {
+    const bool ready=!canvas_presentation_pending();
+    _zoom->setEnabled(ready);
+    _save_preset_action->setEnabled(ready);
 }
 QPushButton* SchemeEditorWidget::setup_center_control(QHBoxLayout* bar) {
     auto *fit=ui::make<QPushButton>("Center",this); fit->setObjectName("fitPipeline");
@@ -1338,12 +1534,14 @@ void SchemeEditorWidget::populate_user_presets(QMenu* user_presets,QMenu* delete
 }
 void SchemeEditorWidget::setup_user_presets(QMenu* menu) {
     auto* users=menu->addMenu(ui::text("My presets"));ui::bind(users,"title","My presets");
-    auto* save=preset_action(menu,"Save preset…","savePipelinePreset");
+    _save_preset_action=preset_action(menu,"Save preset…","savePipelinePreset");
     auto* removals=menu->addMenu(ui::text("Delete preset"));ui::bind(removals,"title","Delete preset");
     auto refresh=[this,users,removals]{populate_user_presets(users,removals);};refresh();connect(menu,&QMenu::aboutToShow,this,refresh);
-    connect(save,&QAction::triggered,this,[this]{
+    connect(_save_preset_action,&QAction::triggered,this,[this]{
+        if(canvas_presentation_pending())return;
         bool accepted=false;const auto name=QInputDialog::getText(this,ui::text("Save preset"),ui::text("Preset name"),QLineEdit::Normal,QString{},&accepted);
-        if(accepted && !name.trimmed().isEmpty())save_preset(name);
+        if(accepted && !name.trimmed().isEmpty() && !save_preset(name))
+            set_status(ui::text("Could not save preset."));
     });
 }
 void SchemeEditorWidget::setup_presets() {
@@ -1392,34 +1590,30 @@ void SchemeEditorWidget::bind_graph_changes() {
 }
 void SchemeEditorWidget::bind_connection_diagnostics() {
     auto& model=*_application.state().data_flow_graph;
-    connect(&model,&DataFlowGraphModel::connectionCreated,this,&SchemeEditorWidget::refresh_connection_diagnostics);
-    connect(&model,&DataFlowGraphModel::nodeUpdated,this,&SchemeEditorWidget::refresh_connection_diagnostics);
-    connect(&ui::Language::instance(),&ui::Language::changed,this,&SchemeEditorWidget::refresh_connection_diagnostics);
-    connect(&ui::Theme::instance(),&ui::Theme::changed,this,&SchemeEditorWidget::refresh_connection_diagnostics);
-    refresh_connection_diagnostics();
+    _connection_diagnostics_timer.setSingleShot(true);
+    connect(&_connection_diagnostics_timer,&QTimer::timeout,this,&SchemeEditorWidget::refresh_connection_diagnostics);
+    connect(&model,&DataFlowGraphModel::connectionCreated,this,&SchemeEditorWidget::schedule_connection_diagnostics);
+    connect(&model,&DataFlowGraphModel::nodeUpdated,this,&SchemeEditorWidget::schedule_connection_diagnostics);
+    connect(&ui::Language::instance(),&ui::Language::changed,this,&SchemeEditorWidget::schedule_connection_diagnostics);
+    connect(&ui::Theme::instance(),&ui::Theme::changed,this,&SchemeEditorWidget::schedule_connection_diagnostics);
+    schedule_connection_diagnostics();
     if(auto* numeric=dynamic_cast<NumericEditorGraphModel*>(&model))
         connect(numeric,&NumericEditorGraphModel::connection_diagnostics_changed,this,
-                &SchemeEditorWidget::refresh_connection_diagnostics);
+                &SchemeEditorWidget::schedule_connection_diagnostics);
+}
+void SchemeEditorWidget::schedule_connection_diagnostics() {
+    if(!_connection_diagnostics_timer.isActive())_connection_diagnostics_timer.start(0);
 }
 void SchemeEditorWidget::refresh_connection_diagnostics() {
+    BARELIEF_PROFILE_FUNCTION();
     auto* graph=dynamic_cast<NumericEditorGraphModel*>(_application.state().data_flow_graph.get());
     if(!graph)return;
-    const auto nodes=graph->allNodeIds();
-    for(auto id:nodes)refresh_node_connection_diagnostics(graph,id);
-}
-void SchemeEditorWidget::refresh_node_connection_diagnostics(NumericEditorGraphModel* graph,QtNodes::NodeId id) {
-    const auto edges=graph->allConnectionIds(id);
-    for(auto edge:edges) {
-        if(edge.outNodeId!=id)continue;
-        auto* from=graph->delegateModel<AudioNodeModel>(edge.outNodeId);
-        auto* to=graph->delegateModel<AudioNodeModel>(edge.inNodeId);
-        auto* wire=_scene->connectionGraphicsObject(edge);
-        if(from && to && wire){
-            // Panning only translates a completed wire. Retain its raster at
-            // the current device scale, just as QtNodes retains node bodies.
-            if(wire->cacheMode()!=QGraphicsItem::DeviceCoordinateCache)wire->setCacheMode(QGraphicsItem::DeviceCoordinateCache);
-            wire->setToolTip({});wire->update();
-        }
+    for(const auto items=_scene->items();auto* item:items) {
+        auto* wire=qgraphicsitem_cast<QtNodes::ConnectionGraphicsObject*>(item);
+        if(!wire || !graph->connectionExists(wire->connectionId()))continue;
+        // Panning translates completed wires. Retain each raster at its device scale.
+        if(wire->cacheMode()!=QGraphicsItem::DeviceCoordinateCache)wire->setCacheMode(QGraphicsItem::DeviceCoordinateCache);
+        wire->setToolTip({});wire->update();
     }
 }
 void SchemeEditorWidget::setup_editor_display(QHBoxLayout* bar) {
@@ -1440,8 +1634,9 @@ void SchemeEditorWidget::add_editor_display_control(QFormLayout* fields,QWidget*
 }
 void SchemeEditorWidget::set_editor_display_setting(const QString& key,int value) {
     _application.state().file_configs.ui.editor_view[key]=value;
+    if(key=="port_font")static_cast<LocalizedDataFlowScene*>(_scene)->update_detail_scale(_view->getScale());
     const auto nodes=_application.state().data_flow_graph->allNodeIds();
-    for(auto id:nodes)if(auto* node=_scene->nodeGraphicsObject(id)) {
+    for(auto id:nodes)if(auto* node=editor_canvas_node(*_scene,id)) {
         node->setGeometryChanged();_scene->nodeGeometry().recomputeSize(id);
         node->updateQWidgetEmbedPos();node->moveConnections();node->update();
     }
@@ -1461,6 +1656,7 @@ void SchemeEditorWidget::initialize_document() {
     });
 }
 void SchemeEditorWidget::configure_scene() {
+    static_cast<LocalizedDataFlowScene*>(_scene)->canvas_ready=[this]{finish_canvas_rebuild();};
     _scene->setNodeGeometry(std::make_unique<EditorNodeGeometry>(*_application.state().data_flow_graph,[this]{return _application.state().file_configs.ui.editor_view;}));
     _scene->setNodePainter(std::make_unique<EditorNodePainter>());
     _scene->setConnectionPainter(std::make_unique<EditorConnectionPainter>());
@@ -1468,6 +1664,8 @@ void SchemeEditorWidget::configure_scene() {
 }
 void SchemeEditorWidget::configure_view() {
     _view->setScene(_scene);
+    auto* scene=static_cast<LocalizedDataFlowScene*>(_scene);
+    connect(_view,&GraphicsView::scaleChanged,scene,&LocalizedDataFlowScene::update_detail_scale);
     static_cast<ProfiledGraphicsView *>(_view)->configure_graph_shortcuts();
     _view->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     _view->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
@@ -1492,33 +1690,39 @@ void SchemeEditorWidget::initialize_preview_tracking() {
         _preview_revision=snapshot.graph_revision;_preview_epoch=snapshot.epoch;
         clear_previews();sync_preview_subscription();
     });
-    _active_processing_document=processing_document(_application.active_graph_document());
-    record_active_source_adapters(_application.active_graph_document());
+    _active_processing=active_processing_identity();
+    update_processing_match();
     connect(&_application,&GuiPresenter::active_graph_changed,this,&SchemeEditorWidget::observe_active_graph);
 }
-bool SchemeEditorWidget::active_adapters_match(const QJsonObject& graph) const {
-    const auto nodes=graph.value("nodes").toArray();
-    for(const auto value:nodes){
-        const auto saved=value.toObject();
-        auto* node=_application.state().data_flow_graph->delegateModel<AudioNodeModel>(QtNodes::NodeId(saved.value("id").toInt()));
-        if(!node || node->adapter()!=saved.value("adapter").toObject())return false;
+bool SchemeEditorWidget::active_adapters_match() const {
+    const auto& graph=_application.applied_numeric_graph();
+    if(!graph)return false;
+    const auto& devices=_application.active_capture_devices();
+    for(const auto& saved:graph->nodes){
+        const auto found=devices.constFind(saved.id);
+        const auto adapter=found==devices.cend()?QJsonObject{}:QJsonObject{{"device_identity",*found}};
+        auto* node=_application.state().data_flow_graph->delegateModel<AudioNodeModel>(QtNodes::NodeId(saved.id));
+        if(!node || node->adapter()!=adapter)return false;
     }
     return true;
 }
-void SchemeEditorWidget::reconcile_pending_apply(const QJsonObject& graph,const QJsonObject& processing) {
+void SchemeEditorWidget::reconcile_pending_apply() {
     if(!_live_apply_pending || _apply_request)return;
-    if(processing_document(document())==processing && active_adapters_match(graph)) {
+    if(_preview_processing_matches && active_adapters_match()) {
         _live_apply_pending=false;_immediate_apply_pending=false;_apply_timer.stop();
     } else schedule_apply(); // Include edits that arrived while Apply was pending.
 }
-void SchemeEditorWidget::observe_active_graph(const QJsonObject& graph) {
-    const auto processing=processing_document(graph);const bool processing_changed=processing!=_active_processing_document;
-    _active_processing_document=processing;record_active_source_adapters(graph);
-    reconcile_pending_apply(graph,processing);
+void SchemeEditorWidget::observe_active_graph() {
+    BARELIEF_PROFILE_FUNCTION();
+    auto processing=active_processing_identity();
+    const bool processing_changed=!same_processing_identity(processing,_active_processing);
+    _active_processing=std::move(processing);
+    update_processing_match();
+    reconcile_pending_apply();
     if(processing_changed)clear_previews();sync_preview_subscription();
     bool sources_active=true;
     for(auto id:_application.state().data_flow_graph->allNodeIds())sources_active&=preview_source_active(id);
-    if(processing_document(document())==_active_processing_document && sources_active)set_status({});
+    if(_preview_processing_matches && sources_active)set_status({});
 }
 void SchemeEditorWidget::bind_preview_delivery() {
     connect(&_application,&GuiPresenter::numeric_frame_ready,this,&SchemeEditorWidget::on_numeric_preview);
@@ -1545,7 +1749,10 @@ void SchemeEditorWidget::on_history_preview(const pipeline::DeliveredNumericHist
             if(auto* model=_application.state().data_flow_graph->delegateModel<AudioNodeModel>(
                    row.compact.context->endpoint.node))model->preview(row);
     }
-    if(row.compact.context)_application.client().request_numeric_snapshot(row.compact.context->endpoint);
+    if(!row.compact.context)return;
+    if(pipeline::can_refresh_history_preview(row))
+        _application.client().request_numeric_preview_snapshot(row.compact.context->endpoint);
+    else _application.client().request_numeric_snapshot(row.compact.context->endpoint);
 }
 void SchemeEditorWidget::on_snapshot_preview(const pipeline::DeliveredNumericFrame& frame,
                                               quint64 ordinal,quint64 filled_count) {
@@ -1608,6 +1815,9 @@ void SchemeEditorWidget::restore_initial_camera() {
 }
 void SchemeEditorWidget::restore_saved_camera(quint64 generation) {
     if(generation!=_document_generation)return;
+    if(static_cast<LocalizedDataFlowScene*>(_scene)->building_canvas()){
+        _restore_camera_when_canvas_ready=true;return;
+    }
     _loading=true;
     const auto saved=_application.state().file_configs.ui.editor_view;
     if(_document_template.value("layout_pending").toBool()) {
@@ -1686,21 +1896,48 @@ void SchemeEditorWidget::refresh_execution_rate_text(NumericEditorGraphModel* gr
 void SchemeEditorWidget::refresh_processing_telemetry() {
     const auto snapshot=_application.client().snapshot();
     const auto telemetry=snapshot.diagnostics;
-    const bool measured=refresh_processing_rate_label(telemetry);
+    const auto reported_revision=telemetry.value("prepared_stage_graph_revision");
+    const bool current_revision=reported_revision.isUndefined() || reported_revision.toString().toULongLong()==snapshot.graph_revision;
+    const bool measured=refresh_processing_rate_label(current_revision?telemetry:QJsonObject{});
     if(!isVisible())return;
-    const bool current=_last_processing_document==_active_processing_document &&
+    const bool current=current_revision && _preview_processing_matches &&
         snapshot.statuses.value("analyzer").state==pipeline::State::Running;
     refresh_node_processing_activity(telemetry.value("node_stats").toArray(),current,measured);
+}
+static QString processing_rate_tooltip(const QJsonObject& sample,const QJsonObject& window) {
+    const QMap<QString,const char*> bases{{"window_outputs","Window outputs"},{"mixer_outputs","Mixer outputs"},{"transform_outputs","Transform outputs"},{"source_outputs","Source outputs"}};
+    const auto basis=bases.value(sample.value("processing_rate_basis").toString(),"Awaiting measurement");
+    const auto node=sample.isEmpty()?QStringLiteral("—"):sample.value("processing_rate_node").toVariant().toString();
+    const auto seconds=sample.value("measurement_seconds").toDouble();
+    const auto displayed_seconds=window.isEmpty()?seconds:window.value("measurement_seconds").toDouble();
+    auto text=ui::text("Measured processing output rate; independent of the analysis target and display FPS.")+"\n"+
+        ui::text("Node %1 · %2 · interval %3 s").arg(node,ui::text(basis),QString::number(displayed_seconds,'f',2));
+    if(!window.isEmpty())text+="\n"+ui::text("Latest interval: %1 Hz (%2 s)").arg(
+        QString::number(sample.value("processing_hz").toDouble(),'f',1),QString::number(seconds,'f',2));
+    if(sample.contains("age_seconds"))text+="\n"+ui::text("Last measurement %1 s ago").arg(QString::number(sample.value("age_seconds").toDouble(),'f',1));
+    return text;
+}
+static QJsonObject processing_display_window(const QJsonObject& sample) {
+    if(sample.value("processing_hz").toDouble()<=0.)return {};
+    const auto window=sample.value("processing_rate_window").toObject();
+    const auto hz=window.value("processing_hz").toDouble(-1.);
+    const auto seconds=window.value("measurement_seconds").toDouble();
+    if(!std::isfinite(hz) || hz<=0. || !std::isfinite(seconds) ||
+       seconds<=sample.value("measurement_seconds").toDouble())return {};
+    return window;
 }
 bool SchemeEditorWidget::refresh_processing_rate_label(const QJsonObject& telemetry) {
     const double hz=telemetry.value("processing_hz").toDouble();
     const bool measured=telemetry.value("processing_measured").toBool() && std::isfinite(hz) && hz>=0;
-    const auto text=ui::text("Processing: %1 Hz").arg(measured?QString::number(hz,'f',1):QStringLiteral("—"));
-    if(_processing_rate && _processing_rate->text()!=text)_processing_rate->setText(text);
-    const QMap<QString,const char*> bases{{"window_outputs","Window outputs"},{"mixer_outputs","Mixer outputs"},{"transform_outputs","Transform outputs"},{"source_outputs","Source outputs"}};
-    const auto basis=bases.value(telemetry.value("processing_rate_basis").toString(),"Awaiting measurement");
-    if(_processing_rate)_processing_rate->setToolTip(ui::text("Measured processing output rate; independent of the analysis target and display FPS.")+"\n"+
-        ui::text("Node %1 · %2 · interval %3 s").arg(measured?telemetry.value("processing_rate_node").toVariant().toString():QStringLiteral("—"),ui::text(basis),QString::number(telemetry.value("measurement_seconds").toDouble(),'f',2)));
+    const auto sample=measured?telemetry:telemetry.value("processing_last_measurement").toObject();
+    if(!_processing_rate)return measured;
+    const auto window=processing_display_window(sample);
+    const auto& displayed=window.isEmpty()?sample:window;
+    auto value=displayed.isEmpty()?QStringLiteral("—"):QString::number(displayed.value("processing_hz").toDouble(),'f',1);
+    if(!measured && !sample.isEmpty())value.prepend(QChar(0x2248));
+    const auto text=ui::text("Processing: %1 Hz").arg(value);
+    if(_processing_rate->text()!=text)_processing_rate->setText(text);
+    _processing_rate->setToolTip(processing_rate_tooltip(sample,window));
     return measured;
 }
 void SchemeEditorWidget::refresh_node_processing_activity(const QJsonArray& stats,bool current,bool measured) {
@@ -1709,7 +1946,9 @@ void SchemeEditorWidget::refresh_node_processing_activity(const QJsonArray& stat
     const auto nodes=_application.state().data_flow_graph->allNodeIds();
     for(auto id:nodes)if(auto* model=_application.state().data_flow_graph->delegateModel<AudioNodeModel>(id)) {
         const auto row=rows.value(int(id));
-        model->set_processing_activity(current && measured && !row.isEmpty(),current && row.value("active").toBool(),row.value("calls_hz").toDouble());
+        if(current && !row.value("counters_current").toBool(true))continue;
+        const bool sampled=row.value("measurement_seconds").toDouble(measured?1.:0.)>0.;
+        model->set_processing_activity(current && sampled && !row.isEmpty(),current && row.value("active").toBool(),row.value("calls_hz").toDouble());
     }
 }
 void SchemeEditorWidget::set_navigation_speed(float speed) {
@@ -1725,13 +1964,20 @@ public:
             const auto node = value.toObject();
             _nodes[node.value("id").toInt()] = node;
         }
+        const auto connections=original.value("connections").toArray();
+        _connections.reserve(std::size_t(connections.size()));
+        for(const auto& value:connections){
+            const auto connection=value.toObject();
+            _connections.try_emplace(QtNodes::fromJson(connection),connection);
+        }
     }
-    QJsonObject save(const QJsonObject& graph, const QJsonArray& unrendered) const {
+    QJsonObject save(const QJsonObject& graph, const QJsonArray& unrendered, bool layout_pending) const {
         auto result = merge(_original, graph);
-        result["nodes"] = nodes(graph);
+        result["nodes"] = nodes(graph,layout_pending);
         result["connections"] = connections(graph, unrendered);
         if (!result.contains("version")) result["version"] = 2;
-        result.remove("layout_pending");
+        if(layout_pending)result["layout_pending"]=true;
+        else result.remove("layout_pending");
         return result;
     }
 private:
@@ -1739,7 +1985,7 @@ private:
         for (auto it = edited.begin(); it != edited.end(); ++it) original[it.key()] = it.value();
         return original;
     }
-    QJsonArray nodes(const QJsonObject& graph) const {
+    QJsonArray unsupported_original_nodes() const {
         QJsonArray result;
         const auto original_nodes=_original.value("nodes").toArray();
         for (const auto value : original_nodes) {
@@ -1747,20 +1993,22 @@ private:
             const auto kind=node.value("internal-data").toObject().value("model-name").toString();
             if(!numeric_editor::registered_model(_registry,kind))result.append(node);
         }
+        return result;
+    }
+    QJsonArray nodes(const QJsonObject& graph,bool layout_pending) const {
+        auto result=unsupported_original_nodes();
         const auto edited_nodes=graph.value("nodes").toArray();
         for (const auto value : edited_nodes) {
             const auto edited = value.toObject();
-            result.append(merge(_nodes.value(edited.value("id").toInt()), edited));
+            auto saved=merge(_nodes.value(edited.value("id").toInt()),edited);
+            if(layout_pending)saved.remove("position");
+            result.append(saved);
         }
         return result;
     }
     QJsonObject original_connection(const QJsonObject& edited) const {
-        const auto original_connections=_original.value("connections").toArray();
-        for (const auto value : original_connections) {
-            const auto original = value.toObject();
-            if (QtNodes::fromJson(original) == QtNodes::fromJson(edited)) return original;
-        }
-        return {};
+        const auto found=_connections.find(QtNodes::fromJson(edited));
+        return found!=_connections.end()?found->second:QJsonObject{};
     }
     QJsonArray connections(const QJsonObject& graph, const QJsonArray& unrendered) const {
         QJsonArray result;
@@ -1775,30 +2023,23 @@ private:
     QJsonObject _original;
     const NodeDelegateModelRegistry& _registry;
     QMap<int, QJsonObject> _nodes;
+    std::unordered_map<QtNodes::ConnectionId,QJsonObject> _connections;
 };
 }
 
 QJsonObject SchemeEditorWidget::document() const {
     auto& graph=*_application.state().data_flow_graph;
-    return EditorDocumentSnapshot(_document_template,*graph.dataModelRegistry()).save(graph.save(),_unrendered_connections);
+    return EditorDocumentSnapshot(_document_template,*graph.dataModelRegistry()).save(graph.save(),_unrendered_connections,_initial_layout_pending);
 }
 void SchemeEditorWidget::clear_previews() {
     _preview_times.clear();
     for(auto id:_application.state().data_flow_graph->allNodeIds())
         if(auto* model=_application.state().data_flow_graph->delegateModel<AudioNodeModel>(id))model->clear_preview();
 }
-void SchemeEditorWidget::record_active_source_adapters(const QJsonObject& graph) {
-    _active_source_adapters={};
-    const auto nodes=graph.value("nodes").toArray();
-    for(const auto& value:nodes){
-        const auto node=value.toObject();const auto adapter=node.contains("adapter")?node.value("adapter").toObject():node.value("internal-data").toObject().value("adapter").toObject();
-        _active_source_adapters[QString::number(node.value("id").toInteger())]=adapter;
-    }
-}
 bool SchemeEditorWidget::preview_source_active(QtNodes::NodeId id) const {
     auto* model=_application.state().data_flow_graph->delegateModel<AudioNodeModel>(id);
     if(!model || model->name()!="AudioSource")return true;
-    return _active_source_adapters.value(QString::number(id)).toObject().value("device_identity").toString()==model->adapter().value("device_identity").toString();
+    return _application.active_capture_devices().value(id)==model->adapter().value("device_identity").toString();
 }
 static const char* preview_activity_key(pipeline::State state,bool draft_active) {
     if(state==pipeline::State::Stopped)return "Processing stopped";
@@ -1808,10 +2049,6 @@ static const char* preview_activity_key(pipeline::State state,bool draft_active)
     return nullptr;
 }
 void SchemeEditorWidget::refresh_preview_activity() {
-    // Both documents change on editor/control events. Never compare the whole
-    // processing graph for each realtime delivery, including throttled previews.
-    _preview_processing_matches=_last_processing_document==_active_processing_document;
-    _preview_graph_id=_active_processing_document.value("graph_id").toString().toStdString();
     const auto state=_application.client().snapshot().statuses.value("analyzer").state;
     const auto* key=preview_activity_key(state,_preview_processing_matches);
     const QString activity=key?QString::fromLatin1(key):QString{};
@@ -1835,7 +2072,19 @@ bool SchemeEditorWidget::eventFilter(QObject* object,QEvent* event) {
     if(_view && object==_view->viewport() && (event->type()==QEvent::Resize || event->type()==QEvent::Show))schedule_initial_layout();
     return QWidget::eventFilter(object,event);
 }
-void SchemeEditorWidget::initialize_default_layout() { _initial_layout_pending=true;_initial_layout_fit=true;schedule_initial_layout(); }
+void SchemeEditorWidget::initialize_default_layout(const QJsonObject& view) {
+    prepare_initial_layout(view);
+    refresh_canvas_controls();
+    schedule_initial_layout();
+}
+void SchemeEditorWidget::prepare_initial_layout(const QJsonObject& view) {
+    _initial_layout_pending=true;
+    _initial_layout_fit=!view.contains("scale") && !view.contains("center_x") && !view.contains("center_y");
+    if(!_initial_layout_fit){_document_view=view;return;}
+    _document_view={};
+    auto& saved=_application.state().file_configs.ui.editor_view;
+    for(const auto* key:{"version","scale","center_x","center_y"})saved.remove(key);
+}
 void SchemeEditorWidget::initialize_preset_layout(const QJsonObject& positions) {
     if(positions.isEmpty()){initialize_default_layout();return;}
     restore_node_positions(positions);
@@ -1847,26 +2096,41 @@ void SchemeEditorWidget::restore_node_positions(const QJsonObject& positions) {
     // A load can already have queued a default layout for the first Show event.
     // Restoring an explicit layout cancels it, including its deferred fit/zoom.
     _initial_layout_pending=false;_initial_layout_fit=false;
+    refresh_canvas_controls();
     QScopedValueRollback<bool> loading(_loading,true);
     auto& graph=*_application.state().data_flow_graph;
     for(auto it=positions.begin();it!=positions.end();++it){
         bool valid=false;const auto id=it.key().toUInt(&valid);const auto point=it.value().toObject();
         if(valid && graph.nodeExists(id))graph.setNodeData(id,QtNodes::NodeRole::Position,QPointF(point.value("x").toDouble(),point.value("y").toDouble()));
     }
+    restore_document_camera();
 }
 void SchemeEditorWidget::schedule_initial_layout() {
-    if(!_initial_layout_pending || _initial_layout_scheduled)return;
+    if(!_initial_layout_pending || _initial_layout_scheduled ||
+       static_cast<LocalizedDataFlowScene*>(_scene)->building_canvas())return;
     _initial_layout_scheduled=true;const auto generation=_document_generation;
     QTimer::singleShot(0,this,[this,generation]{apply_initial_layout(generation);});
 }
 void SchemeEditorWidget::apply_initial_layout(quint64 generation) {
     _initial_layout_scheduled=false;
     if(generation!=_document_generation){schedule_initial_layout();return;}
-    if(!_initial_layout_pending || !isVisible() || _view->viewport()->width()<2 ||
+    if(!_initial_layout_pending || static_cast<LocalizedDataFlowScene*>(_scene)->building_canvas() ||
+       !isVisible() || _view->viewport()->width()<2 ||
        _view->viewport()->height()<2)return;
-    _initial_layout_pending=false;_loading=true;
-    layout_nodes(false);if(_initial_layout_fit)fit_nodes();_loading=false;
-    save_view();mark_draft_modified();
+    _loading=true;
+    layout_nodes(false);
+    _initial_layout_pending=false;
+    if(_initial_layout_fit)fit_nodes();
+    restore_document_camera();
+    if(generation!=_document_generation)return;
+    finish_initial_layout();
+}
+void SchemeEditorWidget::finish_initial_layout() {
+    _loading=false;
+    refresh_canvas_controls();
+    static_cast<LocalizedDataFlowScene*>(_scene)->resume_inline_controls();
+    save_view();
+    mark_draft_modified();
 }
 bool SchemeEditorWidget::preview_matches_active(const pipeline::DeliveredNumericFrame& frame) const {
     if(!isVisible() || !frame.context || !_preview_processing_matches)return false;
@@ -1896,10 +2160,33 @@ bool SchemeEditorWidget::numeric_draft(application::editor_graph::NumericProcess
     if(_unsupported_document){if(error)*error=ui::text("Draft contains unsupported nodes");return false;}
     return numeric->export_numeric_graph(out,error,resolve_native);
 }
+bool SchemeEditorWidget::numeric_view_draft(application::editor_graph::NumericProcessingGraph& out) const {
+    const auto* numeric=dynamic_cast<const NumericEditorGraphModel*>(_application.state().data_flow_graph.get());
+    return numeric && !_unsupported_document && numeric->export_numeric_view_graph(out);
+}
+SchemeEditorWidget::ProcessingIdentity SchemeEditorWidget::draft_processing_identity() const {
+    EditorProcessingGraph draft;
+    if(!numeric_draft(draft,nullptr,false))return {};
+    return processing_identity(std::move(draft));
+}
+SchemeEditorWidget::ProcessingIdentity SchemeEditorWidget::active_processing_identity() const {
+    if(const auto& applied=_application.applied_numeric_graph())return processing_identity(*applied);
+    return {};
+}
+void SchemeEditorWidget::set_draft_processing(ProcessingIdentity processing) {
+    _draft_processing=std::move(processing);
+    update_processing_match();
+}
+void SchemeEditorWidget::update_processing_match() {
+    _preview_graph_id=_active_processing?_active_processing->graph_id:std::string{};
+    _preview_processing_matches=_active_processing && same_processing_identity(_draft_processing,_active_processing);
+}
 QJsonObject SchemeEditorWidget::graph_adapter_metadata() const {
     auto& graph=*_application.state().data_flow_graph;auto ids=graph.allNodeIds();std::vector<QtNodes::NodeId> sorted(ids.begin(),ids.end());std::sort(sorted.begin(),sorted.end());QJsonArray nodes;
     for(auto id:sorted)if(auto* model=graph.delegateModel<AudioNodeModel>(id))nodes.append(QJsonObject{{"id",qint64(id)},{"adapter",model->adapter()}});
-    return {{"graph_id",graph.save().value("graph_id")},{"nodes",nodes}};
+    const auto* numeric=dynamic_cast<const NumericEditorGraphModel*>(&graph);
+    const auto graph_id=numeric?QJsonValue(QString::fromStdString(numeric->graph_id())):graph.save().value("graph_id");
+    return {{"graph_id",graph_id},{"nodes",nodes}};
 }
 static bool decode_graph_adapter_value(const QJsonValue& value,QJsonObject& adapter,QString* error) {
     const auto result=desktop::decode_numeric_node_adapter(
@@ -1945,69 +2232,107 @@ bool SchemeEditorWidget::restore_graph_adapters(const QJsonObject& node_adapters
     AdapterMap checked;
     if(!decode_graph_adapters(node_adapters,checked,error) || !apply_graph_adapters(checked,error))return false;
     auto& graph=*_application.state().data_flow_graph;
-    _last_processing_document=processing_document(graph.save());
+    set_draft_processing(draft_processing_identity());
     _last_adapter_metadata=graph_adapter_metadata();sync_preview_subscription();return true;
 }
-bool SchemeEditorWidget::load_numeric_draft(const application::editor_graph::NumericProcessingGraph& graph,QString* error,const QJsonObject& node_adapters) {
+bool SchemeEditorWidget::load_numeric_draft(const application::editor_graph::NumericProcessingGraph& graph,QString* error,
+    const QJsonObject& node_adapters,const DefaultCaptureFormats* formats) {
+    BARELIEF_PROFILE_FUNCTION();
     auto* numeric=dynamic_cast<NumericEditorGraphModel*>(_application.state().data_flow_graph.get());if(!numeric){if(error)*error=ui::text("Numeric editor unavailable");return false;}
-    application::editor_graph::NumericProcessingGraph prepared;
-    if(!prepare_draft_import(numeric,graph,node_adapters,prepared,error))return false;
-    if(!commit_draft_import(numeric,prepared,node_adapters,error))return false;
-    finish_draft_import(numeric);
+    const bool replacing_large_canvas=static_cast<LocalizedDataFlowScene*>(_scene)->needs_sliced_rebuild();
+    if(!commit_draft_import(numeric,graph,node_adapters,error,formats))return false;
+    finish_draft_import(numeric,replacing_large_canvas);
     return true;
 }
-bool SchemeEditorWidget::prepare_draft_import(NumericEditorGraphModel* numeric,
-                                               const application::editor_graph::NumericProcessingGraph& graph,
-                                               const QJsonObject& node_adapters,
-                                               application::editor_graph::NumericProcessingGraph& prepared,QString* error) {
-    // set_numeric_graph validates its complete candidate before replacing the
-    // active model; do not construct a second GUI graph just for preflight.
-    return numeric->prepare_numeric_import(graph,node_adapters,prepared,error);
+bool SchemeEditorWidget::load_startup_draft(const application::editor_graph::NumericProcessingGraph& graph,QString* error,const QJsonObject& node_adapters) {
+    if(!load_numeric_draft(graph,error,node_adapters))return false;
+    const auto generation=_document_generation;
+    QTimer::singleShot(0,this,[this,generation]{restore_saved_camera(generation);});
+    return true;
 }
 bool SchemeEditorWidget::commit_draft_import(NumericEditorGraphModel* numeric,
-                                              const application::editor_graph::NumericProcessingGraph& prepared,
-                                              const QJsonObject& node_adapters,QString* error) {
+                                              const application::editor_graph::NumericProcessingGraph& graph,
+                                              const QJsonObject& node_adapters,QString* error,const DefaultCaptureFormats* formats) {
     // Complete the model transaction before altering inspector, pending work or
     // Undo. A native discovery failure must leave the entire editor untouched.
     const auto prior_loading=_loading;_loading=true;
     QSignalBlocker graph_blocker(numeric),scene_blocker(_scene);
-    if(!numeric->set_numeric_graph(prepared,error,node_adapters)){_loading=prior_loading;return false;}
-    ++_document_generation;_initial_layout_pending=false;_live_apply_pending=false;_immediate_apply_pending=false;
+    if(!numeric->set_numeric_graph(graph,error,node_adapters,formats)){_loading=prior_loading;return false;}
+    reset_document_layout();
+    _live_apply_pending=_immediate_apply_pending=false;
     _apply_timer.stop();_save_timer.stop();_preview_times.clear();inspect_node(QtNodes::InvalidNodeId);
-    _scene->onModelReset();_scene->undoStack().clear();
+    _scene->undoStack().clear();
     return true;
 }
-namespace {
-void enable_draft_controls(QGraphicsView& view,QObject& owner) {
-    view.setInteractive(true);
-    if(auto* library=owner.findChild<QTreeWidget*>("pipelineNodeLibrary"))library->setEnabled(true);
+void SchemeEditorWidget::set_canvas_editable(bool ready) {
+    const bool editable=ready && !_unsupported_document;
+    _view->setUpdatesEnabled(ready);
+    _view->setEnabled(ready);
+    _view->setInteractive(editable);
+    if(auto* library=findChild<QTreeWidget*>("pipelineNodeLibrary"))library->setEnabled(editable);
 }
+void SchemeEditorWidget::rebuild_imported_canvas(bool replacing_large_canvas) {
+    auto* scene=static_cast<LocalizedDataFlowScene*>(_scene);
+    if(replacing_large_canvas || scene->needs_sliced_rebuild()){
+        scene->schedule_canvas_rebuild();
+        set_canvas_editable(false);
+        refresh_canvas_controls();
+        return;
+    }
+    const QSignalBlocker scene_blocker(scene),graph_blocker(&_scene->graphModel());
+    scene->onModelReset();
+    set_canvas_editable(true);
+    refresh_canvas_controls();
+    refresh_graph_indicators();
+}
+void SchemeEditorWidget::finish_canvas_rebuild() {
+    BARELIEF_PROFILE_FUNCTION();
+    const auto generation=_document_generation;
+    refresh_graph_indicators();
+    static_cast<ProfiledGraphicsView*>(_view)->invalidate_bounds();
+    schedule_connection_diagnostics();
+    if(!restore_rebuilt_canvas_camera(generation))return;
+    enable_rebuilt_canvas();
+}
+bool SchemeEditorWidget::restore_rebuilt_canvas_camera(quint64 generation) {
+    restore_document_camera();
+    if(generation!=_document_generation)return false;
+    if(std::exchange(_restore_camera_when_canvas_ready,false))restore_saved_camera(_document_generation);
+    if(std::exchange(_fit_when_canvas_ready,false))fit_nodes();
+    return generation==_document_generation;
+}
+void SchemeEditorWidget::enable_rebuilt_canvas() {
+    if(!_initial_layout_pending)static_cast<LocalizedDataFlowScene*>(_scene)->resume_inline_controls();
+    set_canvas_editable(true);
+    refresh_canvas_controls();
+    save_view();
+    if(_draft_notification_pending && !canvas_presentation_pending())_save_timer.start();
+    schedule_initial_layout();
 }
 
-void SchemeEditorWidget::finish_draft_import(NumericEditorGraphModel* numeric) {
-    _document_template=numeric->save();_unrendered_connections={};_unsupported_document=false;
-    enable_draft_controls(*_view,*this);
+void SchemeEditorWidget::finish_draft_import(NumericEditorGraphModel* numeric,bool replacing_large_canvas) {
+    _document_template={};_unrendered_connections={};_unsupported_document=false;
+    rebuild_imported_canvas(replacing_large_canvas);
     const auto nodes=numeric->allNodeIds();
     for(auto id:nodes)wire_source_model(id);
     static_cast<ProfiledGraphicsView *>(_view)->invalidate_bounds();
-    _last_processing_document=processing_document(numeric->save());
+    set_draft_processing(draft_processing_identity());
     _last_adapter_metadata=graph_adapter_metadata();
     _loading=_draft_notification_pending=false;_application.state().editor_draft_modified=false;set_status({});
     emit execution_settings_changed();
+    schedule_connection_diagnostics();
     sync_preview_subscription();
 }
-static bool consume_rendered_connection(QJsonArray& rendered,QtNodes::ConnectionId id) {
-    for(int index=0;index<rendered.size();++index)
-        if(QtNodes::fromJson(rendered[index].toObject())==id){rendered.removeAt(index);return true;}
-    return false;
-}
 void SchemeEditorWidget::retain_unrendered_connections() {
+    BARELIEF_PROFILE_FUNCTION();
     _unrendered_connections={};
-    auto rendered=_application.state().data_flow_graph->save().value("connections").toArray();
+    const auto& graph=*_application.state().data_flow_graph;
+    std::unordered_set<QtNodes::ConnectionId> rendered;
     const auto saved_connections=_document_template.value("connections").toArray();
+    rendered.reserve(std::size_t(saved_connections.size()));
     for(const auto &value:saved_connections) {
         const auto id=QtNodes::fromJson(value.toObject());
-        if(!consume_rendered_connection(rendered,id))_unrendered_connections.append(value);
+        if(!graph.connectionExists(id) || !rendered.insert(id).second)_unrendered_connections.append(value);
     }
     _unsupported_document |= !_unrendered_connections.isEmpty();
 }
@@ -2187,7 +2512,7 @@ static GraphViewIndicator* graph_indicator(QtNodes::NodeGraphicsObject* item) {
     return nullptr;
 }
 void SchemeEditorWidget::update_graph_view_indicator(QtNodes::NodeId id) {
-    auto *item=_scene->nodeGraphicsObject(id);
+    auto *item=editor_canvas_node(*_scene,id);
     auto *model=_application.state().data_flow_graph->delegateModel<AudioNodeModel>(id);
     if(!item || !model) return;
     auto* indicator=graph_indicator(item);
@@ -2199,7 +2524,7 @@ void SchemeEditorWidget::update_graph_view_indicator(QtNodes::NodeId id) {
     indicator->update();
 }
 bool SchemeEditorWidget::save_preset(const QString &name) {
-    const auto trimmed=name.trimmed(); if (trimmed.isEmpty()) return false;
+    const auto trimmed=name.trimmed(); if (trimmed.isEmpty() || canvas_presentation_pending()) return false;
     flush_presentation();
     auto graph=document();
     auto &presets=_application.state().file_configs.ui.pipeline_presets;
@@ -2286,7 +2611,8 @@ private:
         const auto nodes = document.value("nodes").toArray();
         for (const auto value : nodes) {
             const auto node = value.toObject();
-            result[node.value("id").toInt()] = node.value("position").toObject();
+            const auto position=node.value("position").toObject();
+            if(!position.isEmpty())result[node.value("id").toInt()]=position;
         }
         return result;
     }
@@ -2296,13 +2622,15 @@ private:
             const auto id = node.value("id").toInt();
             presentations[id] = view_presentation(QJsonDocument(node).toJson(QJsonDocument::Compact),node.value("presentation").toObject());
             adapters[id] = node.value("adapter").toObject();
-            if (node.value("position").isObject()) positions[id] = node.value("position").toObject();
+            const auto position=node.value("position").toObject();
+            if(!position.isEmpty())positions[id]=position;
         }
     }
     static QJsonObject project_typed_node(QJsonObject node, const QMap<int,QJsonObject>& positions, const QMap<int,QJsonObject>& presentations, const QMap<int,QJsonObject>& adapters) {
         const auto id = node.value("id").toInt();
         const auto position = positions.value(id);
-        if (!position.isEmpty()) node["position"] = position;
+        if(position.isEmpty())node.remove("position");
+        else node["position"]=position;
         auto data = node.value("internal-data").toObject();
         data["presentation"] = presentations.value(id);
         data["adapter"] = adapters.value(id);
@@ -2359,21 +2687,32 @@ bool SchemeEditorWidget::prepare_document_visual(const QJsonObject& source, bool
     return false;
 }
 
-void SchemeEditorWidget::begin_document_load(const QJsonObject& visual, bool switch_device) {
+bool SchemeEditorWidget::begin_document_load(const QJsonObject& visual, bool switch_device) {
+    const auto generation=_document_generation;
     if (!switch_device) flush_presentation();
-    ++_document_generation;
+    if(generation!=_document_generation)return false;
+    reset_document_layout();
     _live_apply_pending = false;
     _immediate_apply_pending = false;
-    _initial_layout_pending = false;
     _document_template = visual;
     inspect_node(QtNodes::InvalidNodeId);
     _apply_request = 0;
     _save_timer.stop();
     _apply_timer.stop();
     _loading = true;
+    return true;
 }
 
-void SchemeEditorWidget::rebuild_document_graph() {
+void SchemeEditorWidget::reset_document_layout() {
+    ++_document_generation;++_draft_revision;
+    _initial_layout_pending=false;
+    _fit_when_canvas_ready=false;
+    _restore_camera_when_canvas_ready=false;
+    _document_view={};
+}
+
+void SchemeEditorWidget::rebuild_document_graph(const QJsonObject& view) {
+    const bool replacing_large_canvas=static_cast<LocalizedDataFlowScene*>(_scene)->needs_sliced_rebuild();
     auto& graph = *_application.state().data_flow_graph;
     {
         const QSignalBlocker graph_blocker(&graph), scene_blocker(_scene);
@@ -2381,32 +2720,52 @@ void SchemeEditorWidget::rebuild_document_graph() {
         for (const auto id : ids) graph.deleteNode(id);
         graph.load(editable_document(_document_template,_unsupported_document,*graph.dataModelRegistry()));
         retain_unrendered_connections();
-        _scene->onModelReset();
+        prepare_document_view(view);
         _scene->undoStack().clear();
     }
     // nodeCreated is blocked during replacement; bind all new delegates now.
     for (const auto id : graph.allNodeIds()) wire_source_model(id);
-    for (const auto id : graph.allNodeIds()) update_graph_view_indicator(id);
+    rebuild_imported_canvas(replacing_large_canvas);
     static_cast<ProfiledGraphicsView *>(_view)->invalidate_bounds();
 }
 
-void SchemeEditorWidget::restore_document_view(const QJsonObject& view) {
+namespace {
+struct DocumentCamera {
+    double scale;
+    QPointF center;
+};
+std::optional<DocumentCamera> document_camera(const QJsonObject& view) {
+    if(view.isEmpty())return {};
+    const auto scale=view.value("scale").toDouble(1);
+    const auto x=view.value("center_x").toDouble(),y=view.value("center_y").toDouble();
+    if(!std::isfinite(scale) || !std::isfinite(x) || !std::isfinite(y))return {};
+    return DocumentCamera{scale,{x,y}};
+}
+}
+void SchemeEditorWidget::prepare_document_view(const QJsonObject& view) {
+    _document_view=view;
+    const auto camera=document_camera(view);
+    // Project save and device switching can capture the model immediately.
+    // Use the requested camera without consulting the unfinished canvas.
+    if(camera && camera->scale>0)store_camera(std::min(camera->scale,3.),camera->center);
+    else {
+        const auto* canvas=static_cast<ProfiledGraphicsView*>(_view);
+        store_camera(canvas->getScale(),canvas->camera_center());
+    }
     if (_document_template.value("layout_pending").toBool() && !_unsupported_document) {
         _document_template.remove("layout_pending");
-        _initial_layout_pending = true;
-        _initial_layout_fit = view.isEmpty();
+        prepare_initial_layout(camera && camera->scale>0?view:QJsonObject{});
     }
-    if (view.isEmpty()) return;
-    const double scale = view.value("scale").toDouble(1);
-    const double x = view.value("center_x").toDouble(), y = view.value("center_y").toDouble();
-    if (std::isfinite(scale) && std::isfinite(x) && std::isfinite(y))
-        static_cast<ProfiledGraphicsView*>(_view)->camera(scale, {x, y});
+}
+
+void SchemeEditorWidget::restore_document_camera() {
+    if(canvas_presentation_pending())return;
+    if(const auto camera=document_camera(std::exchange(_document_view,{}));camera)
+        static_cast<ProfiledGraphicsView*>(_view)->camera(camera->scale,camera->center);
 }
 
 void SchemeEditorWidget::finish_document_load(bool active, bool switch_device) {
-    _view->setInteractive(!_unsupported_document);
     sync_preferences();
-    if (auto* library = findChild<QTreeWidget*>("pipelineNodeLibrary")) library->setEnabled(!_unsupported_document);
     save_view();
     _loading = false;
     clear_previews();
@@ -2420,7 +2779,7 @@ void SchemeEditorWidget::record_loaded_document(bool active,bool switch_device) 
     if (active || switch_device) {
         _last_adapter_metadata = graph_adapter_metadata();
         _draft_notification_pending=false;_application.state().editor_draft_modified = false;
-        _last_processing_document = processing_document(_application.state().data_flow_graph->save());
+        set_draft_processing(draft_processing_identity());
     } else changed();
     if (switch_device && !_unsupported_document) { _live_apply_pending = true; schedule_apply(); }
 }
@@ -2428,11 +2787,15 @@ void SchemeEditorWidget::record_loaded_document(bool active,bool switch_device) 
 bool SchemeEditorWidget::load_document(const QJsonObject& source, const QJsonObject& view, bool active, bool switch_device) {
     QJsonObject visual;
     if (!prepare_document_visual(source, active, visual)) return false;
-    begin_document_load(visual, switch_device);
-    rebuild_document_graph();
-    restore_document_view(view);
+    if(!begin_document_load(visual,switch_device))return false;
+    const auto generation=_document_generation;
+    rebuild_document_graph(view);
+    if(generation!=_document_generation)return false;
+    restore_document_camera();
+    if(generation!=_document_generation)return false;
     finish_document_load(active, switch_device);
-    return true;
+    schedule_connection_diagnostics();
+    return generation==_document_generation;
 }
 static bool valid_preset_graph(const QJsonObject& document) {
     if(!document.value("nodes").isArray() || !document.value("connections").isArray())return false;
@@ -2510,7 +2873,8 @@ void SchemeEditorWidget::apply() {
     application::editor_graph::NumericProcessingGraph graph;QString error;
     if(!numeric_draft(graph,&error,false)){set_status(ui::text("Not applied: ")+error);return;}
     _application.state().editor_draft_modified=true;
-    emit numeric_draft_changed();
+    if(canvas_presentation_pending())_draft_notification_pending=true;
+    else emit numeric_draft_changed();
     set_status({});
     _apply_request=_application.apply_pipeline_graph(document());
 }
@@ -2523,7 +2887,7 @@ void SchemeEditorWidget::wire_source_model(QtNodes::NodeId id) {
         connect(node,&AudioNodeModel::parameter_structure_changed,this,&SchemeEditorWidget::changed);
         connect(node,&AudioNodeModel::adapter_changed,this,&SchemeEditorWidget::changed);
         connect(node,&AudioNodeModel::presentation_changed,this,&SchemeEditorWidget::presentation_changed);
-        connect(node,&AudioNodeModel::activity_changed,this,[this,id]{if(auto* item=_scene->nodeGraphicsObject(id))item->update();});
+        connect(node,&AudioNodeModel::activity_changed,this,[this,id]{if(auto* item=editor_canvas_node(*_scene,id))item->update();});
         connect(node,&AudioNodeModel::numeric_edit_rejected,this,[this](const QString& error){set_status(ui::text("Not applied: ")+error);});
     }
 }
@@ -2563,9 +2927,9 @@ void SchemeEditorWidget::changed() {
     if(auto* numeric=dynamic_cast<NumericEditorGraphModel*>(_application.state().data_flow_graph.get());numeric && numeric->atomic_edit_in_progress())return;
     if (_loading) return;
     mark_draft_modified();
-    const auto processing = processing_document(_application.state().data_flow_graph->save());
+    auto processing=draft_processing_identity();
     const auto adapters=graph_adapter_metadata();const bool adapters_changed=adapters!=_last_adapter_metadata;_last_adapter_metadata=adapters;
-    if(processing!=_last_processing_document)record_processing_edit(processing);
+    if(!same_processing_identity(processing,_draft_processing))record_processing_edit(std::move(processing));
     if(adapters_changed)record_adapter_edit();
 }
 void SchemeEditorWidget::mark_draft_modified() {
@@ -2574,6 +2938,10 @@ void SchemeEditorWidget::mark_draft_modified() {
     _save_timer.start();
 }
 void SchemeEditorWidget::notify_draft_change() {
+    if(canvas_presentation_pending())return;
+    publish_draft_change();
+}
+void SchemeEditorWidget::publish_draft_change() {
     if(!std::exchange(_draft_notification_pending,false))return;
     emit numeric_draft_changed();
 }
@@ -2581,9 +2949,10 @@ void SchemeEditorWidget::presentation_changed() {
     if(_loading)return;
     mark_draft_modified();
 }
-void SchemeEditorWidget::record_processing_edit(const QJsonObject& processing) {
+void SchemeEditorWidget::record_processing_edit(ProcessingIdentity processing) {
+    ++_draft_revision;
     _live_apply_pending=true;_immediate_apply_pending=false;
-    _last_processing_document=processing;
+    set_draft_processing(std::move(processing));
     _apply_timer.stop();
     _apply_request=0; // An older acknowledgement cannot label this draft active.
     clear_node_previews();
@@ -2597,23 +2966,28 @@ void SchemeEditorWidget::record_processing_edit(const QJsonObject& processing) {
     else schedule_apply();
 }
 void SchemeEditorWidget::record_adapter_edit() {
+    ++_draft_revision;
     _apply_request=0;sync_preview_subscription();
     if(!_unsupported_document){_live_apply_pending=true;schedule_apply();}
 }
 void SchemeEditorWidget::save_view() {
-    static_cast<ProfiledGraphicsView *>(_view)->remember_camera();
-    const auto center = static_cast<ProfiledGraphicsView *>(_view)->camera_center();
+    if(canvas_presentation_pending())return;
+    store_camera(_view->getScale(),static_cast<ProfiledGraphicsView *>(_view)->camera_center());
+}
+void SchemeEditorWidget::store_camera(double scale,QPointF center) {
     auto &saved = _application.state().file_configs.ui.editor_view;
-    saved["version"]=1; saved["scale"]=_view->getScale();
+    saved["version"]=1; saved["scale"]=scale;
     saved["center_x"]=center.x(); saved["center_y"]=center.y();
 }
-void SchemeEditorWidget::flush_presentation() {
+void SchemeEditorWidget::flush_presentation(bool notify_pending_draft) {
     auto &sync = static_cast<ProfiledGraphicsView *>(_view)->synchronize_positions;
     if (sync) sync();
     _save_timer.stop(); save_view();
-    notify_draft_change();
+    if(notify_pending_draft)publish_draft_change();
+    else notify_draft_change();
 }
 void SchemeEditorWidget::arrange_nodes() {
+    if(static_cast<LocalizedDataFlowScene*>(_scene)->building_canvas())return;
     layout_nodes(true);
     fit_nodes();
 }
@@ -2622,19 +2996,17 @@ class EditorGraphLayout {
 public:
     EditorGraphLayout(DataFlowGraphModel& graph, DataFlowGraphicsScene& scene) : _graph(graph), _scene(scene) {}
     presentation::editor_canvas::Positions positions(QSizeF viewport) {
-        for(auto id:_graph.allNodeIds())if(auto* item=_scene.nodeGraphicsObject(id))
-            _nodes.push_back({id,item->boundingRect()});
-        const auto connections=_graph.save().value("connections").toArray();
-        for(const auto value:connections)add_edge(value.toObject());
+        for(auto id:_graph.allNodeIds()){
+            if(auto* item=_scene.nodeGraphicsObject(id))_nodes.push_back({id,item->boundingRect()});
+            for(auto edge:_graph.allConnectionIds(id))if(edge.outNodeId==id)add_edge(edge);
+        }
         return presentation::editor_canvas::arrange(_nodes,_edges,viewport);
     }
 private:
-    void add_edge(const QJsonObject& edge) {
-        const auto from = QtNodes::NodeId(edge.value("outNodeId").toInt());
-        const auto to = QtNodes::NodeId(edge.value("inNodeId").toInt());
-        const auto* source = _graph.delegateModel<AudioNodeModel>(from);
-        if (source && source->configuration_role(QtNodes::PortType::Out, edge.value("outPortIndex").toInt())) return;
-        _edges.push_back({from,to});
+    void add_edge(QtNodes::ConnectionId edge) {
+        const auto* source=_graph.delegateModel<AudioNodeModel>(edge.outNodeId);
+        if(source && source->configuration_role(QtNodes::PortType::Out,edge.outPortIndex))return;
+        _edges.push_back({edge.outNodeId,edge.inNodeId});
     }
     DataFlowGraphModel& _graph;
     DataFlowGraphicsScene& _scene;
@@ -2644,6 +3016,7 @@ private:
 }
 
 void SchemeEditorWidget::layout_nodes(bool undoable) {
+    BARELIEF_PROFILE_FUNCTION();
     auto& graph = *_application.state().data_flow_graph;
     auto positions = EditorGraphLayout(graph, *_scene).positions(_view->viewport()->size());
     if (positions.empty()) return;
@@ -2652,6 +3025,9 @@ void SchemeEditorWidget::layout_nodes(bool undoable) {
     static_cast<ProfiledGraphicsView *>(_view)->invalidate_bounds();
 }
 void SchemeEditorWidget::fit_nodes() {
+    if(static_cast<LocalizedDataFlowScene*>(_scene)->building_canvas()){
+        _fit_when_canvas_ready=true;return;
+    }
     const auto nodes=node_bounds(); if(nodes.isEmpty()) return;
     auto* view=static_cast<ProfiledGraphicsView *>(_view);
     view->invalidate_bounds();

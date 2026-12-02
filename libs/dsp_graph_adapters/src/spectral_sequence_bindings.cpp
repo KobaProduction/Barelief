@@ -46,7 +46,7 @@ struct ScoreSlice {
         slice.scores[at]=values[0];return true;
     }
 };
-struct ComplexSources {
+struct NoveltySources {
     FloatMatrixSource magnitude,phase;
     bool evaluate(PreparedSpectralNovelty& kernel,std::size_t start,std::size_t warmup,std::span<float> scores) const noexcept {
         const SourceSlice features{magnitude,start},angles{phase,start};
@@ -55,13 +55,15 @@ struct ComplexSources {
                               warmup+scores.size(),{&output,ScoreSlice::write});
     }
 };
-bool caches_complex_novelty(const SpectralSequencePlan& plan) noexcept {
-    return plan.novelty.method==SpectralNoveltyMethod::ComplexDifference;
+std::size_t overlap_context(const SpectralSequencePlan& plan) noexcept {
+    const auto context=novelty_overlap_context(plan.novelty);
+    return context<plan.frames?context:0;
 }
-class ComplexNoveltyScores {
+class RollingNoveltyScores {
 public:
-    void prepare(std::size_t frames) {values_.resize(frames);}
+    void prepare(std::size_t frames,std::size_t context) {values_.resize(frames);context_rows_=context;}
     void reset() noexcept {previous_count_=0;}
+    bool enabled() const noexcept {return context_rows_!=0;}
     std::size_t bytes() const noexcept {return values_.capacity()*sizeof(float);}
     bool process(PreparedSpectralNovelty& kernel,const NumericOperationInput& magnitude,const NumericOperationInput& phase,
                  NumericOperationOutput& target) noexcept {
@@ -69,7 +71,7 @@ public:
         if(count>values_.size())return false;
         auto current=std::span(values_).first(count);
         const auto prefix=proven_prefix(magnitude,phase);
-        const ComplexSources sources{novelty_rows(magnitude),novelty_rows(phase)};
+        const NoveltySources sources{novelty_rows(magnitude),novelty_rows(phase)};
         const bool reused=prefix && evaluate_overlap(kernel,sources,current,prefix);
         previous_count_=0;
         if(!reused && !sources.evaluate(kernel,0,0,current))return false;
@@ -77,52 +79,51 @@ public:
         previous_count_=count;return true;
     }
 private:
-    static constexpr std::size_t context_rows=2;
     std::size_t proven_prefix(const NumericOperationInput& magnitude,const NumericOperationInput& phase) const noexcept {
         const auto prefix=magnitude.overlap.prefix_rows();
-        if(prefix<=context_rows || prefix>=magnitude.value.actual[0] || prefix>previous_count_)return 0;
+        if(prefix<=context_rows_ || prefix>=magnitude.value.actual[0] || prefix>previous_count_)return 0;
         if(phase.overlap.prefix_rows()!=prefix || phase.overlap.previous_rows()!=previous_count_ ||
            magnitude.overlap.previous_rows()!=previous_count_)return 0;
         return prefix;
     }
-    bool evaluate_overlap(PreparedSpectralNovelty& kernel,const ComplexSources& sources,std::span<float> current,
+    bool evaluate_overlap(PreparedSpectralNovelty& kernel,const NoveltySources& sources,std::span<float> current,
                           std::size_t prefix) noexcept {
-        const auto reusable=prefix-context_rows;
+        const auto reusable=prefix-context_rows_;
         const auto old_start=previous_count_-prefix;
-        std::memmove(current.data()+context_rows,values_.data()+old_start+context_rows,reusable*sizeof(float));
-        // Reset-relative rows use the new head. The tail discards its two
-        // artificial warmups and evaluates the rest with true predecessor rows.
-        return sources.evaluate(kernel,0,0,current.first(context_rows)) &&
-            sources.evaluate(kernel,reusable,context_rows,current.subspan(prefix));
+        std::memmove(current.data()+context_rows_,values_.data()+old_start+context_rows_,reusable*sizeof(float));
+        // Head rows have new reset-relative predecessors. Tail evaluation
+        // includes the actual predecessor rows and discards their outputs.
+        return sources.evaluate(kernel,0,0,current.first(context_rows_)) &&
+            sources.evaluate(kernel,reusable,context_rows_,current.subspan(prefix));
     }
     std::vector<float> values_;
-    std::size_t previous_count_=0;
+    std::size_t previous_count_=0,context_rows_=0;
 };
 class Novelty final:public SequenceOperation {
 public:
     std::unique_ptr<dataflow_runtime::PreparedNumericOperation> clone() const override {
-        auto copy=std::make_unique<Novelty>(*this);copy->complex_.reset();return copy;
+        auto copy=std::make_unique<Novelty>(*this);copy->rolling_.reset();return copy;
     }
     bool prepare(const dataflow_runtime::NumericOperationNodeView& n) {
         if(!spectral_sequence_plan(n,plan_))return false;
         supports_=own_spectral_supports(n);
-        if(caches_complex_novelty(plan_))complex_.prepare(plan_.frames);
+        if(const auto context=overlap_context(plan_))rolling_.prepare(plan_.frames,context);
         return kernel_.prepare(plan_.frames,plan_.features,plan_.bins,plan_.novelty,supports_);
     }
     std::size_t object_bytes() const noexcept override {return sizeof(*this);}
-    std::size_t workspace_bytes() const noexcept override {return kernel_.workspace_bytes()+supports_.capacity()*sizeof(FilterBandSupport)+complex_.bytes();}
+    std::size_t workspace_bytes() const noexcept override {return kernel_.workspace_bytes()+supports_.capacity()*sizeof(FilterBandSupport)+rolling_.bytes();}
 private:
-    void reset_kernel() noexcept override {complex_.reset();}
+    void reset_kernel() noexcept override {rolling_.reset();}
     bool run(std::span<const NumericOperationInput> in,std::span<NumericOperationOutput> out) noexcept override {
         const auto& input=*input_at(in,0);const auto* phase=available_input_at(in,1);auto& target=*output_at(out,0);
         if(input.value.actual[1]!=plan_.features || (phase && (phase->value.actual[0]!=input.value.actual[0] || phase->value.actual[1]!=plan_.bins)))return false;
-        if(caches_complex_novelty(plan_) && phase)return complex_.process(kernel_,input,*phase,target) && novelty_diagnostics(kernel_,out,1);
+        if(rolling_.enabled() && phase)return rolling_.process(kernel_,input,*phase,target) && novelty_diagnostics(kernel_,out,1);
         return set_shape(target,input.value.actual[0],plan_.columns) &&
             kernel_.process(novelty_rows(input),phase?novelty_rows(*phase):FloatMatrixSource{},input.value.actual[0],rows(target)) &&
             novelty_diagnostics(kernel_,out,1);
     }
     SpectralSequencePlan plan_;PreparedSpectralNovelty kernel_;std::vector<FilterBandSupport> supports_;
-    ComplexNoveltyScores complex_;
+    RollingNoveltyScores rolling_;
 };
 class PeakMatrix final:public SequenceOperation {
 public:
@@ -157,7 +158,7 @@ domain::ProcessingSupport assess_spectral_sequence(const dataflow_runtime::Numer
     if(!spectral_sequence_plan(n,plan) || !spectral_sequence_outputs(n,plan))return {};
     const auto object=plan.matrix_peaks?sizeof(PeakMatrix):sizeof(Novelty);
     if(!prepared_storage::add_array(plan.kernel_bytes,array(n,"support_first").size(),sizeof(FilterBandSupport)))return {};
-    if(caches_complex_novelty(plan) && !prepared_storage::add_array(plan.kernel_bytes,plan.frames,sizeof(float)))return {};
+    if(overlap_context(plan) && !prepared_storage::add_array(plan.kernel_bytes,plan.frames,sizeof(float)))return {};
     descriptor_resources(n,profile,object,plan.kernel_bytes,support);return support;
 }
 }

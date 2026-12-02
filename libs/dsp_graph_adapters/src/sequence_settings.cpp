@@ -18,7 +18,8 @@ bool read_ratio_settings(const dataflow_runtime::NumericOperationNodeView& n,Tem
 bool read_pulse_settings(const dataflow_runtime::NumericOperationNodeView& n,EnvelopeLocalPulseConfig& c) noexcept {
     return number(n,"sample_rate",44100,c.sample_rate) && integer(n,"hop_samples",512,c.hop_samples) &&
         integer(n,"window_length",384,c.pulse.window.length) && integer(n,"hop",1,c.pulse.window.hop) && flag(n,"center",true,c.pulse.window.center) &&
-        number(n,"minimum_bpm",30,c.pulse.min_bpm) && number(n,"maximum_bpm",300,c.pulse.max_bpm);
+        number(n,"minimum_bpm",30,c.pulse.min_bpm) && number(n,"maximum_bpm",300,c.pulse.max_bpm) &&
+        flag(n,"reuse_complete_windows",false,c.reuse_complete_windows);
 }
 bool read_histogram_settings(const dataflow_runtime::NumericOperationNodeView& n,TempoHistogramSequenceConfig& c) noexcept {
     std::size_t method=1;

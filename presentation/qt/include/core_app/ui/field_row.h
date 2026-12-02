@@ -19,8 +19,8 @@ class FieldRow final : public QWidget {
     void setupAccessibility(QWidget *focus_target);
     QLabel *_label;
     QWidget *_editor;
-    QLabel *_help;
-    ValidationMessage *_error;
+    QLabel *_help = nullptr;
+    ValidationMessage *_error = nullptr;
     QHBoxLayout *_line;
 };
 }

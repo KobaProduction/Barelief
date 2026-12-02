@@ -86,16 +86,15 @@ bool PreparedTempogramSequence::frame_count(TempogramSequenceConfig c,std::size_
 bool PreparedTempogramSequence::evaluate(std::span<const float> envelope,std::size_t frame) noexcept {
     ready_=false;
     if(frame>=frames(envelope.size()))return false;
-    if(config_.method!=TempogramMethod::Fourier &&
-        !autocorrelation_.process_frame(envelope,frame,acf_row_))return false;
-    if(config_.method!=TempogramMethod::Autocorrelation &&
-        !fourier_.process_frame(envelope,frame,fourier_row_))return false;
-    if(!combine())return false;
+    const auto method=config_.method;
+    if(method!=TempogramMethod::Fourier &&
+        !autocorrelation_.process_frame(envelope,frame,method==TempogramMethod::Autocorrelation?row_:acf_row_))return false;
+    if(method!=TempogramMethod::Autocorrelation &&
+        !fourier_.process_frame(envelope,frame,method==TempogramMethod::Fourier?row_:fourier_row_))return false;
+    if(method==TempogramMethod::Hybrid && !combine())return false;
     active_frame_=frame;ready_=true;return true;
 }
 bool PreparedTempogramSequence::combine() noexcept {
-    if(config_.method==TempogramMethod::Autocorrelation){std::copy(acf_row_.begin(),acf_row_.end(),row_.begin());return true;}
-    if(config_.method==TempogramMethod::Fourier){std::copy(fourier_row_.begin(),fourier_row_.end(),row_.begin());return true;}
     if(config_.autocorrelation.window.precision==NumericalPrecision::DesktopReference)return combine_reference_hybrid();
     return interpolation_.set_values(acf_row_) && hybrid_tempogram_frame(coordinates_,fourier_row_,interpolation_,row_);
 }

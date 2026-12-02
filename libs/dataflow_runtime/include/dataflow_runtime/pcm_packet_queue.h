@@ -8,14 +8,18 @@ struct PcmPacketQueueStats {
     std::uint64_t accepted_samples=0,overflow_packets=0,dropped_samples=0,discontinuities=0;
 };
 enum class PcmQueueOverflow { ResetOnNextArrival, PreserveQueued };
+enum class PcmQueuePacketization { PreservePackets, CoalesceIntervals };
 // Packet dosing is distinct from resampling and window accumulation. Mono PCM
 // lives in an owning bounded ring; caller buffers and stamps are never retained.
 // Clock ticks/sample_begin are exact input sample indices at prepared Fs. This
 // interface does not synchronize independent clocks or provide device drivers.
 class PcmPacketQueue {
 public:
+    // CoalesceIntervals keeps the source sequence of the first packet in each
+    // contiguous run. Use it when downstream consumes sample intervals.
     bool prepare(std::uint32_t sample_rate,std::size_t sample_capacity,std::size_t packet_capacity,
-        PcmQueueOverflow overflow=PcmQueueOverflow::ResetOnNextArrival);
+        PcmQueueOverflow overflow=PcmQueueOverflow::ResetOnNextArrival,
+        PcmQueuePacketization packetization=PcmQueuePacketization::PreservePackets);
     graph_core::frames::Status push(std::span<const float>,const graph_core::frames::Stamp&) noexcept;
     graph_core::frames::Status pop(std::span<float>,std::size_t& written,graph_core::frames::Stamp&) noexcept;
     bool front_discontinuity() const noexcept;
@@ -27,7 +31,9 @@ private:
     struct Packet {graph_core::frames::Stamp stamp;std::size_t size=0,consumed=0;};
     bool valid_packet(std::span<const float>,const graph_core::frames::Stamp&) const noexcept;
     graph_core::frames::Status drop_packet(std::size_t samples) noexcept;
-    graph_core::frames::Status retain_packet(std::span<const float>,const graph_core::frames::Stamp&,bool gap) noexcept;
+    Packet* contiguous_tail(const graph_core::frames::Stamp&,bool gap) noexcept;
+    void retain_packet(std::span<const float>,const graph_core::frames::Stamp&,bool gap,Packet* tail) noexcept;
+    void copy_samples_in(std::span<const float>) noexcept;
     void publish_stamp(const Packet&,std::size_t,graph_core::frames::Stamp&) noexcept;
     std::size_t pop_packet(std::span<float>,Packet&,graph_core::frames::Stamp&) noexcept;
     void consume_packet(Packet&,std::size_t) noexcept;
@@ -36,5 +42,6 @@ private:
     std::uint64_t accepted_=0,overflow_=0,dropped_=0,discontinuities_=0,sequence_=0;
     graph_core::frames::Stamp last_{};bool marker_=false,pending_gap_=true;
     PcmQueueOverflow overflow_policy_=PcmQueueOverflow::ResetOnNextArrival;
+    PcmQueuePacketization packetization_=PcmQueuePacketization::PreservePackets;
 };
 }

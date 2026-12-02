@@ -9,6 +9,8 @@
 #include <utility>
 
 namespace barelief::rendering {
+enum class PreparationShutdown { Wait, Discard };
+
 // Presentation-only pool. Jobs own immutable input; no GUI or GL access here.
 inline QThreadPool& preparationPool() {
     static QThreadPool pool;
@@ -29,6 +31,7 @@ template<class Input,class Result> class LatestPreparation final {
         bool running=false,closing=false,available=false;
     };
     std::shared_ptr<State> state_=std::make_shared<State>();
+    PreparationShutdown shutdown_;
     static void stop_running(const std::shared_ptr<State>& state) {
         state->running=false;state->stopped.notify_all();
     }
@@ -72,12 +75,15 @@ template<class Input,class Result> class LatestPreparation final {
         }catch(...){return false;}
     }
 public:
-    explicit LatestPreparation(std::function<void(Result&,const Input&)> prepare) {
+    explicit LatestPreparation(std::function<void(Result&,const Input&)> prepare,
+                               PreparationShutdown shutdown=PreparationShutdown::Wait):shutdown_(shutdown) {
         state_->prepare=std::move(prepare);
     }
     ~LatestPreparation() {
         std::unique_lock lock(state_->mutex);state_->closing=true;state_->pending.reset();
-        state_->stopped.wait(lock,[&]{return !state_->running;});
+        // Discard requires an owned preparation and a wake target that can be
+        // disconnected safely. The runnable keeps its state alive until it exits.
+        if(shutdown_==PreparationShutdown::Wait)state_->stopped.wait(lock,[&]{return !state_->running;});
     }
     LatestPreparation(const LatestPreparation&)=delete;
     LatestPreparation& operator=(const LatestPreparation&)=delete;
@@ -95,6 +101,10 @@ public:
         std::lock_guard lock(state_->mutex);
         if(!state_->available)return false;
         std::swap(result,state_->ready);state_->available=false;return true;
+    }
+    void discard_pending() {
+        std::lock_guard lock(state_->mutex);
+        state_->pending.reset();
     }
 };
 }

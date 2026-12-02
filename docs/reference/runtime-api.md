@@ -223,14 +223,14 @@ Token связан weak owner identity своего runtime context: совпа�
 generation после замены context недостаточно, чтобы признать старую публикацию
 валидной. Он не удерживает старый context сильной циклической ссылкой.
 
-Отдельный cold History запрос использует `GraphExecutor::pinned_history_frame`
-с owning `PreparationBase`. Сначала владелец приостанавливает admission и
-дожидается всех numeric и projection acknowledgements; один cold computing
-participant читает точный port и выполняет `frames::Pool::retain` в заранее
-подготовленный pool, пока остальные P workers idle. Base и admission pause
-живут до cold acknowledgement. Facade читает committed state без live readfence,
-pin/diagnostic writes и без полного State clone; пустая либо устаревшая base
-отвергается. Borrowed view не передаётся в очередь вместо owning результата.
+Для холодного запроса History владелец получает опубликованное представление
+через `GraphExecutor::history_frame` и продлевает его закрепление вызовом
+`detach_history_read`. Закрепляются порт результата и владельцы его данных,
+координат и маски. Вычисления на независимых ветвях продолжаются. Выделенный
+исполнитель копирует представление через `frames::Pool::retain` в подготовленный
+pool. После подтверждения завершения владелец вызывает
+`release_detached_history_read` и может выдать снимок исходному запросу.
+Смена рабочего графа и остановка ждут освобождения представления.
 Полная capacity существует с нулевым старым хвостом, occupancy и ordinal не
 выводятся из размеров матрицы. Resize сохраняет новейшие реальные кадры и не
 создаёт новые timestamps/ordinal.
@@ -279,6 +279,14 @@ lineage и нулевыми filled/ordinal, без старой mask. Обычн
 строками остаётся stale/unavailable. Внешний History с explicit time axis при
 missing marker остаётся unavailable со своими известными counters; правило
 known-clock typed PCM silence не создаёт для него временные координаты.
+
+Локальная `HistoryStorageRevision` сопровождает строку или владеющий снимок
+фактического History storage, в том числе через прозрачный алиас и для
+подтверждённого пустого состояния после сброса. Поколения сравниваются внутри
+одной принятой границы доставки, для одного endpoint и одного фактического
+владельца storage. Более новое поколение разрешает принять новый отсчёт
+`ordinal` после сброса. При отсутствии сравнимой ревизии действуют прежние
+правила чтения и допуска. Сетевой обмен использует действующую схему.
 
 Compatible cold refresh переносит per-port owning source snapshots, counters,
 retired-provider archive и publication metadata, глубоко копируя stream/plane

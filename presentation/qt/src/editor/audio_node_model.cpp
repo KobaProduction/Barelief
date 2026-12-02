@@ -72,9 +72,20 @@ AudioNodeModel::AudioNodeModel(QString kind,std::optional<application::editor_gr
       _source_library(std::move(source_library)),_numeric(std::move(initial)) {
     update_node_style();
     connect(&ui::Theme::instance(), &ui::Theme::changed, this, [this] { update_node_style(); });
-    _parameters=new NodeParameterModel(this,editable,!_source_library.isEmpty());
+    _parameters=new NodeParameterModel(this,editable,!_source_library.isEmpty(),NodeParameterModel::FieldActivation::OnDemand);
     bind_parameter_model();
-    connect(&ui::Language::instance(), &ui::Language::changed, this, [this] { update_previews();emit requestNodeUpdate(); });
+    connect(&ui::Language::instance(), &ui::Language::changed, this, [this] {
+        invalidate_port_display();update_previews();emit requestNodeUpdate();
+    });
+}
+NodeParameterModel* AudioNodeModel::parameter_model() const {
+    _parameters->activateFields();
+    return _parameters;
+}
+bool AudioNodeModel::supports_bypass() const {return _parameters->supportsBypass();}
+bool AudioNodeModel::bypassed() const {return _parameters->bypassed();}
+void AudioNodeModel::set_bound_parameters(QStringList keys) {
+    _parameters->setBoundParameters(std::move(keys));
 }
 void AudioNodeModel::bind_parameter_edits() {
     _parameters->setEditHandlers([this](const auto& node){return edit_numeric(node);},
@@ -160,6 +171,7 @@ void AudioNodeModel::publish_dc_port_visibility(unsigned before,unsigned after,b
     if(after>before)emit portsAboutToBeInserted(QtNodes::PortType::Out,before,after-1);
     _dc_connections_visible=connected;
     if(shown)_presentation["show_dc_outputs"]=true;else _presentation.remove("show_dc_outputs");
+    invalidate_port_display();
     if(after<before)emit portsDeleted();
     if(after>before)emit portsInserted();
     emit requestNodeUpdate();
@@ -180,11 +192,30 @@ std::optional<application::editor_graph::ConfigurationRole> AudioNodeModel::conf
 QtNodes::PortIndex AudioNodeModel::configuration_port(QtNodes::PortType side,application::editor_graph::ConfigurationRole role) const {
     for(unsigned i=0;i<nPorts(side);++i)if(configuration_role(side,i)==role)return i;return QtNodes::InvalidPortIndex;
 }
-QtNodes::NodeDataType AudioNodeModel::dataType(QtNodes::PortType type, QtNodes::PortIndex port) const {
-    if(port>=nPorts(type))return {};
+void AudioNodeModel::invalidate_port_display() {
+    _input_port_display.clear();_output_port_display.clear();
+}
+AudioNodeModel::PortDisplay* AudioNodeModel::port_display(QtNodes::PortType type,QtNodes::PortIndex port) const {
+    if(type==QtNodes::PortType::None)return nullptr;
+    auto& display=type==QtNodes::PortType::In?_input_port_display:_output_port_display;
+    if(port>=display.size()) {
+        const auto count=nPorts(type);
+        if(port>=count)return nullptr;
+        display.resize(count);
+    }
+    return &display[port];
+}
+QtNodes::NodeDataType AudioNodeModel::describe_port_type(QtNodes::PortType type,QtNodes::PortIndex port) const {
     if(configuration_role(type,port))return {"configuration-clock",ui::text("Synchronization")};
     if(_numeric){const auto& ports=type==QtNodes::PortType::In?_numeric->inputs:_numeric->outputs;return {"numeric-contract",numeric_editor::port_caption(ports[port],!numeric_editor::is_graph_view(_kind))};}
     return {};
+}
+QtNodes::NodeDataType AudioNodeModel::dataType(QtNodes::PortType type,QtNodes::PortIndex port) const {
+    if(type==QtNodes::PortType::None)return port<nPorts(type)?describe_port_type(type,port):QtNodes::NodeDataType{};
+    auto* display=port_display(type,port);
+    if(!display)return {};
+    if(!display->type)display->type=describe_port_type(type,port);
+    return *display->type;
 }
 namespace {
 const char* analysis_port_title(const QString& kind,QtNodes::PortType type,application::editor_graph::PortId id) {
@@ -607,12 +638,18 @@ QString AudioNodeModel::fallback_port_caption(QtNodes::PortType type,QtNodes::Po
     const auto label=dataType(type,port).name;
     return ui::text(type==QtNodes::PortType::In?"Input values":"Output values")+"\n"+label;
 }
-QString AudioNodeModel::portCaption(QtNodes::PortType type,QtNodes::PortIndex port) const {
+QString AudioNodeModel::describe_port_caption(QtNodes::PortType type,QtNodes::PortIndex port) const {
     auto caption=descriptive_port_caption(type,port);
     if(caption.isEmpty())caption=fallback_port_caption(type,port);
     const auto type_name=dataType(type,port).name;
     const auto suffix=QStringLiteral(" · ")+type_name;
     return caption.endsWith(suffix)?caption.left(caption.size()-suffix.size())+"\n"+type_name:caption;
+}
+QString AudioNodeModel::portCaption(QtNodes::PortType type,QtNodes::PortIndex port) const {
+    auto* display=port_display(type,port);
+    if(!display)return describe_port_caption(type,port);
+    if(display->caption.isNull())display->caption=describe_port_caption(type,port);
+    return display->caption;
 }
 QJsonObject AudioNodeModel::save() const {
     if(!_numeric_load_error.isEmpty())return {{"model-name",_kind},{"numeric_processing",_rejected_numeric_snapshot}};
@@ -637,13 +674,13 @@ void AudioNodeModel::load(const QJsonObject& json) {
         reject_numeric_snapshot(json.value("numeric_processing").toString(),ui::text("Invalid network source settings"));return;
     }
     if(json.contains("numeric_processing")){load_numeric_snapshot(json.value("numeric_processing").toString());return;}
-    _numeric.reset();_diagnostics.clear();
+    _numeric.reset();_diagnostics.clear();invalidate_port_display();
     _numeric_load_error=ui::text("Unsupported numeric draft version");
     _rejected_numeric_snapshot.clear();
     update_previews();
 }
 void AudioNodeModel::reject_numeric_snapshot(const QString& snapshot,const QString& error) {
-    _numeric.reset();_numeric_load_error=error;_rejected_numeric_snapshot=snapshot;clear_preview();
+    _numeric.reset();_numeric_load_error=error;_rejected_numeric_snapshot=snapshot;invalidate_port_display();clear_preview();
 }
 void AudioNodeModel::load_numeric_snapshot(const QString& snapshot) {
     application::editor_graph::ConfiguredProcessingNode node;
@@ -667,17 +704,24 @@ void sort_processing_ports(std::vector<application::editor_graph::ProcessingPort
     std::sort(ports.begin(),ports.end(),[](const auto& left,const auto& right){return left.id<right.id;});
 }
 }
+void AudioNodeModel::remove_port_side(QtNodes::PortType direction,unsigned visible) {
+    if(visible)emit portsAboutToBeDeleted(direction,0,visible-1);
+    auto& ports=direction==QtNodes::PortType::In?_numeric->inputs:_numeric->outputs;
+    ports.clear();
+    // Synchronous QtNodes observers can ask for the current port labels at each step.
+    invalidate_port_display();
+    if(visible)emit portsDeleted();
+}
 void AudioNodeModel::replace_port_side(QtNodes::PortType direction,const application::editor_graph::ConfiguredProcessingNode& candidate) {
     auto& current=direction==QtNodes::PortType::In?_numeric->inputs:_numeric->outputs;
     const auto& next=direction==QtNodes::PortType::In?candidate.inputs:candidate.outputs;
     if(same_port_ids(current,next))return;
-    const auto before=visible_numeric_ports(direction,*_numeric),after=visible_numeric_ports(direction,candidate);
+    const auto after=visible_numeric_ports(direction,candidate);
     // The graph owner detaches retained edges by stable ID before this transition.
-    if(before)emit portsAboutToBeDeleted(direction,0,before-1);
-    current.clear();
-    if(before)emit portsDeleted();
+    remove_port_side(direction,visible_numeric_ports(direction,*_numeric));
     if(after)emit portsAboutToBeInserted(direction,0,after-1);
     current=next;
+    invalidate_port_display();
     if(after)emit portsInserted();
 }
 void AudioNodeModel::publish_numeric_change(const std::optional<application::editor_graph::ConfiguredProcessingNode>& prior,bool structure_changed) {
@@ -694,6 +738,7 @@ void AudioNodeModel::set_numeric_node(const application::editor_graph::Configure
     const bool structure_changed=prior && (!same_port_structure(prior->inputs,candidate.inputs) || !same_port_structure(prior->outputs,candidate.outputs));
     if(_numeric)for(const auto direction:{QtNodes::PortType::In,QtNodes::PortType::Out})replace_port_side(direction,candidate);
     _numeric_load_error.clear();_rejected_numeric_snapshot.clear();_numeric=std::move(candidate);
+    invalidate_port_display();
     publish_numeric_change(prior,structure_changed);
 }
 bool AudioNodeModel::edit_numeric(application::editor_graph::ConfiguredProcessingNode value) {
@@ -786,7 +831,8 @@ void AudioNodeModel::set_presentation(const QJsonObject& value) {
     if(!valid_presentation(value))return;
     if(_presentation==value)return;
     update_dc_visibility(value.value("show_dc_outputs").toBool(),_dc_connections_visible);
-    _presentation=value;emit presentation_changed();
+    _presentation=value;invalidate_port_display();emit presentation_changed();
+    ensure_inline_parameter_form();
     if(_widget){_widget->layout()->invalidate();_widget->layout()->activate();}
     emit embeddedWidgetSizeUpdated();emit requestNodeUpdate();
 }
@@ -821,19 +867,30 @@ bool AudioNodeModel::select_input(application::editor_graph::PortId id) {
     else selected->value=application::editor_numeric::NumericLiteral{std::int64_t(id)};
     return edit_numeric(std::move(n));
 }
-bool AudioNodeModel::can_add_configured_input() const {
-    if(!_numeric || !_admission_limits || _numeric->inputs.empty())return false;
-    if(_kind=="RecursiveFilter")return _numeric->inputs.size()==1;
-    if(_kind=="ArrayMultiply" && (numeric_editor::array_operation(numeric_node())==application::editor_graph::ArrayMathOperation::Subtract || numeric_editor::array_operation(numeric_node())==application::editor_graph::ArrayMathOperation::Divide))return false;
-    const auto step=_kind=="InputSelector"?application::editor_graph::data_outputs(*_numeric).size():std::size_t{1};
-    const auto count=_numeric->inputs.size(),maximum=_admission_limits->max_ports_per_node;
-    return step && count<=maximum && step<=maximum-count && _numeric->inputs.back().id<std::numeric_limits<application::editor_graph::PortId>::max();
+namespace {
+application::editor_graph::ProcessingDiagnostic derive_added_input(application::editor_graph::ConfiguredProcessingNode& node,
+    const application::editor_graph::ProcessingAdmissionLimits& admission) {
+    using namespace application::editor_graph;
+    const auto operation=numeric_editor::array_operation(&node);
+    if((node.kind=="ArrayMultiply" && (operation==ArrayMathOperation::Subtract || operation==ArrayMathOperation::Divide)) ||
+        !numeric_editor::add_input(node,admission))return {ProcessingError::InvalidPort,node.id};
+    return derive_processing_node_contracts(node,admission);
+}
+}
+std::optional<application::editor_graph::ConfiguredProcessingNode> AudioNodeModel::configured_input_candidate(QString* error) const {
+    if(!_numeric || !_admission_limits) {
+        if(error)*error=ui::text("Execution profile is unavailable");
+        return {};
+    }
+    auto node=*_numeric;
+    const auto diagnostic=derive_added_input(node,*_admission_limits);
+    if(diagnostic)return node;
+    if(error)*error=numeric_editor::processing_diagnostic_text(diagnostic);
+    return {};
 }
 bool AudioNodeModel::add_configured_input() {
-    if(!can_add_configured_input())return false;
-    auto node=*_numeric;
-    if(!numeric_editor::add_input(node) || !application::editor_graph::derive_processing_node_contracts(node,*_admission_limits))return false;
-    return edit_numeric(std::move(node));
+    auto node=configured_input_candidate();
+    return node && edit_numeric(std::move(*node));
 }
 bool AudioNodeModel::remove_configured_input(application::editor_graph::PortId id) {
     if(!_numeric)return false;auto node=*_numeric;
@@ -841,14 +898,16 @@ bool AudioNodeModel::remove_configured_input(application::editor_graph::PortId i
 }
 void AudioNodeModel::append_stream_menu(QMenu* menu) {
     const QPointer<AudioNodeModel> guard(this);
-    auto* add=menu->addAction(ui::text("Add stream"));add->setEnabled(can_add_configured_input());
+    QString error;
+    auto* add=menu->addAction(ui::text("Add stream"));add->setEnabled(configured_input_candidate(&error).has_value());
+    if(!error.isEmpty()){menu->setToolTipsVisible(true);add->setToolTip(error);}
     connect(add,&QAction::triggered,menu,[guard]{if(guard)guard->add_configured_input();});
     auto* remove=menu->addAction(ui::text("Remove last stream"));remove->setEnabled(_numeric->inputs.size()>application::editor_graph::data_outputs(*_numeric).size());
     connect(remove,&QAction::triggered,menu,[guard]{if(guard && guard->_numeric && !guard->_numeric->inputs.empty())guard->remove_configured_input(guard->_numeric->inputs.back().id);});
 }
 void AudioNodeModel::append_input_menu(QMenu* menu) {
     const QPointer<AudioNodeModel> guard(this);
-    auto* add=menu->addAction(ui::text(_kind=="ArrayMultiply"?"Add factor":"Add input"));add->setEnabled(can_add_configured_input());
+    auto* add=menu->addAction(ui::text(_kind=="ArrayMultiply"?"Add factor":"Add input"));add->setEnabled(configured_input_candidate().has_value());
     connect(add,&QAction::triggered,menu,[guard]{if(guard)guard->add_configured_input();});
     auto* remove=menu->addMenu(ui::text(_kind=="ArrayMultiply"?"Remove factor":"Remove input"));remove->setEnabled(_numeric->inputs.size()>(_kind=="ArrayMultiply"?2u:1u));
     for(const auto& port:_numeric->inputs){auto* action=remove->addAction(ui::text(_kind=="ArrayMultiply"?"Factor %1":"Input %1").arg(unsigned(port.id)+1));
@@ -858,6 +917,7 @@ void AudioNodeModel::append_filter_state_menu(QMenu* menu) {
         const QPointer<AudioNodeModel> guard(this);
         const bool add=_numeric->inputs.size()==1;
         auto* action=menu->addAction(ui::text(add?"Add initial filter state":"Remove initial filter state"));
+        if(add)action->setEnabled(configured_input_candidate().has_value());
         connect(action,&QAction::triggered,menu,[guard,add]{
             if(!guard)return;
             if(add)guard->add_configured_input();
@@ -908,7 +968,7 @@ bool AudioNodeModel::set_parameter_on_block(const QString& key,bool shown) {
 }
 bool AudioNodeModel::add_scalar_input(){
     if(!_numeric || !scalar_view_kind(_kind) || !_admission_limits || _numeric->inputs.size()>=_admission_limits->max_ports_per_node)return false;
-    auto node=*_numeric;if(!numeric_editor::add_input(node))return false;
+    auto node=*_numeric;if(!numeric_editor::add_input(node,*_admission_limits))return false;
     if(_scalar_topology_edit)return _scalar_topology_edit(node,_presentation);
     return edit_numeric(std::move(node));
 }
@@ -937,7 +997,7 @@ void AudioNodeModel::refresh_embedded_geometry() {
 QWidget* AudioNodeModel::numeric_parameter_widget(QWidget* parent,bool inline_form) {
     NodeParameterForm::CompositeFactory composite;
     if(_kind=="SignalGenerator")composite=[](auto* model,auto* owner){return new OscillatorBankWidget(model,owner);};
-    auto* form=new NodeParameterForm(_parameters,inline_form,parent,false,std::move(composite));update_widget_style(form);
+    auto* form=new NodeParameterForm(parameter_model(),inline_form,parent,false,std::move(composite));update_widget_style(form);
     connect(form,&NodeParameterForm::layoutChanged,this,&AudioNodeModel::refresh_embedded_geometry,Qt::QueuedConnection);
     if(!inline_form && (_kind=="InputSelector" || _kind=="Switch"))return selector_parameter_widget(parent,form);
     if(!scalar_view_kind(_kind) || inline_form)return form;
@@ -1057,7 +1117,7 @@ void AudioNodeModel::update_widget_style(QWidget *widget) {
 void AudioNodeModel::edit_port_contracts(QWidget* parent) {
     QDialog dialog(parent);dialog.setObjectName("portContractsDialog");ui::bind(&dialog,"windowTitle","Port contracts");dialog.resize(560,620);
     auto* content=new QVBoxLayout(&dialog);auto* scroll=new QScrollArea(&dialog);scroll->setWidgetResizable(true);
-    scroll->setWidget(new NodeParameterForm(_parameters,false,scroll,true));content->addWidget(scroll);
+    scroll->setWidget(new NodeParameterForm(parameter_model(),false,scroll,true));content->addWidget(scroll);
     auto* close=ui::make<QPushButton>("Close",&dialog);content->addWidget(close);
     connect(close,&QPushButton::clicked,&dialog,&QDialog::accept);dialog.exec();
 }
@@ -1191,18 +1251,45 @@ void AudioNodeModel::initialize_embedded_activity() {
 QWidget* AudioNodeModel::embeddedWidget() {
     if(_kind=="Reroute" || _kind=="ArrayLength" || (numeric_editor::is_graph_view(_kind) && !scalar_view_kind(_kind)))return nullptr;
     if(_widget)return _widget;
+    BARELIEF_PROFILE_FUNCTION();
     auto* layout=create_embedded_body();initialize_embedded_activity();add_embedded_summary(layout);
-    layout->addWidget(_numeric?numeric_parameter_widget(_widget,true):parameter_widget(_widget));return _widget;
+    if(_numeric)ensure_inline_parameter_form();else layout->addWidget(parameter_widget(_widget));
+    return _widget;
+}
+void AudioNodeModel::ensure_inline_parameter_form() {
+    if(!_widget || !_numeric || _inline_form)return;
+    if(!numeric_editor::has_primary_parameters(_kind) && _presentation.value("inline_parameters").toArray().isEmpty())return;
+    BARELIEF_PROFILE_FUNCTION();
+    _inline_form=numeric_parameter_widget(_widget,true);
+    _widget->layout()->addWidget(_inline_form);
+}
+namespace {
+bool retain_preview_sequence(AudioNodeModel::DiagnosticPreview& value,const AudioNodeModel::DiagnosticPreview& previous) {
+    if(value.sequence_seen && previous.sequence_seen &&
+       std::tie(value.producer_epoch,value.generation,value.sequence)<=std::tie(previous.producer_epoch,previous.generation,previous.sequence))return false;
+    if(!value.history_storage_revision)value.history_storage_revision=previous.history_storage_revision;
+    if(!value.sequence_seen && !value.sequence_reset) {
+        value.producer_epoch=previous.producer_epoch;value.generation=previous.generation;
+        value.sequence=previous.sequence;value.sequence_seen=previous.sequence_seen;
+    }
+    return true;
+}
+bool admit_preview_replacement(AudioNodeModel::DiagnosticPreview& value,const AudioNodeModel::DiagnosticPreview& previous) {
+    const pipeline::DeliveryStamp current_fence{value.revision,value.epoch},previous_fence{previous.revision,previous.epoch};
+    if(pipeline::delivery_precedes(current_fence,previous_fence))return false;
+    if(current_fence!=previous_fence)return true;
+    using pipeline::HistoryStorageOrder;
+    const auto order=pipeline::history_storage_order(value.history_storage_revision,current_fence,
+        previous.history_storage_revision,previous_fence);
+    if(order==HistoryStorageOrder::Older)return false;
+    if(order==HistoryStorageOrder::Newer)return true;
+    return retain_preview_sequence(value,previous);
+}
 }
 bool AudioNodeModel::publish_preview(DiagnosticPreview value) {
     auto existing=std::find_if(_diagnostics.begin(),_diagnostics.end(),[&](const auto& p){return p.direction==value.direction && p.port==value.port;});
     if(existing!=_diagnostics.end()) {
-        if(pipeline::delivery_precedes({value.revision,value.epoch},{existing->revision,existing->epoch}))return false;
-        if(value.sequence_seen && existing->sequence_seen && value.epoch==existing->epoch && value.revision==existing->revision &&
-           std::tie(value.producer_epoch,value.generation,value.sequence)<=std::tie(existing->producer_epoch,existing->generation,existing->sequence))return false;
-        if(!value.sequence_seen && !value.sequence_reset && value.epoch==existing->epoch && value.revision==existing->revision) {
-            value.producer_epoch=existing->producer_epoch;value.generation=existing->generation;value.sequence=existing->sequence;value.sequence_seen=existing->sequence_seen;
-        }
+        if(!admit_preview_replacement(value,*existing))return false;
         *existing=std::move(value);
     } else _diagnostics.push_back(std::move(value));
     update_previews();return true;
@@ -1250,6 +1337,7 @@ void read_history_preview(const pipeline::DeliveredNumericHistoryRow& row,const 
     const auto stamp=frame.stamp();
     if(!stamp.available)return;
     preview_stamp(result,stamp,row.accepted_row_ordinal);
+    result.history_storage_revision=row.compact.history_storage_revision;
     result.available=true;result.count=row.filled_count;
 }
 bool read_history_event(const pipeline::DeliveredNumericHistoryRow& row,const pipeline::SessionContract& history,
@@ -1257,7 +1345,7 @@ bool read_history_event(const pipeline::DeliveredNumericHistoryRow& row,const pi
     if(row.event==pipeline::NumericHistoryEvent::Row)read_history_preview(row,history,result);
     else if(row.event==pipeline::NumericHistoryEvent::Empty || row.event==pipeline::NumericHistoryEvent::Reset) {
         if(row.filled_count!=0)return false;
-        result.available=true;result.sequence_reset=true;
+        result.available=true;result.sequence_reset=true;result.history_storage_revision=row.compact.history_storage_revision;
     }
     return true;
 }
@@ -1337,6 +1425,7 @@ bool AudioNodeModel::publish_history_snapshot_preview(const pipeline::DeliveredN
     if(!stamp.available)return publish_preview(std::move(result));
     result.available=true;result.count=filled_count;
     preview_stamp(result,stamp,ordinal);
+    result.history_storage_revision=delivery.history_storage_revision;
     return publish_preview(std::move(result));
 }
 
@@ -1360,7 +1449,6 @@ void AudioNodeModel::clear_preview() { _diagnostics.clear();update_previews(); }
 QWidget *AudioNodeModel::preview_widget(QWidget *parent,bool compact) {
     auto *card=new NodePreviewCard(parent);
     card->set_compact(compact);
-    _previews.removeIf([](const auto &widget) { return widget.isNull(); });
     _previews.append(card);
     update_previews();
     return card;
@@ -1383,6 +1471,8 @@ AudioNodeModel::DiagnosticPreview AudioNodeModel::preview_for_port(const applica
 }
 void AudioNodeModel::update_previews() {
     update_diagnostic_error();
+    _previews.removeIf([](const auto& card){return card.isNull();});
+    if(_previews.isEmpty())return;
     std::vector<DiagnosticPreview> values;
     application::editor_graph::ResolvedProcessingNode resolved;
     if(_numeric && application::editor_graph::resolve_processing_node(*_numeric,numeric_editor::limits(),resolved))
@@ -1433,7 +1523,7 @@ QString port_sample_rate(const std::vector<application::editor_graph::Processing
 }
 }
 QString AudioNodeModel::field_summary(const QString& key,bool caption) const {
-    const auto* field=_parameters->field(key);if(!field || !field->read)return {};
+    const auto* field=parameter_model()->field(key);if(!field || !field->read)return {};
     const auto text=selected_field_text(*field);if(text.isEmpty())return {};
     return caption?ui::text(field->label.toUtf8().constData())+QStringLiteral(": ")+text:text;
 }
@@ -1470,6 +1560,81 @@ namespace {
 QString static_node_caption(const QString& kind) {
     static const QMap<QString,const char*> names{
         {"AbsoluteValue","Absolute value"},
+        {"SpectralNovelty","Spectral novelty"},
+        {"NormalizedFeatureFusion","Fuse normalized features"},
+        {"AdaptiveOnsetSelection","Adaptive onset selection"},
+        {"OnsetEvents","Onset events"},
+        {"ActivationPeakSequence","Peaks in activation sequence"},
+        {"SpectralDifferenceSequence","Spectral difference sequence"},
+        {"InformationGain","Information gain"},
+        {"ErbFilterBank","ERB filter bank"},
+        {"BeatAgreement","Beat sequence agreement"},
+        {"BandTempoFeatures","Tempo features by band"},
+        {"PeriodPhaseTicks","Beat ticks from period and phase"},
+        {"PeriodicPhaseResponse","Periodic phase response"},
+        {"FrameSilencePolicy","Handle silent frames"},
+        {"LagObservationPool","Pool lag observations"},
+        {"TickSequenceRefinement","Refine beat tick sequence"},
+        {"LagTempoVote","Tempo voting by lag"},
+        {"LoopLengthFit","Fit loop length"},
+        {"SpectralBandRatios","Spectral band energy ratios"},
+        {"FrequencyBandEnergy","Frequency band energy"},
+        {"BeatBandSalience","Beat salience by band"},
+        {"OnsetBacktrack","Backtrack onsets to minima"},
+        {"BeatStateSequence","Beat tracking with an HMM"},
+        {"DownbeatStateSequence","Downbeat tracking with an HMM"},
+        {"BarStateSequence","Bar tracking with an HMM"},
+        {"GaussianMixtureScore","Gaussian mixture scoring"},
+        {"PatternStateSequence","Rhythm pattern tracking"},
+        {"BeatFeatureSynchronization","Align features to beats"},
+        {"ModelPredictionSelection","Select model prediction"},
+        {"TempoProbabilityHistogram","Tempo probability histogram"},
+        {"PolarNovelty","Novelty from magnitude and phase"},
+        {"HistogramOnset","Histogram-based onset feature"},
+        {"SpectralWhitening","Spectral whitening"},
+        {"SpectralRmsFlux","Spectral RMS flux"},
+        {"SpectralOnset","Spectral onset feature"},
+        {"BufferedMaximum","Sliding maximum"},
+        {"CausalAverage","Causal moving average"},
+        {"BufferedBandFlux","Band flux with buffered reference"},
+        {"ContrastPeakPicker","Pick peaks by contrast"},
+        {"ContrastPeakAccumulator","Accumulate peaks by contrast"},
+        {"ContextBeatTracker","Contextual beat tracker"},
+        {"PulseTrainScoring","Pulse train scoring"},
+        {"LagTempoConsensus","Tempo consensus across lags"},
+        {"FourierTempoCandidates","Tempo candidates from Fourier analysis"},
+        {"WeightedTempoHistogram","Weighted tempo histogram"},
+        {"FrameTempoPath","Tempo trajectory by frame"},
+        {"BeatIntervalHistogram","Beat interval histogram"},
+        {"HarmonicTempoCandidates","Harmonic tempo candidates"},
+        {"TempoChangeSections","Tempo change regions"},
+        {"DetrendedFluctuation","Detrended fluctuation analysis"},
+        {"EssentiaSharedFeatures","Shared rhythm features"},
+        {"EssentiaSharedOnsetRate","Onset rate"},
+        {"EssentiaSharedPulseTempo","Tempo from pulse train"},
+        {"EssentiaSharedLegacy","Legacy beat tracker"},
+        {"EssentiaSharedLoopDecision","Select loop tempo"},
+        {"EssentiaSharedTrajectory","Rhythm trajectory"},
+        {"EssentiaSharedDanceability","Danceability estimate"},
+        {"AdaptedBTrackOnset","Adapted onset strength"},
+        {"AdaptedBTrackHistory","Adapted onset history"},
+        {"AdaptedBTrackHistoryResample","Resample adapted onset history"},
+        {"AdaptedBTrackCombObservation","Adapted tempo observations"},
+        {"AdaptedBTrackBeatDecision","Adapted beat tracking (BTrack)"},
+        {"EssentiaAdaptedBandNovelty","Adapted novelty by band"},
+        {"EssentiaAdaptedFixedTempo","Adapted fixed tempo estimation"},
+        {"EssentiaAdaptedNoveltyHistogram","Adapted novelty tempo histogram"},
+        {"EssentiaAdaptedBandEmphasis","Adapted band emphasis"},
+        {"ActivationPeakMatrix","Peaks in activation matrix"},
+        {"OnsetStrengthSequence","Onset strength sequence"},
+        {"OnsetDetection","Detect onsets in envelope"},
+        {"TempoRatios","Tempo ratios"},
+        {"EnvelopeLocalPulse","Local pulse from envelope"},
+        {"TempoAnalysis","Tempo candidate analysis"},
+        {"AdaptedBeatTrackingSequence","Adapted beat tracking (madmom)"},
+        {"AdaptedCrfBeatSequence","Adapted CRF beat tracking"},
+        {"TempogramSequence","ACF and Fourier tempograms"},
+        {"OnsetMagnitude","Prepare magnitudes for onset detection"},
         {"AxisMaximum","Maximum along axis"},
         {"AxisSum","Sum along axis"},
         {"ArrayGather","Select by indices"},
@@ -1513,7 +1678,7 @@ QString static_node_caption(const QString& kind) {
         {"SampleClock","Synchronization"},
         {"Mixer","Mixer"},
         {"Reroute","Routing point"},
-        {"Fs","Fs"},
+        {"Fs","Sample rate"},
         {"UInt32Constant","Integer value"},
         {"ArrayLength","Array size"},
         {"FilterMatrixProjection","Filter bank projection"},
@@ -1624,6 +1789,7 @@ QString AudioNodeModel::caption() const {
     const auto custom=numeric_editor::presentation_label(_presentation);
     if(_kind=="AudioSource" && _numeric)return (custom.isEmpty()?ui::text("Audio source"):custom)+QStringLiteral(" · ")+ui::text(numeric_editor::capture_source_kind(*_numeric)==0?"Loopback":"Microphone");
     if(!custom.isEmpty())return custom;
+    if(_kind=="Fs")return QStringLiteral("Fs");
     if(!_source_library.isEmpty())return numeric_editor::research_node_caption(_kind,_research_caption_key,_source_library);
     if(_kind=="ArrayMultiply")return ui::text(array_math_node_title(numeric_editor::array_operation(numeric_node())));
     if(_kind=="FrequencyNormalizer")return normalizer_caption(numeric_node());

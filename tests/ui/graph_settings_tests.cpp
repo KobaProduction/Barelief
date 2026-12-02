@@ -139,8 +139,14 @@ static void graph_names(gui_fixture::App& fixture,CoreApplication& app,MainWindo
               namedGraph->property("viewInstance").toInt()==0 &&
               namedGraph->property("graphKind").toString()=="AudioLineView","Rename regression must exercise the current primary spectral graph");
         const auto defaultGraphTitle=namedGraph->windowTitle();
+        namedGraph->raise();
         auto* graphPanel=qobject_cast<GraphPanel*>(namedGraph->widget());
-        auto* graphSettings=graphPanel?graphPanel->findChild<QQuickWidget*>("numericGraphSettings"):nullptr;
+        QQuickWidget* graphSettings=nullptr;
+        check(QTest::qWaitFor([&]{
+            graphSettings=graphPanel?graphPanel->findChild<QQuickWidget*>("numericGraphSettings"):nullptr;
+            return graphSettings && graphSettings->status()==QQuickWidget::Ready;
+        }),
+              "Selected graph settings must load after docking settles");
         auto* renameGraph=graphSettings && graphSettings->rootObject()?graphSettings->rootObject()->findChild<QObject*>("graphRename"):nullptr;
         check(renameGraph && graphSettings && graphSettings->status()==QQuickWidget::Ready,"Rename graph sidebar control missing");
         const auto chartPanels=window->findChildren<GraphPanel*>();
@@ -148,7 +154,8 @@ static void graph_names(gui_fixture::App& fixture,CoreApplication& app,MainWindo
         for(auto* panel:chartPanels) {
             auto* sidebar=panel->findChild<QQuickWidget*>("numericGraphSettings");
             auto* diagnostic=sidebar && sidebar->rootObject()?sidebar->rootObject()->findChild<QObject*>("numericExactValue"):nullptr;
-            check(sidebar && diagnostic && sidebar->status()==QQuickWidget::Ready,"Numeric diagnostics must live inside the settings sidebar");
+            check(!panel->isVisible() || (diagnostic && sidebar->status()==QQuickWidget::Ready),
+                  "Visible numeric diagnostics must live inside the settings sidebar");
             check(panel->layout()->count()==1,"Graph still reserves a footer row below its splitter");
         }
         check(namedGraph->contextMenuPolicy()!=Qt::ActionsContextMenu && !namedGraph->findChild<QAction*>("graphRename"),"Canvas still exposes rename context action");

@@ -9,29 +9,34 @@ struct CoreApplication::StartupState {
     QString config_path,startup_error,load_error;
     bool existing_config=false,loaded=false,first_run_demo=false;
     application::editor_graph::NumericProcessingGraph numeric_draft;
+    desktop::NumericDraftPresentation draft_presentation;
     QJsonObject runtime_config;
     std::optional<NumericExampleGraph> first_example;
 };
+struct CoreApplication::ProjectSaveSnapshot {
+    application::editor_graph::NumericProcessingGraph draft;
+    std::vector<application::editor_graph::ConfiguredProcessingNode> nodes;
+    desktop::NumericDraftPresentation presentation;
+    FileSaveApplicationConfig config;
+    quint64 project_revision=0,preferences_revision=0;
+    bool full_graph=false;
+    quint64 applied_epoch=0,applied_revision=0;
+    bool prepare_presentation(const desktop::NumericProjectDocument&,const ConfigManager&,QString& error);
+    desktop::NumericDocumentResult stage(const desktop::NumericProjectDocument&,desktop::NumericProjectDocument&) const;
+    bool empty() const;
+};
 struct CoreApplication::SaveState {
     QString path,target;
-    bool recover_source=false;
-    application::editor_graph::NumericProcessingGraph draft;
-    desktop::NumericDraftPresentation delta;
+    bool recover_source=false,save_as=false,canceled=false;
+    ProjectSaveSnapshot snapshot;
     std::optional<desktop::NumericSaveConsent> consent;
     std::unique_ptr<desktop::NumericProjectDocument> new_document;
 };
 struct CoreApplication::AsyncSave {
     std::unique_ptr<desktop::NumericProjectDocument> document;
-    application::editor_graph::NumericProcessingGraph draft;
-    std::vector<application::editor_graph::ConfiguredProcessingNode> nodes;
-    desktop::NumericDraftPresentation presentation;
-    FileSaveApplicationConfig config;
+    ProjectSaveSnapshot snapshot;
     QString path,error;
-    quint64 project_revision=0,preferences_revision=0;
     bool project=false,saved=false;
-    bool full_graph=false;
-    quint64 applied_epoch=0,applied_revision=0;
     void run();
-    bool prepare_presentation();
     void save_project();
 };

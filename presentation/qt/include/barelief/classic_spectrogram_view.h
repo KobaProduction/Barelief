@@ -7,6 +7,7 @@
 #include <QElapsedTimer>
 #include <QPen>
 #include <QStringList>
+#include <memory>
 
 class QTimer;
 
@@ -17,6 +18,7 @@ class ClassicSpectrogramWidget : public QWidget {
     Q_OBJECT
 public:
     explicit ClassicSpectrogramWidget(QWidget* parent=nullptr);
+    ~ClassicSpectrogramWidget() override;
     virtual bool accepts_columns(size_t count) const;
     void set_orientation(const QString&);
     virtual bool set_layout(const QJsonObject&) {return true;}
@@ -27,7 +29,7 @@ public:
     void set_render_visible(bool visible);
     qreal display_fps() const;
     const void* projection_storage_identity() const {return data_.storage_identity();}
-    const SpectrogramAxisMetadata& source_axis_metadata() const {return axes_;}
+    const SpectrogramAxisMetadata& source_axis_metadata() const {return *axes_;}
     virtual double frequency(size_t band) const;
     double age(size_t row) const;
     bool sample(size_t row,size_t column,float& value) const;
@@ -36,17 +38,14 @@ public:
     float peak_value() const;
 signals:
     void axis_metadata_changed();
+    void raster_ready();
 protected:
+    bool event(QEvent*) override;
     void paintEvent(QPaintEvent*) override;
     void changeEvent(QEvent*) override;
     void resizeEvent(QResizeEvent*) override;
 protected:
     QRectF plot_rect(int group) const;
-    void rebuild_raster();
-    void invalidate_raster();
-    void prepare_raster(size_t frames,size_t bands);
-    void reduce_raster(size_t frames,size_t bands);
-    void color_raster(size_t bands);
     void invalidate_axes();
     QStringList axis_labels() const;
     void rebuild_axes();
@@ -64,13 +63,8 @@ protected:
     QPen axis_pen() const;
     void sample_frame_rate();
     NumericMatrixSnapshot data_;
-    SpectrogramAxisMetadata axes_;
     QImage raster_;
-    std::vector<float> raster_peaks_;
-    std::vector<size_t> raster_columns_;
-    size_t raster_bands_=0;
     quint64 raster_revision_=0;
-    bool raster_dirty_=true;
     QImage axis_layer_;
     QStringList axis_labels_;
     quint64 axis_revision_=0;
@@ -83,4 +77,19 @@ protected:
     QTimer* fps_timer_=nullptr;
     quint64 painted_frames_=0,sampled_frames_=0;
     qreal measured_fps_=0;
+private:
+    struct RasterCoordinates;
+    struct RasterPreparation;
+    RasterCoordinates plot_coordinates() const;
+    void invalidate_raster();
+    void reset_raster_geometry();
+    void retire_raster_work();
+    void schedule_raster();
+    void submit_raster();
+    void present_raster();
+    void update_raster_region();
+    std::shared_ptr<const SpectrogramAxisMetadata> axes_=std::make_shared<SpectrogramAxisMetadata>();
+    std::unique_ptr<RasterPreparation> preparation_;
+    quint64 raster_generation_=0,data_revision_=0;
+    bool raster_dirty_=true,raster_queued_=false;
 };

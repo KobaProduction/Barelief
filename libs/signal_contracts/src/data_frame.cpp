@@ -1,7 +1,9 @@
 #include <signal_contracts/data_frame.h>
+#include <signal_contracts/native_float_rows.h>
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <new>
 namespace signal_contracts {
@@ -280,7 +282,91 @@ namespace signal_contracts {
             }
             return Status::ok;
         }
+        template<class Contract> bool native_float_storage(const Contract& contract) {
+            return (contract.dtype==DType::Float32 || contract.dtype==DType::Float64) &&
+                contract.representation.encoding==StorageEncoding::Native && !contract.representation.valid_bits &&
+                contract.representation.layout==ChannelLayout::Planar;
+        }
+        template<class View> std::span<const std::byte> packed_native_float_plane(const View& view,std::size_t plane) {
+            if(view.ring.capacity || view.semantic_silence || !native_float_storage(*view.contract))return {};
+            const auto& contract=*view.contract;
+            const std::size_t width=contract.dtype==DType::Float32?sizeof(float):sizeof(double);
+            const auto dimensions=rank(contract);
+            const auto& layout=view.planes[plane];
+            std::size_t row_bytes=width,total=0;
+            if(dimensions==2 && (layout.stride_bytes[1]!=width || !product(view.actual[1],width,row_bytes)))return {};
+            if(dimensions && layout.stride_bytes[0]!=row_bytes)return {};
+            if(!product(dimensions?view.actual[0]:1,row_bytes,total) || layout.offset>view.storage.size() ||
+               total>view.storage.size()-layout.offset)return {};
+            return view.storage.subspan(layout.offset,total);
+        }
+        template<class View> bool native_float_matrix(const View& view) {
+            if(!view.contract || view.contract->shape.rank!=Rank::Matrix || view.planes.size()!=1 ||
+               !native_float_storage(*view.contract) || !view.actual[1])return false;
+            const auto width=view.contract->dtype==DType::Float32?sizeof(float):sizeof(double);
+            return view.planes.front().stride_bytes[1]==width;
+        }
+        struct MatrixRowStorage {std::size_t offset=0,bytes=0;bool silent=false;};
+        template<class View> bool locate_matrix_row(const View& view,std::size_t row,MatrixRowStorage& result) {
+            std::size_t width=0;
+            if(offset(view,{0,row,0},result.offset,width,result.silent)!=Status::ok)return false;
+            return width%view.contract->representation.alignment==0 && product(view.actual[1],width,result.bytes) &&
+                result.bytes<=view.planes.front().stride_bytes[0] && result.bytes<=view.storage.size()-result.offset;
+        }
+        template<class View> bool locate_native_float_vector(const View& view,std::size_t row,std::size_t count,MatrixRowStorage& result) {
+            if(row || view.ring.capacity || count!=view.actual[0])return false;
+            std::size_t width=0;
+            if(offset(view,{0,0,0},result.offset,width,result.silent)!=Status::ok)return false;
+            return view.planes.front().stride_bytes[0]==width && width%view.contract->representation.alignment==0 && product(count,width,result.bytes) &&
+                result.bytes<=view.storage.size()-result.offset;
+        }
+        template<class View> bool locate_float32_row(const View& view,std::size_t row,std::size_t count,MatrixRowStorage& result) {
+            if(!count || !view.contract || view.contract->dtype!=DType::Float32 ||
+               view.planes.size()!=1 || !native_float_storage(*view.contract))return false;
+            if(view.contract->shape.rank==Rank::Vector)return locate_native_float_vector(view,row,count,result);
+            return count==view.actual[1] && native_float_matrix(view) && locate_matrix_row(view,row,result);
+        }
+        bool locate_packed_float32_vector(const NumericView& view,MatrixRowStorage& result) {
+            return view.contract && view.contract->shape.rank==Rank::Vector && !view.semantic_silence &&
+                locate_float32_row(view,0,view.actual[0],result);
+        }
+        bool copy_native_matrix_row(const NumericView& input,MutableNumericView& output,std::size_t row) {
+            MatrixRowStorage source,target;
+            if(!locate_matrix_row(input,row,source) || !locate_matrix_row(output.view(),row,target))return false;
+            auto* destination=output.storage.data()+target.offset;
+            if(source.silent)std::memset(destination,0,target.bytes);
+            else std::memcpy(destination,input.storage.data()+source.offset,target.bytes);
+            return true;
+        }
+        void write_strided_float_row(std::span<std::byte> destination,std::span<const float> samples,std::size_t stride) {
+            for(std::size_t column=0;column<destination.size()/sizeof(float);++column)
+                std::memcpy(destination.data()+column*sizeof(float),&samples[column*stride],sizeof(float));
+        }
+        bool write_native_float_row(std::span<std::byte> destination,std::span<const float> samples,std::size_t stride) {
+            if(stride==1)std::memmove(destination.data(),samples.data(),destination.size());
+            else {
+                if(overlaps(destination,std::as_bytes(samples)))return false;
+                write_strided_float_row(destination,samples,stride);
+            }
+            return true;
+        }
+        template<class Value> bool packed_float_values_are_finite(std::span<const std::byte> storage) {
+            for(std::size_t offset=0;offset<storage.size();offset+=sizeof(Value)) {
+                Value value;
+                std::memcpy(&value,storage.data()+offset,sizeof(Value));
+                if(!std::isfinite(value))return false;
+            }
+            return true;
+        }
+        Status validate_packed_floats(std::span<const std::byte> storage,DType dtype,ValueDomain domain) {
+            if(domain==ValueDomain::AnyIeee)return Status::ok;
+            const bool finite=dtype==DType::Float32?packed_float_values_are_finite<float>(storage):packed_float_values_are_finite<double>(storage);
+            return finite?Status::ok:Status::invalid_argument;
+        }
         template<class View> Status validate_value_plane(const View& view,std::size_t plane,ValueDomain domain) {
+            // Both callers already checked the contract, actual extents and layout.
+            if(const auto packed=packed_native_float_plane(view,plane);!packed.empty())
+                return validate_packed_floats(packed,view.contract->dtype,domain);
             const auto dimensions=rank(*view.contract);
             const auto rows=dimensions?view.actual[0]:1,columns=dimensions==2?view.actual[1]:1;
             for(std::size_t row=0;row<rows;++row) {
@@ -293,7 +379,30 @@ namespace signal_contracts {
             for(const auto coordinate:view.coordinates.axes)if(overlaps(bytes,coordinate))return true;
             return false;
         }
+        template<class View> bool packed_silence_row(const View& view,const PlaneLayout& layout,std::size_t width,
+                                                     std::size_t& row_bytes) {
+            const auto dimensions=rank(*view.contract);
+            row_bytes=width;
+            if(dimensions==2 && (layout.stride_bytes[1]!=width || !product(view.actual[1],width,row_bytes)))return false;
+            return !dimensions || layout.stride_bytes[0]==row_bytes;
+        }
+        template<class View> bool fill_packed_silence(View& view,std::size_t plane,std::uint64_t value) {
+            const auto& layout=view.planes[plane];
+            std::size_t width=0,row_bytes=0;
+            if(storage_width(*view.contract,width)!=Status::ok || !packed_silence_row(view,layout,width,row_bytes))return false;
+            // Zero encodes as zero bytes. A nonzero midpoint is uniform only
+            // for one-byte samples, after applying the contract's bit placement.
+            std::uint64_t encoded=0;
+            if(value && (width!=1 || encode_integer_bits(*view.contract,width,value,encoded)!=Status::ok))return false;
+            auto* start=view.storage.data()+layout.offset;
+            const auto rows=rank(*view.contract)?view.actual[0]:1;
+            const auto first=view.ring.capacity?std::min(rows,view.ring.capacity-view.ring.oldest):rows;
+            std::memset(start+view.ring.oldest*row_bytes,int(encoded),first*row_bytes);
+            if(first<rows)std::memset(start,int(encoded),(rows-first)*row_bytes);
+            return true;
+        }
         template<class View> Status silence_plane(View& view,std::size_t plane,std::uint64_t value) {
+            if(fill_packed_silence(view,plane,value))return Status::ok;
             const auto dimensions=rank(*view.contract);
             const auto rows=dimensions?view.actual[0]:1,columns=dimensions==2?view.actual[1]:1;
             for(std::size_t row=0;row<rows;++row)for(std::size_t column=0;column<columns;++column) {
@@ -441,6 +550,77 @@ Status store_bits(MutableNumericBufferView& v,ElementIndex i,DType type,std::uin
             if(s!=Status::ok)return s;
         }return Status::ok;
     }
+bool try_copy_native_float_matrix(const NumericView& input,MutableNumericView& output) noexcept {
+    const auto target=output.view();
+    if(!native_float_matrix(input) || !native_float_matrix(target) || input.contract->dtype!=output.contract->dtype ||
+       input.actual!=output.actual || target.ring.capacity || overlaps(input.storage,output.storage))return false;
+    constexpr FrameLimits structural_limits{maximum,maximum,maximum,maximum,maximum,maximum};
+    if(validate_numeric_shape(input)!=Status::ok || validate_numeric_shape(target)!=Status::ok ||
+       validate_numeric_payload(input,structural_limits)!=Status::ok || validate_numeric_payload(target,structural_limits)!=Status::ok)return false;
+    for(std::size_t row=0;row<input.actual[0];++row)if(!copy_native_matrix_row(input,output,row))return false;
+    return true;
+}
+bool try_copy_native_float_vector_to_row(const NumericView& input,MutableNumericView& output,std::size_t row) noexcept {
+    const auto target=output.view();
+    if(!input.contract || input.contract->shape.rank!=Rank::Vector || input.semantic_silence ||
+       !native_float_storage(*input.contract) || input.planes.size()!=1 || !native_float_matrix(target) ||
+       input.contract->dtype!=target.contract->dtype || input.actual[0]!=target.actual[1] || target.ring.capacity)return false;
+    MatrixRowStorage source,destination;
+    if(!locate_native_float_vector(input,0,input.actual[0],source) || !locate_matrix_row(target,row,destination))return false;
+    std::memmove(output.storage.data()+destination.offset,input.storage.data()+source.offset,source.bytes);
+    return true;
+}
+namespace {
+template<class View> bool read_native_float32_row(const View& input,std::size_t row,std::span<float> samples) noexcept {
+    MatrixRowStorage location;
+    if(!locate_float32_row(input,row,samples.size(),location))return false;
+    if(location.silent)std::fill(samples.begin(),samples.end(),0.f);
+    else std::memmove(samples.data(),input.storage.data()+location.offset,location.bytes);
+    return true;
+}
+}
+bool try_read_native_float32_row(const NumericView& input,std::size_t row,std::span<float> samples) noexcept {
+    return read_native_float32_row(input,row,samples);
+}
+bool try_read_native_float32_row(const NumericBufferView& input,std::size_t row,std::span<float> samples) noexcept {
+    return read_native_float32_row(input,row,samples);
+}
+bool try_write_native_float32_row(MutableNumericView& output,std::size_t row,
+    std::span<const float> samples,std::size_t stride) noexcept {
+    if(!output.contract || output.ring.capacity || !stride || samples.empty())return false;
+    const auto count=output.actual[output.contract->shape.rank==Rank::Matrix?1:0];
+    if(!count || (stride==1 && samples.size()!=count) || (count-1)>(samples.size()-1)/stride)return false;
+    MatrixRowStorage location;
+    if(!locate_float32_row(output.view(),row,count,location))return false;
+    return write_native_float_row(output.storage.subspan(location.offset,location.bytes),samples,stride);
+}
+bool try_write_native_float32_row(MutableNumericBufferView& output,std::size_t row,
+    std::span<const float> samples,std::size_t stride) noexcept {
+    if(!output.contract || output.ring.capacity || !stride || samples.empty())return false;
+    const auto count=output.actual[output.contract->shape.rank==Rank::Matrix?1:0];
+    if(!count || (count-1)>(samples.size()-1)/stride)return false;
+    MatrixRowStorage location;
+    if(!locate_float32_row(output.view(),row,count,location))return false;
+    return write_native_float_row(output.storage.subspan(location.offset,location.bytes),samples,stride);
+}
+std::span<const std::byte> packed_native_float32_vector_bytes(const NumericView& input) noexcept {
+    MatrixRowStorage location;
+    if(!locate_packed_float32_vector(input,location))return {};
+    return input.storage.subspan(location.offset,location.bytes);
+}
+std::span<std::byte> packed_native_float32_vector_bytes(MutableNumericView& output) noexcept {
+    MatrixRowStorage location;
+    if(!locate_packed_float32_vector(output.view(),location))return {};
+    return output.storage.subspan(location.offset,location.bytes);
+}
+std::optional<bool> match_native_float32_vector(const NumericBufferView& view,
+                                               std::span<const float> samples) noexcept {
+    if(!view.contract || view.contract->shape.rank!=Rank::Vector)return {};
+    MatrixRowStorage location;
+    if(!locate_float32_row(view,0,samples.size(),location) || location.silent)return {};
+    const auto* encoded=view.storage.data()+location.offset;
+    return encoded==std::as_bytes(samples).data() || std::memcmp(encoded,samples.data(),location.bytes)==0;
+}
 Status required_storage(const NumericBufferContract& c,std::span<const PlaneLayout> p,std::size_t& out) noexcept {return layout(c,p,out);}
 Status validate_view(const NumericBufferView& value,const FrameLimits& limits) noexcept {
     if(!value.contract)return Status::invalid_argument;

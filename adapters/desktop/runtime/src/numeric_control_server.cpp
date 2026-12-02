@@ -16,7 +16,8 @@ struct NumericControlServer::Impl {
     domain::NumericProcessingGraph graph;EngineSnapshot state;
     std::shared_ptr<CapabilitySnapshot> capabilities;
     std::vector<std::unique_ptr<Peer>> peers;
-    std::uint64_t tap=0,next_client=0x100000000ULL,stop_generation=0,last_stop_revision=0;bool mutable_clients=true,pumping=false;
+    static constexpr std::uint64_t initial_client=0x100000000ULL;
+    std::uint64_t tap=0,next_client=initial_client,stop_generation=0,last_stop_revision=0;bool mutable_clients=true,pumping=false;
     QString error;
     std::uint64_t ingress_received=0,ingress_accepted=0,ingress_rejected=0,ingress_dropped=0,retirement_accepted=0,retirement_superseded=0;
     Impl(NumericControlServer& q,NumericEngine& e):owner(q),engine(e),timer(&q),profile(e.capabilities()) {
@@ -56,6 +57,7 @@ struct NumericControlServer::Impl {
         std::unique_ptr<nc::Session> control;
         CodecStorage codec;std::shared_ptr<Arena> arena=std::make_shared<Arena>(nd::desktop_limits().frame);
         std::deque<Binding> bindings;std::deque<std::uint32_t> acknowledgements;
+        std::optional<nd::ClearSelection> clear_ack;
         struct Ingress {domain::NodeId node;domain::PortId port;DeliveredNumericFrame frame;std::optional<std::uint64_t> history_ordinal;std::uint64_t filled_count=0;};
         std::deque<Queued> outbound;std::deque<Ingress> inbound;
         NumericEngine::ExternalIngressHead inbound_head,retirement_head;
@@ -66,7 +68,7 @@ struct NumericControlServer::Impl {
         std::deque<Query> queries;
         std::uint64_t revision=0,stop=0,sequence=0,received_sequence=0,reply_check=0,selection_generation=0;
         DeliveryLosses outbound_losses,inbound_losses;
-        bool failed=false,gap=false,writable=true;
+        bool failed=false,gap=false,writable=true,selection_is_clear=false;
         Peer(Impl& s):server(s),capabilities(s.capabilities),revision(s.state.graph_revision),stop(s.stop_generation) {}
         ~Peer(){
             server.engine.release_external_head(inbound_head);server.engine.release_external_head(retirement_head);
@@ -140,6 +142,7 @@ struct NumericControlServer::Impl {
         void fence() {
             retiring_inputs=!accepted_inputs.empty();clear_inbound();
             bindings.clear();acknowledgements.clear();outbound.clear();outbound_losses.clear();clear_queries();codec.reset();gap=false;
+            clear_ack.reset();selection_is_clear=false;
             if(control)control->discard_outbound_data();
         }
         graph_core::ByteTransport& transport(){return serial?static_cast<graph_core::ByteTransport&>(*serial):*tcp;}
@@ -165,6 +168,10 @@ struct NumericControlServer::Impl {
             return p.id==nd::SubscribeId||p.id==nd::EventsId||p.id==nd::QueryId;
         }
         void packet(graph_core::PacketView p) {
+            if(p.id==nd::ClearSelectionId)request_clear_selection(p.payload);
+            else numeric_packet(p);
+        }
+        void numeric_packet(graph_core::PacketView p) {
             auto bytes=p.payload;
             if(!accept_data_payload(p,bytes))return;
             nd::Message m;const auto identity=control->identity();
@@ -173,6 +180,21 @@ struct NumericControlServer::Impl {
             const auto e=endpoint(m.endpoint);
             if(p.id==nd::SubscribeId){subscribe(m,e);return;}
             dispatch_bound_packet(p.id,m,e);
+        }
+        bool current_clear_selection(const nd::ClearSelection& request) const {
+            const auto identity=control->identity();
+            return request.nonce==control->nonce() && request.session==identity.session && request.epoch==identity.epoch &&
+                request.revision==revision && revision==server.state.graph_revision;
+        }
+        void request_clear_selection(std::span<const std::uint8_t> bytes) {
+            const auto request=nd::decode_clear_selection(bytes);
+            if(!request || !current_clear_selection(*request) || request->generation<selection_generation)return;
+            if(request->generation==selection_generation && !selection_is_clear)return;
+            if(request->generation>selection_generation) {
+                retire_selection(request->generation);selection_is_clear=true;
+                server.update_demand();
+            }
+            clear_ack=request;
         }
         void dispatch_bound_packet(std::uint8_t id,nd::Message& m,const EndpointIdentity& e) {
             auto b=std::find_if(bindings.begin(),bindings.end(),[&](const auto& v){return v.context->endpoint==e&&v.acknowledged;});
@@ -193,6 +215,7 @@ struct NumericControlServer::Impl {
             retiring_inputs=!accepted_inputs.empty();clear_inbound();
             bindings.clear();acknowledgements.clear();outbound.clear();outbound_losses.clear();
             clear_queries();gap=false;selection_generation=generation;
+            clear_ack.reset();selection_is_clear=false;
         }
         void complete_subscription(const nd::Message& m,const EndpointIdentity& e,const domain::ProcessingPort& port) {
             Binding b;if(make_binding(e,port.contract,std::uint32_t(m.delivery.request),arena,b)!=Status::ok||
@@ -204,7 +227,8 @@ struct NumericControlServer::Impl {
         bool accepts_subscription(const nd::Message& m) const {
             return m.kind==nd::Kind::Unavailable && !m.frame.stamp.available && m.delivery.request && m.delivery.request<=UINT32_MAX &&
                 m.delivery.delivery_sequence==1 && m.delivery.delivery_generation && !m.frame.stamp.generation &&
-                m.delivery.delivery_generation>=selection_generation && acknowledgements.size()<QueueSize;
+                (m.delivery.delivery_generation>selection_generation ||
+                 (m.delivery.delivery_generation==selection_generation && !selection_is_clear)) && acknowledgements.size()<QueueSize;
         }
         bool handle_existing_subscription(const nd::Message& m,const EndpointIdentity& e,const domain::ProcessingPort& port) {
             auto old=std::find_if(bindings.begin(),bindings.end(),[&](const auto& b){return b.context->endpoint==e||b.id==m.delivery.request;});
@@ -282,10 +306,16 @@ struct NumericControlServer::Impl {
         }
         void transmit() {
             if(failed||control->state()!=nc::SessionState::Ready)return;
-            if(codec.wire_bytes){flush_wire();return;}
-            if(!acknowledgements.empty()){transmit_acknowledgement();return;}
-            if(!queries.empty()){transmit_query();return;}
-            if(!outbound.empty())transmit_delivery();
+            if(codec.wire_bytes)flush_wire();
+            else if(clear_ack)transmit_clear_ack();
+            else if(!acknowledgements.empty())transmit_acknowledgement();
+            else if(!queries.empty())transmit_query();
+            else if(!outbound.empty())transmit_delivery();
+        }
+        void transmit_clear_ack() {
+            const auto result=control->send_packet(nd::ClearSelectionAckId,nd::encode_clear_selection(*clear_ack));
+            if(result==Status::ok)clear_ack.reset();
+            else if(result!=Status::would_block)failed=true;
         }
         void flush_wire() {
             const auto result=codec.flush(*control);
@@ -452,11 +482,17 @@ void NumericControlServer::close(){auto& d=*impl_;d.listener.close();for(auto& p
 quint16 NumericControlServer::port() const{return impl_->listener.serverPort();}
 QString NumericControlServer::error_string() const{return impl_->error;}
 QJsonObject NumericControlServer::diagnostics() const {
-    const auto& d=*impl_;std::size_t queued=0,retiring=0;
-    for(const auto& peer:d.peers){queued+=peer->inbound.size();if(peer->failed || peer->retiring_inputs)retiring+=peer->accepted_inputs.size();}
+    const auto& d=*impl_;std::size_t queued=0,retiring=0,bindings=0;
+    for(const auto& peer:d.peers){
+        queued+=peer->inbound.size();
+        if(peer->failed || peer->retiring_inputs)retiring+=peer->accepted_inputs.size();
+        if(!peer->failed)bindings+=peer->bindings.size();
+    }
     const auto count=[](std::uint64_t value){return QString::number(qulonglong(value));};
     return {{"received",count(d.ingress_received)},{"accepted",count(d.ingress_accepted)},{"rejected",count(d.ingress_rejected)},
         {"dropped",count(d.ingress_dropped)},{"retirement_accepted",count(d.retirement_accepted)},{"retirement_superseded",count(d.retirement_superseded)},
-        {"queued",count(queued)},{"retiring",count(retiring)},{"peer_count",int(d.peers.size())},{"peer_capacity",int(ControlMaximumPeers)},{"per_peer_capacity",int(QueueSize)}};
+        {"queued",count(queued)},{"retiring",count(retiring)},{"peer_count",int(d.peers.size())},{"data_bindings",int(bindings)},
+        {"sessions_created",count(d.next_client-Impl::initial_client)},
+        {"peer_capacity",int(ControlMaximumPeers)},{"per_peer_capacity",int(QueueSize)}};
 }
 }

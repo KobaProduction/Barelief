@@ -4,6 +4,7 @@
 
 namespace {
 using namespace graph_history_query_fixture;
+namespace cf=graph_core::frames;
 void multiple_source_ports_keep_geometry_values_counters_and_coordinates() {
     for(const auto workers:{0u,1u,2u,4u}){
         Running run(workers,16,8,3,multiport_graph());run.workers.start(workers);
@@ -92,6 +93,56 @@ void endpoint_fence_drains_accepted_promises_before_pinning_writers() {
     run.executor.release_read_barriers();run.drain();
     require(run.capture.terminals.size()==3,"overlapping queries do not strand accepted root terminals");
     reclaimed(run.executor.scheduler_diagnostics());dispose(saved);
+}
+void verify_latest_committed_row(const cf::View& view) {
+    std::array<PlaneLayout,128> layouts;
+    cf::detail::WireView mapped;
+    require(mapped.assign(view,layouts)==Status::ok,"latest History has coherent published payload and plane metadata");
+    values({Status::ok,mapped.frame},std::array<float,8>{1,1,1,1,1,1,1,1});
+}
+void latest_history_does_not_wait_for_pending_ancestors() {
+    Running run(2,16,8,3,local_history_graph());run.workers.start(2);
+    const std::array<float,8> one{1,1,1,1,1,1,1,1},two{2,2,2,2,2,2,2,2},three{3,3,3,3,3,3,3,3};
+    feed(run,1,1,one,0);
+    {std::lock_guard lock(run.workers.mutex);run.workers.paused_node=2;run.workers.paused_sequence=2;}
+    require(run.submit(2,two).admission==NumericAdmission::Accepted,"accept predecessor before the History writer");
+    pump_until_paused(run);
+    require(query(run,6).status==Status::would_block,"ordered read installs its pending frontier");
+    cf::View latest;
+    require(run.executor.latest_history_frame(6,0,latest)==cf::Status::would_block,"latest read cannot replace the ordered frontier");
+    require(run.submit(3,three).admission==NumericAdmission::NotAccepted,"ordered frontier still fences subsequent PCM");
+    run.executor.release_read_barriers();
+    std::uint64_t filled=0,ordinal=0;
+    require(run.executor.latest_history_frame(6,0,latest,&filled,&ordinal)==cf::Status::ok && filled==1 && ordinal==1 &&
+        latest.stamp.source_sequence==1,"latest reads the committed row while a newer ancestor is held");
+    require(query(run,6).status==Status::would_block,"same-endpoint ordered read cannot reuse the latest committed lease");
+    require(run.executor.detach_history_read().has_value(),"latest committed History can transfer its lease to a copying participant");
+    require(run.submit(3,three).admission==NumericAdmission::Accepted,"ingress admits the same refused packet while the copy lease remains held");
+    verify_latest_committed_row(latest);
+    run.executor.release_detached_history_read();
+    require(query(run,6).status==Status::would_block,"ordered read takes its own frontier once the latest copy releases");
+    resume(run.workers);
+    const auto ordered=query_ready(run,6);
+    require(ordered.status==Status::ok && ordered.ordinal==3 && ordered.filled==3,"ordered read waits for all three accepted rows");
+    run.executor.release_read_barriers();run.drain();
+    require(run.capture.terminals.size()==3 && !run.workers.barrier_timeout,"every admitted packet settles once after the controlled gate");
+    reclaimed(run.executor.scheduler_diagnostics());
+}
+void latest_history_busy_writer_leaves_no_fence() {
+    Running run(2,16,8,3,local_history_graph());run.workers.start(2);
+    const std::array<float,8> one{1,1,1,1,1,1,1,1},two{2,2,2,2,2,2,2,2},three{3,3,3,3,3,3,3,3};
+    feed(run,1,1,one,0);
+    {std::lock_guard lock(run.workers.mutex);run.workers.paused_node=6;run.workers.paused_sequence=2;}
+    require(run.submit(2,two).admission==NumericAdmission::Accepted,"accept an actual history writer");
+    pump_until_paused(run);
+    cf::View latest;
+    const auto pinned=run.executor.scheduler_diagnostics().pinned_history;
+    require(run.executor.latest_history_frame(6,0,latest)==cf::Status::would_block,"running writer cannot lend committed History storage");
+    require(run.executor.scheduler_diagnostics().pinned_history==pinned,"refused read retains no additional writer pins");
+    require(run.submit(3,three).admission==NumericAdmission::Accepted,"refused latest read installs no inlet fence");
+    resume(run.workers);run.drain();
+    require(run.capture.terminals.size()==3 && !run.workers.barrier_timeout,"writer conflict leaves all three packets schedulable");
+    reclaimed(run.executor.scheduler_diagnostics());
 }
 void external_history_owners_reclaim_only_after_runtime_acknowledgement() {
     Running run(2,16,8,3,multiport_graph());run.workers.start(2);
@@ -217,9 +268,20 @@ void disabled_external_history_ports_publish_typed_zero_with_truthful_counts() {
     auto sink=query_ready(run,5);identity(sink,7,3,707);values(sink,std::array<float,9>{});
     run.executor.release_read_barriers();reclaimed(run.executor.scheduler_diagnostics());
 }
+cf::HistoryStorageRevision read_history_storage(Running& run,NodeId node,std::uint64_t ordinal) {
+    cf::HistoryReadProgress progress;
+    cf::View view;
+    require(run.executor.latest_history_frame(node,0,view,progress)==cf::Status::ok &&
+        progress.ordinal==ordinal && progress.filled==ordinal,"read committed History and metadata under one lease");
+    run.executor.release_read_barriers();
+    require(progress.storage.owner_node==6 && progress.storage.owner_port==0 && progress.storage.reset_generation,
+        "snapshot provenance is the actual History owner, including through an alias");
+    return progress.storage;
+}
 void explicit_reset_updates_direct_and_actual_alias_without_reusing_old_mask() {
     Running run(2,16,8,3,local_history_graph());run.workers.start(2);
     const std::array<float,8> one{1,1,1,1,1,1,1,1};feed(run,1,1,one,0);
+    const auto prior_storage=read_history_storage(run,7,1);
     auto before=query_ready(run,7);require(before.status==Status::ok && before.ordinal==1 && before.filled==1,"actual forwarding alias begins with one real row");
     auto saved=own_snapshot(before);run.executor.release_read_barriers();
     require(run.executor.plan()->reset_history(6,*run.executor.context())==Status::ok,"explicit reset of quiescent actual History owner");
@@ -234,6 +296,14 @@ void explicit_reset_updates_direct_and_actual_alias_without_reusing_old_mask() {
         float actual=1;require(load_element(empty,{0,row,col},actual)==Status::ok && actual==0,"reset alias never uses old route mask or old rows");
     }
     run.executor.release_read_barriers();
+    const auto direct_storage=read_history_storage(run,6,0);
+    const auto aliased_storage=read_history_storage(run,7,0);
+    require(direct_storage.reset_generation==aliased_storage.reset_generation &&
+        direct_storage.reset_generation>prior_storage.reset_generation,"fresh empty storage advances the same actual owner generation");
+    feed(run,1,2,one,8);
+    feed(run,1,3,one,16);
+    require(read_history_storage(run,7,2).reset_generation==aliased_storage.reset_generation,
+        "later committed rows keep the reset generation after the first boundary");
     const auto old=retained(saved,1,1);const auto& owned=std::get<NumericView>(old.frame.payload);
     float value=0;require(load_element(owned,{0,owned.actual[0]-1,0},value)==Status::ok && value==1,"owning cold snapshot survives explicit owner reset");
     dispose(saved);reclaimed(run.executor.scheduler_diagnostics());
@@ -408,7 +478,6 @@ void aligned_allocator_history_can_resume_after_refused_oversize_lease() {
     require(ring.capacity==extent && ring.oldest==1,"snapshot retains true wrapped cursor");
     run.executor.release_read_barriers();
 }
-namespace cf=graph_core::frames;
 struct CompactProjectionProbe : std::enable_shared_from_this<CompactProjectionProbe> {
     GraphExecutor& executor;
     std::atomic_bool entered=false,proceed=false;
@@ -574,6 +643,8 @@ int main() {
     selector_query_uses_actual_selected_origin_while_other_writer_runs();
     cadence_alias_never_relabels_latest_origin_as_old_endpoint();
     endpoint_fence_drains_accepted_promises_before_pinning_writers();
+    latest_history_does_not_wait_for_pending_ancestors();
+    latest_history_busy_writer_leaves_no_fence();
     external_history_owners_reclaim_only_after_runtime_acknowledgement();
     accepted_history_outlives_the_callers_frame_descriptor();
     external_missing_marker_keeps_its_own_port_counters_and_other_port_value();

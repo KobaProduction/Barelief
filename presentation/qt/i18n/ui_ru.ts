@@ -491,6 +491,7 @@
     <message><source>Center onset envelope</source><translation>Центрирование огибающей атак</translation></message>
     <message><source>Remove onset DC trend</source><translation>Удаление постоянной составляющей атак</translation></message>
     <message><source>Feature aggregation</source><translation>Объединение признаков</translation></message>
+    <message><source>Reuse identical pulse windows</source><translation>Переиспользовать совпадающие окна локального пульса</translation></message>
     <message><source>Rhythm analysis: candidates, confidence and phase</source><translation>Анализ ритма: кандидаты, достоверность и фаза</translation></message>
     <message><source>Rhythm analyzer (experimental)</source><translation>Анализатор ритма (экспериментальный)</translation></message>
     <message><source>Rhythm features (R4 diagnostic)</source><translation>Признаки ритма (диагностический профиль R4)</translation></message>
@@ -1503,6 +1504,10 @@ Escape — отмена. Поддерживаются все раскладки.
     <message>
       <source>Preset name</source>
       <translation>Название пресета</translation>
+    </message>
+    <message>
+      <source>Could not save preset.</source>
+      <translation>Не удалось сохранить пресет.</translation>
     </message>
     <message>
       <source>Delete preset</source>
@@ -2628,14 +2633,97 @@ Escape — отмена. Поддерживаются все раскладки.
 <message><source>Routing</source><translation>Маршрутизация</translation></message>
 <message><source>Accumulation</source><translation>Накопление</translation></message>
 <message><source>Operations</source><translation>Операции</translation></message>
-<message><source>Other operations</source><translation>Прочие операции</translation></message>
 <message><source>Signal processing</source><translation>Обработка сигналов</translation></message>
 <message><source>Signal analysis</source><translation>Анализ сигналов</translation></message>
 <message><source>Numeric operations</source><translation>Числовые операции</translation></message>
 <message><source>Musical analysis</source><translation>Музыкальный анализ</translation></message>
-<message><source>Research processing</source><translation>Исследовательская обработка</translation></message>
+<message><source>Timing</source><translation>Синхронизация</translation></message>
+<message><source>Arithmetic</source><translation>Арифметика</translation></message>
+<message><source>Statistics</source><translation>Статистика</translation></message>
+<message><source>Filters and smoothing</source><translation>Фильтры и сглаживание</translation></message>
+<message><source>Frequency bands</source><translation>Частотные полосы</translation></message>
+<message><source>Pitch and notes</source><translation>Высота тона и ноты</translation></message>
+<message><source>Rhythm analysis</source><translation>Анализ ритма</translation></message>
+<message><source>Onset detection</source><translation>Обнаружение атак</translation></message>
+<message><source>Tempo and pulse</source><translation>Темп и пульс</translation></message>
+<message><source>Beat tracking</source><translation>Отслеживание долей</translation></message>
+<message><source>Models</source><translation>Модели</translation></message>
 <message><source>Aubio pitch (%1)</source><translation>Высота тона Aubio (%1)</translation></message>
 <message><source>Silvet compressor</source><translation>Компрессор Silvet</translation></message>
+<message><source>Spectral novelty</source><translation>Спектральная новизна</translation></message>
+<message><source>Fuse normalized features</source><translation>Объединение нормированных признаков</translation></message>
+<message><source>Adaptive onset selection</source><translation>Адаптивный отбор атак</translation></message>
+<message><source>Onset events</source><translation>События атак</translation></message>
+<message><source>Peaks in activation sequence</source><translation>Пики последовательности активаций</translation></message>
+<message><source>Spectral difference sequence</source><translation>Последовательность спектральных разностей</translation></message>
+<message><source>ERB filter bank</source><translation>Банк фильтров ERB</translation></message>
+<message><source>Beat sequence agreement</source><translation>Согласованность последовательностей долей</translation></message>
+<message><source>Tempo features by band</source><translation>Признаки темпа по полосам</translation></message>
+<message><source>Beat ticks from period and phase</source><translation>Доли по периоду и фазе</translation></message>
+<message><source>Periodic phase response</source><translation>Фазовый отклик по периоду</translation></message>
+<message><source>Handle silent frames</source><translation>Обработка тихих кадров</translation></message>
+<message><source>Pool lag observations</source><translation>Объединение наблюдений по лагам</translation></message>
+<message><source>Refine beat tick sequence</source><translation>Уточнение последовательности долей</translation></message>
+<message><source>Tempo voting by lag</source><translation>Голосование за темп по лагам</translation></message>
+<message><source>Fit loop length</source><translation>Подбор длины лупа</translation></message>
+<message><source>Spectral band energy ratios</source><translation>Отношения энергии спектральных полос</translation></message>
+<message><source>Frequency band energy</source><translation>Энергия частотных полос</translation></message>
+<message><source>Beat salience by band</source><translation>Выраженность долей по полосам</translation></message>
+<message><source>Backtrack onsets to minima</source><translation>Привязка атак к предыдущим минимумам</translation></message>
+<message><source>Beat tracking with an HMM</source><translation>Поиск долей скрытой моделью Маркова</translation></message>
+<message><source>Downbeat tracking with an HMM</source><translation>Поиск первых долей скрытой моделью Маркова</translation></message>
+<message><source>Bar tracking with an HMM</source><translation>Поиск тактов скрытой моделью Маркова</translation></message>
+<message><source>Gaussian mixture scoring</source><translation>Оценка по смеси гауссовых распределений</translation></message>
+<message><source>Rhythm pattern tracking</source><translation>Поиск ритмических паттернов</translation></message>
+<message><source>Align features to beats</source><translation>Привязка признаков к долям</translation></message>
+<message><source>Select model prediction</source><translation>Выбор прогноза модели</translation></message>
+<message><source>Tempo probability histogram</source><translation>Гистограмма вероятностей темпа</translation></message>
+<message><source>Novelty from magnitude and phase</source><translation>Новизна по амплитуде и фазе</translation></message>
+<message><source>Histogram-based onset feature</source><translation>Признак атаки по гистограмме</translation></message>
+<message><source>Spectral whitening</source><translation>Отбеливание спектра</translation></message>
+<message><source>Spectral RMS flux</source><translation>Изменение среднеквадратичного уровня спектра</translation></message>
+<message><source>Spectral onset feature</source><translation>Спектральный признак атаки</translation></message>
+<message><source>Sliding maximum</source><translation>Скользящий максимум</translation></message>
+<message><source>Causal moving average</source><translation>Скользящее среднее по прошлым значениям</translation></message>
+<message><source>Band flux with buffered reference</source><translation>Поток по полосам с накопленным опорным спектром</translation></message>
+<message><source>Pick peaks by contrast</source><translation>Поиск пиков по контрасту</translation></message>
+<message><source>Accumulate peaks by contrast</source><translation>Накопление пиков по контрасту</translation></message>
+<message><source>Contextual beat tracker</source><translation>Контекстное отслеживание долей</translation></message>
+<message><source>Pulse train scoring</source><translation>Оценка последовательности импульсов</translation></message>
+<message><source>Tempo consensus across lags</source><translation>Согласование темпа по лагам</translation></message>
+<message><source>Tempo candidates from Fourier analysis</source><translation>Кандидаты темпа по преобразованию Фурье</translation></message>
+<message><source>Weighted tempo histogram</source><translation>Взвешенная гистограмма темпа</translation></message>
+<message><source>Tempo trajectory by frame</source><translation>Траектория темпа по кадрам</translation></message>
+<message><source>Beat interval histogram</source><translation>Гистограмма интервалов между долями</translation></message>
+<message><source>Harmonic tempo candidates</source><translation>Гармонически связанные кандидаты темпа</translation></message>
+<message><source>Tempo change regions</source><translation>Участки изменения темпа</translation></message>
+<message><source>Detrended fluctuation analysis</source><translation>Анализ флуктуаций без тренда</translation></message>
+<message><source>Shared rhythm features</source><translation>Общие признаки ритма</translation></message>
+<message><source>Onset rate</source><translation>Частота атак</translation></message>
+<message><source>Tempo from pulse train</source><translation>Темп по последовательности импульсов</translation></message>
+<message><source>Legacy beat tracker</source><translation>Классический алгоритм поиска долей</translation></message>
+<message><source>Select loop tempo</source><translation>Выбор темпа лупа</translation></message>
+<message><source>Rhythm trajectory</source><translation>Траектория ритма</translation></message>
+<message><source>Danceability estimate</source><translation>Оценка танцевальности</translation></message>
+<message><source>Adapted onset strength</source><translation>Адаптированная оценка силы атаки</translation></message>
+<message><source>Adapted onset history</source><translation>Адаптированная история атак</translation></message>
+<message><source>Resample adapted onset history</source><translation>Ресэмплинг адаптированной истории атак</translation></message>
+<message><source>Adapted tempo observations</source><translation>Адаптированные наблюдения темпа</translation></message>
+<message><source>Adapted beat tracking (BTrack)</source><translation>Адаптированное отслеживание долей (BTrack)</translation></message>
+<message><source>Adapted novelty by band</source><translation>Адаптированная новизна по полосам</translation></message>
+<message><source>Adapted fixed tempo estimation</source><translation>Адаптированная оценка постоянного темпа</translation></message>
+<message><source>Adapted novelty tempo histogram</source><translation>Адаптированная гистограмма темпа по новизне</translation></message>
+<message><source>Adapted band emphasis</source><translation>Адаптированное усиление отдельных полос</translation></message>
+<message><source>Peaks in activation matrix</source><translation>Пики матрицы активаций</translation></message>
+<message><source>Onset strength sequence</source><translation>Последовательность оценок силы атак</translation></message>
+<message><source>Detect onsets in envelope</source><translation>Поиск атак по огибающей</translation></message>
+<message><source>Tempo ratios</source><translation>Отношения темпов</translation></message>
+<message><source>Local pulse from envelope</source><translation>Локальный пульс по огибающей</translation></message>
+<message><source>Tempo candidate analysis</source><translation>Анализ кандидатов темпа</translation></message>
+<message><source>Adapted beat tracking (madmom)</source><translation>Адаптированное отслеживание долей (madmom)</translation></message>
+<message><source>Adapted CRF beat tracking</source><translation>Адаптированное отслеживание долей методом CRF</translation></message>
+<message><source>ACF and Fourier tempograms</source><translation>Автокорреляционная темпограмма и темпограмма Фурье</translation></message>
+<message><source>Prepare magnitudes for onset detection</source><translation>Подготовка амплитуд для поиска атак</translation></message>
 <message><source>Source operation (%1)</source><translation>Операция библиотеки (%1)</translation></message>
 <message><source>Silence threshold, dB</source><translation>Порог тишины, дБ</translation></message>
 <message><source>Windowing</source><translation>Оконная обработка</translation></message>
@@ -2817,6 +2905,7 @@ Escape — отмена. Поддерживаются все раскладки.
 <message><source>Processing: %1 Hz</source><translation>Обработка: %1 Гц</translation></message>
 <message><source>Measured processing output rate; independent of the analysis target and display FPS.</source><translation>Измеренная частота обработки; не зависит от заданной частоты анализа и FPS интерфейса.</translation></message>
 <message><source>Node %1 · %2 · interval %3 s</source><translation>Блок %1 · %2 · интервал %3 с</translation></message>
+<message><source>Latest interval: %1 Hz (%2 s)</source><translation>Последний интервал: %1 Гц (%2 с)</translation></message>
 <message><source>Audio capture: receiving</source><translation>Захват звука: приём</translation></message>
 <message><source>Audio capture: inactive</source><translation>Захват звука: неактивен</translation></message>
 <message><source>Audio input status. Processing continues independently; this indicator is not a start/stop control.</source><translation>Состояние аудиовхода. Обработка работает независимо; это индикатор, а не управление запуском и остановкой.</translation></message>
@@ -2834,6 +2923,7 @@ Escape — отмена. Поддерживаются все раскладки.
 <message><source>Transform outputs</source><translation>Выходы преобразователя</translation></message>
 <message><source>Source outputs</source><translation>Выходы источника</translation></message>
 <message><source>Awaiting measurement</source><translation>Ожидается измерение</translation></message>
+<message><source>Last measurement %1 s ago</source><translation>Последнее измерение %1 с назад</translation></message>
 </context>
 <context><name>Ui</name>
 <message><source>Examples</source><translation>Примеры</translation></message>

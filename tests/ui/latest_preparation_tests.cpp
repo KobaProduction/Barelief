@@ -56,11 +56,33 @@ void queued_worker_can_retire(){
         // Closing may race runnable startup; either finishes safely, no borrowed input.
         require(unwanted<=1,"queued teardown executed duplicate job");
 }
+void discard_retires_an_active_worker_without_waiting() {
+    std::promise<void> started,release;
+    auto gate=release.get_future().share();
+    auto begin=started.get_future();
+    std::atomic<int> jobs=0,notifications=0;
+    auto worker=std::make_unique<Worker>([&](int& result,const int& input){
+        ++jobs;
+        if(input==1){started.set_value();gate.wait();}
+        result=input;
+    },barelief::rendering::PreparationShutdown::Discard);
+    const auto wake=[&]{++notifications;};
+    worker->submit(1,wake);
+    ready(begin);
+    worker->submit(2,wake);
+    auto closed=std::async(std::launch::async,[&]{worker.reset();});
+    const bool returned=closed.wait_for(3s)==std::future_status::ready;
+    release.set_value();
+    ready(closed);
+    barelief::rendering::preparationPool().waitForDone();
+    require(returned && jobs==1 && notifications==0,"discard waited for running work or published a retired raster");
+}
 int main(int argc,char** argv){
     QCoreApplication app(argc,argv);
     newest_completion_wins();
     pool_is_bounded_and_fair();
     exception_does_not_strand_worker();
     queued_worker_can_retire();
+    discard_retires_an_active_worker_without_waiting();
     std::cout<<"latest_preparation_tests PASS\n";
 }

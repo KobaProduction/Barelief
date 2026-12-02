@@ -14,8 +14,14 @@
 #include <QFile>
 #include <QMessageBox>
 NodeParameterModel::NodeParameterModel(QObject* parent,std::span<const application::editor_graph::ParameterDescriptor> research_parameters,
-                                       bool fixed_source_contract)
-    : QObject(parent),_research_parameters(research_parameters.begin(),research_parameters.end()),_fixed_source_contract(fixed_source_contract) {}
+                                       bool fixed_source_contract,FieldActivation activation)
+    : QObject(parent),_research_parameters(research_parameters.begin(),research_parameters.end()),_fixed_source_contract(fixed_source_contract),
+      _fields_active(activation==FieldActivation::Immediate) {}
+void NodeParameterModel::activateFields() {
+    if(_fields_active)return;
+    _fields_active=true;
+    buildFields();
+}
 void NodeParameterModel::setBoundParameters(QStringList keys) {
     keys.removeDuplicates();keys.sort();
     if(keys==_bound_parameters)return;
@@ -271,6 +277,7 @@ NodeParameterModel::Field NodeParameterModel::makeField(QString label, QString k
         return f;
     }
 void NodeParameterModel::buildFields() {
+    if(!_fields_active)return;
     _fields.clear();_field_section=Section::Route;
     append_routing_fields();
     append_generators_fields();

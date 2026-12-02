@@ -3,6 +3,7 @@
 #include <barelief/quick/quick_ui.h>
 #include <barelief/ui_text.h>
 #include <barelief/render_preparation_policy.h>
+#include <core/telemetry.h>
 #include <QQmlEngine>
 #include <QQmlContext>
 #include <QQuickImageProvider>
@@ -51,21 +52,34 @@ void QuickPlotWidget::bindRenderTelemetry(){
     },Qt::DirectConnection);
 }
 void QuickPlotWidget::bindFrameRate(){
-    fps_clock_.start();fps_timer_.setInterval(500);
+    fps_timer_.setInterval(500);
     connect(&fps_timer_,&QTimer::timeout,this,[this]{
         const auto frames=rendered_frames_.load(std::memory_order_relaxed);const auto elapsed=fps_clock_.nsecsElapsed();
         fps_clock_.restart();rendered_fps_=elapsed>0?qreal(frames-sampled_frames_)*1e9/qreal(elapsed):0;sampled_frames_=frames;
     });
-    fps_timer_.start();
 }
-void QuickPlotWidget::initializeScene(){
-    engine()->addImageProvider(QStringLiteral("numeric"),provider_);rootContext()->setContextProperty("graphModel",model_);
+void QuickPlotWidget::scheduleSceneLoad() {
+    if(provider_ || scene_load_pending_ || !rendering_enabled_ || !isVisible())return;
+    scene_load_pending_=true;
+    // Restoring the workspace can briefly show tabs before the final selection.
+    QTimer::singleShot(0,this,&QuickPlotWidget::loadVisibleScene);
+}
+void QuickPlotWidget::loadVisibleScene(){
+    scene_load_pending_=false;
+    if(provider_ || !rendering_enabled_ || !isVisible())return;
+    BARELIEF_PROFILE_FUNCTION();
+    provider_=new ImageProvider;
+    provider_->pixels=std::move(pending_image_);
+    engine()->addImageProvider(QStringLiteral("numeric"),provider_);
+    rootContext()->setContextProperty("graphModel",model_);
+    bindRenderTelemetry();
+    resetFrameRate();fps_timer_.start();
     setSource(QUrl(QStringLiteral("qrc:/plots2d/Plot2D.qml")));
+}
+QuickPlotWidget::QuickPlotWidget(presentation::PlotHost kind,QWidget* parent):ui::quick::SceneHost(kind,parent),model_(new QuickPlotModel(this)){
+    bindNavigation();bindFrameRate();
     connect(&ui::Language::instance(),&ui::Language::changed,this,[this]{refresh_presentation();});
     connect(&ui::Theme::instance(),&ui::Theme::changed,this,[this]{refresh_presentation();});
-}
-QuickPlotWidget::QuickPlotWidget(presentation::PlotHost kind,QWidget* parent):ui::quick::SceneHost(kind,parent),model_(new QuickPlotModel(this)),provider_(new ImageProvider){
-    bindNavigation();bindRenderTelemetry();bindFrameRate();initializeScene();
 }
 QuickPlotWidget::~QuickPlotWidget() {
     // Dispose bindings while their model and shared UI context are alive.
@@ -75,20 +89,35 @@ QuickPlotWidget::~QuickPlotWidget() {
 }
 void QuickPlotWidget::set_render_visible(bool visible) {
     if(rendering_enabled_!=visible){
-        rendered_fps_=0;sampled_frames_=rendered_frames_.load(std::memory_order_relaxed);fps_clock_.restart();
-        if(visible)fps_timer_.start();else fps_timer_.stop();
+        resetFrameRate();
+        if(visible && provider_ && isVisible())fps_timer_.start();else fps_timer_.stop();
     }
     rendering_enabled_=visible;setSceneEnabled(visible);
-    if(visible)refresh_presentation();
+    if(visible){scheduleSceneLoad();refresh_presentation();}
+}
+void QuickPlotWidget::resetFrameRate() {
+    rendered_fps_=0;
+    sampled_frames_=rendered_frames_.load(std::memory_order_relaxed);
+    fps_clock_.start();
+}
+void QuickPlotWidget::showEvent(QShowEvent* event) {
+    SceneHost::showEvent(event);
+    if(provider_ && rendering_enabled_){resetFrameRate();fps_timer_.start();}
+    scheduleSceneLoad();
+}
+void QuickPlotWidget::hideEvent(QHideEvent* event) {
+    fps_timer_.stop();
+    SceneHost::hideEvent(event);
 }
 void QuickPlotWidget::publish(QVariantMap state) {
     if(!image_url_.isEmpty())state["imageSource"]=image_url_;
     model_->publish(std::move(state));
 }
 void QuickPlotWidget::publish_image(const QImage& image) {
-    provider_->pixels=image;image_url_=QStringLiteral("image://numeric/%1").arg(++image_revision_);
+    if(provider_)provider_->pixels=image;else pending_image_=image;
+    image_url_=QStringLiteral("image://numeric/%1").arg(++image_revision_);
 }
-QImage QuickPlotWidget::numeric_raster() const {return provider_->pixels;}
+QImage QuickPlotWidget::numeric_raster() const {return provider_?provider_->pixels:pending_image_;}
 void QuickPlotWidget::changeEvent(QEvent* event) {
     QWidget::changeEvent(event);
     if(event->type()==QEvent::PaletteChange)refresh_presentation();

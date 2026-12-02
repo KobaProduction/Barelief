@@ -117,6 +117,9 @@ Status GraphExecutor::clone_preparation_snapshot(PreparationBase& base) const {
 }
 GraphExecutor::PreparationBase GraphExecutor::pin_preparation_base() const noexcept {
     if(has_pending_tasks())return {};
+    return capture_preparation_base();
+}
+GraphExecutor::PreparationBase GraphExecutor::capture_preparation_base() const noexcept {
     PreparationBase base;base.owner=this;base.plan=plan_;base.borrowed_context=context_.get();base.context_owner=context_;
     base.state_revision=context_?context_->mutation_revision():0;base.retired_bytes=retired_bytes();
     base.admission_blocked=!unregistered_.context.expired();
@@ -126,6 +129,15 @@ GraphExecutor::PreparationBase GraphExecutor::pin_preparation_base() const noexc
            !numeric_add(base.retired_bytes,memory.scratch_bytes))return {};
     }
     return base;
+}
+std::optional<std::size_t> GraphExecutor::detach_history_read() noexcept {
+    if(!context_ || !context_->impl_->tasks)return {};
+    const auto base=capture_preparation_base();
+    if(!base || !context_->impl_->tasks->detach_history_read())return {};
+    return base.retained_bytes();
+}
+void GraphExecutor::release_detached_history_read() noexcept {
+    if(context_ && context_->impl_->tasks)context_->impl_->tasks->release_detached_history_read();
 }
 Status GraphExecutor::register_prepared(const graph_core::PreparedExecution& result,const PreparationBase& base) noexcept {
     if(base.owner!=this)return Status::invalid_argument;
@@ -311,7 +323,7 @@ struct FrameCallbacks {
             cf::detail::own_contract(source.history_contract),cf::detail::own_view(source.compact.frame),
             source.filled_count,source.capacity,source.accepted_row_ordinal,row.logical_row,row.physical_row,
             row.filled_rows,row.capacity,row.history,row.mask_present,row.silenced,cf::detail::own_axis(row.time_axis),
-            row.time_coordinate,row.selected_mask};
+            row.time_coordinate,row.selected_mask,source.storage};
         target.history(target.user,event);
     }
     static void terminal(void* raw,const NumericTerminalEvent& source) noexcept {
@@ -378,10 +390,28 @@ graph_core::frames::Status GraphExecutor::commit_frames(cf::Delivery stamp,cf::C
 }
 graph_core::frames::Status GraphExecutor::history_frame(NodeId node,PortId port,cf::View& view,
     std::uint64_t* filled,std::uint64_t* ordinal) const noexcept {
+    return read_history_frame(node,port,view,filled,ordinal,PreparedGraph::HistoryRead::Ordered);
+}
+graph_core::frames::Status GraphExecutor::latest_history_frame(NodeId node,PortId port,cf::View& view,
+    std::uint64_t* filled,std::uint64_t* ordinal) const noexcept {
+    return read_history_frame(node,port,view,filled,ordinal,PreparedGraph::HistoryRead::LatestCommitted);
+}
+graph_core::frames::Status GraphExecutor::history_frame(NodeId node,PortId port,cf::View& view,
+    cf::HistoryReadProgress& progress) const noexcept {
+    progress={};
+    return read_history_frame(node,port,view,&progress.filled,&progress.ordinal,PreparedGraph::HistoryRead::Ordered,&progress.storage);
+}
+graph_core::frames::Status GraphExecutor::latest_history_frame(NodeId node,PortId port,cf::View& view,
+    cf::HistoryReadProgress& progress) const noexcept {
+    progress={};
+    return read_history_frame(node,port,view,&progress.filled,&progress.ordinal,PreparedGraph::HistoryRead::LatestCommitted,&progress.storage);
+}
+graph_core::frames::Status GraphExecutor::read_history_frame(NodeId node,PortId port,cf::View& view,
+    std::uint64_t* filled,std::uint64_t* ordinal,PreparedGraph::HistoryRead mode,cf::HistoryStorageRevision* storage) const noexcept {
     if(!plan_ || !context_)return cf::Status::unavailable;
     DataFrameView output;
     output.stamp.available=false;
-    const auto result=plan_->history(node,port,*context_,output,filled,ordinal);
+    const auto result=plan_->history_impl(node,port,*context_,output,filled,ordinal,mode,storage);
     if(result==Status::ok || result==Status::unavailable)view=cf::detail::own_view(output);
     return cf::Status(result);
 }
@@ -390,7 +420,7 @@ graph_core::frames::Status GraphExecutor::pinned_history_frame(const Preparation
     const auto* context=base.context?base.context.get():base.context_owner.get();
     if(base.owner!=this || !base.plan || !context || context->mutation_revision()!=base.state_revision)return cf::Status::invalid_argument;
     DataFrameView output;output.stamp.available=false;
-    const auto result=base.plan->history_impl(node,port,*context,output,filled,ordinal,false);
+    const auto result=base.plan->history_impl(node,port,*context,output,filled,ordinal,PreparedGraph::HistoryRead::Pinned);
     if(result==Status::ok || result==Status::unavailable)view=cf::detail::own_view(output);
     return cf::Status(result);
 }

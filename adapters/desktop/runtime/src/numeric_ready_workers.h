@@ -36,7 +36,9 @@ public:
     void ready(Queue& queue) noexcept override {
         QMutexLocker lock(&mutex_);
         if(stopping_)return;
-        queue_=queue.lease();++ready_generation_;ready_.wakeAll();
+        // The queue publishes one slot per call. Each further publication can
+        // wake another worker while the current worker claims this slot.
+        queue_=queue.lease();++ready_generation_;ready_.wakeOne();
     }
     void completed() noexcept override {
         {QMutexLocker lock(&mutex_);++completions_;completed_.wakeAll();}

@@ -7,20 +7,34 @@
 namespace dataflow_runtime {
 using graph_core::frames::Stamp;
 using graph_core::frames::Status;
-bool PcmPacketQueue::prepare(std::uint32_t rate,std::size_t samples,std::size_t packets,PcmQueueOverflow overflow){
+bool PcmPacketQueue::prepare(std::uint32_t rate,std::size_t samples,std::size_t packets,PcmQueueOverflow overflow,
+                             PcmQueuePacketization packetization){
     if(rate<8000 || rate>192000 || !samples || samples>192000 || !packets || packets>4096)return false;
     samples_.assign(samples,0);packets_.assign(packets,{});rate_=rate;overflow_policy_=overflow;
+    packetization_=packetization;
     sample_head_=sample_count_=packet_head_=packet_count_=0;
     accepted_=overflow_=dropped_=discontinuities_=sequence_=0;last_={};marker_=false;pending_gap_=true;return true;
 }
 void PcmPacketQueue::clear() noexcept {
     dropped_+=sample_count_;sample_head_=sample_count_=packet_head_=packet_count_=0;pending_gap_=true;marker_=false;
 }
-Status PcmPacketQueue::retain_packet(std::span<const float> input,const Stamp& stamp,bool gap) noexcept {
+void PcmPacketQueue::copy_samples_in(std::span<const float> input) noexcept {
     const auto tail=(sample_head_+sample_count_)%samples_.size();
-    for(std::size_t i=0;i<input.size();++i)samples_[(tail+i)%samples_.size()]=input[i];
-    auto& packet=packets_[(packet_head_+packet_count_)%packets_.size()];packet={stamp,input.size(),0};packet.stamp.stream_id={};packet.stamp.discontinuity=gap;
-    sample_count_+=input.size();++packet_count_;accepted_+=input.size();last_=stamp;last_.stream_id={};marker_=true;pending_gap_=false;return Status::ok;
+    const auto first=std::min(input.size(),samples_.size()-tail);
+    std::copy_n(input.data(),first,samples_.data()+tail);
+    std::copy_n(input.data()+first,input.size()-first,samples_.data());
+}
+void PcmPacketQueue::retain_packet(std::span<const float> input,const Stamp& stamp,bool gap,Packet* tail) noexcept {
+    copy_samples_in(input);
+    if(tail)tail->size+=input.size();
+    else {
+        auto& packet=packets_[(packet_head_+packet_count_)%packets_.size()];
+        packet={stamp,input.size(),0};
+        packet.stamp.stream_id={};
+        packet.stamp.discontinuity=gap;
+        ++packet_count_;
+    }
+    sample_count_+=input.size();accepted_+=input.size();last_=stamp;last_.stream_id={};marker_=true;pending_gap_=false;
 }
 bool PcmPacketQueue::valid_packet(std::span<const float> input,const Stamp& stamp) const noexcept {
     if(!rate_ || input.empty() || !stamp.available || !stamp.has_sample_interval || stamp.sample_count!=input.size() ||
@@ -34,6 +48,16 @@ bool packet_discontinuous(const Stamp& last,const Stamp& current) noexcept {
         last.sample_count>std::uint64_t(INT64_MAX) || last.sample_begin>INT64_MAX-std::int64_t(last.sample_count) ||
         current.sample_begin!=last.sample_begin+std::int64_t(last.sample_count);
 }
+bool merge_metadata(const Stamp& a,const Stamp& b) noexcept {
+    return a.epoch==b.epoch && a.graph_revision==b.graph_revision && a.latency_samples==b.latency_samples &&
+        a.latency_seconds==b.latency_seconds && a.frequency_dependent_latency==b.frequency_dependent_latency;
+}
+}
+PcmPacketQueue::Packet* PcmPacketQueue::contiguous_tail(const Stamp& stamp,bool gap) noexcept {
+    if(gap || !packet_count_ || packetization_!=PcmQueuePacketization::CoalesceIntervals)return nullptr;
+    auto& tail=packets_[(packet_head_+packet_count_-1)%packets_.size()];
+    if(stamp.sample_count>samples_.size()-tail.size)return nullptr;
+    return merge_metadata(tail.stamp,stamp)?&tail:nullptr;
 }
 Status PcmPacketQueue::drop_packet(std::size_t samples) noexcept {
     ++overflow_;dropped_+=samples;pending_gap_=true;return Status::exhausted;
@@ -45,11 +69,13 @@ Status PcmPacketQueue::push(std::span<const float> input,const Stamp& stamp) noe
     // A physical capture queue preserves already owned packets across loss.
     // Other callers can start a fresh queue at a discontinuity.
     const bool reset=gap && overflow_policy_==PcmQueueOverflow::ResetOnNextArrival;
-    if(input.size()>samples_.size() || (!reset && (input.size()>samples_.size()-sample_count_ || packet_count_==packets_.size())))
+    auto* tail=contiguous_tail(stamp,gap);
+    if(input.size()>samples_.size() || (!reset && (input.size()>samples_.size()-sample_count_ || (!tail && packet_count_==packets_.size()))))
         return drop_packet(input.size());
     if(reset)clear();
     if(gap)++discontinuities_;
-    return retain_packet(input,stamp,gap);
+    retain_packet(input,stamp,gap,tail);
+    return Status::ok;
 }
 void PcmPacketQueue::publish_stamp(const Packet& packet,std::size_t count,Stamp& stamp) noexcept {
     stamp=packet.stamp;if(!stamp.source_sequence)stamp.source_sequence=stamp.sequence;stamp.sequence=++sequence_;
@@ -62,7 +88,9 @@ void PcmPacketQueue::consume_packet(Packet& packet,std::size_t count) noexcept {
 }
 std::size_t PcmPacketQueue::pop_packet(std::span<float> output,Packet& packet,Stamp& stamp) noexcept {
     const auto count=std::min(output.size(),packet.size-packet.consumed);
-    for(std::size_t i=0;i<count;++i)output[i]=samples_[(sample_head_+i)%samples_.size()];
+    const auto first=std::min(count,samples_.size()-sample_head_);
+    std::copy_n(samples_.data()+sample_head_,first,output.data());
+    std::copy_n(samples_.data(),count-first,output.data()+first);
     publish_stamp(packet,count,stamp);
     consume_packet(packet,count);
     return count;

@@ -289,7 +289,7 @@ static void run_mir_catalogue_scenario(CoreApplication& app) {
     auto* library=context.editor->findChild<QTreeWidget*>("pipelineNodeLibrary");
     require(library,"Actual editor palette exists");
     verify_source_group(*library,"mir.aubio.pitch.yin","aubio","Musical analysis");
-    verify_source_group(*library,"mir.silvet.compressor","silvet","Research processing");
+    verify_source_group(*library,"mir.silvet.compressor","silvet","Signal processing");
     require(!library_entry(*library,"mir.librosa.yin"),"Cold YIN has no prepared palette entry");
     require(!library_entry(*library,"mir.aubio.statistics.centroid"),"Configured-only method has no fabricated default");
     verify_pitch_silence(context,create_node(context,"mir.aubio.pitch.yin"));

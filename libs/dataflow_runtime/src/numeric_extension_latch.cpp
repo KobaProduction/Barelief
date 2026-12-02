@@ -1,10 +1,19 @@
 #include "numeric_extension_state.h"
 #include "preparation_support.h"
+#include <signal_contracts/native_float_rows.h>
 #include <algorithm>
 #include <cstring>
 
 namespace dataflow_runtime::detail {
 namespace {
+bool copy_native_float_vector(const NumericView& source,const MutableNumericView& destination,
+                              std::span<float> storage) noexcept {
+    if(destination.contract->shape.rank!=Rank::Vector || destination.planes.size()!=1 ||
+       destination.actual[0]>storage.size())return false;
+    const auto& plane=destination.planes.front();
+    if(plane.offset || plane.stride_bytes[0]!=sizeof(float))return false;
+    return try_read_native_float32_row(source,0,storage.first(destination.actual[0]));
+}
 bool dense_native_float_matrix(const NumericView& value) noexcept {
     const auto& contract=*value.contract;
     const auto& encoding=contract.representation;
@@ -137,8 +146,10 @@ Status NumericInputLatch::retain(const DataFrameView& frame,const FrameLimits& l
 }
 Status NumericInputLatch::store_frame(const DataFrameView& frame,const NumericView& source,bool dense_copy) noexcept {
     buffer.actual=source.actual;auto destination=mutable_view();
-    auto status=copy_values(source,destination,dense_copy);if(status!=Status::ok)return status;
-    status=copy_coordinates(source,buffer);if(status!=Status::ok)return status;
+    if(!copy_native_float_vector(source,destination,buffer.floats)){
+        const auto status=copy_values(source,destination,dense_copy);if(status!=Status::ok)return status;
+    }
+    const auto status=copy_coordinates(source,buffer);if(status!=Status::ok)return status;
     std::copy(frame.stamp.stream_id.begin(),frame.stamp.stream_id.end(),stream.begin());stream_size=frame.stamp.stream_id.size();
     stamp=frame.stamp;stamp.stream_id={};ready=true;return Status::ok;
 }

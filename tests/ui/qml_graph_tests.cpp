@@ -5,6 +5,7 @@
 #include <barelief/numeric_metrics_view.h>
 #include <barelief/numeric_pie_view.h>
 #include <barelief/quick/quick_ui.h>
+#include <barelief/quick/scene_host.h>
 #include <barelief/quick2d/vector_plot_item.h>
 #include <barelief/quick3d/surface_overlay_item.h>
 #include <barelief/quick3d/surface_overlay_commands.h>
@@ -16,7 +17,9 @@
 #include <QElapsedTimer>
 #include <QThread>
 #include <QTimer>
+#include <QTemporaryFile>
 #include <QSignalSpy>
+#include <QStackedWidget>
 #include <QPointer>
 #include <QJsonArray>
 #include <QDir>
@@ -31,6 +34,65 @@ void require(bool value,const char* message){if(!value)throw std::runtime_error(
 bool wait(const std::function<bool()>& ready){QElapsedTimer time;time.start();while(!ready() && time.elapsed()<3000){QCoreApplication::processEvents();QThread::msleep(2);}return ready();}
 template<class Host> void ready(Host* view){require(view && wait([&]{return view->status()==QQuickWidget::Ready;}),"QML scene failed to load");require(view->property("qmlErrors").toStringList().isEmpty(),"QML error telemetry nonempty");}
 QQuickItem* item(QQuickItem* root,const QString& name){if(!root)return nullptr;if(root->objectName()==name)return root;for(const auto children=root->childItems();auto* child:children)if(auto* found=item(child,name))return found;return nullptr;}
+
+void native_scene_visibility() {
+    QTemporaryFile source(QDir::temp().filePath(QStringLiteral("barelief-scene-XXXXXX.qml")));
+    const QByteArray qml="import QtQuick\nItem {}\n";
+    require(source.open() && source.write(qml)==qml.size(),"write native host QML fixture");
+    const auto url=QUrl::fromLocalFile(source.fileName());
+    source.close();
+
+    ui::quick::SceneHost host(presentation::PlotHost::NativeWindow);
+    host.setAttribute(Qt::WA_ShowWithoutActivating);
+    host.setWindowFlag(Qt::WindowDoesNotAcceptFocus);
+    host.resize(120,80);
+    host.show();
+    QCoreApplication::processEvents();
+    require(!host.quickWindow()->isVisible(),"native host exposed a window without a source");
+    host.hide();
+    host.setSource(url);
+    ready(&host);
+    host.show();
+    host.showMinimized();
+    QCoreApplication::processEvents();
+    require(host.isMinimized() && !host.quickWindow()->isVisible(),"minimized native host exposed its pending scene");
+
+    host.showNormal();
+    require(wait([&]{return host.isVisible() && !host.isMinimized();}),"test window did not leave its minimized state");
+    require(wait([&]{return host.quickWindow()->isVisible();}),"restored native host did not expose its ready scene");
+    host.setSource({});
+    require(!host.quickWindow()->isVisible(),"cleared native source left its window visible");
+    host.setSource(url);
+    require(wait([&]{return host.quickWindow()->isVisible();}),"reloaded native source did not expose its ready scene");
+}
+
+void deferred_plot_scenes() {
+    QStackedWidget tabs;
+    tabs.setAttribute(Qt::WA_ShowWithoutActivating);
+    tabs.resize(640,360);
+    auto* current=new NumericImageView;
+    auto* other=new NumericImageView;
+    tabs.addWidget(current);
+    tabs.addWidget(other);
+    current->set_matrix({{0,1},{1,0}});
+    other->set_matrix({{0,1},{0,1}});
+    const auto expected=other->numeric_raster();
+    require(!expected.isNull() && !current->rootObject() && !other->rootObject(),"closed graph tabs loaded QML");
+
+    tabs.show();
+    tabs.setCurrentWidget(other);
+    tabs.setCurrentWidget(current);
+    ready(current);
+    require(!other->rootObject(),"transient tab visibility loaded QML");
+    tabs.setCurrentWidget(other);
+    ready(other);
+    require(other->numeric_raster()==expected,"first opening lost queued plot data");
+    require(wait([&]{
+        const auto* raster=item(other->rootObject(),"numericRaster");
+        return raster && raster->property("status").toInt()==1;
+    }),"first opening did not display the queued image");
+    tabs.hide();
+}
 }
 namespace {
 class QmlGraphScenario {
@@ -139,8 +201,19 @@ class QmlGraphScenario {
             presentation::plot_capabilities(presentation::PlotDescriptor{{"line", "points", "bars", "pie"}, {}, true}));
         noFocus(vector());
         vector().resize(900, 500);
+        require(!vector().findChild<QQuickWidget *>("numericGraphSettings"), "A hidden graph must not create a settings scene");
         vector().show();
-        controls = vector().findChild<QQuickWidget *>("numericGraphSettings");
+        vector().hide();
+        QCoreApplication::processEvents();
+        require(!vector().findChild<QQuickWidget *>("numericGraphSettings"), "A transient tab show must not create a settings scene");
+        vector().show();
+        vector().showMinimized();
+        QCoreApplication::processEvents();
+        require(vector().isMinimized() && !vector().findChild<QQuickWidget *>("numericGraphSettings"),
+                "a minimized graph created its deferred settings scene");
+        vector().showNormal();
+        require(wait([&]{return vector().isVisible() && !vector().isMinimized();}),"graph window did not leave its minimized state");
+        require(wait([&]{return (controls=vector().findChild<QQuickWidget *>("numericGraphSettings"));}), "Restored graph did not create its settings host");
         ready(controls);
         chart = vector().active_chart();
         ready(chart);
@@ -872,6 +945,8 @@ int main(int argc, char **argv) {
     }
     QApplication app(argc, argv);
     try {
+        native_scene_visibility();
+        deferred_plot_scenes();
         return QmlGraphScenario(argc, argv).run();
     } catch (const std::exception &error) {
         std::fprintf(stderr, "QML graphs FAIL: %s\n", error.what());

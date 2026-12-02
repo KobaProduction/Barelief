@@ -104,6 +104,31 @@ void selected_reference_tempogram() {
     check(!decltype(selected)::storage_bytes(config,{},bound,&incomplete) && !selected.prepare(config,{},&incomplete) &&
         selected.view().values.empty(),"unsupported Float64 inverse refuses preparation without fallback");
 }
+void pure_reference_tempogram_publication(dsp::TempogramMethod method) {
+    auto config=odd_hybrid_config();
+    config.method=method;
+    dsp::PreparedTempogramSequence sequence;
+    check(sequence.prepare(config),"prepare pure reference tempogram");
+    const std::array input{1.f,2.f,4.f,8.f,16.f};
+    std::array<float,6> storage{};
+    const bool fourier=method==dsp::TempogramMethod::Fourier;
+    auto destination=std::span(storage).first(fourier?6:5);
+    const auto before=allocations;
+    check(sequence.process_frame(input,0,destination),"evaluate pure reference tempogram");
+    const auto view=sequence.view();
+    const auto expected=fourier?view.fourier.complex_values:view.autocorrelation.normalized_values;
+    const auto same_bits=[](float left,float right){
+        return std::bit_cast<std::uint32_t>(left)==std::bit_cast<std::uint32_t>(right);
+    };
+    check(view.complex_output==fourier && view.coordinates_bpm.size()==(fourier?3:5) &&
+        std::ranges::equal(view.values,expected,same_bits) && std::ranges::equal(destination,expected,same_bits),
+        "pure row view and destination match the exact child result, including Fourier imaginary values");
+    std::ranges::fill(destination,7.f);
+    check(!sequence.process_frame(input,1,destination) && sequence.view().values.empty() &&
+        std::ranges::all_of(destination,[](float value){return value==7.f;}),
+        "failed pure row invalidates the borrowed result and preserves the caller destination");
+    check(allocations==before,"pure tempogram publication does not allocate");
+}
 void reference_recipe_lifecycle() {
     dsp_kernels::SpectralFrameRecipeConfig c;c.precision=dsp_kernels::NumericalPrecision::DesktopReference;
     c.sample_rate=8000;c.framing.length=64;c.framing.hop_samples=17;c.periodic=true;c.include_nyquist=true;
@@ -1670,6 +1695,8 @@ int main(int argc,char** argv) {
     if(argc==2 && std::string_view(argv[1])=="--reference-filter-only"){reference_filter_projection_controls();return 0;}
     if(argc==2 && std::string_view(argv[1])=="--reference-convolution-only"){reference_convolution_controls();return 0;}
     odd_transform_and_clone();pocketfft_odd_provider();selected_reference_tempogram();reference_recipe_lifecycle();
+    pure_reference_tempogram_publication(dsp::TempogramMethod::Autocorrelation);
+    pure_reference_tempogram_publication(dsp::TempogramMethod::Fourier);
     acf_publication_range();window_publication_range();fourier_publication_range();
     source_magnitude_projection();source_magnitude_recipe();
     scalar_embedding_layout();reference_embedding_geometry();reference_convolution_controls();reference_filter_projection_controls();

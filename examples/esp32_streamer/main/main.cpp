@@ -328,11 +328,13 @@ struct Device final : graph_core::NumericGraphPreparationPort {
         std::uint64_t generation=0;
     };
     std::unique_ptr<Subscription> active_subscription,pending_subscription;
+    std::optional<nd::ClearSelection> clear_ack;
     std::uint64_t selection_generation=0,delivery_sequence=0;
     std::size_t graph_metadata_ceiling=SIZE_MAX;
     embedded_support::NumericSessionBinding binding;
     std::unique_ptr<embedded_support::NumericSession> data;
     bool retire = false, ack_pending = false, gap = true;
+    bool clear_pending=false,selection_is_clear=false;
     nc::Limits control_limits() const noexcept {
         auto limits = embedded_support::numeric_control_limits(profile);
         limits.wire_bytes = ControlWire;
@@ -420,6 +422,7 @@ struct Device final : graph_core::NumericGraphPreparationPort {
         data.reset();
         active_subscription.reset();
         pending_subscription.reset();
+        clear_ack.reset();clear_pending=selection_is_clear=false;
         ack_pending = false;
         discard_data = true;
         gap = true;
@@ -753,7 +756,8 @@ struct Device final : graph_core::NumericGraphPreparationPort {
             selected.endpoint.direction != nd::Direction::Input);
     }
     void packet(graph_core::PacketView packet) {
-        if (packet.id != nd::SubscribeId || packet.payload.size() > FrameBytes || ack_pending || discard_data || pending_subscription)
+        if(packet.id==nd::ClearSelectionId){request_clear_selection(packet.payload);return;}
+        if (packet.id != nd::SubscribeId || packet.payload.size() > FrameBytes || ack_pending || discard_data || pending_subscription || clear_ack)
             return;
         nd::Message selected;
         if (!nd::decode(std::as_bytes(packet.payload), selected, buffers.arena(), data_limits))
@@ -764,6 +768,26 @@ struct Device final : graph_core::NumericGraphPreparationPort {
                 .status != Status::ok)
             return;
         select_subscription_output(selected,identity);
+    }
+    bool current_clear_selection(const nd::ClearSelection& request) const {
+        const auto identity=control->identity();
+        return request.nonce==control->nonce() && request.session==identity.session && request.epoch==identity.epoch &&
+            request.revision==state.graph_revision;
+    }
+    bool accepts_clear_generation(std::uint64_t generation) const {
+        if(generation<selection_generation)return false;
+        if(clear_ack && generation<clear_ack->generation)return false;
+        if(pending_subscription && generation<=pending_subscription->generation)return false;
+        return generation!=selection_generation || selection_is_clear;
+    }
+    void request_clear_selection(std::span<const std::uint8_t> bytes) {
+        const auto request=nd::decode_clear_selection(bytes);
+        if(discard_data || !request || !current_clear_selection(*request) || !accepts_clear_generation(request->generation))return;
+        clear_ack=request;
+        if(request->generation==selection_generation)return;
+        const std::lock_guard lock(processing_mutex);
+        selected_endpoint.store(UINT64_MAX,std::memory_order_release);
+        pending_subscription.reset();ack_pending=false;clear_pending=true;
     }
     bool select_node_subscription(const domain::ConfiguredProcessingNode& node,const nd::Message& selected,const graph_core::SessionIdentity& identity) {
         for(const auto& port:node.inputs) {
@@ -830,15 +854,27 @@ struct Device final : graph_core::NumericGraphPreparationPort {
             const auto status=data->drain_packets();
             if(status!=Status::ok && status!=Status::would_block){fence();retire=true;return;}
         }
-        if(!pending_subscription || (data && data->pending_bytes()))return;
+        if(clear_pending)complete_clear_selection();
+        else if(pending_subscription && (!data || !data->pending_bytes()))complete_subscription();
+    }
+    void complete_subscription() {
         discard_queued_outputs();
         data=std::move(pending_subscription->data);
         active_subscription=std::move(pending_subscription);
         binding=active_subscription->binding;selection_generation=active_subscription->generation;
+        selection_is_clear=false;
         const auto& endpoint=binding.binding.endpoint;
         selected_endpoint.store((std::uint64_t(std::uint32_t(endpoint.node))<<16)|endpoint.port,std::memory_order_release);
         ack_pending = true;
         gap = true;
+    }
+    void complete_clear_selection() {
+        if(data && data->pending_bytes())return;
+        discard_queued_outputs();
+        if(data){delivery_sequence=data->last_delivery_sequence();data->stop();}
+        data.reset();active_subscription.reset();binding={};
+        selection_generation=clear_ack->generation;
+        clear_pending=false;selection_is_clear=true;gap=true;
     }
     nd::Message acknowledgement_message() const {
         nd::Message ack;
@@ -857,6 +893,7 @@ struct Device final : graph_core::NumericGraphPreparationPort {
         return ack;
     }
     void acknowledge() {
+        if(clear_ack){acknowledge_clear_selection();return;}
         if (!ack_pending || !data)
             return;
         const auto ack=acknowledgement_message();
@@ -866,6 +903,13 @@ struct Device final : graph_core::NumericGraphPreparationPort {
             return;
         }
         send_acknowledgement(result.produced);
+    }
+    void acknowledge_clear_selection() {
+        if(clear_pending)return;
+        const auto bytes=nd::encode_clear_selection(*clear_ack);
+        const auto sent=control->send_packet(nd::ClearSelectionAckId,bytes);
+        if(sent==frames::Status::ok)clear_ack.reset();
+        else if(sent!=frames::Status::would_block){fence();retire=true;}
     }
     void send_acknowledgement(std::size_t bytes) {
         const auto sent = control->send_packet(
@@ -1032,7 +1076,7 @@ struct Device final : graph_core::NumericGraphPreparationPort {
     }
     void transmit_output(const frames::View& frame,domain::NodeId node,domain::PortId port,
                          const frames::Delivery& delivery) {
-        if (!data || pending_subscription || ack_pending || retire || discard_data || node != binding.binding.endpoint.node ||
+        if (!data || pending_subscription || clear_pending || ack_pending || retire || discard_data || node != binding.binding.endpoint.node ||
             port != binding.binding.endpoint.port || delivery.graph_revision != state.graph_revision ||
             delivery.epoch != state.epoch)
             return;

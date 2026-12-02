@@ -53,7 +53,7 @@ public:
     std::span<const float> weights() const noexcept {return weights_;}
     std::span<const FilterBandSupport> supports() const noexcept {return supports_;}
     std::span<const double> centers_hz() const noexcept {return centers_;}
-    std::size_t workspace_bytes() const noexcept {return (boundaries_.capacity()+centers_.capacity())*sizeof(double)+(weights_.capacity()+staging_.capacity())*sizeof(float)+supports_.capacity()*sizeof(FilterBandSupport);}
+    std::size_t workspace_bytes() const noexcept {return (boundaries_.capacity()+centers_.capacity())*sizeof(double)+(weights_.capacity()+staging_.capacity())*sizeof(float)+(supports_.capacity()+generated_supports_.capacity())*sizeof(FilterBandSupport);}
     // Legacy total includes sizeof(MelFilterBank); nested dynamic-only users
     // subtract that header once or use matrix_storage_bytes below.
     static bool storage_bytes(std::size_t bins,const MelFilterBankConfig&,std::size_t&) noexcept;
@@ -68,7 +68,7 @@ private:
     bool build_filters(std::span<const double>);
     bool build_binned_filters(std::span<const double>);
     bool bind_binned_filters(std::span<const std::size_t>,std::span<const double>);
-    bool project_band(std::span<const float>,std::size_t,float&) const noexcept;
+    bool project_band(std::span<const float>,std::size_t,float&,bool) const noexcept;
     void build_boundaries();
     bool valid_boundaries() const noexcept;
     void build_filter(std::size_t,std::span<const double>);
@@ -80,6 +80,7 @@ private:
     std::vector<double> boundaries_,centers_;
     std::vector<float> weights_;
     std::vector<FilterBandSupport> supports_;
+    std::vector<FilterBandSupport> generated_supports_;
     FilterProjectionOptions projection_;
     mutable std::vector<float> staging_;
 };

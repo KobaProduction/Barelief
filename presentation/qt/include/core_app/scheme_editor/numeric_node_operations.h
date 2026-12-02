@@ -21,7 +21,6 @@ QStringList catalog();
 // User-facing entries expose canonical operation frontends.
 QStringList visible_catalog();
 QString category(const QString &kind);
-QString direction_group(const QString &kind);
 bool is_graph_view(const QString &kind);
 bool view_accepts(const QString&,const application::editor_numeric::NumericContract&);
 QString port_caption(const application::editor_graph::ProcessingPort &,bool include_extents=true);
@@ -38,10 +37,15 @@ bool set_sample_rate(application::editor_graph::ConfiguredProcessingNode &, std:
 bool set_dtype(application::editor_graph::ConfiguredProcessingNode &, application::editor_graph::PortDirection, application::editor_graph::PortId, application::editor_numeric::DType);
 bool set_contract(application::editor_graph::ConfiguredProcessingNode &, application::editor_graph::PortDirection, application::editor_graph::PortId,
                   const application::editor_numeric::DataContract &);
-bool add_input(application::editor_graph::ConfiguredProcessingNode &);
+bool add_input(application::editor_graph::ConfiguredProcessingNode &,
+               const application::editor_graph::ProcessingAdmissionLimits& = limits());
 bool remove_input(application::editor_graph::ConfiguredProcessingNode &, application::editor_graph::PortId);
-bool set_input_count(application::editor_graph::ConfiguredProcessingNode &, std::uint16_t);
-bool set_route_channels(application::editor_graph::ConfiguredProcessingNode&,std::uint16_t);
-bool set_selector_channels(application::editor_graph::ConfiguredProcessingNode &, std::uint16_t);
-bool set_output_count(application::editor_graph::ConfiguredProcessingNode &, std::uint16_t);
+bool set_input_count(application::editor_graph::ConfiguredProcessingNode &, std::uint16_t,
+                     const application::editor_graph::ProcessingAdmissionLimits& = limits());
+bool set_route_channels(application::editor_graph::ConfiguredProcessingNode&,std::uint16_t,
+                        const application::editor_graph::ProcessingAdmissionLimits& = limits());
+bool set_selector_channels(application::editor_graph::ConfiguredProcessingNode &, std::uint16_t,
+                           const application::editor_graph::ProcessingAdmissionLimits& = limits());
+bool set_output_count(application::editor_graph::ConfiguredProcessingNode &, std::uint16_t,
+                      const application::editor_graph::ProcessingAdmissionLimits& = limits());
 } // namespace numeric_editor

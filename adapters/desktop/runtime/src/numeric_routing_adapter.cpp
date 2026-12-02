@@ -76,7 +76,7 @@ struct NumericRoutingAdapter::Impl {
     };
     struct Route {
         Declaration declaration;domain::PortId local_port=0;domain::OwnedProcessingContract contract;EndpointIdentity source;
-        std::weak_ptr<Peer> peer;QString peer_key,error;bool unavailable=true,gap=true,ring=false;
+        std::weak_ptr<Peer> peer;QString peer_key,error,remote_error;bool unavailable=true,gap=true,ring=false,fenced=false;
         frames::Stamp last_stamp;std::string last_stream;
         std::uint64_t sequence=0,producer=0,generation=0,accepted=0,rejected=0,ordinal=0,receipt=0;
         NumericDeliveryMailbox<PendingFrame,remote_numeric::QueueSize> incoming;
@@ -89,8 +89,11 @@ struct NumericRoutingAdapter::Impl {
         QString key,host,device;quint16 port=0;std::uint64_t incarnation=0;
         std::unique_ptr<NumericRemoteEndpoint> remote;
         std::vector<EndpointIdentity> endpoints;
+        std::vector<EndpointIdentity> refused_endpoints;
+        QString subscription_error;
+        std::uint64_t retry_subscription_at=0;
         domain::NumericProcessingGraph graph;quint64 graph_revision=UINT64_MAX,epoch=0;
-        bool query=false,query_again=false;quint64 query_id=0;std::uint64_t last_query=0,last_connect=0;
+        bool ready=false,query=false,query_again=false;quint64 query_id=0;std::uint64_t last_query=0,last_connect=0;
     };
     NumericEngine& engine;QPointer<AggregatorClient> registry;QObject* owner;QTimer timer,retry_timer;
     std::vector<Declaration> explicit_routes,graph_routes;bool explicit_config=false,shutting_down=false,refreshing=false;
@@ -138,23 +141,34 @@ struct NumericRoutingAdapter::Impl {
         route.unavailable_after_tail=false;
         return true;
     }
-    void unavailable(Route& route) {
-        if(!running() || route.unavailable_after_tail)return;
+    bool queue_unavailable(Route& route) {
+        if(!running() || route.unavailable_after_tail)return false;
         const bool has_frames=route.head || route.incoming.size();
-        if(route.unavailable && !has_frames)return;
+        if(route.unavailable && !has_frames)return false;
         route.unavailable_after_tail=true;
         ++route.pending_markers;
-        if(has_frames || !submit_tail_marker(route))schedule_retry();
+        return true;
+    }
+    void unavailable(Route& route) {
+        if(!queue_unavailable(route))return;
+        if(route.head || route.incoming.size() || !settle_retiring(route.declaration.node,route.local_port) ||
+            !submit_tail_marker(route))schedule_retry();
     }
     void retry_unavailable() {
         if(!running())return;
         for(auto& route:retiring_routes)if(route && submit_tail_marker(*route))route.reset();
     }
     bool peer_current(const Peer& p) const{return p.epoch&&(!p.incarnation||p.incarnation==p.epoch);}
+    static QString remote_contract_error(const Route& route,const Peer& peer) {
+        const auto* port=remote_numeric::find_port(peer.graph,route.source);
+        if(!port)return QStringLiteral("Remote numeric route port is missing");
+        if(!frames::same_contract(frames::describe(port->contract),frames::describe(route.contract)))
+            return QStringLiteral("Remote numeric route contract changed");
+        return {};
+    }
     bool matches(Route& r,const Peer& p,const DeliveredNumericFrame& f){
-        if(!running()||!peer_current(p)||!f.context||f.context->endpoint!=r.source||f.delivery.epoch!=p.epoch||f.delivery.graph_revision!=p.graph_revision)return false;
-        const auto* port=remote_numeric::find_port(p.graph,r.source);
-        return port&&frames::same_contract(frames::describe(port->contract),frames::describe(r.contract));
+        if(r.fenced||!running()||!peer_current(p)||!f.context||f.context->endpoint!=r.source||f.delivery.epoch!=p.epoch||f.delivery.graph_revision!=p.graph_revision)return false;
+        return remote_contract_error(r,p).isEmpty();
     }
     static void remember_delivery(Route& route,const graph_core::frames::Stamp& stamp,std::optional<std::uint64_t> ordinal) {
         route.sequence=stamp.sequence;
@@ -216,9 +230,15 @@ struct NumericRoutingAdapter::Impl {
         return submit_tail_marker(route);
     }
     void schedule_retry() {if(!retry_timer.isActive())retry_timer.start();}
+    auto first_retry_route() {
+        const auto next=routes.upper_bound(retry_after);
+        return next==routes.end()?routes.begin():next;
+    }
     void retry_pending_frames() {
-        if(!running() || routes.empty())return;
-        auto next=routes.upper_bound(retry_after);if(next==routes.end())next=routes.begin();
+        if(!running())return;
+        retry_unavailable();
+        if(routes.empty())return;
+        auto next=first_retry_route();
         retry_after=next->first;
         for(std::size_t offset=0;offset<routes.size();++offset){
             if(!drain_route(*next->second))schedule_retry();
@@ -242,26 +262,38 @@ struct NumericRoutingAdapter::Impl {
     }
     void delivered(const std::shared_ptr<Peer>& p,DeliveredNumericFrame f,std::optional<std::uint64_t> ordinal={},std::optional<std::uint64_t> filled_count={}){
         if(shutting_down)return;
+        // DATA can be dispatched in the same socket pump as a queued State reply.
+        if(f.delivery.epoch!=p->epoch || f.delivery.graph_revision!=p->graph_revision) {
+            const auto snapshot=p->remote->snapshot();
+            if(f.delivery.epoch!=snapshot.epoch || f.delivery.graph_revision!=snapshot.graph_revision)return;
+            peer_snapshot(p,snapshot);
+        }
         for(auto& [id,r]:routes)
-            if(r->peer.lock()==p && f.context && f.context->endpoint==r->source)deliver_route(*r,*p,f,ordinal,filled_count);
+            if(!r->fenced && r->peer.lock()==p && f.context && f.context->endpoint==r->source)deliver_route(*r,*p,f,ordinal,filled_count);
     }
     void peer_unavailable(const std::shared_ptr<Peer>& peer) {
         for(auto& [id,route]:routes)if(route->peer.lock()==peer)unavailable(*route);
     }
+    void reconcile_peer_routes(const Peer& peer) {
+        for(auto& [id,route]:routes) {
+            if(route->peer.lock().get()!=&peer)continue;
+            if(route->head || route->incoming.size()){fence_route_frames(*route);route->incoming_gap=true;}
+            if(!remote_contract_error(*route,peer).isEmpty())unavailable(*route);
+        }
+    }
     void update_peer_graph(Peer& peer,const EngineSnapshot& snapshot) {
         if(snapshot.epoch==peer.epoch && snapshot.graph_revision==peer.graph_revision)return;
-        for(auto& [id,route]:routes)if(route->peer.lock().get()==&peer && (route->head || route->incoming.size())){
-            fence_route_frames(*route);route->incoming_gap=true;
-        }
         domain::NumericProcessingGraph candidate;
         if(snapshot.processing)candidate=*CoreGraphAccess::definition(snapshot.processing);
         peer.graph=std::move(candidate);
         peer.epoch=snapshot.epoch;
         peer.graph_revision=snapshot.graph_revision;
         peer.query_again=true;
+        reconcile_peer_routes(peer);
     }
     void peer_snapshot(const std::shared_ptr<Peer>& peer,const EngineSnapshot& snapshot) {
         if(shutting_down)return;
+        peer->ready=snapshot.capabilities.has_value();
         if(!snapshot.epoch) {
             peer_unavailable(peer);
             peer->epoch=0;
@@ -357,17 +389,15 @@ struct NumericRoutingAdapter::Impl {
         std::uint64_t incarnation=0;
         EndpointIdentity source;
     };
-    bool load_applied_graph(QString* error) {
-        if(state.epoch==epoch && state.graph_revision==revision)return true;
+    void load_applied_graph() {
+        if(state.epoch==epoch && state.graph_revision==revision)return;
         graph=state.processing?*CoreGraphAccess::definition(state.processing):domain::NumericProcessingGraph{};
-        if(error)error->clear();
         epoch=state.epoch;
         revision=state.graph_revision;
-        return true;
     }
     std::shared_ptr<Route> retained_route(const Declaration& declaration,const domain::ProcessingPort& output) {
         const auto previous=routes.find(declaration.node);
-        if(previous!=routes.end() && previous->second->local_port==output.id && previous->second->declaration.adapter==declaration.adapter
+        if(previous!=routes.end() && !previous->second->fenced && previous->second->local_port==output.id && previous->second->declaration.adapter==declaration.adapter
             && frames::same_contract(frames::describe(previous->second->contract),frames::describe(output.contract)))return previous->second;
         auto route=std::make_shared<Route>();
         route->declaration=declaration;
@@ -376,9 +406,9 @@ struct NumericRoutingAdapter::Impl {
         route->contract=output.contract;
         return route;
     }
-    RouteMap collect_routes() {
+    RouteMap collect_routes(const std::vector<Declaration>& declarations) {
         std::map<int,std::shared_ptr<Route>> next;
-        for(const auto& d:explicit_config?explicit_routes:graph_routes){
+        for(const auto& d:declarations){
             const auto node=std::find_if(graph.nodes.begin(),graph.nodes.end(),[&](const auto& n){return n.id==d.node;});
             if(node==graph.nodes.end()||node->kind!="NetworkInput"||!node->enabled)continue;
             const auto outputs=domain::data_outputs(*node);
@@ -395,17 +425,26 @@ struct NumericRoutingAdapter::Impl {
         for(const auto& [id,route]:routes)if(replaces_route(next,id,route) && (!route->unavailable || route->pending_markers))++count;
         return count;
     }
+    void fence_route(Route& route) {
+        if(route.fenced)return;
+        route.fenced=true;
+        fence_route_frames(route);
+        queue_unavailable(route);
+        route.peer.reset();
+    }
     void retire_route(const std::shared_ptr<Route>& route) {
-        fence_route_frames(*route);
-        unavailable(*route);
+        fence_route(*route);
         if(route->pending_markers)*std::find(retiring_routes.begin(),retiring_routes.end(),nullptr)=route;
     }
-    bool install_routes(RouteMap next) {
+    bool install_routes(RouteMap&& next) {
         const auto free=std::count(retiring_routes.begin(),retiring_routes.end(),nullptr);
-        marker_capacity_full=required_retirements(next)>std::size_t(free);
-        if(marker_capacity_full){warning="Unavailable marker capacity exhausted";return false;}
+        if(required_retirements(next)>std::size_t(free))return false;
         for(const auto& [id,route]:routes)if(replaces_route(next,id,route))retire_route(route);
         routes=std::move(next);return true;
+    }
+    void fence_replaced_routes(const RouteMap& desired) {
+        for(const auto& [id,route]:routes)
+            if(replaces_route(desired,id,route))fence_route(*route);
     }
     static QString route_peer_key(const ResolvedRoute& resolved) {
         return QString::fromLatin1(QJsonDocument(QJsonArray{resolved.host,int(resolved.port),resolved.device,
@@ -447,6 +486,7 @@ struct NumericRoutingAdapter::Impl {
     Subscriptions desired_subscriptions() {
         Subscriptions desired;
         for(auto& [id,route]:routes) {
+            if(route->fenced)continue;
             ResolvedRoute resolved;
             const auto peer=resolve_route_peer(*route,resolved);
             if(!peer)continue;
@@ -464,26 +504,33 @@ struct NumericRoutingAdapter::Impl {
         }
         return false;
     }
-    void reject_history_subscriptions(const std::shared_ptr<Peer>& peer) {
-        for(auto& [id,route]:routes) {
-            if(route->peer.lock()!=peer)continue;
-            route->error="Too many History route endpoints";
-            unavailable(*route);
-            route->peer.reset();
-        }
+    static void settle_subscription(Peer& peer) {
+        peer.refused_endpoints.clear();
+        peer.subscription_error.clear();
+        peer.retry_subscription_at=0;
     }
-    bool subscribe_peer(const std::shared_ptr<Peer>& peer,const std::vector<EndpointIdentity>& wanted) {
-        if(peer->endpoints==wanted)return true;
+    QString subscription_refusal(const std::shared_ptr<Peer>& peer,const std::vector<EndpointIdentity>& wanted) const {
+        if(wanted.size()>remote_numeric::MaxBindings)return QStringLiteral("Too many remote numeric ports");
         const auto histories=std::count_if(wanted.begin(),wanted.end(),
             [&](const auto& endpoint){return history_endpoint(peer,endpoint);});
-        if(std::size_t(histories)>MaxHistoryEndpointsPerPeer) {
-            reject_history_subscriptions(peer);
-            return false;
+        if(std::size_t(histories)>MaxHistoryEndpointsPerPeer)return QStringLiteral("Too many History route endpoints");
+        return {};
+    }
+    void subscribe_peer(const std::shared_ptr<Peer>& peer,const std::vector<EndpointIdentity>& wanted) {
+        if(peer->endpoints==wanted){settle_subscription(*peer);return;}
+        const auto now=remote_numeric::Clock{}.now_ms();
+        if(peer->refused_endpoints==wanted && now<peer->retry_subscription_at)return;
+        auto error=subscription_refusal(peer,wanted);
+        const auto retry_at=error.isEmpty()?now+500:UINT64_MAX;
+        if(!error.isEmpty() || !peer->remote->subscribe_numeric_frames(wanted,&error)) {
+            peer->refused_endpoints=wanted;
+            peer->subscription_error=std::move(error);
+            peer->retry_subscription_at=retry_at;
+            return;
         }
+        settle_subscription(*peer);
         peer->endpoints=wanted;
-        peer->remote->subscribe_numeric_frames(peer->endpoints);
         peer->query_again=true;
-        return true;
     }
     void query_peer(const std::shared_ptr<Peer>& peer,std::uint64_t now) {
         if(running() && peer_current(*peer) && peer->query_again && !peer->query && now-peer->last_query>=50) {
@@ -513,40 +560,67 @@ struct NumericRoutingAdapter::Impl {
             const auto peer=it->second;
             const auto wanted=desired.find(it->first);
             if(wanted==desired.end()){it=peers.erase(it);continue;}
-            if(subscribe_peer(peer,wanted->second))poll_peer(peer);
+            subscribe_peer(peer,wanted->second);
+            poll_peer(peer);
             ++it;
+        }
+    }
+    QString route_remote_error(const Route& route,const Peer& peer) const {
+        if(!peer_current(peer)) {
+            const auto warning=peer.remote->network_warning();
+            return warning.isEmpty()?QStringLiteral("Remote numeric connection is pending"):warning;
+        }
+        if(!peer.subscription_error.isEmpty() && std::find(peer.endpoints.begin(),peer.endpoints.end(),route.source)==peer.endpoints.end())
+            return peer.subscription_error;
+        if(!peer.ready)return peer.remote->network_warning();
+        return remote_contract_error(route,peer);
+    }
+    static QString route_warning(const Route& route) {
+        return route.remote_error.isEmpty()?route.error:route.remote_error;
+    }
+    void update_route_statuses() {
+        for(auto& [id,route]:routes) {
+            const auto peer=route->peer.lock();
+            route->remote_error=peer?route_remote_error(*route,*peer):QString{};
         }
     }
     bool collect_warning(QString* error) {
         warning.clear();
-        for(const auto& [id,route]:routes)if(!route->error.isEmpty()){warning=route->error;break;}
+        if(marker_capacity_full)warning=marker_capacity_error();
+        else for(const auto& [id,route]:routes)if(const auto error=route_warning(*route);!error.isEmpty()){warning=error;break;}
         if(error)*error=warning;
         return warning.isEmpty();
+    }
+    static QString marker_capacity_error() {return QStringLiteral("Unavailable marker capacity exhausted");}
+    void service_installed_routes() {
+        refresh_peers(desired_subscriptions());
+        retry_pending_frames();
+        update_route_statuses();
     }
     bool refresh(QString* error) {
         if(refreshing || shutting_down)return false;
         refreshing=true;
         struct Reset {bool& flag;~Reset(){flag=false;}} reset{refreshing};
         state=engine.snapshot();
-        if(!load_applied_graph(error))return false;
-        retry_unavailable();if(!install_routes(collect_routes()))return false;
-        const auto desired=desired_subscriptions();
-        refresh_peers(desired);
-        retry_pending_frames();
+        load_applied_graph();
+        retry_unavailable();
+        auto desired=collect_routes(explicit_config?explicit_routes:graph_routes);
+        marker_capacity_full=!install_routes(std::move(desired));
+        if(marker_capacity_full)fence_replaced_routes(desired);
+        service_installed_routes();
         return collect_warning(error);
     }
     bool install_explicit_routes(bool supplied,std::vector<Declaration> next,QString* error) {
-        const auto previous=explicit_routes;
-        const bool explicit_before=explicit_config;
-        explicit_config=supplied;
-        explicit_routes=std::move(next);
         refresh(nullptr);
-        if(marker_capacity_full){
-            explicit_routes=previous;
-            explicit_config=explicit_before;
-            if(error)*error=warning;
+        if(!install_routes(collect_routes(supplied?next:graph_routes))){
+            if(error)*error=marker_capacity_error();
             return false;
         }
+        explicit_config=supplied;
+        explicit_routes=std::move(next);
+        marker_capacity_full=false;
+        service_installed_routes();
+        collect_warning(nullptr);
         if(error)error->clear();
         return true;
     }
@@ -594,12 +668,20 @@ bool graph_declarations(const QJsonObject& graph,std::vector<Declaration>& decla
 }
 }
 bool NumericRoutingAdapter::validate_graph_routes(const QJsonObject& graph,QString* error) const{std::vector<Declaration> next;return graph_declarations(graph,next,error);}
-bool NumericRoutingAdapter::configure_graph_routes(const QJsonObject& graph,QString* error){std::vector<Declaration> next;if(!graph_declarations(graph,next,error))return false;impl_->graph_routes=std::move(next);impl_->refresh(nullptr);return true;}
+bool NumericRoutingAdapter::configure_graph_routes(const QJsonObject& graph,QString* error){
+    std::vector<Declaration> next;
+    if(!graph_declarations(graph,next,error))return false;
+    impl_->graph_routes=std::move(next);
+    impl_->refresh(error);
+    return !impl_->marker_capacity_full;
+}
 bool NumericRoutingAdapter::refresh(QString* error){return impl_->refresh(error);}
+QString NumericRoutingAdapter::warning() const{return impl_->warning;}
 QJsonObject NumericRoutingAdapter::diagnostics() const{
-    QJsonArray rows;for(const auto& [id,r]:impl_->routes)rows.append(QJsonObject{{"node_id",id},{"local_port",int(r->local_port)},{"available",!r->unavailable},{"accepted",QString::number(r->accepted)},
+    QJsonArray rows;for(const auto& [id,r]:impl_->routes)rows.append(QJsonObject{{"node_id",id},{"local_port",int(r->local_port)},{"available",!r->fenced && !r->unavailable},{"accepted",QString::number(r->accepted)},
         {"rejected",QString::number(r->rejected)},{"queued",int(r->incoming.size()+std::size_t(bool(r->head)))},
-        {"pending_unavailable",r->pending_markers!=0},{"history_ordinal",QString::number(r->ordinal)},{"error",r->error}});
-    return {{"routes",rows},{"peer_count",int(impl_->peers.size())},{"error",impl_->warning}};
+        {"fenced",r->fenced},{"pending_unavailable",r->pending_markers!=0},{"history_ordinal",QString::number(r->ordinal)},{"error",Impl::route_warning(*r)}});
+    return {{"routes",rows},{"peer_count",int(impl_->peers.size())},{"error",warning()},
+        {"graph_revision",QString::number(impl_->revision)},{"installation_pending",impl_->marker_capacity_full}};
 }
 }

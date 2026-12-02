@@ -3,18 +3,23 @@
 #include <core_app/config_manager.h>
 #include <desktop/numeric_project_document.h>
 #include <barelief/charts/line.h>
+#include <barelief/quick/scene_host.h>
 #include <barelief/ui_text.h>
+#include <QAction>
 #include <QFile>
+#include <QMenu>
 #include <QPointer>
+#include <QSplitter>
 #include <QStatusBar>
 #include <QProcess>
 #include <DockAreaWidget.h>
 #include <FloatingDockContainer.h>
+#include <AutoHideDockContainer.h>
+#include <algorithm>
 #include <cstdio>
 static QString save_preset(gui_fixture::App& app,const QString& name){gui_fixture::phase_trace::Scope trace("workspace.save_preset");std::fprintf(stderr,"WORKSPACE_PRESET name=%s\n",qPrintable(name));std::fflush(stderr);gui_fixture::check(app.editor->save_preset(name),"actual preset Save");return app.application->_ctx.file_configs.ui.pipeline_presets.last().toObject().value("id").toString();}
 static QList<WorkspaceDock*> dynamic_docks(MainWindow* window){QList<WorkspaceDock*> result;for(const auto docks=window->workspaceDocks();auto* dock:docks)if(dock->objectName().startsWith("nodeView_"))result.append(dock);return result;}
 static QRect area_rect(MainWindow* window,WorkspaceDock* dock){auto* area=dock->dockAreaWidget();gui_fixture::check(area,"dock area missing");return {area->mapTo(window,QPoint()),area->size()};}
-static QStringList open_tabs(WorkspaceDock* dock){QStringList names;for(const auto peers=dock->dockAreaWidget()->dockWidgets();auto* peer:peers)if(!peer->isClosed())names.append(peer->objectName());names.sort();return names;}
 static GraphPanel* fixed_plot(gui_fixture::App& app,const char* id){
     auto* dock=app.dock(QString::fromLatin1(id)+"Dock");
     auto* panel=dock?qobject_cast<GraphPanel*>(dock->widget()):nullptr;
@@ -58,16 +63,6 @@ static void check_malformed_fixed_restore(gui_fixture::App& app){
     gui_fixture::check(fixed_plot(app,"mel")->audio_scales() && views["fft"].toObject().value("unknown_extension").toInt()==17 &&
         views["fft"].toObject().value("plot_modes").toArray().at(0)=="line", "fixed descriptor restore lost Mel audio, mode fallback, or unknown field");
 }
-struct Topology {QStringList tabs;QString active;double leftShare;QRect floating;};
-static Topology topology(MainWindow* window,WorkspaceDock* first,WorkspaceDock* neighbor,WorkspaceDock* external){
-    using namespace gui_fixture;check(first->dockAreaWidget()!=neighbor->dockAreaWidget(),"split areas merged");
-    const auto left=area_rect(window,first),right=area_rect(window,neighbor);
-    check(left.right()<right.left() && left.height()>0 && right.height()>0,"A split order is not left/right");
-    check(external->isFloating() && !external->sharesHost(first),"A external host is not independent");
-    auto* active=first->dockAreaWidget()->currentDockWidget();check(active,"active tab missing");
-    return {open_tabs(first),active->objectName(),double(left.width())/(left.width()+right.width()),external->floatingDockContainer()->frameGeometry()};
-}
-static bool close_rect(const QRect& a,const QRect& b,int tolerance=12){return std::abs(a.x()-b.x())<=tolerance && std::abs(a.y()-b.y())<=tolerance && std::abs(a.width()-b.width())<=tolerance && std::abs(a.height()-b.height())<=tolerance;}
 static void refresh_live_descriptor(gui_fixture::App& app,WorkspaceDock* dock,GraphPanel* original,const QString& key) {
     using namespace gui_fixture;
     auto& ui=app.application->_ctx.file_configs.ui;
@@ -79,7 +74,7 @@ static void refresh_live_descriptor(gui_fixture::App& app,WorkspaceDock* dock,Gr
     // Exercise the existing presentation subscription with the authoritative
     // graph; an identical processing Apply intentionally publishes no graph change.
     const QPointer<GraphPanel> panel=original;
-    emit app.presenter().active_graph_changed(app.presenter().active_graph_document());
+    emit app.presenter().active_graph_changed();
     const bool refreshed=wait([&]{
         if(!panel || dock->widget()!=panel)return false;
         const auto* chart=panel->active_chart();
@@ -123,6 +118,81 @@ using namespace gui_fixture;auto& ui=app.application->_ctx.file_configs.ui;
         refresh_live_descriptor(app,liveDock,livePanel,firstKey);
 }
 
+static constexpr int first_pending_preset_node=20000;
+static constexpr int last_pending_preset_node=first_pending_preset_node+135;
+static QJsonObject large_preset_for_save(gui_fixture::App& app,const QJsonObject& camera) {
+    application::editor_graph::NumericProcessingGraph graph;
+    gui_fixture::check(app.editor->numeric_draft(graph,nullptr,false),"large preset draft fixture");
+    gui_fixture::check(std::none_of(graph.nodes.begin(),graph.nodes.end(),[](const auto& node){
+        return node.id>=first_pending_preset_node && node.id<=last_pending_preset_node;
+    }),"large preset fixture node IDs overlap existing draft nodes");
+    for(int id=first_pending_preset_node;id<=last_pending_preset_node;++id) {
+        auto value=numeric_editor::default_node("Number");
+        value.id=id;
+        graph.nodes.push_back(value);
+    }
+    NumericEditorGraphModel model(app.application->_ctx.data_flow_graph->dataModelRegistry());
+    QString error;
+    const bool admitted=model.set_numeric_graph(graph,&error);
+    gui_fixture::check(admitted,qPrintable(QStringLiteral("admit large preset fixture: ")+error));
+    model.setNodeData(last_pending_preset_node,QtNodes::NodeRole::Position,QPointF(17000.25,-235.5));
+    return {{"id","capture-pending"},{"name","Capture pending"},{"version",1},{"graph",model.save()},{"view",camera}};
+}
+static void save_as_during_preset_rebuild(gui_fixture::App& app,quint64 revision) {
+    using namespace gui_fixture;
+    const QJsonObject camera{{"version",1},{"scale",0.78125},{"center_x",16500.375},{"center_y",-132.25}};
+    auto& ui=app.application->_ctx.file_configs.ui;
+    ui.pipeline_presets.append(large_preset_for_save(app,camera));
+    auto* view=app.editor->findChild<QtNodes::GraphicsView*>();
+    auto* scene=app.editor->findChild<QtNodes::DataFlowGraphicsScene*>();
+    check(view && scene && app.editor->load_preset("capture-pending"),"load saved graph before Save As");
+    check(!view->isEnabled() && !scene->nodeGraphicsObject(last_pending_preset_node),"Save As fixture canvas already complete");
+    const auto target=app.directory.filePath("capture-pending.json");
+    emit app.window->save_configuration_as_requested(target);
+    desktop::NumericProjectDocument saved;
+    desktop::NumericDraftPresentation presentation;
+    application::editor_graph::NumericProcessingGraph graph;
+    check(desktop::load_numeric_project(target,saved,graph) && desktop::read_numeric_presentation(saved,presentation),
+        "read Save As snapshot of pending canvas");
+    const auto point=presentation.positions.value(QString::number(last_pending_preset_node)).toObject();
+    check(point.value("x").toDouble()==17000.25 && point.value("y").toDouble()==-235.5 &&
+        presentation.editor_view==camera,"Save As mixed a new graph with the previous camera");
+    const auto running=app.presenter().client().snapshot();
+    check(running.graph_revision==revision && running.statuses.value("analyzer").state==pipeline::State::Running,
+        "Pending canvas or Save As interrupted the running graph");
+    check(wait([&]{return view->isEnabled();}),"Saved canvas did not finish");
+}
+
+static double settings_split_ratio(const QSplitter& splitter) {
+    const auto sizes=splitter.sizes();
+    const auto total=sizes.value(0)+sizes.value(1);
+    return total>0?double(sizes.value(1))/total:0.;
+}
+static void verify_tab_settings(WorkspaceDock& first,WorkspaceDock& other) {
+    using namespace gui_fixture;
+    const auto* panel=qobject_cast<GraphPanel*>(first.widget());
+    auto* sidebar=panel?panel->findChild<QWidget*>("numericGraphSettings"):nullptr;
+    auto* split=sidebar?qobject_cast<QSplitter*>(sidebar->parentWidget()):nullptr;
+    check(split && first.dockAreaWidget()==other.dockAreaWidget(),"Restored settings need a real dock tab group and splitter");
+    const auto scene=[sidebar]{return sidebar->findChild<ui::quick::SceneHost*>();};
+    other.raise();
+    QCoreApplication::processEvents();
+    check(!first.widget()->isVisible() && !scene(),"Restoring an inactive graph tab must leave its settings unallocated");
+    first.raise();
+    split->refresh();
+    const auto before=settings_split_ratio(*split);
+    const auto divider=split->saveState();
+    check(wait([&]{return scene() && scene()->status()==QQuickWidget::Ready;}),"Selecting the graph must load the saved settings");
+    auto* original=scene();
+    const auto after=settings_split_ratio(*split);
+    check(panel->preferences().value("side_ratio").toDouble()==.3,"Restored graph must retain its saved divider preference");
+    if(qAbs(after-before)>=.02 || !before)qWarning()<<"Settings divider ratio before/after first load"<<before<<after<<split->sizes();
+    check(before>0. && qAbs(after-before)<.02,"First settings load must keep the restored divider");
+    check(split->saveState()==divider,"First settings load must retain the requested sizes through future resizes");
+    other.raise();first.raise();QCoreApplication::processEvents();
+    check(scene()==original && original->status()==QQuickWidget::Ready,"Switching tabs must reuse the initialized settings scene");
+}
+
 static void preset_matrix_restore(gui_fixture::App& app,const QString& zero,const QString& one,const QString& several,const QJsonObject& severalPresentation,const QString& firstName,const QString& externalName,const QString& neighborName,const QString& inactiveName,quint64 revision,const QString& theme,const QString& language) {
     gui_fixture::phase_trace::Scope trace("workspace.preset_restore");
 using namespace gui_fixture;auto& ui=app.application->_ctx.file_configs.ui;
@@ -143,36 +213,28 @@ using namespace gui_fixture;auto& ui=app.application->_ctx.file_configs.ui;
         check(chart->x_range().first==100 && chart->x_range().second==500 && chart->reverse_x(),"preset manual axis restoration");
         check(app.editor->load_preset(several),"load multiple");
         auto* external=app.window->workspaceDock(externalName);auto* neighbor=app.window->workspaceDock(neighborName);auto* inactive=app.window->workspaceDock(inactiveName);
-        check(external&&external->isFloating()&&!external->isClosed()&&neighbor&&!neighbor->isClosed()&&inactive&&!inactive->isClosed(),"multiple preset lost host/open state");
+        check(external&&!external->isFloating()&&!external->isClosed()&&neighbor&&!neighbor->isClosed()&&inactive&&!inactive->isClosed(),"multiple preset lost dock/open state");
+        auto* tab=app.window->workspaceDock(firstName);check(tab && !tab->isClosed(),"Saved graph tab missing");
+        verify_tab_settings(*tab,*neighbor);
         check(ui.graph_rendering==severalPresentation["graph_rendering"].toObject(),"preset rendering inherited prior display");
         check(ui.theme==theme&&ui.language==language,"preset rewrote global preferences");
         check(app.presenter().client().snapshot().graph_revision==revision&&app.presenter().client().snapshot().statuses.value("analyzer").state==pipeline::State::Running,"preset changed continuous working graph");
 }
 
-static void restore_split_topologies(gui_fixture::App& app,const QString& several,const QJsonObject& severalPresentation,const QString& firstName,const QString& neighborName,const QString& inactiveName,const QString& externalName,const Topology& aTopology,const QString& otherLayout,const QRect& bGeometry) {
-    gui_fixture::phase_trace::Scope trace("workspace.topology_restore");
-using namespace gui_fixture;auto& ui=app.application->_ctx.file_configs.ui;
-        const bool loadedA=app.editor->load_preset(several);
-        if(!loadedA){
-            QJsonObject validated;const auto result=desktop::decode_numeric_preset_presentation(QJsonDocument(severalPresentation).toJson(QJsonDocument::Compact),validated);
-            domain::NumericProcessingGraph restoredGraph;desktop::NumericDocumentResult graphResult;
-            for(const auto presets=ui.pipeline_presets;const auto& preset:presets)if(preset.toObject().value("id").toString()==several)
-                graphResult=desktop::decode_numeric_editor_graph(QJsonDocument(preset.toObject().value("graph").toObject()).toJson(QJsonDocument::Compact),restoredGraph);
-            std::fprintf(stderr,"Workspace preset refusal: pending=%d presentationValid=%d presentationError=%s graphValid=%d graphError=%s status=%s\n",app.presenter().graph_request_pending(),bool(result),qPrintable(result.error),bool(graphResult),qPrintable(graphResult.error),qPrintable(app.window->statusBar()->currentMessage()));
-            if(!result)std::fprintf(stderr,"Workspace rejected presentation: %s\n",QJsonDocument(severalPresentation).toJson(QJsonDocument::Compact).constData());
-        }
-        check(loadedA,"A to B to A topology restore");
-        auto* first=app.window->workspaceDock(firstName);auto* neighbor=app.window->workspaceDock(neighborName);auto* inactive=app.window->workspaceDock(inactiveName);auto* external=app.window->workspaceDock(externalName);
-        const bool restoredA=wait([&]{return first && neighbor && inactive && external && first->dockAreaWidget()==inactive->dockAreaWidget() && first->dockAreaWidget()->currentDockWidget()==first && area_rect(app.window,first).right()<area_rect(app.window,neighbor).left();});
-        if(!restoredA && first && neighbor && inactive)qWarning()<<"A restore diagnostic"<<first->objectName()<<"tabs"<<open_tabs(first)<<"active"<<first->dockAreaWidget()->currentDockWidget()->objectName()<<"same group"<<(first->dockAreaWidget()==inactive->dockAreaWidget())<<"left"<<area_rect(app.window,first)<<"right"<<area_rect(app.window,neighbor);
-        check(restoredA,"restored A tab membership/selection/split order");
-        const auto restoredTopology=topology(app.window,first,neighbor,external);
-        check(restoredTopology.tabs==aTopology.tabs && restoredTopology.active==aTopology.active && std::abs(restoredTopology.leftShare-aTopology.leftShare)<.08 && close_rect(restoredTopology.floating,aTopology.floating),"restored A tab set/split proportion/float geometry");
-        check(app.editor->load_preset(otherLayout),"load distinct B saved topology");
-        first=app.window->workspaceDock(firstName);neighbor=app.window->workspaceDock(neighborName);inactive=app.window->workspaceDock(inactiveName);external=app.window->workspaceDock(externalName);
-        check(wait([&]{return first->dockAreaWidget()->currentDockWidget()==inactive && area_rect(app.window,first).bottom()<area_rect(app.window,neighbor).top();}) && close_rect(external->floatingDockContainer()->frameGeometry(),bGeometry),"B saved topology restoration");
+static void verify_preset_docks(gui_fixture::App& app,const QString& preset,const QStringList& graphs) {
+    using namespace gui_fixture;
+    check(app.editor->load_preset(preset),"Load preset with saved rearranged docks");
+    auto* flow=app.dock("dataFlowDock");
+    auto* first=app.window->workspaceDock(graphs.first());
+    check(flow && !flow->isFloating() && !flow->isClosed() && first,"Preset requires Data Flow and a graph in the main window");
+    for(const auto& name:graphs) {
+        auto* dock=app.window->workspaceDock(name);
+        check(dock && !dock->isFloating() && !dock->isClosed() && dock->sharesHost(flow),"Saved graphs must reopen in the main window");
+        check(dock->dockAreaWidget()==first->dockAreaWidget(),"Preset graphs belong to one tab group");
+    }
+    check(wait([&]{return area_rect(app.window,first).bottom()<area_rect(app.window,flow).top();}),
+          "The graph tabs must sit above Data Flow");
 }
-
 static WorkspaceDock* configured_fft_view(gui_fixture::App& app) {
 using namespace gui_fixture;auto& ui=app.application->_ctx.file_configs.ui;
         auto* first=app.open(10,2,0);const auto firstName=first->objectName();const auto firstKey=firstName.mid(QStringLiteral("nodeView_").size());
@@ -213,17 +275,58 @@ static QByteArray initial_session(){
         auto* external=app.open(10,0,0);auto* neighbor=app.open(11,2,0);auto* inactive=app.open(10,1,0);
         const auto externalName=external->objectName();const auto neighborName=neighbor->objectName();const auto inactiveName=inactive->objectName();
         initial_horizontal_layout(app,first,inactive,neighbor,external);
-        const auto aTopology=topology(app.window,first,neighbor,external);
         const auto several=save_preset(app,"multiple internal external");
         const auto severalPresentation=ui.pipeline_presets.last().toObject().value("presentation").toObject();
         check(severalPresentation["workspace"].toObject().value("visibility").toObject()[inactiveName].toBool(),"inactive tab saved as closed");
         initial_vertical_layout(app,first,inactive,neighbor,external);
-        const auto bGeometry=external->floatingDockContainer()->frameGeometry();check(!close_rect(aTopology.floating,bGeometry),"B floating geometry is not distinct");
         const auto otherLayout=save_preset(app,"vertical split with other active tab");
-        restore_split_topologies(app,several,severalPresentation,firstName,neighborName,inactiveName,externalName,aTopology,otherLayout,bGeometry);
+        const QStringList graphs{firstName,neighborName,inactiveName,externalName};
+        auto* flow=app.dock("dataFlowDock");
+        flow->setFloating(true);
+        check(flow->isFloating(),"Detached Data Flow precondition");
+        verify_preset_docks(app,several,graphs);
+        const QPointer<ads::CDockAreaWidget> flowArea=flow->dockAreaWidget();
+        verify_preset_docks(app,otherLayout,graphs);
+        check(flowArea && flow->dockAreaWidget()==flowArea,"Switching preset must reuse an already correctly placed Data Flow area");
         preset_matrix_restore(app,zero,one,several,severalPresentation,firstName,externalName,neighborName,inactiveName,revision,theme,language);
         workspace_persistence(app,several,severalPresentation,revision,firstName,firstKey);
-        QFile retained(QString::fromLocal8Bit(app.path));check(retained.open(QIODevice::ReadOnly),"restart source read");return retained.readAll();
+        QFile retained(QString::fromLocal8Bit(app.path));check(retained.open(QIODevice::ReadOnly),"restart source read");const auto bytes=retained.readAll();retained.close();
+        save_as_during_preset_rebuild(app,revision);
+        return bytes;
+}
+static void place_floating_data_flow_in_main(gui_fixture::App& app,int command) {
+    using namespace gui_fixture;
+    auto* flow=app.dock("dataFlowDock");
+    auto* placement=flow->findChild<QAction*>("graphPlacement");
+    check(placement && placement->menu(),"Data Flow placement menu missing");
+    const auto actions=placement->menu()->actions();
+    check(actions.size()>command,"Data Flow placement action missing");
+    actions[0]->trigger();
+    auto* area=flow->dockAreaWidget();
+    check(flow->isFloating() && area && area->dockWidgets().size()==1,
+        "Data Flow must be the sole dock in its floating area");
+    actions[command]->trigger();
+    check(flow->dockContainer()==app.window->workspace() && !flow->isFloating() &&
+          !flow->isClosed() && app.window->data_flow_editor()==app.editor,
+        "Placement did not move the existing Data Flow editor into the main workspace");
+}
+static void check_floating_data_flow_placement(gui_fixture::App& app) {
+    using namespace gui_fixture;
+    auto* flow=app.dock("dataFlowDock");
+    auto* neighbor=app.dock("fftDock");
+    for(const auto command:{1,2,3})place_floating_data_flow_in_main(app,command);
+
+    neighbor->toggleView(true);
+    check(neighbor->dockContainer()==app.window->workspace() && !neighbor->isClosed(),"Main FFT neighbor missing");
+    for(const auto command:{2,3}) {
+        place_floating_data_flow_in_main(app,command);
+        check(wait([&]{
+            const auto target=area_rect(app.window,flow);
+            const auto anchor=area_rect(app.window,neighbor);
+            return command==2?anchor.right()<target.left():anchor.bottom()<target.top();
+        }),command==2?"Data Flow was not placed to the right of the main graph":"Data Flow was not placed below the main graph");
+    }
+    neighbor->toggleView(false);
 }
 static QByteArray closed_view_session(){
     using namespace gui_fixture;
@@ -239,6 +342,7 @@ static QByteArray closed_view_session(){
     check(wait([&]{return ui.workspace.value("ads_state").toString()!=beforeMove;},3500),
         "moving and resizing a floating spectrogram did not schedule workspace persistence");
     for(const auto docks=app.window->workspaceDocks();auto* dock:docks)if(dock!=app.dock("dataFlowDock"))dock->toggleView(false);
+    check_floating_data_flow_placement(app);
     auto* save=app.window->findChild<QAction*>("saveSettings");
     check(save,"workspace save action");save->trigger();
     QFile file(QString::fromLocal8Bit(app.path));check(file.open(QIODevice::ReadOnly),"saved closed workspace source");
@@ -276,8 +380,10 @@ static int restart_workspace(const QString& path) {
     gui_fixture::phase_trace::Scope trace("workspace.--restart");
         QFile file(path);gui_fixture::check(file.open(QIODevice::ReadOnly),"read restart handoff");const auto stored=file.readAll();file.close();
         gui_fixture::App restarted(numeric_default_graph(),{},stored);restarted.apply();
+        gui_fixture::check(gui_fixture::wait([&]{return !restarted.presenter().graph_request_pending();}),
+            "restart Apply must be acknowledged before switching presets");
         int external=0;for(const auto docks=dynamic_docks(restarted.window);auto* dock:docks)if(!dock->isClosed()&&dock->isFloating())++external;
-        gui_fixture::check(external==1,"process restart lost floating representation");
+        gui_fixture::check(external==0,"process restart reopened an old floating view from the preset");
         const auto& presets=restarted.application->_ctx.file_configs.ui.pipeline_presets;
         gui_fixture::check(presets.size()==4,"restart lost preset source");
         gui_fixture::check(restarted.editor->load_preset(presets[1].toObject().value("id").toString()),"restart preset switch");
@@ -296,9 +402,76 @@ static void execute_workspace_phase(const QString& path,const char* phase) {
                 trace.mark("waitForFinished END");report_workspace_child(process,phase,"finished");
                 gui_fixture::check(process.exitStatus()==QProcess::NormalExit && process.exitCode()==0,"isolated workspace phase failed");
 }
+static void check_tab_exposure(WorkspaceDock* dock,WorkspaceDock* anchor) {
+    using namespace gui_fixture;
+    anchor->toggleView(true);
+    dock->raise();
+    check(wait([&]{return dock->property("renderExposed").toBool();}),"selected graph must be exposed");
+    anchor->raise();
+    check(wait([&]{return anchor->property("renderExposed").toBool() &&
+        !dock->property("renderExposed").toBool();}),"inactive tab must stop rendering");
+    check(!dock->isClosed(),"tab switch changed logical open state");
+    dock->raise();
+    anchor->raise();
+    dock->raise();
+    check(wait([&]{return dock->property("renderExposed").toBool() &&
+        !anchor->property("renderExposed").toBool();}),"one event turn must settle on the final tab");
+}
+static void check_floating_exposure(WorkspaceDock* dock) {
+    using namespace gui_fixture;
+    auto* host=dock->floatingDockContainer();
+    check(host && dock->isFloating(),"manual floating must remain available");
+    const auto exposed=[&]{return dock->property("renderExposed").toBool();};
+    check(wait(exposed),"floating graph must render");
+    host->showMinimized();
+    check(wait([&]{return !exposed();}) && !dock->isClosed(),"minimized graph must pause without closing");
+    host->showNormal();
+    check(wait(exposed),"restored floating graph must render");
+}
+static void check_auto_hide_exposure(WorkspaceDock* dock) {
+    using namespace gui_fixture;
+    dock->setAutoHide(true,ads::SideBarRight);
+    auto* drawer=dock->autoHideDockContainer();
+    check(drawer,"pin graph to workspace sidebar");
+    const auto exposed=[&]{return dock->property("renderExposed").toBool();};
+    check(wait([&]{return !exposed();}) && !dock->isClosed(),"collapsed drawer must pause without closing");
+    drawer->collapseView(false);
+    check(wait(exposed),"open drawer must render");
+    drawer->collapseView(true);
+    check(wait([&]{return !exposed();}),"auto-hide collapse must pause rendering");
+}
+static int startup_graph_tabs(){
+    using namespace gui_fixture;
+    auto graph=numeric_compact_spectrogram_graph();
+    const auto id=QString::fromStdString(graph.graph_id);
+    const QJsonArray identity{"local",id,8};
+    const auto key=QString::fromLatin1(QJsonDocument(identity).toJson(QJsonDocument::Compact).toHex());
+    const QJsonObject preferences{{"device","local"},{"graph",id},{"node",8},{"kind","CompactSpectrogramView"},{"open",true}};
+    App app(std::move(graph),{{"show_data_flow",true},{"show_spectrogram",true},{"graph_views",QJsonObject{{key,preferences}}}});
+    auto* dock=app.node_dock(8);
+    auto* flow=app.dock("dataFlowDock");
+    auto* anchor=app.dock("spectrogramDock");
+    const auto in_tabs=[&]{
+        return dock->sharesHost(flow) && !dock->isFloating() && !dock->isClosed()
+            && dock->dockAreaWidget()==anchor->dockAreaWidget() && dock->dockAreaWidget()!=flow->dockAreaWidget();
+    };
+    check(in_tabs(),"Startup without ADS state must open the requested graph as a tab");
+    check(area_rect(app.window,dock).bottom()<area_rect(app.window,flow).top(),"Graph tabs must be above Data Flow");
+    check_tab_exposure(dock,anchor);
+    dock->setFloating(true);
+    check_floating_exposure(dock);
+    auto* reset=app.window->findChild<QAction*>("resetWorkspace");
+    check(reset,"Reset layout action is available");
+    reset->trigger();
+    check(in_tabs(),"Reset layout must return the open graph to a tab");
+    check_tab_exposure(dock,anchor);
+    check_auto_hide_exposure(dock);
+    return 0;
+}
 int main(int argc,char** argv){
     gui_fixture::phase_trace::Session diagnostic_session;
     try {
+        if(argc==2 && QString::fromLocal8Bit(argv[1])=="--startup-tabs")return startup_graph_tabs();
         if(run_closed_workspace_phase(argc,argv) || run_initial_workspace_phase(argc,argv))return 0;
         if(argc!=3 || QString::fromLocal8Bit(argv[1])!="--restart"){
             const auto selection=argc==2?QString::fromLocal8Bit(argv[1]):QString{};

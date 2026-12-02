@@ -1,25 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "loudness_operations.h"
 #include "frame_operation_io.h"
-#include <bit>
 #include <algorithm>
 #include <cmath>
 namespace rhythm_graph_adapters::detail {
 using namespace signal_contracts;using namespace dataflow_runtime;
 namespace {
-Status validate_loudness_proof(const NumericOperationInput& input) noexcept {
-    if(input.contiguous_float32.size()!=input.value.actual[0])return Status::incompatible_contract;
-    for(std::size_t k=0;k<input.contiguous_float32.size();++k){
-        float value=0;if(load_element(input.value,{0,k,0},value)!=Status::ok || std::bit_cast<std::uint32_t>(value)!=std::bit_cast<std::uint32_t>(input.contiguous_float32[k]))return Status::incompatible_contract;
-    }
-    return Status::ok;
-}
 Status validate_input(const NumericOperationInput& input,const dataflow_runtime::NumericOperationPort& expected,const FrameLimits& limits) noexcept {
     if(input.port!=expected.id || !input.value.contract || !same_contract(*input.value.contract,expected.contract.view()))return Status::incompatible_contract;
     if(input.status!=Status::ok)return Status::unavailable;
-    if(validate_view(input.value,limits)!=Status::ok || validate_values(input.value,ValueDomain::FiniteOnly,limits)!=Status::ok)return Status::invalid_argument;
+    if(validate_values(input.value,ValueDomain::FiniteOnly,limits)!=Status::ok)return Status::invalid_argument;
     if(input.value.contract->shape.rank==Rank::Matrix)return Status::ok;
-    return validate_loudness_proof(input);
+    return match_vector_proof(input)==Status::ok?Status::ok:Status::incompatible_contract;
 }
 Status validate_output(NumericOperationOutput& out,const FrameLimits& limits) noexcept {
     return out.value.contract?validate_mutable(out.value,limits):Status::invalid_argument;
@@ -42,7 +34,7 @@ Status publish(std::span<NumericOperationOutput> out,const dataflow_runtime::Num
     auto stamp=batch_stamp(source);
     for(auto& o:out){
         o.origin=stamp;
-        if(validate_view(o.value.view(),limits)!=Status::ok || validate_values(o.value.view(),plan.shape[o.port].values,limits)!=Status::ok){invalidate_outputs(out);return Status::invalid_argument;}
+        if(validate_values(o.value.view(),plan.shape[o.port].values,limits)!=Status::ok){invalidate_outputs(out);return Status::invalid_argument;}
     }
     for(auto& o:out)o.status=Status::ok;return Status::ok;
 }

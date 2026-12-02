@@ -75,6 +75,8 @@ public:
                         void*) noexcept;
     bool has_pending_tasks() const noexcept;
     bool has_ready_completions() const noexcept;
+    // Owner-only diagnostic. The worker phase can change immediately after the sample.
+    TaskWorkState work_state(TaskTicket) const noexcept;
     std::shared_ptr<ReadyTaskQueue> queue() const noexcept {return queue_;}
 private:
     enum class Phase {Free,Waiting,Published,Terminal};

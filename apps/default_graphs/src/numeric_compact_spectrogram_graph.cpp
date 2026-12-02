@@ -245,6 +245,7 @@ NumericExampleGraph numeric_compact_spectrogram_example() {
     NumericExampleGraph result{"compact-spectrogram","Compact spectrogram: frequencies and notes",numeric_compact_spectrogram_graph(),{8,9,12},
         {},{{200,{"Loopback","Microphone","Generator"}}}};
     compact_layout(result);
+    result.initial_graph_node=8;
     return result;
 }
 NumericExampleGraph numeric_compact_reference_beat_example() {

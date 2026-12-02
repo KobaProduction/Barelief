@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <tuple>
+#include <utility>
 
 namespace core_app {
 namespace {
@@ -37,12 +38,19 @@ QString output_description(const RhythmComparisonOutput& output) {
 }
 }
 RhythmComparisonView::RhythmComparisonView(RhythmComparisonCatalog catalog,GuiPresenter& presenter,QWidget* parent)
-    :QDialog(parent),catalog_(std::move(catalog)),presenter_(presenter) {
-    setObjectName("fullComparisonView");resize(1180,820);clock_.start();create_controls();create_rows();translate();
-    ui::bind(this,"windowTitle","FullComparison");bind_presenter();
+    :QWidget(parent),catalog_(std::move(catalog)),presenter_(presenter) {
+    setObjectName("fullComparisonView");clock_.start();create_controls();create_rows();translate();
+    configure_refresh_timer();
+    bind_presenter();
     connect(&ui::Language::instance(),&ui::Language::changed,this,[this]{translate();});
     auto* timer=new QTimer(this);timer->setInterval(500);
     connect(timer,&QTimer::timeout,this,[this]{if(isVisible())refresh_age();});timer->start();
+}
+void RhythmComparisonView::configure_refresh_timer() {
+    refresh_timer_=new QTimer(this);
+    refresh_timer_->setSingleShot(true);
+    refresh_timer_->setTimerType(Qt::PreciseTimer);
+    connect(refresh_timer_,&QTimer::timeout,this,&RhythmComparisonView::flush_updates);
 }
 void RhythmComparisonView::bind_presenter() {
     bind_numeric_delivery();
@@ -93,6 +101,7 @@ void RhythmComparisonView::create_details(QVBoxLayout* layout) {
 void RhythmComparisonView::create_rows() {
     values_.resize(catalog_.methods.size());output_items_.resize(catalog_.methods.size());
     method_receipts_.resize(catalog_.methods.size());
+    dirty_methods_.resize(catalog_.methods.size());dirty_outputs_.resize(catalog_.methods.size());
     prepare_primary_demand();
     for(std::size_t method=0;method<catalog_.methods.size();++method)create_method_row(method);
     if(table_->topLevelItemCount())table_->setCurrentItem(table_->topLevelItem(0));
@@ -114,14 +123,17 @@ void RhythmComparisonView::prepare_primary_demand() {
 void RhythmComparisonView::create_method_row(std::size_t index) {
     const auto& method=catalog_.methods[index];
     auto* root=new QTreeWidgetItem(table_);root->setText(0,method.family);root->setText(1,method.label);
+    root->setToolTip(5,method.confidence_meaning);
     root->setData(0,Qt::UserRole,qulonglong(index));root->setData(1,Qt::UserRole,-1);
     values_[index].resize(method.outputs.size());
+    dirty_outputs_[index].resize(method.outputs.size());
     for(std::size_t output=0;output<method.outputs.size();++output)create_output_row(index,output,root);
     refresh_method(index);
 }
 void RhythmComparisonView::create_output_row(std::size_t index,std::size_t output,QTreeWidgetItem* root) {
     const auto& descriptor=catalog_.methods[index].outputs[output];auto* child=new QTreeWidgetItem(root);
     child->setText(1,descriptor.key);child->setData(0,Qt::UserRole,qulonglong(index));child->setData(1,Qt::UserRole,qulonglong(output));
+    child->setToolTip(1,output_description(descriptor));
     output_items_[index].push_back(child);routes_[descriptor.endpoint].push_back({index,output});
     snapshots_.add({index,output},descriptor.snapshot);
     if(descriptor.gate.node>=0)gate_routes_[descriptor.gate].push_back({index,output});
@@ -150,8 +162,8 @@ std::vector<pipeline::EndpointIdentity> RhythmComparisonView::observation_endpoi
 void RhythmComparisonView::subscribe(bool enabled) {
     presenter_.set_observer_numeric_endpoints(this,enabled && binding_?observation_endpoints():std::vector<pipeline::EndpointIdentity>{});
 }
-void RhythmComparisonView::showEvent(QShowEvent* event){QDialog::showEvent(event);subscribe(true);}
-void RhythmComparisonView::hideEvent(QHideEvent* event){subscribe(false);QDialog::hideEvent(event);}
+void RhythmComparisonView::showEvent(QShowEvent* event){QWidget::showEvent(event);subscribe(true);schedule_refresh();}
+void RhythmComparisonView::hideEvent(QHideEvent* event){refresh_timer_->stop();subscribe(false);QWidget::hideEvent(event);}
 void RhythmComparisonView::accept_output(Location location,const pipeline::DeliveredNumericFrame& frame) {
     const auto [method,output]=location;
     if(frame.frame && frame.frame.stamp().sequence>0)method_receipts_[method]=true;
@@ -167,10 +179,12 @@ void RhythmComparisonView::commit_output(Location location,RhythmComparisonValue
     if(previous.received_ms>=0 && lineage_key(value)<lineage_key(previous))return;
     if(previous.received_ms>=0 && value.status==previous.status && lineage_key(value)==lineage_key(previous))return;
     values_[method][output]=std::move(value);
-    refresh_output(location);refresh_method(method);
+    queue_output_refresh(location);
 }
 void RhythmComparisonView::commit_snapshot(Location location) {
-    auto value=snapshots_.take(location);if(value)commit_output(location,std::move(*value));
+    auto value=snapshots_.take(location);
+    if(value)commit_output(location,std::move(*value));
+    else mark_details_dirty(location);
 }
 void RhythmComparisonView::stage_snapshot(Location location,RhythmComparisonValue value) {
     if(value.status=="Unavailable") {
@@ -207,7 +221,6 @@ void RhythmComparisonView::accept_frame(const pipeline::DeliveredNumericFrame& f
     accept_gate(frame);
     const auto found=routes_.find(frame.context->endpoint);if(found==routes_.end())return;
     for(const auto& location:found->second)accept_output(location,frame);
-    show_details();
 }
 void RhythmComparisonView::accept_history(const pipeline::DeliveredNumericHistoryRow& row) {
     if(!binding_ || row.compact.delivery!=*binding_ || !row.compact.context)return;
@@ -221,21 +234,22 @@ void RhythmComparisonView::refresh_output(Location location) {
     const auto [method,output]=location;
     auto* item=output_items_[method][output];item->setText(6,translated(display_status(location)));
     item->setText(semantic_column(catalog_.methods[method].outputs[output].semantic),display_text(location));
-    item->setToolTip(1,output_description(catalog_.methods[method].outputs[output]));
 }
 void RhythmComparisonView::refresh_method(std::size_t index) {
     auto* root=table_->topLevelItem(int(index));const auto& method=catalog_.methods[index];
-    for(int column=2;column<=5;++column)root->setText(column,ui::text("Unsupported"));
+    std::array<QString,4> cells;
+    cells.fill(ui::text("Unsupported"));
     QString status="Available";
-    for(std::size_t i=0;i<method.outputs.size();++i)refresh_method_output({index,i},status);
-    root->setText(6,translated(status));root->setToolTip(5,method.confidence_meaning);
+    for(std::size_t i=0;i<method.outputs.size();++i)summarize_method_output({index,i},cells,status);
+    for(std::size_t i=0;i<cells.size();++i)root->setText(int(i)+2,cells[i]);
+    root->setText(6,translated(status));
 }
-void RhythmComparisonView::refresh_method_output(Location location,QString& status) {
-    const auto [method,output]=location;auto* root=table_->topLevelItem(int(method));
+void RhythmComparisonView::summarize_method_output(Location location,std::array<QString,4>& cells,QString& status) const {
+    const auto [method,output]=location;
     const auto column=semantic_column(catalog_.methods[method].outputs[output].semantic);
     const auto shown=display_status(location);const auto text=display_text(location);
     if(shown=="Select to inspect")return;
-    if(column<8)root->setText(column,text.isEmpty()?translated(shown):text);
+    if(column<6)cells[std::size_t(column-2)]=text.isEmpty()?translated(shown):text;
     if(shown!="Available" && shown!="Available empty")status=shown;
 }
 void RhythmComparisonView::refresh_age() {
@@ -257,6 +271,42 @@ void RhythmComparisonView::show_details() {
     else plot_->set_preview({},ui::text("Select an output to inspect its values"),false);
     if(details_->toPlainText()!=text)details_->setPlainText(text);
 }
+void RhythmComparisonView::mark_details_dirty(Location location) {
+    if(table_->currentItem()!=output_items_[location.first][location.second])return;
+    details_dirty_=true;
+    schedule_refresh();
+}
+void RhythmComparisonView::queue_output_refresh(Location location) {
+    dirty_methods_[location.first]=true;
+    dirty_outputs_[location.first][location.second]=true;
+    details_dirty_|=table_->currentItem()==output_items_[location.first][location.second];
+    schedule_refresh();
+}
+void RhythmComparisonView::schedule_refresh() {
+    if(!isVisible() || refresh_timer_->isActive())return;
+    refresh_timer_->start(1000/presenter_.numeric_preview_cadence_hz());
+}
+void RhythmComparisonView::refresh_dirty_method(std::size_t method) {
+    dirty_methods_[method]=false;
+    auto& outputs=dirty_outputs_[method];
+    for(std::size_t output=0;output<outputs.size();++output)if(outputs[output]){
+        outputs[output]=false;
+        refresh_output({method,output});
+    }
+    refresh_method(method);
+}
+void RhythmComparisonView::flush_updates() {
+    if(!isVisible())return;
+    for(std::size_t i=0;i<dirty_methods_.size();++i)
+        if(dirty_methods_[i])refresh_dirty_method(i);
+    if(std::exchange(details_dirty_,false))show_details();
+}
+void RhythmComparisonView::discard_pending_refresh() {
+    refresh_timer_->stop();
+    for(auto& outputs:dirty_outputs_)std::fill(outputs.begin(),outputs.end(),false);
+    std::fill(dirty_methods_.begin(),dirty_methods_.end(),false);
+    details_dirty_=false;
+}
 void RhythmComparisonView::show_output_details(Location location,QString& text) {
     const auto& item=catalog_.methods[location.first].outputs[location.second];const auto& value=values_[location.first][location.second];
     text+="\n\n"+output_description(item)+"\n"+translated(display_status(location))+"\n"+value.text+"\n"+value.details;
@@ -271,6 +321,7 @@ void RhythmComparisonView::show_output_details(Location location,QString& text) 
         item.key+" ["+item.time_basis+"; "+item.unit+"]",item.semantic=="onsets" || item.semantic=="beats");
 }
 void RhythmComparisonView::clear_values() {
+    discard_pending_refresh();
     gates_.clear();snapshots_.clear();source_fence_.clear();std::fill(method_receipts_.begin(),method_receipts_.end(),false);
     for(std::size_t i=0;i<values_.size();++i) {
         for(std::size_t j=0;j<values_[i].size();++j) {
@@ -291,8 +342,8 @@ bool RhythmComparisonView::accept_gate(const pipeline::DeliveredNumericFrame& fr
     const auto prior=gates_.find(frame.context->endpoint);
     if(prior!=gates_.end() && lineage_key(value)<lineage_key(prior->second))return true;
     gates_[frame.context->endpoint]=std::move(value);
-    for(const auto& location:found->second){refresh_output(location);refresh_method(location.first);}
-    show_details();return true;
+    for(const auto& location:found->second)queue_output_refresh(location);
+    return true;
 }
 int RhythmComparisonView::decision_status(Location location) const {
     const auto [method,output]=location;const auto& descriptor=catalog_.methods[method].outputs[output];

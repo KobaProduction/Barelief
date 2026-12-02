@@ -2,12 +2,134 @@
 #include <barelief/ui_text.h>
 #include <barelief/classic_spectrogram_colors.h>
 #include <barelief/numeric_plot_limits.h>
+#include <barelief/rendering/latest_preparation.h>
+#include <core/telemetry.h>
 #include <QPainter>
 #include <QRegion>
 #include <QJsonArray>
 #include <QEvent>
 #include <QTimer>
 #include <array>
+#include <mutex>
+
+struct ClassicSpectrogramWidget::RasterCoordinates {
+    std::shared_ptr<const SpectrogramAxisMetadata> axes;
+    size_t rows,bands;
+    quint64 data_revision;
+    bool age_order;
+
+    double age(size_t row) const {
+        if(row>=rows)return std::numeric_limits<double>::quiet_NaN();
+        return axes->age(age_order?double(rows-1-row):double(row));
+    }
+    double frequency(size_t band) const {return axes->column(double(band));}
+};
+
+namespace {
+template<class Values> void reduce_peak_row(Values values,std::span<const size_t> columns,std::span<float> peaks) {
+    for(size_t column=0;column<values.size();++column) {
+        auto& peak=peaks[columns[column]];peak=std::max(peak,values[column]);
+    }
+}
+unsigned palette_code(double value) {
+    const auto lower=static_cast<unsigned>(value);
+    return lower+unsigned(value>=double(lower)+.5);
+}
+}
+
+struct ClassicSpectrogramWidget::RasterPreparation {
+    struct Input {
+        NumericMatrixSnapshot data;
+        RasterCoordinates coordinates;
+        size_t frames,bands;
+        double minimum,maximum;
+        quint64 generation;
+        bool horizontal;
+    };
+    struct Result {
+        QImage image;
+        RasterCoordinates coordinates{};
+        quint64 generation=0;
+        qint64 preparation_ns=0;
+    };
+    struct RasterBuilder {
+        std::vector<float> peaks;
+        std::vector<size_t> columns;
+        size_t mapped_bands=0;
+
+        void prepare_bins(const Input& input) {
+            const auto count=input.coordinates.bands;
+            if(mapped_bands!=input.bands || columns.size()!=count) {
+                columns.resize(count);
+                mapped_bands=input.bands;
+                for(size_t column=0;column<count;++column)columns[column]=((column+1)*input.bands-1)/count;
+            }
+            peaks.assign(input.frames*input.bands,std::numeric_limits<float>::lowest());
+        }
+        void reduce(const Input& input) {
+            for(size_t row=0;row<input.coordinates.rows;++row) {
+                const auto frame=((row+1)*input.frames-1)/input.coordinates.rows;
+                const auto bins=std::span(peaks).subspan(frame*input.bands,input.bands);
+                const auto values=input.data[row];
+                const auto contiguous=values.contiguous_values();
+                if(contiguous.empty())reduce_peak_row(values,columns,bins);
+                else reduce_peak_row(contiguous,columns,bins);
+            }
+        }
+        void color(QImage& image,const Input& input) const {
+            static const auto colors=classicSpectrogramColors();
+            const double scale=255/(input.maximum-input.minimum);
+            for(int y=0;y<image.height();++y) {
+                auto* pixels=reinterpret_cast<QRgb*>(image.scanLine(y));
+                for(int x=0;x<image.width();++x) {
+                    const auto index=input.horizontal?size_t(x)*input.bands+input.bands-1-size_t(y):size_t(y)*input.bands+size_t(x);
+                    const auto code=palette_code(std::clamp((peaks[index]-input.minimum)*scale,0.,255.));
+                    pixels[x]=colors[size_t(code)];
+                }
+            }
+        }
+        void operator()(Result& result,const Input& input) {
+            QElapsedTimer timer;
+            timer.start();
+            const QSize size(input.horizontal?int(input.frames):int(input.bands),
+                             input.horizontal?int(input.bands):int(input.frames));
+            result.coordinates=input.coordinates;
+            result.generation=input.generation;
+            if(result.image.size()!=size)result.image=QImage(size,QImage::Format_RGB32);
+            if(result.image.isNull())return;
+            prepare_bins(input);
+            reduce(input);
+            color(result.image,input);
+            result.preparation_ns=timer.nsecsElapsed();
+        }
+    };
+    // The worker only posts through this gate. Destruction disconnects it on
+    // the GUI thread before releasing the raster state or destroying QWidget.
+    struct Receiver {
+        std::mutex mutex;
+        ClassicSpectrogramWidget* widget=nullptr;
+        bool queued=false;
+        void notify() {
+            std::lock_guard lock(mutex);
+            if(widget && !queued)
+                queued=QMetaObject::invokeMethod(widget,&ClassicSpectrogramWidget::present_raster,Qt::QueuedConnection);
+        }
+        void consume_notification() {
+            std::lock_guard lock(mutex);
+            queued=false;
+        }
+        void disconnect() {
+            std::lock_guard lock(mutex);
+            widget=nullptr;
+        }
+    };
+    explicit RasterPreparation(ClassicSpectrogramWidget* widget) {receiver->widget=widget;}
+    ~RasterPreparation() {receiver->disconnect();}
+    std::shared_ptr<Receiver> receiver=std::make_shared<Receiver>();
+    barelief::rendering::LatestPreparation<Input,Result> worker{RasterBuilder{},barelief::rendering::PreparationShutdown::Discard};
+    RasterCoordinates displayed{};
+    Result received;
+};
 
 ClassicSpectrogramWidget::ClassicSpectrogramWidget(QWidget* parent):QWidget(parent) {
     setObjectName("classicSpectrogramView");setMinimumSize(480,240);
@@ -16,6 +138,7 @@ ClassicSpectrogramWidget::ClassicSpectrogramWidget(QWidget* parent):QWidget(pare
     connect(fps_timer_,&QTimer::timeout,this,&ClassicSpectrogramWidget::sample_frame_rate);fps_timer_->start();
     connect(&ui::Language::instance(),&ui::Language::changed,this,&ClassicSpectrogramWidget::invalidate_axes);
 }
+ClassicSpectrogramWidget::~ClassicSpectrogramWidget() {preparation_.reset();}
 bool CompactSpectrogramView::set_sections(const QJsonArray& sections) {
     if(sections.isEmpty() || sections.size()>16)return false;
     std::vector<Section> next;
@@ -61,20 +184,74 @@ bool CompactSpectrogramView::set_layout(const QJsonObject& layout) {
 bool ClassicSpectrogramWidget::accepts_columns(size_t count) const {return count>0 && count<=presentation::NumericPlotLimits::columns;}
 void ClassicSpectrogramWidget::invalidate_raster() {
     raster_dirty_=true;
+    schedule_raster();
+}
+void ClassicSpectrogramWidget::retire_raster_work() {
+    ++raster_generation_;
+    if(preparation_)preparation_->worker.discard_pending();
+}
+void ClassicSpectrogramWidget::reset_raster_geometry() {
+    retire_raster_work();
+    raster_={};
+    invalidate_raster();
+    invalidate_axes();
+}
+void ClassicSpectrogramWidget::schedule_raster() {
+    if(!render_visible_ || !isVisible() || raster_queued_)return;
+    raster_queued_=true;
+    QTimer::singleShot(0,this,[this] {
+        raster_queued_=false;
+        if(isVisible())submit_raster();
+    });
+}
+void ClassicSpectrogramWidget::update_raster_region() {
     if(!render_visible_)return;
     if(axis_dirty_ || axis_labels()!=axis_labels_)update();
     else update(plot_rect(0).toAlignedRect().adjusted(-1,-1,1,1));
 }
+void ClassicSpectrogramWidget::submit_raster() {
+    if(!render_visible_ || !raster_dirty_ || !ready() || data_.empty())return;
+    const auto rect=plot_rect(0);const auto scale=devicePixelRatioF();
+    const auto columns=data_.front().size();
+    const auto bands=std::min(columns,size_t(std::max(1.,std::floor((horizontal_?rect.height():rect.width())*scale))));
+    const auto frames=std::min(data_.size(),size_t(std::max(1.,std::floor((horizontal_?rect.width():rect.height())*scale))));
+    if(!preparation_)preparation_=std::make_unique<RasterPreparation>(this);
+    const RasterCoordinates coordinates{axes_,data_.size(),columns,data_revision_,age_order_};
+    raster_dirty_=!preparation_->worker.submit({data_,coordinates,frames,bands,minimum_,maximum_,raster_generation_,horizontal_},
+        [receiver=preparation_->receiver]{receiver->notify();});
+}
+void ClassicSpectrogramWidget::present_raster() {
+    BARELIEF_PROFILE_FUNCTION();
+    auto& state=*preparation_;
+    state.receiver->consume_notification();
+    if(!state.worker.take(state.received) || state.received.generation!=raster_generation_ ||
+       !render_visible_ || state.received.image.isNull())return;
+    raster_.swap(state.received.image);
+    state.displayed=std::move(state.received.coordinates);
+    ++raster_revision_;
+    core::telemetry::metric("spectrogram2d.prepare_ms",double(state.received.preparation_ns)/1e6);
+    update_raster_region();
+    emit raster_ready();
+}
+ClassicSpectrogramWidget::RasterCoordinates ClassicSpectrogramWidget::plot_coordinates() const {
+    if(!raster_.isNull() && preparation_->displayed.data_revision!=data_revision_)return preparation_->displayed;
+    return {axes_,data_.size(),data_.empty()?0:data_.front().size(),data_revision_,age_order_};
+}
 void ClassicSpectrogramWidget::set_snapshot(NumericMatrixSnapshot data,bool age_order) {
     if(!data.empty() && (!presentation::NumericPlotLimits::accepts(data.size(),data.front().size()) || !accepts_columns(data.front().size())))data.clear();
     if(data_.same_view(data) && age_order_==age_order)return;
-    data_=std::move(data);age_order_=age_order;invalidate_raster();
+    const bool compatible=!data.empty() && !data_.empty() && data.front().size()==data_.front().size() && age_order==age_order_;
+    data_=std::move(data);
+    age_order_=age_order;
+    ++data_revision_;
+    if(compatible)invalidate_raster();
+    else reset_raster_geometry();
 }
 bool ClassicSpectrogramWidget::set_axis_metadata(const SpectrogramAxisMetadata& axes) {
     if(axes.ages.size()>presentation::NumericPlotLimits::rows || axes.columns.size()>presentation::NumericPlotLimits::columns)return false;
-    if(axes_==axes)return true;
+    if(*axes_==axes)return true;
     for(double value:axes.ages)if(!std::isfinite(value))return false;
-    axes_=axes;
+    axes_=std::make_shared<SpectrogramAxisMetadata>(axes);
     if(render_visible_ && (axis_dirty_ || axis_labels()!=axis_labels_))update();
     emit axis_metadata_changed();return true;
 }
@@ -84,15 +261,18 @@ void ClassicSpectrogramWidget::set_projection_status(const QString& value) {
 void ClassicSpectrogramWidget::set_value_range(double minimum,double maximum) {
     if(!std::isfinite(minimum) || !std::isfinite(maximum) || minimum>=maximum)return;
     if(minimum_==minimum && maximum_==maximum)return;
-    minimum_=minimum;maximum_=maximum;invalidate_raster();invalidate_axes();
+    minimum_=minimum;maximum_=maximum;reset_raster_geometry();
 }
 void ClassicSpectrogramWidget::set_orientation(const QString& value) {
-    const bool horizontal=value=="horizontal";if(horizontal_==horizontal)return;horizontal_=horizontal;invalidate_raster();invalidate_axes();
+    const bool horizontal=value=="horizontal";if(horizontal_==horizontal)return;horizontal_=horizontal;reset_raster_geometry();
 }
 void ClassicSpectrogramWidget::set_render_visible(bool visible) {
     if(render_visible_==visible)return;
     render_visible_=visible;measured_fps_=0;sampled_frames_=painted_frames_;fps_clock_.restart();
-    if(visible){fps_timer_->start();update();}else fps_timer_->stop();
+    if(visible){fps_timer_->start();update();return;}
+    fps_timer_->stop();
+    retire_raster_work();
+    raster_dirty_=!data_.empty() && (raster_.isNull() || preparation_->displayed.data_revision!=data_revision_);
 }
 void ClassicSpectrogramWidget::sample_frame_rate() {
     const auto elapsed=fps_clock_.nsecsElapsed();fps_clock_.restart();
@@ -102,7 +282,7 @@ void ClassicSpectrogramWidget::sample_frame_rate() {
 qreal ClassicSpectrogramWidget::display_fps() const {return render_visible_ && isVisible()?measured_fps_:0;}
 QPen ClassicSpectrogramWidget::axis_pen() const {return QPen(palette().color(QPalette::Text),1);}
 
-double ClassicSpectrogramWidget::frequency(size_t band) const {return axes_.column(double(band));}
+double ClassicSpectrogramWidget::frequency(size_t band) const {return axes_->column(double(band));}
 double CompactSpectrogramView::frequency(size_t band) const {
     return boundaries_.size()==48 && band<48?boundaries_[band]:std::numeric_limits<double>::quiet_NaN();
 }
@@ -114,7 +294,7 @@ QString CompactSpectrogramView::note_label(size_t band) const {
 }
 double ClassicSpectrogramWidget::age(size_t row) const {
     if(row>=data_.size())return std::numeric_limits<double>::quiet_NaN();
-    return axes_.age(age_order_?double(data_.size()-1-row):double(row));
+    return axes_->age(age_order_?double(data_.size()-1-row):double(row));
 }
 bool ClassicSpectrogramWidget::sample(size_t row,size_t column,float& value) const {
     if(row>=data_.size() || column>=(data_.empty()?0:data_.front().size()))return false;value=data_[row][column];return true;
@@ -132,57 +312,6 @@ QString plain_number(double value) {
 }
 QRectF ClassicSpectrogramWidget::plot_rect(int) const {
     return {78,32.,double(std::max(1.,width()-148-legend_offset())),double(std::max(1,height()-(horizontal_?100:vertical_margin())))};
-}
-void ClassicSpectrogramWidget::prepare_raster(size_t frames,size_t bands) {
-    const QSize size(horizontal_?int(frames):int(bands),horizontal_?int(bands):int(frames));
-    if(raster_.size()!=size)raster_=QImage(size,QImage::Format_RGB32);
-    const auto columns=data_.front().size();
-    if(raster_bands_!=bands || raster_columns_.size()!=columns) {
-        raster_columns_.resize(columns);raster_bands_=bands;
-        for(size_t column=0;column<columns;++column)raster_columns_[column]=((column+1)*bands-1)/columns;
-    }
-    raster_peaks_.assign(frames*bands,std::numeric_limits<float>::lowest());
-}
-namespace {
-template<class Values> void reduce_peak_row(Values values,std::span<const size_t> columns,std::span<float> peaks) {
-    for(size_t column=0;column<values.size();++column) {
-        auto& peak=peaks[columns[column]];peak=std::max(peak,values[column]);
-    }
-}
-}
-void ClassicSpectrogramWidget::reduce_raster(size_t frames,size_t bands) {
-    for(size_t row=0;row<data_.size();++row) {
-        const auto frame=((row+1)*frames-1)/data_.size();
-        const auto peaks=std::span(raster_peaks_).subspan(frame*bands,bands);const auto values=data_[row];
-        const auto contiguous=values.contiguous_values();
-        if(contiguous.empty())reduce_peak_row(values,raster_columns_,peaks);
-        else reduce_peak_row(contiguous,raster_columns_,peaks);
-    }
-}
-namespace {
-unsigned palette_code(double value) {
-    const auto lower=static_cast<unsigned>(value);
-    return lower+unsigned(value>=double(lower)+.5);
-}
-}
-void ClassicSpectrogramWidget::color_raster(size_t bands) {
-    static const auto colors=classicSpectrogramColors();const double scale=255/(maximum_-minimum_);
-    for(int y=0;y<raster_.height();++y) {
-        auto* pixels=reinterpret_cast<QRgb*>(raster_.scanLine(y));
-        for(int x=0;x<raster_.width();++x) {
-            const auto index=horizontal_?size_t(x)*bands+bands-1-size_t(y):size_t(y)*bands+size_t(x);
-            const auto code=palette_code(std::clamp((raster_peaks_[index]-minimum_)*scale,0.,255.));
-            pixels[x]=colors[size_t(code)];
-        }
-    }
-}
-void ClassicSpectrogramWidget::rebuild_raster() {
-    raster_dirty_=false;++raster_revision_;
-    if(data_.empty()){raster_={};return;}
-    const auto rect=plot_rect(0);const auto scale=devicePixelRatioF();
-    const auto bands=std::min(data_.front().size(),size_t(std::max(1.,std::floor((horizontal_?rect.height():rect.width())*scale))));
-    const auto frames=std::min(data_.size(),size_t(std::max(1.,std::floor((horizontal_?rect.width():rect.height())*scale))));
-    prepare_raster(frames,bands);reduce_raster(frames,bands);color_raster(bands);
 }
 void CompactSpectrogramView::draw_range_ticks(QPainter& painter,const QRectF& rect,int begin,int count,bool notes) {
     const double pixels=rect.width()*count/96;
@@ -245,13 +374,14 @@ void CompactSpectrogramView::draw_plot_overlay(QPainter& painter,const QRectF& r
 }
 void ClassicSpectrogramWidget::draw_axes(QPainter& painter,const QRectF& rect) {
     if(horizontal_){draw_classical_axes(painter,rect);return;}
-    const auto bands=data_.empty()?0:data_.front().size();
+    const auto coordinates=plot_coordinates();
+    const auto bands=coordinates.bands;
     for(int tick=0;tick<=5;++tick) {
         const auto band=size_t(std::lround(double(bands?bands-1:0)*tick/5));
         const double x=rect.left()+(double(band)+.5)*rect.width()/std::max(size_t{1},bands);
-        painter.drawText(QRectF(x-32,rect.bottom()+7,64,20),Qt::AlignHCenter,plain_number(frequency(band)));
+        painter.drawText(QRectF(x-32,rect.bottom()+7,64,20),Qt::AlignHCenter,plain_number(coordinates.frequency(band)));
     }
-    painter.drawText(QRectF(rect.left(),rect.bottom()+31,rect.width(),22),Qt::AlignHCenter,ui::text(axes_.column_coordinates?"Frequency, Hz":"Channel index"));
+    painter.drawText(QRectF(rect.left(),rect.bottom()+31,rect.width(),22),Qt::AlignHCenter,ui::text(coordinates.axes->column_coordinates?"Frequency, Hz":"Channel index"));
     draw_time_axis(painter,rect);
 }
 void CompactSpectrogramView::draw_index_grid(QPainter& painter,const QRectF& rect) {
@@ -304,32 +434,35 @@ void CompactSpectrogramView::draw_axes(QPainter& painter,const QRectF& rect) {
 }
 
 void ClassicSpectrogramWidget::draw_time_axis(QPainter& painter,const QRectF& rect) {
-    const auto rows=data_.size();
+    const auto coordinates=plot_coordinates();
+    const auto rows=coordinates.rows;
     for(int tick=0;tick<=4;++tick) {
         const auto row=rows?size_t(std::lround(double(rows-1)*tick/4)):0;
         const double y=rect.top()+(double(row)+.5)*rect.height()/std::max(size_t{1},rows);
-        painter.drawText(QRectF(22,y-10,48,20),Qt::AlignRight|Qt::AlignVCenter,rows?plain_number(age(row)):QString{});
+        painter.drawText(QRectF(22,y-10,48,20),Qt::AlignRight|Qt::AlignVCenter,rows?plain_number(coordinates.age(row)):QString{});
     }
     painter.save();painter.translate(15,rect.center().y());painter.rotate(-90);
-    painter.drawText(QRectF(-rect.height()/2,-12,rect.height(),22),Qt::AlignHCenter,ui::text(axes_.time_coordinates?"Age, seconds":"Frame age"));painter.restore();
+    painter.drawText(QRectF(-rect.height()/2,-12,rect.height(),22),Qt::AlignHCenter,ui::text(coordinates.axes->time_coordinates?"Age, seconds":"Frame age"));painter.restore();
 }
 void ClassicSpectrogramWidget::draw_horizontal_time_axis(QPainter& painter,const QRectF& rect) {
-    const auto rows=data_.size();
+    const auto coordinates=plot_coordinates();
+    const auto rows=coordinates.rows;
     for(int tick=0;tick<=4;++tick) {
         const double f=tick/4.;
-        painter.drawText(QRectF(rect.left()+f*rect.width()-25,rect.bottom()+7,50,20),Qt::AlignHCenter,rows?plain_number(age(size_t(std::lround(f*double(rows-1))))):QString{});
+        painter.drawText(QRectF(rect.left()+f*rect.width()-25,rect.bottom()+7,50,20),Qt::AlignHCenter,rows?plain_number(coordinates.age(size_t(std::lround(f*double(rows-1))))):QString{});
     }
-    painter.drawText(QRectF(rect.left(),rect.bottom()+31,rect.width(),22),Qt::AlignHCenter,ui::text(axes_.time_coordinates?"Age, seconds":"Frame age"));
+    painter.drawText(QRectF(rect.left(),rect.bottom()+31,rect.width(),22),Qt::AlignHCenter,ui::text(coordinates.axes->time_coordinates?"Age, seconds":"Frame age"));
 }
 void ClassicSpectrogramWidget::draw_classical_axes(QPainter& painter,const QRectF& rect) {
-    const auto bands=data_.empty()?0:data_.front().size();
+    const auto coordinates=plot_coordinates();
+    const auto bands=coordinates.bands;
     for(int tick=0;tick<=4;++tick) {
         const double f=tick/4.;
-        painter.drawText(QRectF(18,rect.bottom()-f*rect.height()-10,52,20),Qt::AlignRight|Qt::AlignVCenter,plain_number(frequency(size_t(std::lround(f*double(bands?bands-1:0))))));
+        painter.drawText(QRectF(18,rect.bottom()-f*rect.height()-10,52,20),Qt::AlignRight|Qt::AlignVCenter,plain_number(coordinates.frequency(size_t(std::lround(f*double(bands?bands-1:0))))));
     }
     draw_horizontal_time_axis(painter,rect);
     painter.save();painter.translate(15,rect.center().y());painter.rotate(-90);
-    painter.drawText(QRectF(-rect.height()/2,-12,rect.height(),22),Qt::AlignHCenter,ui::text(axes_.column_coordinates?"Frequency, Hz":"Channel index"));painter.restore();
+    painter.drawText(QRectF(-rect.height()/2,-12,rect.height(),22),Qt::AlignHCenter,ui::text(coordinates.axes->column_coordinates?"Frequency, Hz":"Channel index"));painter.restore();
 }
 void ClassicSpectrogramWidget::draw_value_scale(QPainter& painter) {
     const auto rect=plot_rect(0);const QRectF legend(rect.right()+legend_offset(),rect.top(),14,rect.height());
@@ -344,11 +477,12 @@ void ClassicSpectrogramWidget::invalidate_axes() {
     axis_dirty_=true;if(render_visible_)update();
 }
 QStringList ClassicSpectrogramWidget::axis_labels() const {
-    const auto rows=data_.size(),bands=data_.empty()?0:data_.front().size();
-    QStringList labels{QString::number(rows),QString::number(bands),QString::number(axes_.time_coordinates),QString::number(axes_.column_coordinates)};
-    for(int tick=0;tick<=4;++tick)labels.push_back(rows?plain_number(age(size_t(std::lround(double(rows-1)*tick/4)))):QString{});
+    const auto coordinates=plot_coordinates();
+    const auto rows=coordinates.rows,bands=coordinates.bands;
+    QStringList labels{QString::number(rows),QString::number(bands),QString::number(coordinates.axes->time_coordinates),QString::number(coordinates.axes->column_coordinates)};
+    for(int tick=0;tick<=4;++tick)labels.push_back(rows?plain_number(coordinates.age(size_t(std::lround(double(rows-1)*tick/4)))):QString{});
     const int ticks=horizontal_?4:5;
-    for(int tick=0;tick<=ticks;++tick)labels.push_back(plain_number(frequency(size_t(std::lround(double(bands?bands-1:0)*tick/ticks)))));
+    for(int tick=0;tick<=ticks;++tick)labels.push_back(plain_number(coordinates.frequency(size_t(std::lround(double(bands?bands-1:0)*tick/ticks)))));
     return labels;
 }
 void ClassicSpectrogramWidget::rebuild_axes() {
@@ -368,16 +502,23 @@ void ClassicSpectrogramWidget::paintEvent(QPaintEvent*) {
     ++painted_frames_;
     QPainter painter(this);painter.setPen(axis_pen());
     if(!ready()){painter.fillRect(rect(),palette().brush(QPalette::Base));painter.drawText(rect(),Qt::AlignCenter,ui::text("Configure broadband frequency boundaries"));return;}
-    if(raster_dirty_)rebuild_raster();
+    submit_raster();
+    // A metadata-only correction belongs to the current pixels once it is
+    // drawn. A metadata+snapshot delivery can stage both before this paint.
+    if(!raster_.isNull() && preparation_->displayed.data_revision==data_revision_)
+        preparation_->displayed.axes=axes_;
     rebuild_axes();draw_group(painter,0);
+}
+bool ClassicSpectrogramWidget::event(QEvent* event) {
+    if(event->type()==QEvent::DevicePixelRatioChange)reset_raster_geometry();
+    return QWidget::event(event);
 }
 void ClassicSpectrogramWidget::changeEvent(QEvent* event) {
     QWidget::changeEvent(event);
-    if(event->type()==QEvent::DevicePixelRatioChange)invalidate_raster();
-    if(event->type()==QEvent::PaletteChange || event->type()==QEvent::DevicePixelRatioChange ||
+    if(event->type()==QEvent::PaletteChange ||
        event->type()==QEvent::FontChange || event->type()==QEvent::EnabledChange ||
        event->type()==QEvent::ActivationChange || event->type()==QEvent::StyleChange)invalidate_axes();
 }
 void ClassicSpectrogramWidget::resizeEvent(QResizeEvent* event) {
-    QWidget::resizeEvent(event);invalidate_raster();invalidate_axes();
+    QWidget::resizeEvent(event);reset_raster_geometry();
 }

@@ -11,6 +11,7 @@
 #include "ingress_acceptance.h"
 #include "port_delivery.h"
 #include "graph_tasks.h"
+#include <graph_core/detail/frame_bridge.h>
 #include <wled_protocol/wled_packet.h>
 #include <algorithm>
 #include <cmath>
@@ -801,6 +802,30 @@ void advance_source_watermark(State& source,const FrameStamp& stamp) noexcept {
     source.last_sequence=std::max(source.last_sequence,stamp.sequence);
 }
 
+}
+bool GraphExecutor::source_retry_ready(NodeId ingress,PortId port,const graph_core::frames::Stamp& stamp) const noexcept {
+    return source_retry_state(ingress,port,stamp)==SourceRetryState::Ready;
+}
+SourceRetryState GraphExecutor::source_retry_state(NodeId ingress,PortId port,const graph_core::frames::Stamp& stamp) const noexcept {
+    return source_retry_state(ingress,port,stamp,nullptr);
+}
+SourceRetryState GraphExecutor::source_retry_state(NodeId ingress,PortId port,const graph_core::frames::Stamp& stamp,
+    SourceResultWitness* witness) const noexcept {
+    if(!running_ || !plan_ || !context_ || !context_->impl_->tasks)return SourceRetryState::Inactive;
+    const auto& nodes=plan_->impl_->nodes;
+    const auto source=index(nodes,ingress);
+    if(!valid_source_ingress(nodes,source,port))return SourceRetryState::InvalidSource;
+    const auto& tasks=*context_->impl_->tasks;
+    const auto state=tasks.source_retry_state(source,port,graph_core::frames::detail::wire_stamp(stamp));
+    if(witness && state==SourceRetryState::TaskCredit)*witness=tasks.source_result_witness(source);
+    return state;
+}
+std::optional<SourceResultWitness> GraphExecutor::result_witness(NodeId node) const noexcept {
+    if(!running_ || !plan_ || !context_ || !context_->impl_->tasks)return std::nullopt;
+    const auto& nodes=plan_->impl_->nodes;
+    const auto selected=index(nodes,node);
+    if(selected>=nodes.size())return std::nullopt;
+    return context_->impl_->tasks->source_result_witness(selected);
 }
 Status PreparedGraph::process_numeric_impl(NodeId ingress,const DataFrameView& supplied,RuntimeContext& c,DeliveryStamp delivery,NumericRuntimeCallbacks callbacks,
     const OwnedDataFrame* owned,std::optional<std::uint64_t> history_ordinal,std::shared_ptr<const void> retention_owner,std::optional<std::uint64_t> history_filled_count,PortId ingress_port,bool report_terminal,IngressDelivery ingress_delivery) const noexcept {

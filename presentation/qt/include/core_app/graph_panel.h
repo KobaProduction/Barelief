@@ -1,6 +1,8 @@
 #pragma once
 #include <QWidget>
 #include <QJsonObject>
+#include <QPointer>
+#include <functional>
 #include <utility>
 #include <barelief/quick/numeric_render_ports.h>
 class AbstractChartView;
@@ -15,6 +17,7 @@ class QStackedWidget;
 namespace ui::quick { class SceneHost; }
 class QSplitter;
 class QTimer;
+class QVBoxLayout;
 struct PlotCapabilities {
     QStringList modes{"line","points","bars","pie"};
     bool audio_scales=false;
@@ -38,7 +41,8 @@ class GraphPanel final : public QWidget {
     Q_PROPERTY(bool canAddScalarInput READ can_add_scalar_input NOTIFY state_changed)
     Q_PROPERTY(QObject* surfaceModel READ surface_model NOTIFY state_changed)
 public:
-    GraphPanel(const QString&,AbstractChartView*,QJsonObject,QWidget*,SpectrogramGraph* supplied_surface=nullptr,PlotCapabilities capabilities={});
+    GraphPanel(const QString&,AbstractChartView*,QJsonObject,QWidget*,SpectrogramGraph* supplied_surface=nullptr,
+               PlotCapabilities capabilities={},std::function<bool()> settled_surface_exposure={});
     ~GraphPanel() override;
     void set_numeric_plane_count(size_t count,size_t selected);
     void set_render_visible(bool visible);
@@ -103,6 +107,10 @@ signals:
     void state_changed();
     void diagnosticChanged();
     void informationChanged();
+protected:
+    bool eventFilter(QObject*,QEvent*) override;
+    void showEvent(QShowEvent*) override;
+    void hideEvent(QHideEvent*) override;
 private:
     void ensure_optional_renderers();
     void ensure_array_renderers();
@@ -110,6 +118,12 @@ private:
     QWidget* selected_renderer_widget();
     void build_layout();
     void build_renderers();
+    bool can_load_visible_scenes() const;
+    bool can_load_settings() const;
+    void watch_scene_window();
+    void release_scene_window_if_ready();
+    void schedule_visible_settings();
+    void load_visible_settings();
     void bind_panel_events();
     void start_information_timer();
     void apply_preferences();
@@ -119,11 +133,14 @@ private:
     void publish_preference_change(const QString&,const QJsonObject&,bool);
     void initialize_surface();
     void prepare_surface_renderer();
+    void schedule_visible_surface();
+    void load_visible_surface();
     void bind_surface_events();
     void store_surface_preference(const QString&,const QJsonValue&,bool notify_state=true);
     void restore_surface_preferences();
     void restore_compact_preferences();
     void set_auxiliary_render_visibility(bool visible);
+    void update_controls_for_render_visibility(bool visible);
     void initialize_ports();
     void initialize_chart_port();
     void initialize_surface_port();
@@ -159,6 +176,10 @@ private:
     NumericMetricsView* _metrics=nullptr;
     QStackedWidget* _renderers=nullptr;
     ui::quick::SceneHost* _settings=nullptr;
+    QPointer<QWidget> _scene_window;
+    bool _settings_load_pending=false,_panel_shown=false;
+    bool _surface_needs_scene=false,_surface_load_pending=false;
+    QVBoxLayout* _settings_layout=nullptr;
     QSplitter* _splitter=nullptr;
     QTimer* _information_timer=nullptr;
     QString _display_mode="line",_default_display_mode="line",_id;
@@ -166,6 +187,7 @@ private:
     bool _audio_scales=false;
     QStringList _allowed_modes;
     QJsonObject _preferences;
+    std::function<bool()> _settled_surface_exposure;
     bool _minimum_explicit=false,_maximum_explicit=false;
     bool _render_visible=true,_restoring=false,_surface_integrated=false;
     size_t _plane_count=0,_selected_plane=0;

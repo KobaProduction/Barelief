@@ -6,10 +6,12 @@
 #include <desktop/editor_project_access.h>
 #include <QJsonDocument>
 #include <QJsonArray>
+#include <QPointer>
 #include <barelief/ui_text.h>
 #include <algorithm>
 #include <utility>
 #include "core/performance.h"
+#include <core/telemetry.h>
 
 namespace {
 void append_unique_endpoints(std::vector<pipeline::EndpointIdentity>& destination,
@@ -42,12 +44,13 @@ void add_capture_adapters(QJsonObject& document,const QMap<std::int32_t,QString>
     }
     document["nodes"]=nodes;
 }
-QJsonObject project_presentation_graph(const pipeline::EngineSnapshot& snapshot) {
+QJsonObject project_presentation_graph(const std::optional<application::editor_graph::NumericProcessingGraph>& graph,
+    const QMap<std::int32_t,QString>& devices) {
+    BARELIEF_PROFILE_FUNCTION();
     QByteArray bytes;
-    const auto graph=pipeline::read_editor_graph(snapshot.processing);
     if(!graph || !desktop::encode_numeric_graph(*graph,bytes))return {};
     auto document=QJsonDocument::fromJson(bytes).object();
-    add_capture_adapters(document,snapshot.capture_devices);
+    add_capture_adapters(document,devices);
     return document;
 }
 }
@@ -68,7 +71,9 @@ void GuiPresenter::set_numeric_preview_cadence_hz(int hz) {
     _numeric_preview_cadence_hz=std::clamp(hz,1,240);
 }
 void GuiPresenter::bind_client() {
-    _accepted_service_epoch.reset();
+    _accepted_delivery.reset();
+    _published_subscription.reset();
+    ++_subscription_request;
     _published_component_statuses.clear();
     const auto selected=_device_id;
     const auto generation=++_binding_generation;
@@ -107,41 +112,47 @@ void GuiPresenter::dispatch_queued_graph() {
     if(_queued_graph){auto next=std::move(*_queued_graph);_queued_graph.reset();dispatch_graph(std::move(next));}
 }
 void GuiPresenter::accept_applied_graph(const pipeline::EngineReply& reply) {
-    if(reply.snapshot.processing)_applied_numeric=pipeline::read_editor_graph(reply.snapshot.processing);
+    if(reply.snapshot.processing)decode_applied_graph(reply.snapshot.processing);
+}
+void GuiPresenter::decode_applied_graph(const pipeline::SessionGraph& processing) {
+    if(processing==_decoded_processing)return;
+    BARELIEF_PROFILE_FUNCTION();
+    _applied_numeric=pipeline::read_editor_graph(processing);
+    _decoded_processing=processing;
 }
 QJsonObject GuiPresenter::active_graph_document() const {
     const auto snapshot=_client->snapshot();
-    return snapshot.processing==_active_processing?_active_graph:project_presentation_graph(snapshot);
+    if(snapshot.processing==_decoded_processing)
+        return project_presentation_graph(_applied_numeric,snapshot.capture_devices);
+    return project_presentation_graph(pipeline::read_editor_graph(snapshot.processing),snapshot.capture_devices);
 }
 void GuiPresenter::bind_numeric_handlers(const QString& selected,quint64 generation) {
     bind_numeric_frame_handler(selected,generation);
     bind_numeric_history_handler(selected,generation);
     bind_numeric_snapshot_handler(selected,generation);
 }
+bool GuiPresenter::accepts_numeric_delivery(const QString& selected,quint64 generation,pipeline::DeliveryStamp delivery) {
+    if(selected!=_device_id || generation!=_binding_generation)return false;
+    const auto snapshot=_client->snapshot();
+    if(delivery!=pipeline::DeliveryStamp{snapshot.graph_revision,snapshot.epoch})return false;
+    if(!_accepted_delivery || _accepted_delivery->epoch!=snapshot.epoch)accept_snapshot(snapshot);
+    return selected==_device_id && generation==_binding_generation && _accepted_delivery==delivery;
+}
 void GuiPresenter::bind_numeric_frame_handler(const QString& selected,quint64 generation) {
     _client->set_numeric_frame_handler([this,selected,generation](auto frame) {
-        if(selected!=_device_id || generation!=_binding_generation)return;
-        const auto snapshot=_client->snapshot();
-        if(!_accepted_service_epoch || *_accepted_service_epoch!=snapshot.epoch)accept_snapshot(snapshot);
-        if(frame.delivery.epoch==snapshot.epoch && frame.delivery.graph_revision==snapshot.graph_revision)
+        if(accepts_numeric_delivery(selected,generation,frame.delivery))
             emit numeric_frame_ready(frame);
     });
 }
 void GuiPresenter::bind_numeric_history_handler(const QString& selected,quint64 generation) {
     _client->set_numeric_history_handler([this,selected,generation](auto row) {
-        if(selected!=_device_id || generation!=_binding_generation)return;
-        const auto snapshot=_client->snapshot();
-        if(!_accepted_service_epoch || *_accepted_service_epoch!=snapshot.epoch)accept_snapshot(snapshot);
-        if(row.compact.delivery.epoch==snapshot.epoch && row.compact.delivery.graph_revision==snapshot.graph_revision)
+        if(accepts_numeric_delivery(selected,generation,row.compact.delivery))
             emit numeric_history_ready(row);
     });
 }
 void GuiPresenter::bind_numeric_snapshot_handler(const QString& selected,quint64 generation) {
     _client->set_numeric_history_snapshot_handler([this,selected,generation](auto frame,std::uint64_t ordinal,std::uint64_t filled_count) {
-        if(selected!=_device_id || generation!=_binding_generation)return;
-        const auto snapshot=_client->snapshot();
-        if(!_accepted_service_epoch || *_accepted_service_epoch!=snapshot.epoch)accept_snapshot(snapshot);
-        if(frame.delivery.epoch==snapshot.epoch && frame.delivery.graph_revision==snapshot.graph_revision)
+        if(accepts_numeric_delivery(selected,generation,frame.delivery))
             emit numeric_history_snapshot_ready(frame,ordinal,filled_count);
     });
 }
@@ -166,10 +177,18 @@ void GuiPresenter::initialize(QJsonObject config,const QString& error) {
 }
 void GuiPresenter::accept_snapshot(const pipeline::EngineSnapshot& snapshot) {
     core::perf::Scope profile(core::perf::Stage::PresenterSnapshot);
-    const bool incarnation_changed=!_accepted_service_epoch || *_accepted_service_epoch!=snapshot.epoch;
-    _accepted_service_epoch=snapshot.epoch;
+    const pipeline::DeliveryStamp delivery{snapshot.graph_revision,snapshot.epoch};
+    const bool incarnation_changed=!_accepted_delivery || _accepted_delivery->epoch!=snapshot.epoch;
+    const bool delivery_changed=_accepted_delivery!=delivery;
+    _accepted_delivery=delivery;
+    if(delivery_changed) {
+        _published_subscription.reset();
+        ++_subscription_request;
+        schedule_subscription_update();
+    }
     if(incarnation_changed)emit views_cleared();
-    if(incarnation_changed || snapshot.processing!=_active_processing)publish_applied_graph(snapshot);
+    if(delivery_changed || snapshot.processing!=_active_processing || snapshot.capture_devices!=_active_capture_devices)
+        publish_applied_graph(snapshot);
     // Status is control-plane state, not a notification for each data delivery.
     // Refresh diagnostics below independently; a new service incarnation must
     // still publish its initial state even when its values match the old one.
@@ -177,17 +196,14 @@ void GuiPresenter::accept_snapshot(const pipeline::EngineSnapshot& snapshot) {
     emit processing_state_changed();
 }
 void GuiPresenter::publish_applied_graph(const pipeline::EngineSnapshot& snapshot) {
-    _active_graph=project_presentation_graph(snapshot);
     _active_processing=snapshot.processing;
+    decode_applied_graph(snapshot.processing);
+    _active_capture_devices=snapshot.capture_devices;
     if(snapshot.processing) {
         const auto id=snapshot.processing.id();
         _graph_id=QString::fromUtf8(id.data(),qsizetype(id.size()));
-        _applied_numeric=pipeline::read_editor_graph(snapshot.processing);
-    } else {
-        _applied_numeric.reset();_graph_id="main";
-    }
-    emit active_graph_changed(_active_graph);
-    update_subscription();
+    } else _graph_id="main";
+    emit active_graph_changed();
 }
 void GuiPresenter::publish_component_statuses(const pipeline::EngineSnapshot& snapshot,bool incarnation_changed) {
     const auto previous=std::move(_published_component_statuses);
@@ -256,25 +272,57 @@ void GuiPresenter::start_wled_audio_reactive_server(){set_apply_status(ui::text(
 void GuiPresenter::stop_wled_audio_reactive_server(){}
 void GuiPresenter::restart_wled_audio_reactive_server(){start_wled_audio_reactive_server();}
 void GuiPresenter::set_visible_views(quint32 mask){_visible_views=mask;}
-void GuiPresenter::update_subscription() {
+void GuiPresenter::schedule_subscription_update() {
+    if(_subscription_queued)return;
+    _subscription_queued=true;
+    QMetaObject::invokeMethod(this,[this] {
+        bool ready=true;
+        emit workspace_subscription_requested(ready);
+        _subscription_queued=false;
+        if(ready)publish_subscription();
+    },Qt::QueuedConnection);
+}
+void GuiPresenter::publish_subscription() {
     auto endpoints=_numeric_endpoints;
     append_unique_endpoints(endpoints,_editor_numeric_endpoints);
     for(const auto& [owner,observed]:_observer_numeric_endpoints)append_unique_endpoints(endpoints,observed);
-    QString error;if(!_client->subscribe_numeric_frames(std::move(endpoints),&error)){_saved_graph_warning=error;emit saved_graph_warning_changed(error);}
+    std::sort(endpoints.begin(),endpoints.end());
+    if(_published_subscription==endpoints)return;
+    _published_subscription=endpoints;
+    request_subscription(std::move(endpoints));
+}
+void GuiPresenter::request_subscription(std::vector<pipeline::EndpointIdentity> endpoints) {
+    const bool rebootstrap=_bootstrap_rebound_client && !endpoints.empty();
+    const auto request=++_subscription_request;
+    const QPointer presenter(this);
+    _client->request_numeric_frame_subscription(std::move(endpoints),
+        [presenter,request](QString error) {
+            if(presenter)presenter->complete_subscription(request,std::move(error));
+        });
+    if(presenter && request==_subscription_request && rebootstrap && _published_subscription) {
+        _bootstrap_rebound_client=false;
+        _client->request_numeric_snapshots();
+    }
+}
+void GuiPresenter::complete_subscription(quint64 request,QString error) {
+    if(request!=_subscription_request)return;
+    if(!error.isEmpty())_published_subscription.reset();
+    _saved_graph_warning=error;
+    emit saved_graph_warning_changed(error);
 }
 
 void GuiPresenter::set_observer_numeric_endpoints(QObject* owner,std::vector<pipeline::EndpointIdentity> endpoints) {
     if(!owner)return;
     auto [found,inserted]=_observer_numeric_endpoints.try_emplace(owner);
     found->second=std::move(endpoints);
-    if(inserted)connect(owner,&QObject::destroyed,this,[this,owner]{_observer_numeric_endpoints.erase(owner);update_subscription();});
-    update_subscription();
+    if(inserted)connect(owner,&QObject::destroyed,this,[this,owner]{_observer_numeric_endpoints.erase(owner);schedule_subscription_update();});
+    schedule_subscription_update();
 }
 void GuiPresenter::set_editor_numeric_endpoints(std::vector<pipeline::EndpointIdentity> endpoints) {
-    _editor_numeric_endpoints=std::move(endpoints);update_subscription();
+    _editor_numeric_endpoints=std::move(endpoints);schedule_subscription_update();
 }
 void GuiPresenter::set_numeric_endpoints(std::vector<pipeline::EndpointIdentity> endpoints) {
-    _numeric_endpoints=std::move(endpoints);update_subscription();
+    _numeric_endpoints=std::move(endpoints);schedule_subscription_update();
 }
 void GuiPresenter::save_device_document() {
     auto devices=_state.file_configs.raw_document.value("devices").toObject();
@@ -290,7 +338,7 @@ void GuiPresenter::select_device(const QString& uuid,const QString& host,quint16
     save_device_document();
     release_selected_client();
     switch_selected_client(uuid,host,port);
-    bind_client();_active_graph={};_active_processing={};_applied_numeric.reset();_graph_id="main";emit views_cleared();
+    bind_client();_active_processing={};_decoded_processing={};_applied_numeric.reset();_active_capture_devices.clear();_graph_id="main";emit views_cleared();
     restore_selected_device_document();
     if(_remote)_client->connect_remote();accept_snapshot(_client->snapshot());
 }
@@ -300,12 +348,14 @@ void GuiPresenter::release_selected_client() {
     _pending_graphs.clear();_queued_graph.reset();_numeric_endpoints.clear();_editor_numeric_endpoints.clear();
     _client->set_numeric_frame_handler({});_client->set_numeric_history_handler({});_client->set_numeric_history_snapshot_handler({});
     _client->set_snapshot_handler({});_client->set_reply_handler({});
+    _client->request_numeric_frame_subscription({});
 }
 void GuiPresenter::switch_selected_client(const QString& uuid,const QString& host,quint16 port) {
     _inactive_clients[_device_id]=std::move(_client);
     _device_id=uuid;_remote=uuid!=_local_device_id;
     _remote_endpoint=_remote?QJsonObject{{"address",host},{"port",port}}:QJsonObject{};
     auto found=_inactive_clients.find(uuid);
+    _bootstrap_rebound_client=found!=_inactive_clients.end();
     if(found!=_inactive_clients.end()){_client=std::move(found->second);_inactive_clients.erase(found);}
     else _client=_provider->create(_remote?host:QString{},port);
 }

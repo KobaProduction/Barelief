@@ -171,19 +171,19 @@ bool set_contract(ConfiguredProcessingNode& n,PortDirection direction,PortId id,
     n=std::move(candidate);return true;
 }
 namespace {
-bool prepare_array_multiply_input(OwnedProcessingContract& input) {
+bool prepare_array_multiply_input(OwnedProcessingContract& input,const ProcessingAdmissionLimits& admission) {
     const auto contract=input.view();
     auto value=std::get<NumericContract>(contract);
     value.quantity=Quantity::Unspecified;
     value.unit=NumericUnit::Values;
     value.coordinates={};
     value.representation.normalization=Normalization::None;
-    return own_processing_contract(value,limits().frame,limits().max_owned_metadata_bytes,input)==Status::ok;
+    return own_processing_contract(value,admission.frame,admission.max_owned_metadata_bytes,input)==Status::ok;
 }
 }
 namespace {
-bool add_selector_input_group(ConfiguredProcessingNode& n) {
-        const auto channels=data_outputs(n).size();if(n.inputs.size()+channels>limits().max_ports_per_node)return false;
+bool add_selector_input_group(ConfiguredProcessingNode& n,std::size_t channels) {
+        if(n.inputs.size()+channels>std::size_t(std::numeric_limits<PortId>::max())+1)return false;
         for(std::size_t lane=0;lane<channels;++lane)n.inputs.push_back({PortId(n.inputs.size()),PortDirection::Input,n.outputs[lane].contract});
         return true;
 }
@@ -202,18 +202,23 @@ bool remove_filter_state_input(ConfiguredProcessingNode& node,PortId id) {
     if(node.inputs.size()!=2 || id!=PortId(application::editor_graph::RecursiveFilterInput::InitialState))return false;
     return std::erase_if(node.inputs,[id](const auto& port){return port.id==id;})==1;
 }
-}
-bool add_input(ConfiguredProcessingNode& n) {
-    if(n.kind=="RecursiveFilter")return add_filter_state_input(n);
-    if((n.kind!="InputSelector" && !scalar_view_kind(n.kind) && n.kind!="ArrayMultiply") || n.inputs.empty() || n.inputs.size()>=limits().max_ports_per_node)return false;
-    if(n.kind=="InputSelector"&&data_outputs(n).size()>1) {
-        return add_selector_input_group(n);
-    }
-    const auto maximum=std::max_element(n.inputs.begin(),n.inputs.end(),[](const auto& a,const auto& b){return a.id<b.id;})->id;
+bool add_single_input(ConfiguredProcessingNode& node,const ProcessingAdmissionLimits& admission) {
+    const auto maximum=std::max_element(node.inputs.begin(),node.inputs.end(),[](const auto& a,const auto& b){return a.id<b.id;})->id;
     if(maximum==std::numeric_limits<PortId>::max())return false;
-    auto input=n.inputs.front().contract;
-    if(n.kind=="ArrayMultiply" && !prepare_array_multiply_input(input))return false;
-    n.inputs.push_back({PortId(maximum+1),PortDirection::Input,std::move(input)});return true;
+    auto input=node.inputs.front().contract;
+    if(node.kind=="ArrayMultiply" && !prepare_array_multiply_input(input,admission))return false;
+    node.inputs.push_back({PortId(maximum+1),PortDirection::Input,std::move(input)});
+    return true;
+}
+}
+bool add_input(ConfiguredProcessingNode& n,const ProcessingAdmissionLimits& admission) {
+    const auto ports=n.kind=="InputSelector"?data_outputs(n).size():std::size_t{1};
+    if(!ports || n.inputs.empty() || n.inputs.size()>admission.max_ports_per_node ||
+        ports>admission.max_ports_per_node-n.inputs.size())return false;
+    if(n.kind=="RecursiveFilter")return add_filter_state_input(n);
+    if(n.kind!="InputSelector" && !scalar_view_kind(n.kind) && n.kind!="ArrayMultiply")return false;
+    if(ports>1)return add_selector_input_group(n,ports);
+    return add_single_input(n,admission);
 }
 namespace {
 bool remove_selector_group(ConfiguredProcessingNode& node,PortId id) {
@@ -257,12 +262,13 @@ bool remove_input(ConfiguredProcessingNode& n,PortId id) {
     reselect_removed_selector_input(n,id,position);
     return true;
 }
-bool set_input_count(ConfiguredProcessingNode& n,std::uint16_t count) {
+bool set_input_count(ConfiguredProcessingNode& n,std::uint16_t count,const ProcessingAdmissionLimits& admission) {
     const auto channels=n.kind=="ArrayMultiply"?1:data_outputs(n).size();
-    if((n.kind!="InputSelector" && n.kind!="ArrayMultiply") || count<(n.kind=="ArrayMultiply"?2:1) || std::size_t(count)*channels>limits().max_ports_per_node || n.inputs.empty())return false;
+    if((n.kind!="InputSelector" && n.kind!="ArrayMultiply") || count<(n.kind=="ArrayMultiply"?2:1) ||
+        !channels || std::size_t(count)*channels>admission.max_ports_per_node || n.inputs.empty())return false;
     auto candidate=n;
     const auto ports=std::size_t(count)*channels;
-    while(candidate.inputs.size()<ports)if(!add_input(candidate))return false;
+    while(candidate.inputs.size()<ports)if(!add_input(candidate,admission))return false;
     while(candidate.inputs.size()>ports)if(!remove_input(candidate,candidate.inputs.back().id))return false;
     n=std::move(candidate);return true;
 }
@@ -283,15 +289,17 @@ void set_selector_width_parameter(ConfiguredProcessingNode& candidate,std::uint1
     fields.push_back({"channels_per_stream",NumericLiteral{std::uint64_t(channels)}});
 }
 }
-bool set_selector_channels(ConfiguredProcessingNode& n,std::uint16_t channels) {
-    if(n.kind!="InputSelector"||!channels||channels>32||n.outputs.empty()||n.inputs.empty())return false;
-    const bool rate=data_outputs(n).size()!=n.outputs.size();
-    const auto streams=n.inputs.size()/data_outputs(n).size();if(streams*channels>limits().max_ports_per_node)return false;
+bool set_selector_channels(ConfiguredProcessingNode& n,std::uint16_t channels,const ProcessingAdmissionLimits& admission) {
+    const auto width=data_outputs(n).size();
+    if(n.kind!="InputSelector"||!channels||channels>32||!width||n.inputs.empty())return false;
+    const auto streams=n.inputs.size()/width;
+    const auto max_inputs=std::min(admission.max_ports_per_node,std::size_t(std::numeric_limits<PortId>::max())+1);
+    if(streams>max_inputs/channels)return false;
     auto candidate=n;
     rebuild_selector_ports(candidate,n,streams,channels);
     set_selector_width_parameter(candidate,channels);
-    if(rate)candidate.outputs.push_back(n.outputs.back());
-    if(attach_numeric_parameter_ports(candidate,limits())!=Status::ok)return false;
+    if(width!=n.outputs.size())candidate.outputs.push_back(n.outputs.back());
+    if(attach_numeric_parameter_ports(candidate,admission)!=Status::ok)return false;
     n=std::move(candidate);return true;
 }
 namespace {
@@ -304,17 +312,18 @@ void rebuild_route_ports(ConfiguredProcessingNode& candidate,const OwnedProcessi
         candidate.outputs.push_back({PortId(index),PortDirection::Output,contract});
 }
 }
-bool set_route_channels(ConfiguredProcessingNode& n,std::uint16_t channels) {
+bool set_route_channels(ConfiguredProcessingNode& n,std::uint16_t channels,const ProcessingAdmissionLimits& admission) {
     auto* p=std::get_if<RouteProcessingParameters>(&n.parameters);
-    if(n.kind!="Switch" || !p || !channels || channels>32 || n.inputs.empty() || std::size_t(p->outputs)*channels>limits().max_ports_per_node)return false;
+    if(n.kind!="Switch" || !p || !channels || channels>32 || n.inputs.empty() || std::size_t(p->outputs)*channels>admission.max_ports_per_node)return false;
     auto candidate=n;auto& route=std::get<RouteProcessingParameters>(candidate.parameters);route.channels_per_stream=channels;
     const auto contract=n.inputs.front().contract;
     rebuild_route_ports(candidate,contract,channels,route.outputs);
     n=std::move(candidate);return true;
 }
-bool set_output_count(ConfiguredProcessingNode& n,std::uint16_t count) {
+bool set_output_count(ConfiguredProcessingNode& n,std::uint16_t count,const ProcessingAdmissionLimits& admission) {
     auto* p=std::get_if<RouteProcessingParameters>(&n.parameters);
     if(!p || (n.kind!="Splitter" && n.kind!="Switch") || count<2 || count>8 || n.inputs.empty())return false;
+    if(std::size_t(count)*p->channels_per_stream>admission.max_ports_per_node)return false;
     p->outputs=count;p->selected=std::min<std::uint16_t>(p->selected,count-1);
     const auto channels=p->channels_per_stream;
     n.outputs.resize(std::size_t(count)*channels);for(std::size_t i=0;i<n.outputs.size();++i)n.outputs[i]={PortId(i),PortDirection::Output,n.inputs[i%channels].contract};return true;

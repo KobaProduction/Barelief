@@ -1,5 +1,6 @@
 #include "operation_support.h"
 #include <dsp_kernels/tempo_estimator.h>
+#include <signal_contracts/native_float_rows.h>
 #include <algorithm>
 
 namespace dsp_graph_adapters::detail {
@@ -23,10 +24,13 @@ bool read_lags(const void* context,std::size_t row,std::span<float> output) noex
     const auto& source=*static_cast<const NumericOperationInput*>(context);
     if(source.value.contract->shape.rank==Rank::Matrix)return read_row(context,row,output);
     if(row || output.size()!=source.value.actual[0])return false;
+    if(try_read_native_float32_row(source.value,0,output))return true;
     for(std::size_t i=0;i<output.size();++i)if(load_element(source.value,{0,i,0},output[i])!=Status::ok)return false;
     return true;
 }
 bool has_activity(const NumericOperationInput& input) noexcept {
+    const auto values=native_matrix_values(input);
+    if(!values.empty())return std::any_of(values.begin(),values.end(),[](float value){return value!=0.f;});
     for(std::size_t row=0;row<input.value.actual[0];++row)for(std::size_t column=0;column<input.value.actual[1];++column){
         float value=0;if(load_element(input.value,{0,row,column},value)!=Status::ok || value!=0)return true;
     }
@@ -34,8 +38,8 @@ bool has_activity(const NumericOperationInput& input) noexcept {
 }
 bool write_matrix(NumericOperationOutput& out,std::span<const float> values,std::size_t rows,std::size_t columns) noexcept {
     if(values.size()!=rows*columns || !set_shape(out,rows,columns))return false;
-    for(std::size_t row=0;row<rows;++row)for(std::size_t column=0;column<columns;++column)
-        if(store_element(out.value,{0,row,column},values[row*columns+column])!=Status::ok)return false;
+    for(std::size_t row=0;row<rows;++row)
+        if(!write_row(&out,row,values.subspan(row*columns,columns)))return false;
     return true;
 }
 class Tempo final:public SequenceOperation {

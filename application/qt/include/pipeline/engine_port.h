@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <functional>
 #include <limits>
+#include <utility>
 namespace application::editor_graph { struct ConfiguredProcessingNode; }
 namespace pipeline {
 struct GraphSubmission {
@@ -99,6 +100,13 @@ public:
     virtual bool subscribe_numeric_frames(std::vector<EndpointIdentity>,QString *error=nullptr) {
         if(error)*error=QStringLiteral("Canonical numeric delivery unsupported");return false;
     }
+    using SubscriptionRejection=std::function<void(QString)>;
+    // The presentation requests its latest complete set. A host on a separate
+    // event loop applies it there and reports rejection on the caller's loop.
+    virtual void request_numeric_frame_subscription(std::vector<EndpointIdentity> endpoints,SubscriptionRejection rejected={}) {
+        QString error;
+        if(!subscribe_numeric_frames(std::move(endpoints),&error) && rejected)rejected(std::move(error));
+    }
     virtual void set_numeric_frame_handler(std::function<void(DeliveredNumericFrame)>) {}
     virtual void set_numeric_history_handler(std::function<void(DeliveredNumericHistoryRow)>) {}
     // Explicit cold full History resynchronization, with its exact row ordinal.
@@ -110,12 +118,20 @@ public:
     // Refresh one changed endpoint without re-querying unrelated subscribers.
     // Endpoints without selective resync retain their full-snapshot fallback.
     virtual void request_numeric_snapshot(const EndpointIdentity&) {request_numeric_snapshots();}
+    // A routine presentation refresh may use the latest committed history.
+    virtual void request_numeric_preview_snapshot(const EndpointIdentity& endpoint) {request_numeric_snapshot(endpoint);}
     // An unavailable profile means validation will be authoritative at Apply.
     virtual std::optional<SessionAdmissionLimits> admission_limits() const {return {};}
     // Synchronous query. A node view borrows the editor draft until return.
     virtual std::optional<EngineDiagnostic> check_node(SessionNodeView) const {return {};}
     virtual std::vector<AudioCaptureDevice> capture_devices(int,QString* error=nullptr) const {
         if(error)*error=QStringLiteral("Capture device discovery is unavailable for this session");
+        return {};
+    }
+    // An empty ID follows the default endpoint of the requested capture kind.
+    virtual std::optional<AudioCaptureDevice> capture_device(int kind,const QString& id,QString* error=nullptr) const {
+        for(const auto& device:capture_devices(kind,error))
+            if(id.isEmpty()?device.is_default:device.id==id)return device;
         return {};
     }
     virtual ~EnginePort() = default;

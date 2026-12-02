@@ -18,8 +18,11 @@ struct NumericDraftPresentation {
     QJsonObject editor_view; // version1, scale, center_x, center_y.
     QJsonObject application_settings; // Explicit settings deltas; ui.pipeline_presets reconciles stable IDs against raw source.
     std::optional<application::editor_graph::NumericProcessingGraph> applied_graph; // Explicit successfully applied snapshot; absent keeps existing applied source.
+    bool clear_positions = false; // Pending layout clears known coordinates, retaining opaque fields.
+    bool clear_editor_camera = false; // A pending fit clears the previously persisted camera.
 };
 QString numeric_project_path(const QString& explicit_path = {});
+bool same_numeric_project_target(const QString& first,const QString& second);
 struct NumericDocumentResult {
     QString error, path;
     explicit operator bool() const { return error.isEmpty(); }

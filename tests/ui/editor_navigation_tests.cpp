@@ -5,6 +5,7 @@
 #include <core_app/scheme_editor/numeric_editor_model.h>
 #include <core_app/scheme_editor/audio_node_model.h>
 #include <core_app/scheme_editor/editor_canvas_geometry.h>
+#include <core_app/scheme_editor/editor_geometry.h>
 #include <core_app/workspace/ui_command_registry.h>
 #include <barelief/ui_text.h>
 #include <QtNodes/internal/NodeGraphicsObject.hpp>
@@ -28,6 +29,9 @@
 #include <QWidgetAction>
 #include <QPushButton>
 #include <QGraphicsProxyWidget>
+#include <QDoubleSpinBox>
+#include <QJsonArray>
+#include <algorithm>
 #include <cmath>
 #include <type_traits>
 #include <QtTest/QTest>
@@ -137,6 +141,94 @@ static void bounded_left_drag(SchemeEditorWidget& editor,NumericEditorGraphModel
             "Left drag made a node unreachable");
     }
 }
+static constexpr int large_preset_first_node=1000;
+static constexpr int large_preset_nodes=136;
+static QPointF preset_position(int index,int offset) {
+    return {offset+index*125.+.25,-offset/3.+index*21.+.5};
+}
+static QJsonObject large_saved_preset(NumericEditorGraphModel& graph,const QString& id,int offset) {
+    application::editor_graph::NumericProcessingGraph typed;
+    require(graph.export_numeric_graph(typed,nullptr,false),"Read source graph for saved preset");
+    for(int i=0;i<large_preset_nodes;++i){
+        auto value=numeric_editor::default_node("Number");
+        value.id=large_preset_first_node+i;
+        typed.nodes.push_back(value);
+    }
+    NumericEditorGraphModel saved(graph.dataModelRegistry());
+    require(saved.set_numeric_graph(typed),"Construct large saved preset");
+    for(int i=0;i<large_preset_nodes;++i)
+        saved.setNodeData(large_preset_first_node+i,QtNodes::NodeRole::Position,preset_position(i,offset));
+    const auto center=preset_position(large_preset_nodes-1,offset);
+    const QJsonObject camera{{"version",1},{"scale",0.734375},{"center_x",center.x()},{"center_y",center.y()}};
+    return {{"id",id},{"version",1},{"name",id},{"graph",saved.save()},{"view",camera}};
+}
+static void check_saved_preset_geometry(NumericEditorGraphModel& graph,QtNodes::GraphicsView& view,
+    QtNodes::DataFlowGraphicsScene& scene,const QJsonObject& camera,int offset) {
+    require(QTest::qWaitFor([&]{return view.isEnabled();},3000),"Large saved preset canvas did not finish");
+    for(int i=0;i<large_preset_nodes;++i){
+        const auto id=QtNodes::NodeId(large_preset_first_node+i);
+        const auto* item=scene.nodeGraphicsObject(id);
+        require(item && item->pos()==preset_position(i,offset) &&
+            graph.nodeData(id,QtNodes::NodeRole::Position).toPointF()==item->pos(),
+            "Saved position did not survive the sliced canvas rebuild");
+    }
+    require(scene.connectionGraphicsObject({1,0,2,0}),"Saved connection missing after sliced rebuild");
+    const QPointF expected(camera["center_x"].toDouble(),camera["center_y"].toDouble());
+    const auto actual=view.mapToScene(view.viewport()->rect().center());
+    require(view.getScale()==camera["scale"].toDouble() && QLineF(actual,expected).length()<3/view.getScale(),
+        "Saved camera was constrained against incomplete canvas geometry");
+}
+static void check_zoom_pending(QDoubleSpinBox& zoom,QtNodes::GraphicsView& view) {
+    const auto before=view.getScale();
+    require(!zoom.isEnabled(),"Manual Zoom is enabled during pending layout");
+    zoom.setValue(before<2 ? 270 : 140);
+    require(view.getScale()==before,"Manual Zoom changed the camera during pending layout");
+}
+static void sliced_saved_preset(SchemeEditorWidget& editor,GuiPresenter& presenter,GuiState& state,NumericEditorGraphModel& graph,
+    QtNodes::GraphicsView& view,QtNodes::DataFlowGraphicsScene& scene) {
+    auto* zoom=editor.findChild<QDoubleSpinBox*>("pipelineZoom");
+    auto* save=editor.findChild<QAction*>("savePipelinePreset");
+    require(zoom && save,"Saved preset fixture needs Zoom and Save preset controls");
+    auto& ui=state.file_configs.ui;
+    const auto first=large_saved_preset(graph,"large-original",0);
+    const auto second=large_saved_preset(graph,"large-replacement",28000);
+    const auto first_camera=first["view"].toObject(),second_camera=second["view"].toObject();
+    ui.pipeline_presets.append(first);
+    ui.pipeline_presets.append(second);
+    editor.flush_presentation();
+    const auto prior_scale=view.getScale();
+    QList<QJsonObject> published;
+    QObject tracked;
+    QObject::connect(&editor,&SchemeEditorWidget::numeric_draft_changed,&tracked,[&]{published.append(ui.editor_view);});
+    require(editor.load_preset("large-original"),"Load large saved preset");
+    require(!view.isEnabled() && graph.nodeExists(large_preset_first_node) && !scene.nodeGraphicsObject(large_preset_first_node),
+        "Large saved preset rebuilt its scene synchronously");
+    check_zoom_pending(*zoom,view);
+    require(!save->isEnabled() && !editor.save_preset("incomplete"),"Saving an incomplete canvas is available");
+    editor.flush_presentation();
+    require(published.isEmpty() && ui.editor_view==first_camera && view.getScale()==prior_scale,
+        "Project capture needs the saved camera before it is applied to the canvas");
+    bool serviced_before_ready=false;
+    QMetaObject::invokeMethod(&tracked,[&]{serviced_before_ready=!view.isEnabled();},Qt::QueuedConnection);
+    check_saved_preset_geometry(graph,view,scene,first_camera,0);
+    require(serviced_before_ready,"Queued window events waited for the whole saved preset canvas");
+    editor.flush_presentation();
+    require(zoom->isEnabled() && save->isEnabled() && ui.editor_view==first_camera,"First saved camera was rounded or lost");
+    require(QTest::qWaitFor([&]{return !presenter.graph_request_pending();},3000),"Processing request still pending before preset replacement");
+    published.clear();
+    require(editor.load_preset("large-original") && editor.load_preset("large-replacement"),
+        "An in-progress saved preset cannot be superseded");
+    editor.flush_presentation();
+    require(published.isEmpty() && ui.editor_view==second_camera,"Project capture used the superseded preset camera");
+    check_saved_preset_geometry(graph,view,scene,second_camera,28000);
+    editor.flush_presentation();
+    require(!published.isEmpty() && std::all_of(published.cbegin(),published.cend(),[&](const auto& saved){return saved==second_camera;}),
+        "Draft publication saw a previous or partial camera");
+    editor.initialize_default_layout();
+    check_zoom_pending(*zoom,view);
+    require(!save->isEnabled(),"Save preset was available during initial layout");
+    require(QTest::qWaitFor([&]{return zoom->isEnabled();},3000),"Manual Zoom did not unlock after initial layout");
+}
 static void live_canvas_bounds(SchemeEditorWidget& editor,NumericEditorGraphModel& graph,
                               QtNodes::GraphicsView* view,QtNodes::DataFlowGraphicsScene* scene) {
     const auto first=graph.nodeData(1,QtNodes::NodeRole::Position).toPointF();
@@ -172,6 +264,75 @@ static void live_canvas_bounds(SchemeEditorWidget& editor,NumericEditorGraphMode
     graph.deleteNode(added);QCoreApplication::processEvents();fit->click();
     require(view->sceneRect().width()<10000,"Deleted node retains obsolete canvas extent");
 }
+static QGraphicsProxyWidget* inline_controls(QtNodes::NodeGraphicsObject& node) {
+    for(const auto items=node.childItems();auto* item:items)
+        if(auto* proxy=qgraphicsitem_cast<QGraphicsProxyWidget*>(item))return proxy;
+    return nullptr;
+}
+
+static void overview_inline_controls(SchemeEditorWidget& editor,NumericEditorGraphModel& graph,
+                                     QtNodes::DataFlowGraphicsScene& scene) {
+    auto* zoom=editor.findChild<QDoubleSpinBox*>("pipelineZoom");
+    auto* node=scene.nodeGraphicsObject(1);
+    require(zoom && node,"Overview fixture needs a zoom control and a configured node");
+    const auto saved_zoom=zoom->value();
+    zoom->setValue(100.);
+    auto* proxy=inline_controls(*node);
+    require(proxy && proxy->isVisible() && proxy->widget(),"Inline controls missing at editing scale");
+    const auto bounds=node->sceneBoundingRect();
+    const auto saved_graph=graph.save();
+    zoom->setValue(20.);
+    QCoreApplication::processEvents();
+    require(node->isVisible() && !proxy->isVisible() && !proxy->hasFocus(),
+        "Overview must keep the node and hide its form from painting and input");
+    require(node->sceneBoundingRect()==bounds && graph.save()==saved_graph,
+        "Hiding the form must preserve node geometry and configured values");
+    const auto added=graph.addNode("NetworkInput");
+    auto* added_node=scene.nodeGraphicsObject(added);
+    require(added_node && inline_controls(*added_node) && !inline_controls(*added_node)->isVisible(),
+        "Nodes created in overview must start with their inline forms hidden");
+    zoom->setValue(100.);
+    require(proxy->isVisible() && inline_controls(*added_node)->isVisible() && node->sceneBoundingRect()==bounds,
+        "Zooming in must show both intact forms without moving the original node");
+    graph.deleteNode(added);
+    zoom->setValue(saved_zoom);
+}
+
+static void overview_click_selects_without_bypassing(SchemeEditorWidget& editor,NumericEditorGraphModel& graph,
+                                                    QtNodes::GraphicsView& view,QtNodes::DataFlowGraphicsScene& scene) {
+    auto* zoom=editor.findChild<QDoubleSpinBox*>("pipelineZoom");
+    const auto saved_zoom=zoom->value();
+    const auto saved_center=view.mapToScene(view.viewport()->rect().center());
+    const auto id=graph.addNode("ArrayMultiply");
+    graph.setNodeData(id,QtNodes::NodeRole::Position,QPointF(1200,800));
+    auto* model=graph.delegateModel<AudioNodeModel>(id);
+    auto* node=scene.nodeGraphicsObject(id);
+    const auto& geometry=static_cast<const EditorNodeGeometry&>(scene.nodeGeometry());
+    const auto bypass=geometry.bypassRect(id);
+    require(node && model && !bypass.isEmpty() && !model->bypassed(),"Overview bypass fixture requires an enabled operator");
+    const auto click=[&](double scale){
+        zoom->setValue(scale);
+        view.centerOn(node);
+        QCoreApplication::processEvents();
+        const auto target=view.mapFromScene(node->mapToScene(bypass.center()));
+        require(view.viewport()->rect().contains(target),"Bypass location must be on the scoped test canvas");
+        QTest::mouseClick(view.viewport(),Qt::LeftButton,Qt::NoModifier,target);
+    };
+    click(20.);
+    require(node->isSelected() && !model->bypassed(),"Overview click must select the block without triggering its hidden control");
+    click(100.);
+    require(model->bypassed(),"The visible control still toggles bypass at editing scale");
+    graph.deleteNode(id);
+    zoom->setValue(saved_zoom);
+    view.centerOn(saved_center);
+}
+
+static void overview_interaction(SchemeEditorWidget& editor,NumericEditorGraphModel& graph,
+                                 QtNodes::GraphicsView& view,QtNodes::DataFlowGraphicsScene& scene) {
+    overview_inline_controls(editor,graph,scene);
+    overview_click_selects_without_bypassing(editor,graph,view,scene);
+}
+
 static void grid_palette_case(QtNodes::GraphicsView* view,const QString& theme) {
 ui::Theme::instance().set(theme);QCoreApplication::processEvents();view->centerOn(90000,90000);QImage pixels(view->viewport()->size(),QImage::Format_ARGB32);view->viewport()->render(&pixels);const auto base=QApplication::palette().color(QPalette::Window);int different=0;for(int y=0;y<pixels.height();++y)for(int x=0;x<pixels.width();++x){const auto color=pixels.pixelColor(x,y);if(color!=base){++different;require(std::abs(color.lightness()-base.lightness())<=30,"Grid has stale palette or excessive contrast");}}require(different<pixels.width()*pixels.height()/8,"Editor grid is too dense");}
 
@@ -329,12 +490,14 @@ int main(int argc,char** argv){
         GuiPresenter presenter(state,test_fixture::synthetic_engine_provider(false));SchemeEditorWidget editor(presenter);editor.resize(1100,760);editor.show();QTest::qWait(30);QSignalSpy applied(&presenter,&GuiPresenter::graph_apply_finished);
         auto* view=editor.findChild<QtNodes::GraphicsView*>();auto* scene=editor.findChild<QtNodes::DataFlowGraphicsScene*>();auto* inspector=editor.findChild<QScrollArea*>("pipelineInspector");auto* splitter=editor.findChild<QSplitter*>("pipelineSplitter");require(view && scene && inspector && splitter && splitter->count()==3,"Navigation components missing");
         auto center=[&]{return view->mapToScene(view->viewport()->rect().center());};auto near=[&](QPointF expected,double pixels=4){return QLineF(expected,center()).length()<pixels/view->getScale();};
+        overview_interaction(editor,*graph,*view,*scene);
         live_canvas_bounds(editor,*graph,view,scene);
         bounded_left_drag(editor,*graph,view,scene);
         inspector_camera_stability(editor,view,scene,inspector,splitter,center,near);
         repeated_node_selection_keeps_form(*graph,scene,inspector);
         history_shortcuts(editor,graph,view,scene,center);
         camera_navigation(editor,view,scene,inspector,presenter,applied,center,near);
+        sliced_saved_preset(editor,presenter,state,*graph,*view,*scene);
         std::puts("canonical editor navigation: inspector/scoped shortcuts, camera resize/zoom/pan/RU physical keys, stop fences and central grid themes PASS");return 0;
     }catch(const std::exception& error){std::fprintf(stderr,"FAIL %s\n",error.what());return 1;}
 }

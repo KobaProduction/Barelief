@@ -1335,6 +1335,60 @@ void view_configuration_roundtrip(const std::shared_ptr<QtNodes::NodeDelegateMod
         "Deleting a view removes both of its retained references from the saved graph");
 }
 
+void cached_port_names_follow_the_model(){
+    using QtNodes::PortType;
+    AudioNodeModel converter("Converter");
+    const auto original=converter.dataType(PortType::Out,0);
+    const auto originalCaption=converter.portCaption(PortType::Out,0);
+    auto numeric=*converter.numeric_node();
+    check(numeric_editor::set_dtype(numeric,application::editor_graph::PortDirection::Output,0,
+          application::editor_numeric::DType::UInt64),"Change converter output contract");
+    converter.set_numeric_node(numeric);
+    const auto updated=converter.dataType(PortType::Out,0);
+    check(updated.id==original.id && updated.name!=original.name && updated.name.startsWith("uint64"),"Cached type refreshes without changing connector class");
+    check(converter.portCaption(PortType::Out,0)!=originalCaption && converter.portCaption(PortType::Out,0).endsWith(updated.name),"Cached caption follows the edited type");
+
+    AudioNodeModel window("Window");
+    const auto id=application::editor_graph::window_size_input;
+    const auto port=window.port_index(PortType::In,id);
+    auto& language=ui::Language::instance();const auto saved=language.code();language.set("en");
+    const auto english=window.portCaption(PortType::In,port);
+    window.set_presentation({{"port_labels",QJsonObject{{QString("input%1").arg(id),"Custom size"}}}});
+    check(window.portCaption(PortType::In,port).startsWith("Custom size\n"),"A cached caption follows the presentation name");
+    window.set_presentation({});
+    check(window.portCaption(PortType::In,port)==english,"Removing a presentation name restores the translated default");
+    language.set("ru");
+    check(window.portCaption(PortType::In,port)!=english,"Changing language refreshes a cached default caption");
+    language.set(saved);
+}
+
+void missing_direction_does_not_fill_output_caption(){
+    using QtNodes::PortType;
+    AudioNodeModel peak("SpectrumPeak");
+    check(peak.nPorts(PortType::Out)>0,"Spectrum peak fixture exposes the frequency output");
+    const auto missing=peak.portCaption(PortType::None,0);
+    const auto output=peak.portCaption(PortType::Out,0);
+    check(output.startsWith(ui::text("Peak frequency, Hz")+"\n") && missing.startsWith(ui::text("Output values")+"\n") &&
+          peak.portCaption(PortType::None,0)==missing,"An unspecified direction cannot reuse the named frequency output");
+}
+
+void first_pin_creates_inline_form(){
+    AudioNodeModel node("VectorNormalize");
+    const std::unique_ptr<QWidget> body(node.embeddedWidget());
+    check(bool(body),"Normalization block body is available");
+    if(!body)return;
+    check(!body->findChild<QWidget*>("numericNodeParameters"),"A block without primary or pinned fields allocates no inline form");
+    auto* parameters=node.parameter_model();
+    check(parameters->setOnBlock("method",true),"Pin the normalization method through the shared editor model");
+    auto* form=body->findChild<QWidget*>("numericNodeParameters");
+    auto* row=form?form->findChild<QWidget*>("method_row"):nullptr;
+    check(row && row->isVisibleTo(body.get()),"First pin creates the control on the existing block");
+    check(parameters->setOnBlock("method",false),"Unpin normalization method");
+    check(row && !row->isVisibleTo(body.get()),"Unpinning hides the existing row");
+    check(parameters->setOnBlock("method",true) && body->findChild<QWidget*>("numericNodeParameters")==form &&
+          row && row->isVisibleTo(body.get()),"Repinning reuses the first inline form and row");
+}
+
 void port_labels(const std::shared_ptr<QtNodes::NodeDelegateModelRegistry>& registry){
         NumericEditorGraphModel labels(registry);QtNodes::DataFlowGraphicsScene scene(labels);labels.set_undo_stack(&scene.undoStack());
         const auto id=labels.addNode("Window"),length=labels.addNode("ArrayLength");auto* node=labels.delegateModel<AudioNodeModel>(id);
@@ -1365,6 +1419,14 @@ void compact_graph_card(const std::shared_ptr<QtNodes::NodeDelegateModelRegistry
         QImage image(bounds.size().toSize()+QSize(24,24),QImage::Format_ARGB32_Premultiplied);image.fill(QApplication::palette().color(QPalette::Window));QPainter painter(&image);scene.render(&painter,QRectF(12,12,bounds.width(),bounds.height()),bounds);painter.end();
         check(image.save(test_fixture::evidence_directory("editor-model").filePath("graph-step-card.png")),"Own graph card renderer shows the explicit step port");
     }
+
+void block_presentation(const std::shared_ptr<QtNodes::NodeDelegateModelRegistry>& registry){
+    cached_port_names_follow_the_model();
+    missing_direction_does_not_fill_output_caption();
+    first_pin_creates_inline_form();
+    port_labels(registry);
+    compact_graph_card(registry);
+}
 
 void musical_row_edits(NumericEditorGraphModel& rows,QtNodes::DataFlowGraphicsScene& scene,QtNodes::NodeId notes,QtNodes::NodeId broad,QtNodes::NodeId broadHistory,QtNodes::NodeId noteHistory,QtNodes::NodeId combinedHistory,QtNodes::NodeId piano,QtNodes::NodeId join,QtNodes::NodeId metrics,const std::shared_ptr<QtNodes::NodeDelegateModelRegistry>& registry){
         auto* note=rows.delegateModel<AudioNodeModel>(notes);auto* bands=rows.delegateModel<AudioNodeModel>(broad);
@@ -1893,8 +1955,7 @@ int main(int argc,char** argv){
     view_configuration_roundtrip(registry);
 
     for(const bool sourceFirst:{false,true})scalar_route_order(registry,sourceFirst);
-    port_labels(registry);
-    compact_graph_card(registry);
+    block_presentation(registry);
     independent_musical_rows(registry);
 
     activity_telemetry(registry);

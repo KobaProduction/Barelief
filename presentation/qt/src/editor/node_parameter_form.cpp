@@ -257,18 +257,19 @@ void NodeParameterForm::refreshPlacement(QAction* show,const QString& key,bool p
     QSignalBlocker block(show);show->setChecked(pinned);
     if(auto* check=findChild<QCheckBox*>("fieldOnBlock_"+key)){QSignalBlocker checkBlock(check);check->setChecked(pinned);}
 }
-void NodeParameterForm::refreshVisibility(ui::FieldRow* row,const Field& field,bool pinned) {
+void NodeParameterForm::refreshVisibility(ui::FieldRow* row,bool visible) {
     if(!_inline_form)return;
-    const bool visible=pinned && !field.hide_inline;
     if(row->property("parameterVisibilityInitialized").toBool() && !row->isHidden()==visible)return;
     row->setProperty("parameterVisibilityInitialized",true);row->setVisible(visible);row->updateGeometry();
     if(layout())layout()->invalidate();updateGeometry();
 }
-void NodeParameterForm::refreshRow(ui::FieldRow* row,QWidget* control,QAction* show,const Field& field) {
+void NodeParameterForm::refreshRow(ui::FieldRow* row,QWidget* control,QAction* show,const QString& key,bool hide_inline) {
     if(!_model)return;
-    const auto* current=_model->field(field.key);control->setEnabled(current && (!current->available || current->available()));
-    row->setError(fieldError(current,_model->editState(field.key)));
-    const bool pinned=_model->onBlock(field.key);refreshPlacement(show,field.key,pinned);refreshVisibility(row,field,pinned);
+    const auto* current=_model->field(key);control->setEnabled(current && (!current->available || current->available()));
+    row->setError(fieldError(current,_model->editState(key)));
+    const bool pinned=_model->onBlock(key);
+    refreshPlacement(show,key,pinned);
+    refreshVisibility(row,pinned && !hide_inline);
 }
 void NodeParameterForm::bindControlRefresh(ui::FieldRow* row,const ControlBinding& control,const QString& key) {
     if(!control.refresh)return;
@@ -278,7 +279,9 @@ void NodeParameterForm::bindControlRefresh(ui::FieldRow* row,const ControlBindin
 }
 void NodeParameterForm::bindRow(ui::FieldRow* row,ControlBinding control,QAction* show,const Field& field) {
     bindControlRefresh(row,control,field.key);
-    auto state=[this,row,control=control.widget,show,field]{refreshRow(row,control,show,field);};
+    auto state=[this,row,control=control.widget,show,key=field.key,hide_inline=field.hide_inline]{
+        refreshRow(row,control,show,key,hide_inline);
+    };
     _bindings.push_back(connect(_model,&NodeParameterModel::valuesChanged,row,state));
     _bindings.push_back(connect(_model,&NodeParameterModel::presentationChanged,row,state));
     _bindings.push_back(connect(_model,&NodeParameterModel::editStateChanged,row,[state,key=field.key](const QString& changed){if(changed==key)state();}));
@@ -321,11 +324,13 @@ void NodeParameterForm::rebuild() {
 }
 void NodeParameterForm::appendFields(QVBoxLayout* root,ui::CollapsibleSection* placement) {
     QMap<int,QVBoxLayout*> sections;
+    const bool tracing=qEnvironmentVariableIsSet("CORE_APP_TRACE_SAVES");
     for(const auto& descriptor:_model->fields()) {
+        if(!showsField(descriptor))continue;
         // An edit can synchronously replace the model's field list.
         const auto field=descriptor;
-        QElapsedTimer timer;if(qEnvironmentVariableIsSet("CORE_APP_TRACE_SAVES"))timer.start();
-        if(showsField(field))appendField(root,sections,placement,field);
+        QElapsedTimer timer;if(tracing)timer.start();
+        appendField(root,sections,placement,field);
         if(timer.isValid() && timer.nsecsElapsed()>5000000)
             qInfo().noquote()<<"BARELIEF_INSPECTOR_FIELD"<<field.key<<"ms="<<timer.nsecsElapsed()/1e6;
     }

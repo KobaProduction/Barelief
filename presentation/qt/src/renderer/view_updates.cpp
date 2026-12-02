@@ -2,7 +2,6 @@
 #include "core_app/settings_widget.h"
 #include "barelief/charts/freq.h"
 #include <QLoggingCategory>
-#include <QScreen>
 #include <QSignalBlocker>
 
 Q_DECLARE_LOGGING_CATEGORY(core_app_window)
@@ -32,11 +31,8 @@ void sync_chart_controls(QWidget* window,const UIApplicationConfig& config) {
 }
 
 void MainWindow::update_chart_docks(const UIApplicationConfig &config) {
-    if (config.show_spectrogram) {
-        const auto size = screen()->availableGeometry().size();
-        _spectrogram_view->initialize(QSize(size.width() / 2, size.height() / 2), size);
+    if (config.show_spectrogram)
         install_graph_name_control(_panels.value("spectrogram"));
-    }
     const bool restoring = _restoring_layout;
     _restoring_layout = true;
     set_panel_visibility(_panels["rawSamples"],config.show_raw_samples);
@@ -51,10 +47,9 @@ void MainWindow::update_chart_docks(const UIApplicationConfig &config) {
 }
 
 void MainWindow::update_chart_visibility(const UIApplicationConfig &config) {
-    _application.update_subscription();
     update_chart_docks(config);
     sync_chart_controls(this,config);
-    refresh_subscriptions();
+    schedule_workspace_reconciliation();
 
     qCDebug(core_app_window, "Chart visibility updated");
 }

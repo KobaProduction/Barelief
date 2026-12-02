@@ -32,6 +32,7 @@ class NumericEditorGraphModel;
 namespace core_app { struct FrequencyProfileTarget; }
 
 struct NumericExampleGraph;
+struct DefaultCaptureFormats;
 namespace desktop { struct NumericProjectDocument; class ProcessorDiscoveryAdapter; struct NumericDocumentResult; struct NumericSaveConsent; struct NumericDraftPresentation; }
 
 class CoreApplication final : public QApplication,public QAbstractNativeEventFilter {
@@ -78,6 +79,7 @@ class CoreApplication final : public QApplication,public QAbstractNativeEventFil
     void _read_command_line(const QCommandLineParser&);
     struct SaveState;
     struct AsyncSave;
+    struct ProjectSaveSnapshot;
     std::unique_ptr<AsyncSave> _async_save;
     std::unique_ptr<QThread> _save_thread;
     QObject* _save_worker=nullptr;
@@ -90,8 +92,11 @@ class CoreApplication final : public QApplication,public QAbstractNativeEventFil
     void _complete_autosave(quint64);
     void _flush_autosave();
     bool _capture_autosave(AsyncSave&);
-    bool _capture_autosave_graph(AsyncSave&);
-    void _capture_autosave_presentation(AsyncSave&,NumericEditorGraphModel&);
+    bool _capture_save_graph(ProjectSaveSnapshot&,QString& error,bool force_full=false);
+    void _capture_save_presentation(ProjectSaveSnapshot&,NumericEditorGraphModel&);
+    void _capture_save_settings(ProjectSaveSnapshot&);
+    void _capture_applied_graph(ProjectSaveSnapshot&,bool full);
+    void _remember_saved_applied(const ProjectSaveSnapshot&);
     void _launch_autosave(std::unique_ptr<AsyncSave>);
     void _accept_autosave(const AsyncSave&);
     void _bind_incremental_saves();
@@ -106,7 +111,7 @@ class CoreApplication final : public QApplication,public QAbstractNativeEventFil
     bool _persist_ui_preferences(QString& error);
     void _show_save_failure(const QString& path,const QString& error);
     bool _report_save_failure(const QString& error,const QString& path);
-    bool _save_current_project(bool,const QString&);
+    bool _save_current_project(bool,const QString&,bool autosave_pending);
     bool _write_saved_project(SaveState&,desktop::NumericProjectDocument&);
     bool _save_project(SaveState& state,bool force);
     bool _prepare_save_destination(SaveState& state,bool force);
@@ -114,8 +119,6 @@ class CoreApplication final : public QApplication,public QAbstractNativeEventFil
     bool _confirm_configuration_overwrite(const QString& target);
     bool _collect_save_draft(SaveState& state);
     bool _prepare_save_document(SaveState& state);
-    bool _collect_save_presentation(const desktop::NumericProjectDocument& document,desktop::NumericDraftPresentation& delta,QString& error);
-    void _collect_node_presentation(NumericEditorGraphModel& model,unsigned int id,const desktop::NumericDraftPresentation& before,desktop::NumericDraftPresentation& delta) const;
     QJsonObject _persisted_node_presentation(const QJsonObject& presentation) const;
     void _commit_saved_project(SaveState& state);
     struct StartupState;
@@ -141,13 +144,13 @@ class CoreApplication final : public QApplication,public QAbstractNativeEventFil
     void _configure_serial_runtime(StartupState& state);
     void _create_startup_example(StartupState& state);
     void _create_editor_models();
-    void _load_initial_model(StartupState& state);
+    void _load_initial_model(StartupState& state,SchemeEditorWidget& editor);
     void _compose_engine(StartupState& state,pipeline::AudioSourceFactory source_factory);
     void _bind_editor_capabilities();
     void _bind_research_editor_catalogue();
     QJsonArray _capture_devices(int,QString*) const;
     void _bind_server_events();
-    void _create_main_window();
+    void _create_main_window(StartupState& state);
     void _bind_display_settings();
     void _bind_display_events();
     void _bind_default_graph_action();
@@ -158,7 +161,11 @@ class CoreApplication final : public QApplication,public QAbstractNativeEventFil
     void _bind_compute_worker_settings();
     void _start_runtime(StartupState& state);
     void _start_heartbeat();
-    void _load_example(SchemeEditorWidget*,NumericExampleGraph);
+    struct ExampleInstall;
+    void _load_example(SchemeEditorWidget*,NumericExampleGraph,std::function<void()> shown={});
+    void _prepare_example(std::shared_ptr<ExampleInstall>,std::array<bool,2> capture_kinds);
+    void _finish_example(const ExampleInstall&,const DefaultCaptureFormats&);
+    QPointer<QObject> _example_preparation;
     std::shared_ptr<DesktopEngineProvider> _engine_provider;
     std::shared_ptr<desktop::ProcessorDiscoveryAdapter> _processor_discovery;
     std::unique_ptr<GuiPresenter> _presenter;
@@ -172,7 +179,11 @@ class CoreApplication final : public QApplication,public QAbstractNativeEventFil
     bool _saving_configuration = false;
     bool _configuration_project_dirty = false;
     bool _configuration_preferences_dirty = false;
-    QString _configuration_save_error;
+    struct ConfigurationSaveFailure {
+        QString error;
+        QString path;
+    };
+    ConfigurationSaveFailure _configuration_save_failure;
     QString _configuration_load_error;
     bool _opening_configuration = false;
     desktop::DisplayModeApi _display_api;

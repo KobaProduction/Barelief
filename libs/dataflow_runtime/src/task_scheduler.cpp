@@ -81,6 +81,19 @@ bool TaskScheduler::has_ready_completions() const noexcept {
     return valid_ && (queue_->has_completions() || !index_->entries.empty(Terminals));
 }
 
+TaskWorkState TaskScheduler::work_state(TaskTicket ticket) const noexcept {
+    if(ticket.slot>=entries_.size())return TaskWorkState::None;
+    const auto& entry=entries_[ticket.slot];
+    if(entry.ticket!=ticket)return TaskWorkState::None;
+    switch(entry.phase) {
+    case Phase::Free:return TaskWorkState::None;
+    case Phase::Waiting:return TaskWorkState::Waiting;
+    case Phase::Published:return queue_->work_state({entry.queue_slot,entry.queue_generation});
+    case Phase::Terminal:return TaskWorkState::AwaitingAcknowledgement;
+    }
+    return TaskWorkState::None;
+}
+
 TaskScheduler::Entry* TaskScheduler::find(TaskTicket ticket) noexcept {
     if(ticket.slot>=entries_.size())return nullptr;
     auto& entry=entries_[ticket.slot];

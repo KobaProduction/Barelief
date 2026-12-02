@@ -4,6 +4,9 @@
 #include <desktop/numeric_graph_budget.h>
 #include "numeric_engine_ingress.h"
 #include "numeric_ready_workers.h"
+#if BARELIEF_DEV_TELEMETRY && defined(_WIN32)
+#include "numeric_ready_phase_trace.h"
+#endif
 #include <pipeline/numeric_engine.h>
 #include <desktop/numeric_project_document.h>
 #include <control/numeric_remote_support.h>
@@ -85,6 +88,7 @@ dataflow_runtime::NumericRuntimeProfile selected_profile(NumericEngine::ProfileD
     // Reserve the reconfiguration ceiling. The coordinator consumes no permit.
     profile.ready_task_workers=MaximumComputeWorkers;
     profile.ready_task_slots=std::max(profile.ready_task_slots,std::size_t(MaximumComputeWorkers));
+    if(!profile.source_terminal_slots)profile.source_terminal_slots=MaximumComputeWorkers;
     reserve_desktop_resources(profile,envelope);
     return profile;
 }
@@ -104,13 +108,10 @@ std::optional<EngineDiagnostic> invalid_capture_kind(const domain::NumericProces
 }
 std::optional<AudioCaptureDevice> native_capture_device(AudioSourceKind kind,domain::NodeId id,
     const std::map<domain::NodeId,QString>& devices) {
-    const auto endpoints=enumerate_audio_capture_devices(kind);
     const auto configured=devices.find(id);
-    const auto endpoint=std::find_if(endpoints.begin(),endpoints.end(),[&](const auto& device){
-        return configured==devices.end()?device.is_default:device.id==configured->second;
-    });
-    if(endpoint==endpoints.end() || !endpoint->native_channels || !endpoint->native_sample_rate)return {};
-    return *endpoint;
+    auto endpoint=query_audio_capture_device(kind,configured==devices.end()?QString{}:configured->second);
+    if(!endpoint || !endpoint->native_channels || !endpoint->native_sample_rate)return {};
+    return endpoint;
 }
 bool capture_failure(QString* error,const QString& message) {
     if(error)*error=message;
@@ -127,7 +128,10 @@ QJsonObject scheduler_json(const dataflow_runtime::SchedulerDiagnostics& d) {
         {"peak_ready",count(d.peak_ready)},{"peak_finished",count(d.peak_finished)},
         {"prepared_reserved_bytes",count(d.prepared_reserved_bytes)},{"active_output_leases",count(d.active_output_leases)},
         {"peak_output_leases",count(d.peak_output_leases)},{"active_projections",count(d.active_projections)},
-        {"peak_projections",count(d.peak_projections)},{"projection_capacity",count(d.projection_capacity)}};
+        {"peak_projections",count(d.peak_projections)},{"projection_capacity",count(d.projection_capacity)},
+        {"active_result_records",count(d.active_result_records)},{"result_record_capacity",count(d.result_record_capacity)},
+        {"waiting_result_routes",count(d.waiting_result_routes)},{"peak_waiting_result_routes",count(d.peak_waiting_result_routes)},
+        {"dispatcher_passes",count(d.dispatcher_passes)},{"dispatcher_candidates",count(d.dispatcher_candidates)}};
 }
 bool output_uses_native_rate(const domain::ProcessingPort& port,std::uint32_t rate) {
     const auto contract=frames::describe(port.contract);
@@ -167,6 +171,10 @@ struct NumericEngine::Impl final : graph_core::PlatformGraphRuntime,graph_core::
     NumericEngine& owner;
     const std::size_t local_control_envelope_bytes;
     std::atomic_bool ready_commit_posted=false;
+#if BARELIEF_DEV_TELEMETRY && defined(_WIN32)
+    // Keep diagnostic storage alive until after the workers and owner are done.
+    std::unique_ptr<NumericReadyPhaseTrace> ready_phase_trace;
+#endif
     NumericReadyWorkers workers;
     NumericColdThread cold_thread;
     std::atomic_uint64_t retirement_epoch=0;
@@ -221,7 +229,37 @@ struct NumericEngine::Impl final : graph_core::PlatformGraphRuntime,graph_core::
     std::optional<PublicPreparation> public_preparation;
     const std::map<domain::NodeId,QString>* preparing_capture_devices=nullptr;
     std::mutex control_mutex;
-    std::uint64_t next_reply_check=0,next_diagnostics_ns=0,rate_sample_ns=0,rate_graph_revision=0;
+    std::uint64_t next_reply_check=0,next_diagnostics_ns=0,rate_graph_revision=0;
+    struct RateInterval {
+        double seconds=0.;
+        std::uint64_t published=0;
+        double hz() const noexcept {return seconds>0.?double(published)/seconds:0.;}
+    };
+    struct RateWindow {
+        std::array<RateInterval,4> intervals{};
+        std::size_t next=0;
+        void add(RateInterval interval) noexcept {
+            intervals[next]=interval;
+            next=(next+1)%intervals.size();
+        }
+        QJsonObject diagnostics() const {
+            RateInterval total;
+            for(const auto& interval:intervals){
+                total.seconds+=interval.seconds;
+                total.published+=interval.published;
+            }
+            return {{"processing_hz",total.hz()},{"measurement_seconds",total.seconds},
+                    {"published",QString::number(total.published)}};
+        }
+    };
+    struct RateReference {
+        domain::NodeId node=-1;int priority=0;
+        RateInterval interval;QString basis;
+        std::uint64_t measured_ns=0;
+    };
+    RateReference rate_reference;
+    RateWindow rate_window;
+    std::uint64_t last_output_rate_sample=0;
     struct RateBaseline {dataflow_runtime::NodeStats stats;std::uint64_t sampled_ns=0;};
     using RateBaselines=std::map<domain::NodeId,RateBaseline>;
     RateBaselines rate_baselines;
@@ -238,17 +276,36 @@ struct NumericEngine::Impl final : graph_core::PlatformGraphRuntime,graph_core::
     std::uint64_t public_apply_token=0;
     quint64 dispatching_public_request=0;
     using AdmissionHold=ExecutionBoundary::Hold;
+    struct HistoryReadPinTiming {
+        std::uint64_t started=0,total=0,longest=0,count=0;
+        void begin() noexcept {
+            if(started)return;
+            started=steady_ns();++count;
+        }
+        void end() noexcept {
+            if(!started)return;
+            const auto elapsed=steady_ns()-std::exchange(started,0);
+            total+=elapsed;longest=std::max(longest,elapsed);
+        }
+        QJsonObject diagnostics() const {
+            const auto elapsed=started?steady_ns()-started:0;
+            return {{"count",QString::number(count)},{"total_ns",QString::number(total+elapsed)},
+                {"max_ns",QString::number(std::max(longest,elapsed))},{"active",started!=0}};
+        }
+    } history_read_pin;
     struct ColdQuery {
         EndpointIdentity endpoint;
         std::shared_ptr<const NumericDeliveryContext> context;
         DeliveredNumericFrame frame;
+        frames::View borrowed;
         DeliveryStamp delivery;
         std::optional<NumericEngine::QueryIdentity> identity;
         std::uint64_t generation=0,ordinal=0,filled=0;
         std::size_t extra_budget=0;
         Status status=Status::would_block;
-        ColdQuery(const EndpointIdentity& target,const std::optional<NumericEngine::QueryIdentity>& owner)
-            :endpoint(target),identity(owner){}
+        bool latest=false;
+        ColdQuery(const EndpointIdentity& target,const std::optional<NumericEngine::QueryIdentity>& owner,bool preview)
+            :endpoint(target),identity(owner),latest(preview){}
     };
     struct ColdWork {
         std::size_t reaper_slot=NumericColdReaper::capacity;
@@ -276,7 +333,6 @@ struct NumericEngine::Impl final : graph_core::PlatformGraphRuntime,graph_core::
     std::shared_ptr<ColdWork> cold_work;
     std::shared_ptr<ColdWork> prepared_retention;
     std::optional<ColdQuery> ready_query;
-    std::optional<ColdQuery> pending_query;
     std::optional<ColdQuery> reading_query;
     dataflow_runtime::GraphExecutor::PreparationBase shutdown_base;
     std::optional<PendingCommand> cold_command;
@@ -294,9 +350,16 @@ struct NumericEngine::Impl final : graph_core::PlatformGraphRuntime,graph_core::
     Impl(NumericEngine& target,AudioSourceFactory source,NumericEngine::ProfileDecorator decorate,std::size_t envelope,unsigned worker_budget,
         NumericEngine::ProjectionHooks hooks,NumericEngine::ComputeWorkerSetup setup):owner(target),local_control_envelope_bytes(envelope),
         workers([this]{post_ready_commit();},std::move(setup)),
-        profile(selected_profile(std::move(decorate),envelope,&workers,worker_budget)),execution(target,profile),
+        profile(selected_profile(std::move(decorate),envelope,configure_ready_executor(),worker_budget)),execution(target,profile),
         mutex(execution.mutex),state(execution.state),executor(execution.executor),delivery(execution,std::move(hooks)),ingress(execution,delivery,std::move(source)) {
         initialize_engine(worker_budget);
+    }
+    dataflow_runtime::ReadyTaskExecutor* configure_ready_executor() {
+#if BARELIEF_DEV_TELEMETRY && defined(_WIN32)
+        ready_phase_trace=NumericReadyPhaseTrace::prepare(workers);
+        if(ready_phase_trace)return ready_phase_trace.get();
+#endif
+        return &workers;
     }
     void initialize_engine(unsigned worker_budget) {
         workers.start(worker_budget);
@@ -319,9 +382,10 @@ struct NumericEngine::Impl final : graph_core::PlatformGraphRuntime,graph_core::
             bool drained=false;
             {
                 std::lock_guard lock(mutex);
-                ready_commit_posted.store(false,std::memory_order_release);
                 commit_ready_locked();
-                start_pending_query();
+                // Recheck the queues after taking the notifications coalesced
+                // during commit. Later completions can post their own turn.
+                ready_commit_posted.exchange(false,std::memory_order_acq_rel);
                 if(executor.has_ready_completions())post_ready_commit();
                 drained=!executor.has_pending_tasks();
                 ingress.resume_capture_after_ready();
@@ -356,7 +420,6 @@ struct NumericEngine::Impl final : graph_core::PlatformGraphRuntime,graph_core::
         const auto quiescent=needs_quiescence(pending->request.kind);
         dispatch_request(std::move(*pending));
         if(quiescent && !cold_command){std::lock_guard lock(mutex);release_admission_locked(AdmissionHold::Command);}
-        if(pending_query && !command_count)post_ready_commit();
         schedule_commands();
     }
     std::optional<PendingCommand> next_command() {
@@ -596,8 +659,9 @@ struct NumericEngine::Impl final : graph_core::PlatformGraphRuntime,graph_core::
         std::lock_guard lock(mutex);
         if(closing || work!=cold_work)return 0;
         if(work->cancelled){
-            const auto hold=work->query?AdmissionHold::History:AdmissionHold::Graph;
-            retire_work(cold_work);release_admission_locked(hold);return work->public_request;
+            retire_work(cold_work);
+            if(work->query)release_history_copy_locked();else release_admission_locked(AdmissionHold::Graph);
+            return work->public_request;
         }
         if(work->query)finish_cold_query_locked(work);
         else if(!work->refresh && !work->refresh_candidate)release_admission_locked(AdmissionHold::Graph);
@@ -847,7 +911,7 @@ struct NumericEngine::Impl final : graph_core::PlatformGraphRuntime,graph_core::
         SourceIngress::Staged sources;
         DeliveryHub::Staged deliveries;
         RateBaselines counters;
-        try {counters=prepared_node_counters(prepared);}
+        try {counters=prepared_node_counters(prepared,deliveries.output_rates_candidate);}
         catch(const std::bad_alloc&){return Status::exhausted;}
         const auto status=stage_and_apply(graph,std::move(prepared),sources,deliveries);
         if(status!=Status::ok)return status;
@@ -858,19 +922,28 @@ struct NumericEngine::Impl final : graph_core::PlatformGraphRuntime,graph_core::
     }
     void commit_rate_baselines(RateBaselines counters) {
         rate_baselines=std::move(counters);
+        reset_output_rate();
         for(auto& [id,counter]:rate_baselines)
             if(const auto stats=executor.node_stats(id))counter.stats=*stats;
     }
-    static RateBaselines prepared_node_counters(const graph_core::PreparedExecution& prepared) {
+    static RateBaselines prepared_node_counters(const graph_core::PreparedExecution& prepared,
+                                               DeliveryHub::OutputRateCounters& rates) {
         RateBaselines result;
         const auto* plan=dynamic_cast<const dataflow_runtime::PreparedGraph*>(prepared.plan.get());
         const auto* context=dynamic_cast<const dataflow_runtime::RuntimeContext*>(prepared.context.get());
         if(!plan || !context)return result;
-        struct Sample {const dataflow_runtime::PreparedGraph& plan;const dataflow_runtime::RuntimeContext& context;RateBaselines& result;};
-        Sample input{*plan,*context,result};
+        struct Sample {
+            const dataflow_runtime::PreparedGraph& plan;
+            const dataflow_runtime::RuntimeContext& context;
+            RateBaselines& result;
+            DeliveryHub::OutputRateCounters& rates;
+        };
+        Sample input{*plan,*context,result,rates};
         plan->inspect_numeric_stages([](void* raw,const dataflow_runtime::NumericPreparedStage& stage){
             auto& sample=*static_cast<Sample*>(raw);
             if(const auto stats=sample.plan.node_stats(stage.node,sample.context))sample.result.emplace(stage.node,RateBaseline{*stats});
+            const auto rate=processing_rate_role(stage.kind);
+            if(rate.priority)sample.rates.emplace(stage.node,rate);
         },&input);
         return result;
     }
@@ -895,8 +968,9 @@ struct NumericEngine::Impl final : graph_core::PlatformGraphRuntime,graph_core::
     }
     void stop_platform_producers() {
         timer.stop();delivery.preview_timer.stop();ingress.clock_timer.stop();ingress.stop_sources();
-        cold_thread.synchronize([]{});retire_work(cold_work);cold_command.reset();
-        pending_query.reset();ready_query.reset();reading_query.reset();
+        cold_thread.synchronize([]{});
+        if(cold_work && cold_work->query){std::lock_guard lock(mutex);release_history_copy_locked();}
+        retire_work(cold_work);cold_command.reset();ready_query.reset();reading_query.reset();
         lifecycle.discard_prepared();cold_reaper.finish();
     }
     Status query_cached_matrix(const EndpointIdentity& endpoint,const std::shared_ptr<const NumericDeliveryContext>& context,
@@ -929,65 +1003,54 @@ struct NumericEngine::Impl final : graph_core::PlatformGraphRuntime,graph_core::
         if(retained!=frames::Status::ok)return Status(retained);
         out=std::move(candidate);if(ordinal)*ordinal=accepted_ordinal;if(filled_count)*filled_count=occupancy;return result;
     }
-    bool cold_query_budget(ColdWork& work) const {
+    bool cold_query_budget(ColdQuery& query,std::size_t retained) const {
         const auto memory=executor.plan()->memory_requirements();auto remaining=profile.resources.max_peak_bytes;
-        for(const auto charge:{profile.resources.retained_working_bytes,ingress.working_capture_bytes,work.base.retained_bytes(),
+        for(const auto charge:{profile.resources.retained_working_bytes,ingress.working_capture_bytes,retained,
             memory.state_bytes,memory.buffer_bytes,memory.scratch_bytes}){
             if(charge>remaining)return false;remaining-=charge;
         }
-        work.query->extra_budget=remaining;return true;
+        query.extra_budget=remaining;return true;
     }
-    void fail_cold_query(std::shared_ptr<ColdWork>& work,Status status) {
-        ready_query=std::move(work->query);ready_query->status=status;
-        retire_work(work);release_admission_locked(AdmissionHold::History);
+    void release_history_copy_locked() noexcept {
+        history_read_pin.end();
+        executor.release_detached_history_read();
+        if(!closing && !execution.admission_closed())ingress.resume_capture_after_ready();
     }
-    void fail_pending_query() {
-        if(cold_work && cold_work->query){fail_cold_query(cold_work,Status::exhausted);return;}
-        if(pending_query){ready_query=std::move(pending_query);pending_query.reset();ready_query->status=Status::exhausted;}
-        release_admission_locked(AdmissionHold::History);
-    }
-    void start_pending_query() {
-        if(!pending_query || cold_work || cold_command || command_count || executor.has_pending_tasks())return;
-        try {launch_pending_query();}
-        catch(const std::bad_alloc&){fail_pending_query();}
-    }
-    void launch_pending_query() {
+    bool launch_history_copy(ColdQuery&& query) {
         auto work=new_cold_work(false);
-        if(!work)return;
-        work->base=executor.pin_preparation_base();
-        work->query=std::exchange(pending_query,{});
-        if(!cold_query_budget(*work)){fail_cold_query(work,Status::exhausted);return;}
+        if(!work)return false;
+        const auto retained=executor.detach_history_read();
+        if(!retained || !cold_query_budget(query,*retained)){retire_work(work);return false;}
+        work->query=std::move(query);
         cold_work=work;
-        if(cold_thread.post([this,work]{run_cold_preparation(work);}))return;
-        fail_cold_query(cold_work,Status::exhausted);
+        if(!cold_thread.post([this,work]{run_cold_preparation(work);}))return false;
+        history_read_pin.begin();
+        return true;
     }
     Status run_cold_query(ColdWork& work) {
-        auto& query=*work.query;frames::View borrowed;
-        const auto status=Status(executor.pinned_history_frame(work.base,query.endpoint.node,query.endpoint.port,borrowed,&query.filled,&query.ordinal));
-        if(status!=Status::ok && status!=Status::unavailable)return status;
-        borrowed.stamp.graph_revision=query.delivery.graph_revision;borrowed.stamp.epoch=query.delivery.epoch;
-        query.frame={query.context,query.delivery,{},SessionStatus(status)};
+        auto& query=*work.query;
+        const auto borrowed=std::exchange(query.borrowed,{});
+        query.frame.context=query.context;query.frame.delivery=query.delivery;query.frame.status=SessionStatus::ok;
         const auto* numeric=std::get_if<frames::NumericView>(&borrowed.payload);
         const auto bytes=numeric?numeric->storage.size():std::get<frames::StructuredView>(borrowed.payload).bytes.size();
         const auto& hooks=delivery.projections->hooks;if(hooks.before_copy)hooks.before_copy(hooks.user,bytes);
         const auto retained=Status(delivery.history_snapshot_arena->retain(borrowed,FrameLeaseAccess::lease(query.frame.frame),query.extra_budget));
         if(hooks.after_copy)hooks.after_copy(hooks.user,bytes,frames::Status(retained));
-        return retained==Status::ok?status:retained;
+        return retained;
     }
     void finish_cold_query_locked(const std::shared_ptr<ColdWork>& work) {
         Status status;{std::lock_guard lock(work->publication);status=work->status;}
         ready_query=std::move(work->query);ready_query->status=status;
-        retire_work(cold_work);release_admission_locked(AdmissionHold::History);
+        retire_work(cold_work);release_history_copy_locked();
     }
     void discard_waiting_queries_locked() {
-        pending_query.reset();reading_query.reset();
-        executor.release_read_barriers();release_admission_locked(AdmissionHold::History);
+        reading_query.reset();executor.release_read_barriers();
     }
     std::optional<Status> take_cold_query(const EndpointIdentity& endpoint,const std::shared_ptr<const NumericDeliveryContext>& context,
-        DeliveredNumericFrame& out,std::uint64_t* ordinal,std::uint64_t* filled,bool* history,const std::optional<NumericEngine::QueryIdentity>& identity) {
+        DeliveredNumericFrame& out,std::uint64_t* ordinal,std::uint64_t* filled,bool* history,const std::optional<NumericEngine::QueryIdentity>& identity,bool latest) {
         if(!ready_query)return {};
         if(ready_query->generation!=delivery.delivery_generation){ready_query.reset();return {};}
-        if(ready_query->endpoint!=endpoint || ready_query->identity!=identity)return Status::would_block;
+        if(ready_query->endpoint!=endpoint || ready_query->identity!=identity || ready_query->latest!=latest)return Status::would_block;
         auto query=std::exchange(ready_query,{});
         return unpack_cold_query(*query,context,out,ordinal,filled,history);
     }
@@ -1007,50 +1070,60 @@ struct NumericEngine::Impl final : graph_core::PlatformGraphRuntime,graph_core::
     }
     Status query_history(const EndpointIdentity& endpoint,const std::shared_ptr<const NumericDeliveryContext>& context,
                          DeliveredNumericFrame& out,std::uint64_t* ordinal,std::uint64_t* filled_count,bool* is_history,
-                         const std::optional<NumericEngine::QueryIdentity>& identity) {
-        if(const auto completed=take_cold_query(endpoint,context,out,ordinal,filled_count,is_history,identity))return *completed;
-        if(execution.admission_closed() || cold_work || cold_command || pending_query)return Status::would_block;
-        if(!claim_history_read(endpoint,identity))return Status::would_block;
-        return read_history(endpoint,context,out,ordinal,filled_count,is_history,identity);
+                         const std::optional<NumericEngine::QueryIdentity>& identity,bool latest) {
+        if(const auto completed=take_cold_query(endpoint,context,out,ordinal,filled_count,is_history,identity,latest))return *completed;
+        if(execution.admission_closed() || cold_work || cold_command || command_count)return Status::would_block;
+        if(latest?reading_query.has_value():!claim_history_read(endpoint,identity))return Status::would_block;
+        return read_history(endpoint,context,out,ordinal,filled_count,is_history,identity,latest);
     }
     Status read_history(const EndpointIdentity& endpoint,const std::shared_ptr<const NumericDeliveryContext>& context,
         DeliveredNumericFrame& out,std::uint64_t* ordinal,std::uint64_t* filled_count,bool* is_history,
-        const std::optional<NumericEngine::QueryIdentity>& identity) {
+        const std::optional<NumericEngine::QueryIdentity>& identity,bool latest) {
         frames::View borrowed;
-        std::uint64_t occupancy=0,accepted_ordinal=0;
-        const auto result=Status(executor.history_frame(endpoint.node,endpoint.port,borrowed,&occupancy,&accepted_ordinal));
+        frames::HistoryReadProgress progress;
+        const auto result=Status(latest?executor.latest_history_frame(endpoint.node,endpoint.port,borrowed,progress):
+            executor.history_frame(endpoint.node,endpoint.port,borrowed,progress));
         if(result==Status::would_block)return Status::would_block;
-        reading_query.reset();
-        return finish_history_read(endpoint,context,out,ordinal,filled_count,is_history,identity,borrowed,result,occupancy,accepted_ordinal);
+        if(!latest)reading_query.reset();
+        return finish_history_read(endpoint,context,out,ordinal,filled_count,is_history,identity,borrowed,result,progress,latest);
     }
     Status finish_history_read(const EndpointIdentity& endpoint,const std::shared_ptr<const NumericDeliveryContext>& context,
         DeliveredNumericFrame& out,std::uint64_t* ordinal,std::uint64_t* filled_count,bool* is_history,
         const std::optional<NumericEngine::QueryIdentity>& identity,const frames::View& borrowed,
-        Status result,std::uint64_t occupancy,std::uint64_t accepted_ordinal) {
+        Status result,const frames::HistoryReadProgress& progress,bool latest) {
         if(queries_matrix_cache(result,borrowed))return query_cached_matrix(endpoint,context,out,ordinal,filled_count);
         if(result!=Status::ok && result!=Status::unavailable)return result;
         if(is_history)*is_history=true;
-        if(result==Status::unavailable)return retain_history_result(borrowed,context,result,out,ordinal,filled_count,accepted_ordinal,occupancy);
-        schedule_cold_query(endpoint,context,identity);return Status::would_block;
+        if(result==Status::unavailable)return retain_history_result(borrowed,context,result,out,ordinal,filled_count,progress.ordinal,progress.filled);
+        return schedule_cold_query(endpoint,context,identity,borrowed,progress,latest);
     }
     bool claim_history_read(const EndpointIdentity& endpoint,const std::optional<NumericEngine::QueryIdentity>& identity) {
         if(reading_query)return reading_query->endpoint==endpoint && reading_query->identity==identity;
-        reading_query.emplace(endpoint,identity);
+        reading_query.emplace(endpoint,identity,false);
         return true;
     }
-    void schedule_cold_query(const EndpointIdentity& endpoint,const std::shared_ptr<const NumericDeliveryContext>& context,
-        const std::optional<NumericEngine::QueryIdentity>& identity) {
-        executor.release_read_barriers();execution.hold(AdmissionHold::History);
-        pending_query.emplace(endpoint,identity);
-        pending_query->context=context;
-        pending_query->delivery={state.graph_revision,state.epoch};pending_query->generation=delivery.delivery_generation;
-        start_pending_query();if(pending_query)post_ready_commit();
+    ColdQuery prepare_history_copy(const EndpointIdentity& endpoint,const std::shared_ptr<const NumericDeliveryContext>& context,
+        const std::optional<NumericEngine::QueryIdentity>& identity,frames::View borrowed,const frames::HistoryReadProgress& progress,bool latest) {
+        ColdQuery query{endpoint,identity,latest};
+        query.context=context;query.delivery={state.graph_revision,state.epoch};query.generation=delivery.delivery_generation;
+        borrowed.stamp.graph_revision=state.graph_revision;borrowed.stamp.epoch=state.epoch;
+        query.borrowed=borrowed;query.ordinal=progress.ordinal;query.filled=progress.filled;
+        const auto& storage=progress.storage;
+        if(storage.reset_generation)query.frame.history_storage_revision=HistoryStorageRevision{storage.owner_node,storage.owner_port,storage.reset_generation};
+        return query;
     }
-    void cancel_queries_locked(const std::optional<NumericEngine::QueryIdentity>& identity) {
-        if(reading_query && reading_query->identity==identity){executor.release_read_barriers();reading_query.reset();}
-        if(ready_query && ready_query->identity==identity)ready_query.reset();
-        if(pending_query && pending_query->identity==identity){pending_query.reset();release_admission_locked(AdmissionHold::History);}
-        if(cold_work && cold_work->query && cold_work->query->identity==identity)cold_work->cancelled=true;
+    Status schedule_cold_query(const EndpointIdentity& endpoint,const std::shared_ptr<const NumericDeliveryContext>& context,
+        const std::optional<NumericEngine::QueryIdentity>& identity,const frames::View& borrowed,const frames::HistoryReadProgress& progress,bool latest) {
+        try {
+            if(launch_history_copy(prepare_history_copy(endpoint,context,identity,borrowed,progress,latest)))return Status::would_block;
+        } catch(const std::bad_alloc&){}
+        retire_work(cold_work);release_history_copy_locked();executor.release_read_barriers();
+        return Status::exhausted;
+    }
+    void cancel_queries_locked(const std::optional<NumericEngine::QueryIdentity>& identity,bool latest) {
+        if(!latest && reading_query && reading_query->identity==identity){executor.release_read_barriers();reading_query.reset();}
+        if(ready_query && ready_query->identity==identity && ready_query->latest==latest)ready_query.reset();
+        if(cold_work && cold_work->query && cold_work->query->identity==identity && cold_work->query->latest==latest)cold_work->cancelled=true;
     }
     bool collect_capture_device(const QJsonObject& node,std::map<domain::NodeId,QString>& devices,QString& error) const {
             const auto raw=node.value("adapter");if(raw.isUndefined())return true;
@@ -1228,7 +1301,7 @@ struct NumericEngine::Impl final : graph_core::PlatformGraphRuntime,graph_core::
         const auto now=steady_ns();if(now<next_diagnostics_ns)return;
         next_diagnostics_ns=now+500000000;
         const auto source_diagnostics=collect_source_diagnostics();
-        {std::lock_guard lock(mutex);update_runtime_diagnostics(now,source_diagnostics);}
+        {std::lock_guard lock(mutex);update_runtime_diagnostics(steady_ns(),source_diagnostics);}
         if(snapshot_handler)snapshot_handler(owner.snapshot());
     }
     QJsonArray collect_source_diagnostics() const {
@@ -1248,14 +1321,14 @@ struct NumericEngine::Impl final : graph_core::PlatformGraphRuntime,graph_core::
         }
         return source_diagnostics;
     }
-    struct RateSummary {bool measured=false;double seconds=0.,hz=0.;int priority=0;domain::NodeId node=-1;QString basis;};
-    struct NodeRate {std::uint64_t calls=0,errors=0;double calls_hz=0.,produced_hz=0.,busy_fraction=0.;};
-    static std::pair<int,QString> processing_rate_role(std::string_view kind) {
-        if(kind=="Window")return {4,QStringLiteral("window_outputs")};
-        if(kind=="Mixer")return {3,QStringLiteral("mixer_outputs")};
-        if(kind=="Mel" || kind=="PcmResampler")return {2,QStringLiteral("transform_outputs")};
+    struct RateSummary {bool measured=false;RateInterval interval;int priority=0;domain::NodeId node=-1;QString basis;};
+    struct NodeRate {std::uint64_t calls=0,errors=0;double seconds=0.,calls_hz=0.,produced_hz=0.,busy_fraction=0.;};
+    static DeliveryHub::OutputRateCounter processing_rate_role(std::string_view kind) {
+        if(kind=="Window")return {4,"window_outputs"};
+        if(kind=="Mixer")return {3,"mixer_outputs"};
+        if(kind=="Mel" || kind=="PcmResampler")return {2,"transform_outputs"};
         if(kind=="AudioSource" || kind=="TestSignal" || kind=="SignalGenerator" || kind=="NetworkInput")
-            return {1,QStringLiteral("source_outputs")};
+            return {1,"source_outputs"};
         return {};
     }
     NodeRate calculate_node_rate(domain::NodeId node,const dataflow_runtime::NodeStats& stats,std::uint64_t now) const {
@@ -1265,7 +1338,7 @@ struct NumericEngine::Impl final : graph_core::PlatformGraphRuntime,graph_core::
         if(stats.calls<baseline.calls || stats.produced<baseline.produced ||
            stats.errors<baseline.errors || stats.self_nanoseconds<baseline.self_nanoseconds)return {};
         const auto seconds=double(now-prior->second.sampled_ns)/1000000000.;
-        NodeRate result;
+        NodeRate result{.seconds=seconds};
         result.calls=stats.calls-baseline.calls;
         result.errors=stats.errors-baseline.errors;
         result.calls_hz=double(result.calls)/seconds;
@@ -1290,7 +1363,8 @@ struct NumericEngine::Impl final : graph_core::PlatformGraphRuntime,graph_core::
             {"max_self_nanoseconds",count(stats.max_self_nanoseconds)},
             {"deadline_misses",count(stats.deadline_misses)},{"self_histogram",histogram},
             {"calls_hz",rate.calls_hz},{"produced_hz",rate.produced_hz},{"active",rate.calls!=0},
-            {"errors_delta",count(rate.errors)},{"busy_fraction",rate.busy_fraction},{"counters_current",current}};
+            {"errors_delta",count(rate.errors)},{"busy_fraction",rate.busy_fraction},{"counters_current",current},
+            {"measurement_seconds",rate.seconds}};
         append_rhythm_clipping_statistics(stage.kind,stats,entry);
         nodes.append(entry);
     }
@@ -1302,17 +1376,48 @@ struct NumericEngine::Impl final : graph_core::PlatformGraphRuntime,graph_core::
                 {"capacity",count(input->capacity)},{"dropped_samples",count(input->dropped_samples)},
                 {"underrun_samples",count(input->underrun_samples)}});
     }
-    void collect_node_statistics(const dataflow_runtime::NumericPreparedStage& stage,const dataflow_runtime::NodeStats& stats,RateSummary& summary,QJsonArray& nodes,std::uint64_t now) {
-                const auto rate=calculate_node_rate(stage.node,stats,now);
-                const auto [priority,basis]=processing_rate_role(stage.kind);
-                if(priority>summary.priority || (priority==summary.priority && priority && rate.produced_hz>summary.hz)){
-                    summary.priority=priority;summary.hz=rate.produced_hz;summary.node=stage.node;summary.basis=basis;}
-                rate_baselines[stage.node]={stats,now};
-                append_node_statistics(stage,stats,rate,nodes);
+    void sample_processing_rate(domain::NodeId node,const DeliveryHub::OutputRateCounter& rate,
+                                double seconds,std::uint64_t completed,RateSummary& summary) const {
+        // Lock to the first active stage of a given role for this revision.
+        // Upgrade when a more representative stage begins producing.
+        if(node!=rate_reference.node && (rate.priority<=rate_reference.priority || !completed))return;
+        if(rate.priority<summary.priority || (rate.priority==summary.priority && node>=summary.node))return;
+        summary={true,{seconds,completed},rate.priority,node,QString::fromLatin1(rate.basis)};
     }
-    void collect_stage(const dataflow_runtime::NumericPreparedStage& stage,RateSummary& summary,QJsonArray& nodes,std::uint64_t now) {
+    void reset_output_rate() noexcept {
+        rate_reference={};rate_window={};last_output_rate_sample=0;
+    }
+    double output_rate_interval(std::uint64_t now) noexcept {
+        if(rate_graph_revision!=state.graph_revision){
+            rate_graph_revision=state.graph_revision;reset_output_rate();
+        }
+        const auto prior=std::exchange(last_output_rate_sample,now);
+        return prior && now>prior?double(now-prior)/1e9:0.;
+    }
+    RateSummary collect_output_rate(std::uint64_t now) {
+        const auto seconds=output_rate_interval(now);
+        RateSummary summary;
+        for(auto& [node,counter]:delivery.output_rates){
+            const auto completed=counter.published-std::exchange(counter.sampled,counter.published);
+            if(seconds>0.)sample_processing_rate(node,counter,seconds,completed,summary);
+        }
+        if(summary.measured)record_output_rate(summary,now);
+        else summary.node=rate_reference.node;
+        return summary;
+    }
+    void record_output_rate(const RateSummary& summary,std::uint64_t now) {
+        if(summary.node!=rate_reference.node)rate_window={};
+        rate_window.add(summary.interval);
+        rate_reference={summary.node,summary.priority,summary.interval,summary.basis,now};
+    }
+    void collect_node_statistics(const dataflow_runtime::NumericPreparedStage& stage,const dataflow_runtime::NodeStats& stats,QJsonArray& nodes,std::uint64_t now) {
+        const auto rate=calculate_node_rate(stage.node,stats,now);
+        rate_baselines[stage.node]={stats,now};
+        append_node_statistics(stage,stats,rate,nodes);
+    }
+    void collect_stage(const dataflow_runtime::NumericPreparedStage& stage,QJsonArray& nodes,std::uint64_t now) {
         if(const auto stats=executor.node_stats(stage.node)){
-            collect_node_statistics(stage,*stats,summary,nodes,now);return;
+            collect_node_statistics(stage,*stats,nodes,now);return;
         }
         // A busy worker owns the mutable counters. The last owner sample is
         // still a real prepared stage receipt for this graph revision.
@@ -1328,19 +1433,23 @@ struct NumericEngine::Impl final : graph_core::PlatformGraphRuntime,graph_core::
             {"origin",QString::fromLatin1(stage.origin.data(),qsizetype(stage.origin.size()))}};
         if(stage.metadata_output)entry.insert("metadata_output",QJsonObject{{"node",stage.metadata_output->node},{"port",stage.metadata_output->port}});
         out.stages.append(entry);
-        sample.owner.collect_stage(stage,out.rate,out.nodes,sample.now);
+        sample.owner.collect_stage(stage,out.nodes,sample.now);
     }
     ExecutionDiagnostics collect_execution_statistics(std::uint64_t now) {
-        if(rate_graph_revision!=state.graph_revision){rate_graph_revision=state.graph_revision;rate_sample_ns=0;}
-        ExecutionDiagnostics result;auto& summary=result.rate;
-        summary.measured=rate_sample_ns && now>rate_sample_ns;
-        summary.seconds=summary.measured?double(now-rate_sample_ns)/1000000000.:0.;
+        ExecutionDiagnostics result;result.rate=collect_output_rate(now);
         if(const auto* plan=executor.plan()){
             StageSample sample{*this,result,now};plan->inspect_numeric_stages(report_stage,&sample);
             for(const auto& node:plan->numeric_definition()->nodes)append_mixer_statistics(node,result.mixers);
         }
-        rate_sample_ns=now;
         return result;
+    }
+    QJsonObject last_processing_measurement(std::uint64_t now) const {
+        if(!rate_reference.measured_ns || now<rate_reference.measured_ns)return {};
+        const double age=double(now-rate_reference.measured_ns)/1000000000.;
+        if(age>1.5)return {};
+        return {{"processing_rate_node",rate_reference.node},{"processing_rate_basis",rate_reference.basis},
+            {"processing_hz",rate_reference.interval.hz()},{"measurement_seconds",rate_reference.interval.seconds},
+            {"processing_rate_window",rate_window.diagnostics()},{"age_seconds",age}};
     }
     void append_clock_diagnostics(QJsonArray& clocks,QJsonArray& external) const {
         const auto count=[](std::uint64_t value){return QString::number(value);};
@@ -1388,8 +1497,14 @@ struct NumericEngine::Impl final : graph_core::PlatformGraphRuntime,graph_core::
             state.diagnostics={{"pcm_packet_queues",pcm_packets},{"prepared_stages",stats.stages},{"node_stats",stats.nodes},{"sources",source_diagnostics},{"mixer_inputs",stats.mixers},{"external_inputs",external},
                 {"prepared_stage_graph_revision",QString::number(state.graph_revision)},
                 {"sample_clocks",clock_diagnostics},{"processing_measured",rate.measured && rate.node>=0},
-                {"processing_hz",rate.hz},{"processing_rate_node",rate.node},{"processing_rate_basis",rate.basis},{"measurement_seconds",rate.seconds},
+                {"processing_hz",rate.interval.hz()},{"processing_rate_node",rate.node},{"processing_rate_basis",rate.basis},{"measurement_seconds",rate.interval.seconds},
                 {"queues",delivery_queue_diagnostics()},{"ready_tasks",ready_task_diagnostics()},{"scheduler",scheduler_json(executor.scheduler_diagnostics())}};
+            if(rate.measured)append_processing_rate_window(now);
+            else state.diagnostics.insert("processing_last_measurement",last_processing_measurement(now));
+    }
+    void append_processing_rate_window(std::uint64_t measured_ns) {
+        state.diagnostics.insert("processing_sample_ns",QString::number(measured_ns));
+        state.diagnostics.insert("processing_rate_window",rate_window.diagnostics());
     }
     void append_pcm_scheduler_diagnostics(QJsonObject& diagnostics) const {
         std::uint64_t pending=0,settled=0,dropped=0;
@@ -1441,6 +1556,7 @@ QJsonObject NumericEngine::scheduler_diagnostics() const {
     std::lock_guard lock(impl_->mutex);
     auto diagnostics=scheduler_json(impl_->executor.scheduler_diagnostics());
     diagnostics["admission_closed"]=impl_->execution.admission_closed();
+    diagnostics["history_read_pin"]=impl_->history_read_pin.diagnostics();
     impl_->append_pcm_scheduler_diagnostics(diagnostics);return diagnostics;
 }
 bool NumericEngine::inspect_numeric_buffers(dataflow_runtime::NumericBufferAllocationCallback inspect,void* user) const {
@@ -1469,6 +1585,10 @@ std::optional<EngineDiagnostic> NumericEngine::check_node(SessionNodeView node) 
 std::vector<AudioCaptureDevice> NumericEngine::capture_devices(int kind,QString* error) const {
     if(kind<0 || kind>1){if(error)*error=QStringLiteral("Invalid capture source kind");return {};}
     return enumerate_audio_capture_devices(AudioSourceKind(kind),error);
+}
+std::optional<AudioCaptureDevice> NumericEngine::capture_device(int kind,const QString& id,QString* error) const {
+    if(kind<0 || kind>1){if(error)*error=QStringLiteral("Invalid capture source kind");return {};}
+    return query_audio_capture_device(AudioSourceKind(kind),id,error);
 }
 static domain::ProcessingDiagnostic validate_external_extension(const domain::ResolvedProcessingNode& node,
     const dataflow_runtime::NumericRuntimeProfile& profile) {
@@ -1575,6 +1695,14 @@ void NumericEngine::update_numeric_tap(std::uint64_t token,std::vector<EndpointI
 void NumericEngine::unsubscribe_numeric_tap(std::uint64_t token) {std::lock_guard lock(impl_->mutex);if(auto it=impl_->delivery.taps.find(token);it!=impl_->delivery.taps.end()){it->second.active->store(false,std::memory_order_release);impl_->delivery.taps.erase(it);impl_->delivery.update_tap_budget();}}
 SessionStatus NumericEngine::query_numeric(const EndpointIdentity& endpoint,DeliveredNumericFrame& out,std::uint64_t* ordinal,
     std::uint64_t* filled_count,bool* is_history,std::optional<QueryIdentity> identity) {
+    return query_numeric_impl(endpoint,out,ordinal,filled_count,is_history,identity,false);
+}
+SessionStatus NumericEngine::query_preview_numeric(const EndpointIdentity& endpoint,DeliveredNumericFrame& out,std::uint64_t* ordinal,
+    std::uint64_t* filled_count,bool* is_history,QueryIdentity identity) {
+    return query_numeric_impl(endpoint,out,ordinal,filled_count,is_history,identity,true);
+}
+SessionStatus NumericEngine::query_numeric_impl(const EndpointIdentity& endpoint,DeliveredNumericFrame& out,std::uint64_t* ordinal,
+    std::uint64_t* filled_count,bool* is_history,std::optional<QueryIdentity> identity,bool latest) {
     if(is_history)*is_history=false;
     const auto wait_start=(core::perf::enabled.load(std::memory_order_relaxed) || core::telemetry::enabled())?core::perf::now():0;
     std::lock_guard lock(impl_->mutex);
@@ -1584,12 +1712,16 @@ SessionStatus NumericEngine::query_numeric(const EndpointIdentity& endpoint,Deli
     if(context==impl_->delivery.contexts.end() || !impl_->executor.plan() || !impl_->executor.context())return SessionStatus::unavailable;
     const auto history=impl_->delivery.history_ordinals.find(endpoint);
     if(history==impl_->delivery.history_ordinals.end())return SessionStatus::unsupported_version;
-    const auto status=SessionStatus(impl_->query_history(endpoint,context->second,out,ordinal,filled_count,is_history,identity));
+    const auto status=SessionStatus(impl_->query_history(endpoint,context->second,out,ordinal,filled_count,is_history,identity,latest));
     impl_->post_ready_commit();
     return status;
 }
 void NumericEngine::cancel_numeric_queries(std::optional<QueryIdentity> identity) {
-    std::lock_guard lock(impl_->mutex);impl_->cancel_queries_locked(identity);
+    std::lock_guard lock(impl_->mutex);impl_->cancel_queries_locked(identity,false);
+    impl_->post_ready_commit();
+}
+void NumericEngine::cancel_preview_numeric_query(QueryIdentity identity) {
+    std::lock_guard lock(impl_->mutex);impl_->cancel_queries_locked(identity,true);
     impl_->post_ready_commit();
 }
 quint64 NumericEngine::submit(EngineCommand request) {

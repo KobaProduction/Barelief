@@ -9,6 +9,7 @@
 #include <tuple>
 #include <string_view>
 #include <cstdint>
+#include <unordered_map>
 
 namespace pipeline::numeric_engine_detail {
 struct DeliveryArena {
@@ -51,6 +52,13 @@ struct DeliveryHub {
         std::atomic_uint64_t copies=0,completed=0,dropped=0;
     };
     std::shared_ptr<ProjectionState> projections=std::make_shared<ProjectionState>();
+    struct OutputRateCounter {
+        int priority=0;
+        const char* basis=nullptr;
+        std::uint64_t published=0,sampled=0;
+    };
+    using OutputRateCounters=std::unordered_map<domain::NodeId,OutputRateCounter>;
+    OutputRateCounters output_rates;
     std::map<EndpointIdentity,std::shared_ptr<const NumericDeliveryContext>,EndpointLess> contexts;
     std::map<EndpointIdentity,std::uint64_t> history_ordinals;
     std::map<EndpointIdentity,DeliveredNumericFrame> latest_matrices; // Prepared keys; shares bounded retained delivery ownership.
@@ -116,6 +124,7 @@ struct DeliveryHub {
     void projection_drop(ContextIterator,const frames::PortFrame&,frames::Status);
     void history_projection_drop(ContextIterator,const frames::HistoryRow&);
     struct Staged {
+        OutputRateCounters output_rates_candidate;
         decltype(contexts) contexts_candidate;
         decltype(history_ordinals) history_ordinals_candidate;
         decltype(latest_matrices) latest_matrices_candidate;
@@ -137,6 +146,7 @@ struct DeliveryHub {
     frames::Callbacks callbacks() noexcept;
     bool tap_selected(const EndpointIdentity& endpoint) const;
     bool selected(const EndpointIdentity& endpoint) const;
+    void record_output_rate(const frames::PortFrame&) noexcept;
     ContextIterator find_context(const frames::PortFrame& borrowed);
     void update_wled_input(const frames::PortFrame& borrowed);
     std::size_t count_preview_matches(const EndpointIdentity&);

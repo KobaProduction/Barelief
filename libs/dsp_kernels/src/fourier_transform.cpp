@@ -1,5 +1,6 @@
 #include <dsp_kernels/fourier_transform.h>
 #include <dsp_kernels/detail/fourier_geometry.h>
+#include "rfft_split.h"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -13,7 +14,7 @@ std::size_t PreparedFourierTransform::workspace_bytes() const noexcept {
 }
 namespace {
 bool finite(std::span<const float> values) noexcept {
-    return std::all_of(values.begin(),values.end(),[](float value){return std::isfinite(value);});
+    return detail::fft_all_finite(values.data(),values.size());
 }
 
 }
@@ -52,7 +53,8 @@ bool PreparedFourierTransform::prepare_chirp() {
     return transform(real_,imaginary_,kernel_);
 }
 void PreparedFourierTransform::load(std::span<const float> re,std::span<const float> im,bool inverse) noexcept {
-    std::fill(real_.begin(),real_.end(),0.f);std::fill(imaginary_.begin(),imaginary_.end(),0.f);
+    std::fill(real_.begin()+std::ptrdiff_t(samples_),real_.end(),0.f);
+    std::fill(imaginary_.begin()+std::ptrdiff_t(samples_),imaginary_.end(),0.f);
     for(std::size_t i=0;i<samples_;++i){
         const float a=re[i],b=im.empty()?0.f:(inverse?-im[i]:im[i]);
         const float c=chirped_?chirp_[2*i]:1.f,d=chirped_?chirp_[2*i+1]:0.f;

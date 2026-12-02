@@ -39,6 +39,17 @@ struct PortFrame {
     PublicationToken publication;
 };
 enum class HistoryEvent {Row,Empty,Reset,Unavailable};
+// Local evidence from the owner of the actual History payload. Compare only
+// within one requested endpoint and delivery fence, for the same owner.
+struct HistoryStorageRevision {
+    std::int32_t owner_node=-1;
+    std::uint16_t owner_port=0;
+    std::uint64_t reset_generation=0;
+};
+struct HistoryReadProgress {
+    std::uint64_t filled=0,ordinal=0;
+    HistoryStorageRevision storage{};
+};
 struct HistoryRow {
     HistoryEvent event=HistoryEvent::Row;
     PortFrame endpoint;
@@ -49,6 +60,7 @@ struct HistoryRow {
     bool history=false,mask_present=false,silenced=false;
     AxisCoordinates time_axis;
     std::span<const std::byte> time_coordinate,selected_mask;
+    HistoryStorageRevision storage{};
 };
 // Request only from the current serialized publication callback, using its
 // unmodified source. Core acquires a bounded owning publication lease before

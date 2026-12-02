@@ -141,6 +141,19 @@ bool ReadyTaskQueue::has_completions() const noexcept {
     return next_completed().has_value();
 }
 
+TaskWorkState ReadyTaskQueue::work_state(ReadyTaskCompletion work) const noexcept {
+    if(!slots_ || work.slot>=capacity_)return TaskWorkState::None;
+    const auto& slot=slots_[work.slot];
+    if(slot.generation!=work.generation)return TaskWorkState::None;
+    switch(slot.phase.load(std::memory_order_acquire)) {
+    case Phase::Ready:return TaskWorkState::Ready;
+    case Phase::Running:return TaskWorkState::Running;
+    case Phase::Complete:return TaskWorkState::Finished;
+    case Phase::Cancelling:return TaskWorkState::Cancelling;
+    default:return TaskWorkState::None;
+    }
+}
+
 ReadyTaskCancel ReadyTaskQueue::cancel(std::size_t index,std::uint64_t generation) noexcept {
     if(!slots_ || index>=capacity_ || slots_[index].identity.slot_generation!=generation)return ReadyTaskCancel::Unknown;
     auto& slot=slots_[index];auto expected=Phase::Ready;

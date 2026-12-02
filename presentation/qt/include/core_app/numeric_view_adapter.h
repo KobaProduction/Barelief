@@ -41,6 +41,8 @@ private:
         // Occupancy is supplied by NumberAccumulator's owning snapshot.
         // The GUI does not append or retain its own scalar history.
         std::optional<std::size_t> vector_history_filled;
+        std::optional<pipeline::HistoryStorageRevision> vector_history_revision;
+        pipeline::DeliveryStamp vector_history_fence;
         NumericMatrixSnapshot matrix_snapshot;
         NumericMatrixSnapshotPool matrix_pool;
         bool matrix_projected=false;
@@ -49,7 +51,7 @@ private:
         bool fence_seen=false;
     };
     std::optional<pipeline::SessionStatus> accept_frame_for_state(const Key&,State&,
-        const pipeline::DeliveredNumericFrame&);
+        const pipeline::DeliveredNumericFrame&,bool reset_history=false);
     std::optional<pipeline::SessionStatus> accept_available_frame(const Key&,State&,
         const pipeline::DeliveredNumericFrame&,bool changed);
     bool reset_frame_state(State&,const pipeline::DeliveredNumericFrame&);
@@ -57,6 +59,8 @@ private:
     pipeline::SessionStatus validate_scalar_frame(const Key&,State&,const pipeline::SessionFrame&,const pipeline::SessionFrameDescription&);
     pipeline::SessionStatus accept_snapshot_for_state(const Key&,State&,
         const pipeline::DeliveredNumericFrame&,std::uint64_t ordinal,std::uint64_t filled_count);
+    pipeline::SessionStatus accept_vector_history_snapshot(const Key&,State&,const pipeline::DeliveredNumericFrame&,
+        std::uint64_t ordinal,std::uint64_t filled_count);
     pipeline::SessionStatus render_history(State&,NumericRenderTarget);
     pipeline::SessionStatus publish_history_snapshot(State&,NumericRenderTarget);
     SpectrogramAxisMetadata history_axes(const State&,NumericRenderTarget) const;

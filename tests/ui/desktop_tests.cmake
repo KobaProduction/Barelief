@@ -38,6 +38,11 @@ if(BUILD_GUI)
         set_tests_properties(full_comparison_gui_tests PROPERTIES
             LABELS "numeric;ui;integration;reference;comparison" TIMEOUT 240 RUN_SERIAL TRUE
             ENVIRONMENT "QT_QPA_PLATFORM=${BARELIEF_TEST_QPA_PLATFORM};QT_QPA_PLATFORM_PLUGIN_PATH=${qt_test_platform_path};QT_FORCE_STDERR_LOGGING=1;QT_QUICK_BACKEND=software")
+        add_test(NAME full_comparison_cold_gui_tests COMMAND full_comparison_gui_tests --cold)
+        add_test(NAME full_comparison_streaming_gui_tests COMMAND full_comparison_gui_tests --streaming)
+        set_tests_properties(full_comparison_cold_gui_tests full_comparison_streaming_gui_tests PROPERTIES BARELIEF_TEST_TARGET full_comparison_gui_tests
+            LABELS "numeric;ui;integration;reference;comparison" TIMEOUT 90 RUN_SERIAL TRUE
+            ENVIRONMENT "QT_QPA_PLATFORM=${BARELIEF_TEST_QPA_PLATFORM};QT_QPA_PLATFORM_PLUGIN_PATH=${qt_test_platform_path};QT_FORCE_STDERR_LOGGING=1;QT_QUICK_BACKEND=software")
         add_desktop_check(rhythm_reference_gui_tests desktop_gui_composition ui/rhythm_reference_gui_tests.cpp)
         target_link_libraries(rhythm_reference_gui_tests PRIVATE Qt6::Test rhythm_graph_adapters)
         set_tests_properties(rhythm_reference_gui_tests PROPERTIES
@@ -78,7 +83,8 @@ if(BUILD_GUI)
     target_link_libraries(workspace_tests PRIVATE Qt6::Test)
     add_test(NAME workspace_tests COMMAND workspace_tests --presets)
     add_test(NAME workspace_closed_layout_tests COMMAND workspace_tests --closed-layout)
-    set_tests_properties(workspace_tests workspace_closed_layout_tests PROPERTIES
+    add_test(NAME workspace_startup_tabs COMMAND workspace_tests --startup-tabs)
+    set_tests_properties(workspace_tests workspace_closed_layout_tests workspace_startup_tabs PROPERTIES
         BARELIEF_TEST_TARGET workspace_tests LABELS "numeric;ui;integration" TIMEOUT 60 RUN_SERIAL TRUE
         ENVIRONMENT "QT_QPA_PLATFORM=${BARELIEF_TEST_QPA_PLATFORM};QT_QPA_PLATFORM_PLUGIN_PATH=${qt_test_platform_path};QT_FORCE_STDERR_LOGGING=1")
     add_executable(qt_workspace_resize_tests ui/qt_workspace_resize_tests.cpp)
@@ -91,7 +97,8 @@ if(BUILD_GUI)
     add_desktop_check(numeric_presenter_incarnation_tests desktop_gui_composition ui/numeric_presenter_incarnation_tests.cpp)
     add_desktop_check(gui_autosave_tests desktop_gui_composition ui/gui_autosave_tests.cpp)
     add_test(NAME gui_autosave_conflict_tests COMMAND gui_autosave_tests --conflict)
-    set_tests_properties(gui_autosave_tests gui_autosave_conflict_tests PROPERTIES LABELS "numeric;ui;integration" TIMEOUT 60
+    add_test(NAME gui_autosave_pending_preset_tests COMMAND gui_autosave_tests --pending-preset)
+    set_tests_properties(gui_autosave_tests gui_autosave_conflict_tests gui_autosave_pending_preset_tests PROPERTIES LABELS "numeric;ui;integration" TIMEOUT 60
         ENVIRONMENT "QT_QPA_PLATFORM=${BARELIEF_TEST_QPA_PLATFORM};QT_QPA_PLATFORM_PLUGIN_PATH=${qt_test_platform_path};QT_FORCE_STDERR_LOGGING=1;QT_QUICK_BACKEND=software")
     add_test(NAME numeric_application_rejected COMMAND numeric_application_tests --rejected)
     add_test(NAME numeric_application_workspace_persistence COMMAND numeric_application_tests --workspace-persistence)

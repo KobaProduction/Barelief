@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 
 // Composition-time policy; set before constructing views. This is not a DSP
 // setting or a user configuration key. Benchmarks override it explicitly.
@@ -12,5 +13,6 @@ struct RenderPreparationPolicy {
     // CPU mesh construction must not occupy the GUI/rendering thread. The
     // shared pool bounds concurrency and keeps only the latest pending input.
     static inline MeshPreparation mesh = MeshPreparation::Pooled;
+    static inline std::optional<PlotHost> sidebar_host;
 };
 }

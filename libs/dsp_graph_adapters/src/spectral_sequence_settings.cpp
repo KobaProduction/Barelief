@@ -10,6 +10,7 @@ bool signed_setting(const dataflow_runtime::NumericOperationNodeView& n,std::str
     float value=0;if(!number(n,key,0,value) || value!=std::trunc(value) || value<-65536 || value>65536)return false;
     output=std::ptrdiff_t(value);return true;
 }
+}
 bool novelty_settings(const dataflow_runtime::NumericOperationNodeView& n,SpectralNoveltyConfig& c) noexcept {
     std::size_t method=2;
     if(!integer(n,"method",2,method) || method>11 || !integer(n,"lag",1,c.lag) ||
@@ -19,6 +20,12 @@ bool novelty_settings(const dataflow_runtime::NumericOperationNodeView& n,Spectr
     return number(n,"phase_step",0,c.phase_step) && number(n,"epsilon",2.220446049250313e-16f,c.epsilon) && flag(n,"supplied_differences",false,c.supplied_differences) &&
         flag(n,"positive_alignment",false,c.positive_alignment);
 }
+std::size_t novelty_overlap_context(const SpectralNoveltyConfig& config) noexcept {
+    // A one-row phase mask is local to the scored row. Its only predecessor
+    // comes from the magnitude difference, exactly lag rows earlier.
+    if(config.method==SpectralNoveltyMethod::PhaseMaskedDifference && config.temporal_maximum==1 && config.temporal_origin==0)
+        return config.lag;
+    return spectral_novelty_phase_context(config.method,config.lag);
 }
 bool spectral_supports(const dataflow_runtime::NumericOperationNodeView& n,std::size_t features,std::size_t bins) noexcept {
     const auto first=array(n,"support_first"),count=array(n,"support_count");

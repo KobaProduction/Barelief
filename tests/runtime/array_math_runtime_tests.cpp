@@ -52,7 +52,7 @@ struct Seen {
             if(value.contract->dtype==DType::Float64)check(load_element(value,{0,row,column},actual)==Status::ok,"load Double");
             else {float single=0;check(load_element(value,{0,row,column},single)==Status::ok,"load Float32");actual=single;}
             check(actual==seen.expected[index],"numeric arithmetic result");
-            if(actual==0)check(!std::signbit(actual),"absolute and finite division positive zero");
+            if(actual==0)check(std::signbit(actual)==std::signbit(seen.expected[index]),"preserve expected signed zero");
         }
         ++seen.good;
     }
@@ -63,16 +63,30 @@ struct Execution {
         check(PreparedGraph::prepare_numeric(graph,profile(),plan,state)==Status::ok,"prepare math graph");
     }
     template<class T> Status feed(NodeId id,std::span<const T> values,std::uint64_t sequence=1,
-        std::size_t rows=SIZE_MAX,bool available=true) {
+        std::size_t rows=SIZE_MAX,bool available=true,std::size_t row_stride=1) {
         const auto node=std::find_if(graph.nodes.begin(),graph.nodes.end(),[=](const auto& value){return value.id==id;});
         const auto data=node->outputs[0].contract.view();const auto& c=std::get<NumericContract>(data);
-        const auto columns=std::size_t(c.shape.extents[1].maximum);const PlaneLayout plane{0,{columns*sizeof(T),sizeof(T)}};
+        const auto columns=std::size_t(c.shape.extents[1].maximum);const PlaneLayout plane{0,{row_stride*columns*sizeof(T),sizeof(T)}};
         FrameStamp stamp;stamp.producer_epoch=1;stamp.sequence=stamp.source_sequence=sequence;stamp.available=available;
         const auto frame=numeric_test_builders::frame(stamp,c,available?std::as_bytes(values):std::span<const std::byte>{},std::span(&plane,1),
             {rows==SIZE_MAX?std::size_t(c.shape.extents[0].maximum):rows,columns});
         return plan->process_numeric_ports(id,0,frame,*state,{},NumericRuntimeCallbacks{Seen::output,nullptr,nullptr,&seen});
     }
 };
+void packed_product_with_strided_factor() {
+    const auto vector=contract(DType::Float32,Rank::Vector,3);
+    Execution run(binary(vector,vector,ArrayMathOperation::Multiply));
+    run.seen.expected={-0.,0.,8.};run.seen.shape={3,1};
+    const std::array weights{-2.f,99.f,.5f,99.f,2.f,99.f};
+    const std::array samples{0.f,std::numeric_limits<float>::denorm_min(),4.f};
+    const std::array overflow{0.f,0.f,std::numeric_limits<float>::max()};
+    const auto before=allocations;
+    check(run.feed<float>(2,weights,1,3,true,2)==Status::ok,"retain a strided factor without copying padding");
+    check(run.feed<float>(1,samples)==Status::ok && run.seen.good==1,"multiply packed samples by strided factor");
+    check(run.feed<float>(1,overflow,2)==Status::overflow && run.seen.good==1 && run.seen.unavailable>0,"overflow invalidates the pending publication");
+    check(run.feed<float>(1,samples,3)==Status::ok && run.seen.good==2,"publish the next valid frame exactly once");
+    check(allocations==before,"packed multiplication uses prepared storage");
+}
 void scalar_broadcast_and_zero() {
     Execution run(binary(contract(DType::Float32,Rank::Vector,3),contract(DType::Float32,Rank::Scalar),ArrayMathOperation::Divide));
     run.seen.expected={2,3,4};run.seen.shape={3,1};const std::array left{4.f,6.f,8.f};const std::array right{2.f},zero{0.f};
@@ -323,4 +337,4 @@ void invalid_policy() {
 void* operator new(std::size_t count){++allocations;if(auto* memory=std::malloc(count?count:1))return memory;throw std::bad_alloc();}
 void operator delete(void* memory) noexcept{std::free(memory);}
 void operator delete(void* memory,std::size_t) noexcept{std::free(memory);}
-int main(){scalar_broadcast_and_zero();row_broadcast_subtract();leading_operand();late_vector_trigger();unwired_trigger_zero();scalar_numerator_and_port_order();mixed_division();absolute_cases();invalid_policy();variable_cases();std::puts("array math PASS");}
+int main(){packed_product_with_strided_factor();scalar_broadcast_and_zero();row_broadcast_subtract();leading_operand();late_vector_trigger();unwired_trigger_zero();scalar_numerator_and_port_order();mixed_division();absolute_cases();invalid_policy();variable_cases();std::puts("array math PASS");}

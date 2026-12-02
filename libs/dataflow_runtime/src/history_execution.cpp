@@ -1,5 +1,6 @@
 #include "history_execution.h"
 #include "frame_access.h"
+#include <signal_contracts/native_float_rows.h>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -54,9 +55,15 @@ class HistoryWriter {
                 if(status!=Status::ok)return status;
         return Status::ok;
     }
+    bool copy_contiguous_row(std::size_t width) noexcept {
+        if(scalar())return false;
+        auto physical_output=output;
+        physical_output.ring={};
+        return try_copy_native_float_vector_to_row(source,physical_output,physical) || copy_packed_byte_row(width);
+    }
     Status copy_row() noexcept {
         const auto width=scalar()?std::size_t{1}:source.actual[0];
-        if(copy_packed_byte_row(width))return Status::ok;
+        if(copy_contiguous_row(width))return Status::ok;
         for(std::size_t plane=0;plane<output.planes.size();++plane)
             for(std::size_t column=0;column<width;++column){
                 const auto status=copy_element(plane,column);if(status!=Status::ok)return status;

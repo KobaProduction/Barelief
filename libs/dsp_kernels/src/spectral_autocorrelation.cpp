@@ -143,8 +143,8 @@ bool PreparedSpectralAutocorrelation::storage_bytes(std::size_t samples,Spectral
     bytes=required;return true;
 }
 bool PreparedSpectralAutocorrelation::forward(std::span<const float> input) noexcept {
-    std::fill(input_.begin(),input_.end(),0);
     std::copy(input.begin(),input.end(),input_.begin());
+    std::fill(input_.begin()+std::ptrdiff_t(input.size()),input_.end(),0.f);
     if(backend_forward_.ready())return backend_forward_.process(input_,std::span(transformed_).first(config_.fft_size+2));
     if(use_real_)return real_fft_.process(input_,std::span(transformed_).first(config_.fft_size+2));
     if(!complex_fft_.process(input_,{},transformed_))return false;

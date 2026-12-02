@@ -27,6 +27,12 @@ Status remember_vector_history_fill(const pipeline::DeliveredNumericFrame& input
         occupancy=std::size_t(std::min<std::uint64_t>(filled_count,frame->extents[0]));
     return status;
 }
+bool valid_vector_history_revision(const pipeline::DeliveredNumericFrame& input,std::uint64_t ordinal,std::uint64_t filled) {
+    if(!input.history_storage_revision || input.status!=Status::ok)return true;
+    const auto frame=input.frame.description();
+    return frame && is_vector_history(*frame) && input.frame.matches_physical(input.context->contract) &&
+        filled<=ordinal && filled<=frame->extents[0];
+}
 void caption(NumericCaptionPort* target,const char* source,QStringList args={},bool loss=false,bool unavailable=false) {
     if(target && target->caption)target->caption(source,std::move(args),loss,unavailable);
 }
@@ -68,7 +74,7 @@ Status NumericViewAdapter::bind(const pipeline::EndpointIdentity& endpoint,std::
 }
 void NumericViewAdapter::unbind(const pipeline::EndpointIdentity& endpoint,std::size_t plane){states_.erase(Key{endpoint,plane});}
 void NumericViewAdapter::clear() noexcept {
-    for(auto& [key,state]:states_){state.matrix_snapshot.clear();state.matrix_pool.clear();state.matrix_projected=false;state.latest={};state.history.clear();state.context.reset();state.status=Status::unavailable;state.history_mode=false;state.vector_history_filled.reset();state.fence_seen=false;}
+    for(auto& [key,state]:states_){state.matrix_snapshot.clear();state.matrix_pool.clear();state.matrix_projected=false;state.latest={};state.history.clear();state.context.reset();state.status=Status::unavailable;state.history_mode=false;state.vector_history_filled.reset();state.vector_history_revision.reset();state.fence_seen=false;}
 }
 void NumericViewAdapter::clear_render_target(NumericRenderTarget target) {
     if(target.metrics)target.metrics->clear_values();
@@ -86,11 +92,11 @@ Status NumericViewAdapter::accept(const pipeline::DeliveredNumericFrame& input) 
     return result;
 }
 std::optional<Status> NumericViewAdapter::accept_frame_for_state(const Key& key,State& state,
-    const pipeline::DeliveredNumericFrame& input) {
+    const pipeline::DeliveredNumericFrame& input,bool reset_history) {
     if(state.fence_seen && pipeline::delivery_precedes(input.delivery,state.delivery_fence))return std::nullopt;
     const bool changed=reset_frame_state(state,input);
     if(!input.frame || input.status!=Status::ok){state.latest={};return state.status;}
-    return accept_available_frame(key,state,input,changed);
+    return accept_available_frame(key,state,input,changed || reset_history);
 }
 std::optional<Status> NumericViewAdapter::accept_available_frame(const Key& key,State& state,
     const pipeline::DeliveredNumericFrame& input,bool changed) {
@@ -148,10 +154,25 @@ Status NumericViewAdapter::accept_history_snapshot(const pipeline::DeliveredNume
             result=accept_snapshot_for_state(key,state,input,ordinal,filled_count);
             continue;
         }
-        if(const auto status=accept_frame_for_state(key,state,input))
-            result=remember_vector_history_fill(input,filled_count,*status,state.vector_history_filled);
+        result=accept_vector_history_snapshot(key,state,input,ordinal,filled_count);
     }
     return result;
+}
+Status NumericViewAdapter::accept_vector_history_snapshot(const Key& key,State& state,
+    const pipeline::DeliveredNumericFrame& input,std::uint64_t ordinal,std::uint64_t filled_count) {
+    using pipeline::HistoryStorageOrder;
+    const auto order=pipeline::history_storage_order(input.history_storage_revision,input.delivery,
+        state.vector_history_revision,state.vector_history_fence);
+    if(order==HistoryStorageOrder::Older)return Status::would_block;
+    if(!valid_vector_history_revision(input,ordinal,filled_count))return Status::malformed;
+    if(order==HistoryStorageOrder::Same && input.frame && input.status==Status::ok &&
+       stale_frame_sequence(state,input,false))return Status::would_block;
+    const auto status=accept_frame_for_state(key,state,input,order==HistoryStorageOrder::Newer);
+    if(!status)return Status::would_block;
+    if(input.history_storage_revision || input.delivery!=state.vector_history_fence)
+        state.vector_history_revision=input.history_storage_revision;
+    state.vector_history_fence=input.delivery;
+    return remember_vector_history_fill(input,filled_count,*status,state.vector_history_filled);
 }
 Status NumericViewAdapter::accept_snapshot_for_state(const Key& key,State& state,
     const pipeline::DeliveredNumericFrame& input,std::uint64_t ordinal,std::uint64_t filled_count) {

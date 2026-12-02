@@ -10,7 +10,9 @@ bool envelope_pulse_config(const dataflow_runtime::NumericOperationNodeView& n,E
 }
 class EnvelopePulse final:public SequenceOperation {
 public:
-    std::unique_ptr<dataflow_runtime::PreparedNumericOperation> clone() const override {return std::make_unique<EnvelopePulse>(*this);}
+    std::unique_ptr<dataflow_runtime::PreparedNumericOperation> clone() const override {
+        auto copy=std::make_unique<EnvelopePulse>(*this);copy->reset_kernel();return copy;
+    }
     bool prepare(const dataflow_runtime::NumericOperationNodeView& n) {
         std::size_t a=0,b=0;EnvelopeLocalPulseConfig c;
         if(!input_geometry(n,0,Rank::Vector,a,b) || !envelope_pulse_config(n,c) || !kernel_.prepare(a,c,array(n,"coefficients")))return false;
@@ -19,6 +21,7 @@ public:
     std::size_t object_bytes() const noexcept override {return sizeof(*this);}
     std::size_t workspace_bytes() const noexcept override {return kernel_.workspace_bytes()+output_.capacity()*sizeof(float);}
 private:
+    void reset_kernel() noexcept override {kernel_.reset_reuse();}
     bool run(std::span<const NumericOperationInput> in,std::span<NumericOperationOutput> out) noexcept override {
         const auto envelope=input_at(in,0)->contiguous_float32;const auto* prior=available_input_at(in,1);auto result=std::span(output_).first(envelope.size());
         return kernel_.process(envelope,result,prior?prior->contiguous_float32:std::span<const float>{}) &&

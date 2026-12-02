@@ -114,13 +114,26 @@ bool PreparedTemporalWindow::read_at(std::span<const float> input,std::ptrdiff_t
 bool PreparedTemporalWindow::read_at_ieee(std::span<const float> input,std::ptrdiff_t first,std::span<float> output,TemporalPadding padding) const noexcept {
     return read_at_impl(input,first,output,padding,true);
 }
+template<typename T>
+void PreparedTemporalWindow::render(std::span<const float> input,std::ptrdiff_t first,std::span<T> output,
+                                    std::span<const T> window,TemporalPadding padding) const noexcept {
+    const auto head=first<0?std::min(output.size(),std::size_t(-(first+1))+1):0;
+    const auto start=first>0?std::min(input.size(),std::size_t(first)):0;
+    const auto count=std::min(input.size()-start,output.size()-head);
+    const auto tail=head+count;
+    render_windowed_frame(output.first(head),window.first(head),[&](std::size_t i){
+        return sample(input,first+std::ptrdiff_t(i),padding);
+    });
+    render_windowed_frame(output.subspan(head,count),window.subspan(head,count),[&](std::size_t i){return input[start+i];});
+    render_windowed_frame(output.subspan(tail),window.subspan(tail),[&](std::size_t i){
+        return sample(input,first+std::ptrdiff_t(tail+i),padding);
+    });
+}
 bool PreparedTemporalWindow::read_at_impl(std::span<const float> input,std::ptrdiff_t first,std::span<float> output,TemporalPadding padding,bool ieee) const noexcept {
     const auto limit=std::numeric_limits<std::ptrdiff_t>::max();
     if(window_.empty() || output.size()!=config_.length || input.size()>std::size_t(limit)-config_.length ||
         first>limit-std::ptrdiff_t(config_.length) || unsigned(padding)>unsigned(TemporalPadding::Symmetric))return false;
-    render_windowed_frame(output,std::span<const float>(window_),[&](std::size_t i){
-        return sample(input,first+std::ptrdiff_t(i),padding);
-    });
+    render(input,first,output,std::span<const float>(window_),padding);
     return ieee || std::all_of(output.begin(),output.end(),[](float value){return std::isfinite(value);});
 }
 bool PreparedTemporalWindow::read_double(std::span<const float> input,std::size_t frame,std::span<double> output,TemporalPadding padding) const noexcept {
@@ -132,9 +145,7 @@ bool PreparedTemporalWindow::read_double_at(std::span<const float> input,std::pt
     const auto limit=std::numeric_limits<std::ptrdiff_t>::max();
     if(reference_window_.empty() || output.size()!=config_.length || input.size()>std::size_t(limit)-config_.length ||
        first>limit-std::ptrdiff_t(config_.length) || unsigned(padding)>unsigned(TemporalPadding::Symmetric))return false;
-    render_windowed_frame(output,std::span<const double>(reference_window_),[&](std::size_t i){
-        return sample(input,first+std::ptrdiff_t(i),padding);
-    });
+    render(input,first,output,std::span<const double>(reference_window_),padding);
     return std::all_of(output.begin(),output.end(),[](double x){return std::isfinite(x);});
 }
 }

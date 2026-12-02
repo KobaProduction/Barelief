@@ -3,6 +3,7 @@
 
 #include <application/editor_contracts.h>
 #include "core_app/workspace/workspace_window.h"
+#include <QEvent>
 #include <QMap>
 #include <QHash>
 #include <QList>
@@ -42,7 +43,8 @@ namespace presentation { class UiCommandRegistry; class ProcessorDiscoveryPort; 
 class MainWindow final : public WorkspaceWindow {
     Q_OBJECT
   public:
-    explicit MainWindow(GuiPresenter &application, std::shared_ptr<presentation::ProcessorDiscoveryPort> discovery = {});
+    explicit MainWindow(GuiPresenter &application, std::shared_ptr<presentation::ProcessorDiscoveryPort> discovery = {},
+                        std::function<void(SchemeEditorWidget&)> install_initial_draft = {});
     ~MainWindow() override;
 
     enum class ConfigurationSaveState { Unsaved, Saving, Saved, Error, LoadError };
@@ -51,6 +53,7 @@ class MainWindow final : public WorkspaceWindow {
     void refresh_display_cadence();
     // The dock owns the editor even when detached or closed.
     SchemeEditorWidget *data_flow_editor() const;
+    void show_rhythm_comparison(QWidget* view);
 
   signals:
     void start_wled_server_requested();
@@ -73,14 +76,14 @@ class MainWindow final : public WorkspaceWindow {
     bool _numeric_render_dirty=false;
     bool _numeric_render_queued=false;
     QMap<QString, WorkspaceDock *> _panels;
-    QMap<QString, bool> _render_visible;
+    bool _workspace_exposure_dirty = true;
     QByteArray _default_workspace_state;
     bool _restoring_layout = true, _workspace_closed = false;
     bool _restoring_preset = false;
     std::optional<application::editor_graph::NumericProcessingGraph> _view_draft;
     QString _view_draft_device;
     QJsonObject capture_preset_presentation();
-    void restore_preset_presentation(const QJsonObject &presentation);
+    void restore_preset_presentation(const QJsonObject &presentation,int initial_graph_node=-1);
     QPointer<WorkspaceDock> _last_graph_slot;
     int _next_view_instance = 1;
     QList<WorkspaceDock *> graph_docks() const;
@@ -98,7 +101,7 @@ class MainWindow final : public WorkspaceWindow {
     void request_graph_rename(WorkspaceDock *dock);
     void refresh_graph_title(WorkspaceDock *dock);
     void rename_graph(WorkspaceDock *dock, const QString &name);
-    void set_graph_exposed(const QString &key, WorkspaceDock *dock, bool exposed);
+    static bool settled_graph_exposure(const WorkspaceDock *dock);
     void place_graph(WorkspaceDock *dock, int placement);
     WorkspaceDock *graph_dock(int node) const;
     void open_graph_node(int node);
@@ -115,14 +118,16 @@ class MainWindow final : public WorkspaceWindow {
     QMap<int, QString> _active_node_views;
     bool _graph_navigation_initialized=false;
     void restore_node_views(const application::editor_graph::NumericProcessingGraph* graph=nullptr);
-    void sync_node_views(const QJsonObject &graph);
+    void sync_node_views();
     void sync_node_view_graphs(const application::editor_graph::NumericProcessingGraph&,
         const application::editor_graph::NumericProcessingGraph&,bool);
     void consume_numeric_frame(const pipeline::DeliveredNumericFrame&);
     void consume_numeric_history(const pipeline::DeliveredNumericHistoryRow&);
     void consume_numeric_history_snapshot(const pipeline::DeliveredNumericFrame&,quint64 ordinal,quint64 filled_count);
-    void render_numeric_views(bool consumeQueuedFrames=false,bool changedOnly=false);
+    void flush_numeric_render();
+    void render_numeric_views(bool changed_only);
     void request_numeric_render(const pipeline::EndpointIdentity&);
+    void request_view_render(const QString& key);
     std::vector<pipeline::EndpointIdentity> _numeric_changed_endpoints;
     void refresh_vector_delivery_queues();
     void select_numeric_plane(const QString&,std::size_t);
@@ -130,12 +135,14 @@ class MainWindow final : public WorkspaceWindow {
     QMap<QString,NumericBinding> _numeric_bindings;
     struct ViewAxisBinding {
         pipeline::EndpointIdentity endpoint;
+        pipeline::EndpointIdentity data_endpoint;
         double fallback=0;
         std::optional<double> observed;
         presentation::NumericRenderTarget::FrequencyGrid grid;
         bool piano=false;
     };
     QMap<QString,ViewAxisBinding> _view_axis_bindings;
+    std::optional<pipeline::DeliveryStamp> _view_axis_delivery;
     bool consume_view_axis_frame(const pipeline::DeliveredNumericFrame&);
     ViewAxisBinding view_axis_settings(const NumericBinding&,const application::editor_graph::ConfiguredProcessingNode&) const;
     void update_view_axis_frame(const QString&,ViewAxisBinding&,const pipeline::DeliveredNumericFrame&);
@@ -163,7 +170,9 @@ class MainWindow final : public WorkspaceWindow {
                              bool open = false, int instance = 0,
                              const application::editor_graph::ConfiguredProcessingNode *configured = nullptr);
     void save_workspace();
-    void refresh_subscriptions();
+    void schedule_workspace_reconciliation();
+    void reconcile_workspace_subscription(bool& ready);
+    void bind_workspace_exposure();
     void apply_surface_settings();
     void apply_render_rate();
     std::function<double(QScreen*)> _display_refresh_rate_provider;
@@ -187,7 +196,7 @@ class MainWindow final : public WorkspaceWindow {
     AbstractChartView *_test_amplitudes_chart = nullptr;
     SpectrogramGraph *_spectrogram_view = nullptr;
 
-    void setup_ui();
+    void setup_ui(const std::function<void(SchemeEditorWidget&)>& install_initial_draft);
     void setup_command_registry();
     void setup_numeric_render_timer();
     void setup_editor_commands();
@@ -231,8 +240,10 @@ class MainWindow final : public WorkspaceWindow {
     void sync_workspace_config_visibility(const QJsonObject& saved_visibility);
     void restore_default_workspace_visibility(const UIApplicationConfig& saved_ui);
     void restore_default_node_visibility(const UIApplicationConfig& saved_ui);
+    void restore_graph_dock_open(WorkspaceDock* dock,bool open);
+    void place_graph_tab(WorkspaceDock* dock);
     QWidget *make_panel_content(const QString& id,QWidget *view,WorkspaceDock *dock);
-    void bind_panel_presentation(GraphPanel *panel);
+    void bind_panel_presentation(GraphPanel *panel,const QString& id);
     void save_graph_panel_preferences(const QString& id,const QJsonObject& prefs);
     void sync_panel_toggle_controls(const QString& id,bool open);
     void bind_panel_visibility(WorkspaceDock *dock,const QString& id,bool UIApplicationConfig::*flag);
@@ -240,13 +251,15 @@ class MainWindow final : public WorkspaceWindow {
     void save_panel_visibility(QJsonObject& visibility);
     void restore_default_dock_groups();
     void reset_workspace_flags();
-    void save_workspace_flags(const QJsonObject& visibility);
+    static QString node_view_visibility_key(const QString& key);
+    static bool saved_dock_open(const QJsonObject& visibility,const QString& id,bool fallback);
+    void project_node_open(const QString& key,bool open);
     void clear_preset_node_views();
     void begin_preset_restore(application::editor_graph::NumericProcessingGraph&& draft,const QJsonObject& presentation);
     void restore_preset_graph_preferences(const QJsonObject& presentation);
     void restore_preset_visibility_flags(const QJsonObject& presentation);
-    void restore_preset_dock_layout(bool& restored);
-    void restore_preset_node_visibility(bool restored);
+    void restore_preset_node_visibility();
+    void clear_rhythm_comparison();
     void restore_preset_surface();
     void restore_preset_camera(const QJsonObject& surface);
     void finish_preset_restore(bool previous_layout);
@@ -260,8 +273,7 @@ class MainWindow final : public WorkspaceWindow {
     bool focus_existing_graph(int node);
     void place_graph_in_slot(WorkspaceDock *dock,WorkspaceDock *slot);
     WorkspaceDock *create_graph_view_instance(int node,std::optional<application::editor_graph::PortId> port,
-        const application::editor_graph::NumericProcessingGraph& graph,const application::editor_graph::ConfiguredProcessingNode& found,
-        const QJsonObject& document);
+        const application::editor_graph::NumericProcessingGraph& graph,const application::editor_graph::ConfiguredProcessingNode& found);
     void focus_or_place_graph(WorkspaceDock *dock,WorkspaceDock *slot,int node);
     void append_graph_port_action(QMenu*,int,application::editor_graph::PortId,bool,int);
     void initialize_graph_caption(AudioNodeModel*,const QString&);
@@ -269,9 +281,11 @@ class MainWindow final : public WorkspaceWindow {
     void populate_graph_focus(int node,QMenu *menu);
     void populate_graph_placements(int node,QMenu *menu);
     void populate_graph_targets(int node,QMenu *menu);
-    void update_graph_exposure(const QString& key,WorkspaceDock *dock,bool exposed);
+    bool update_graph_exposure(WorkspaceDock *dock,bool exposed);
+    void reconcile_graph_exposure();
+    void reconcile_dock_exposure(const QString& key,WorkspaceDock* dock);
+    bool affects_workspace_exposure(QObject*,QEvent::Type) const;
     WorkspaceDock *graph_placement_anchor(WorkspaceDock *dock) const;
-    void expose_floating_graph(WorkspaceDock *dock);
     void bind_graph_dock_placement(WorkspaceDock *dock);
     void bind_graph_dock_visibility(WorkspaceDock *dock);
     bool is_current_graph_dock(WorkspaceDock *dock,const QString& key) const;
@@ -363,9 +377,11 @@ class MainWindow final : public WorkspaceWindow {
         QMap<QString,NumericBinding> bindings);
     void configure_numeric_binding(const QString& key,const NumericBinding& binding,
         const application::editor_graph::NumericProcessingGraph& graph,
-        const application::editor_graph::NumericProcessingGraph& runtime_graph,bool runtime_available);
+        const application::editor_graph::NumericProcessingGraph& runtime_graph,bool runtime_available,
+        const QMap<QString,ViewAxisBinding>& previous_axes);
     void configure_view_axis(const QString&,const NumericBinding&,const application::editor_graph::ConfiguredProcessingNode&,
-        const application::editor_graph::NumericProcessingGraph& runtime_graph,bool applied);
+        const application::editor_graph::NumericProcessingGraph& runtime_graph,bool applied,
+        const QMap<QString,ViewAxisBinding>& previous_axes);
     void configure_numeric_panel(GraphPanel *panel,const QString& key,const NumericBinding& binding,
         const application::editor_graph::ConfiguredProcessingNode& node);
     void append_vector_delivery_queue(std::vector<VectorDeliveryQueue>& prepared,
@@ -417,7 +433,6 @@ class MainWindow final : public WorkspaceWindow {
     void update_render_precision(const QJsonObject&,QHash<QScreen*,double>&);
     void toggle_data_flow();
     void reset_numeric_view_endpoints();
-    void prepare_numeric_render();
     void register_theme_actions(QMenu*,QComboBox*,QActionGroup*);
     void sync_theme_combo(QComboBox*,const QStringList&);
     void refresh_spectrogram_fps();

@@ -5,8 +5,6 @@
 #include <core_app/main_window.h>
 #include <core_app/scheme_editor/editor_widget.h>
 #include <core_app/scheme_editor/numeric_editor_model.h>
-#include <core_app/scheme_editor/audio_node_model.h>
-#include <config/config_document.h>
 #include <barelief/ui_text.h>
 #include <QJsonArray>
 #include <QFileInfo>
@@ -35,13 +33,16 @@ public:
 void CoreApplication::_update_configuration_save_status() {
     if(!_main_window)return;
     using State=MainWindow::ConfigurationSaveState;
-    const auto state=!_configuration_load_error.isEmpty()?State::LoadError:!_configuration_save_error.isEmpty()?State::Error:_saving_configuration?State::Saving:(_configuration_project_dirty || _configuration_preferences_dirty || _ctx.editor_draft_modified)?State::Unsaved:State::Saved;
-    _main_window->set_configuration_save_state(state,_config_manager.getConfigPath(),_configuration_error());
+    const auto state=!_configuration_load_error.isEmpty()?State::LoadError:!_configuration_save_failure.error.isEmpty()?State::Error:_saving_configuration?State::Saving:(_configuration_project_dirty || _configuration_preferences_dirty || _ctx.editor_draft_modified)?State::Unsaved:State::Saved;
+    const auto path=_configuration_save_failure.path.isEmpty()?_config_manager.getConfigPath():_configuration_save_failure.path;
+    _main_window->set_configuration_save_state(state,path,_configuration_error());
 }
 QString CoreApplication::_configuration_error() const {
-    if(_configuration_load_error.isEmpty())return _configuration_save_error;
-    const bool extra=!_configuration_save_error.isEmpty() && _configuration_save_error!=_configuration_load_error;
-    return _configuration_load_error+(extra?"\n"+_configuration_save_error:QString{});
+    const auto& error=_configuration_save_failure.error;
+    const auto& failed_path=_configuration_save_failure.path;
+    if(_configuration_load_error.isEmpty() || (!failed_path.isEmpty() && failed_path!=_config_manager.getConfigPath()))return error;
+    const bool extra=!error.isEmpty() && error!=_configuration_load_error;
+    return _configuration_load_error+(extra?"\n"+error:QString{});
 }
 bool CoreApplication::_save_ui_preferences(bool force) {
     _configuration_preferences_dirty=true;++_preferences_save_revision;_update_configuration_save_status();
@@ -54,8 +55,8 @@ bool CoreApplication::_save_ui_preferences(bool force) {
     return _finish_preferences_save(recovery?_config_manager.saveWorkspaceRecovery(_ctx.file_configs,&error):_persist_ui_preferences(error),error,recovery);
 }
 bool CoreApplication::_finish_preferences_save(bool saved,const QString& error,bool recovery) {
-    if(saved){_configuration_preferences_dirty=false;_configuration_save_error.clear();}
-    else _configuration_save_error=error;
+    if(saved){_configuration_preferences_dirty=false;_configuration_save_failure={};}
+    else _configuration_save_failure={error,_config_manager.getConfigPath()};
     _update_configuration_save_status();
     if(!saved && !recovery)_show_save_failure(_config_manager.getConfigPath(),error);
     return saved;
@@ -70,58 +71,70 @@ void CoreApplication::_show_save_failure(const QString& path,const QString& erro
     _main_window->statusBar()->showMessage(ui::text("Could not save settings: %1\n%2").arg(path,error),10000);
 }
 bool CoreApplication::_report_save_failure(const QString& error,const QString& path) {
-    _configuration_save_error=error.isEmpty()?QStringLiteral("Configuration could not be saved"):error;
-    _main_window->set_configuration_save_state(_configuration_load_error.isEmpty()?MainWindow::ConfigurationSaveState::Error:MainWindow::ConfigurationSaveState::LoadError,path,_configuration_save_error);
+    _configuration_save_failure={error.isEmpty()?QStringLiteral("Configuration could not be saved"):error,path};
+    _update_configuration_save_status();
     _show_save_failure(path,error);return false;
 }
 bool CoreApplication::_save_configuration(bool force,const QString& saveAsPath) {
     if(!_main_window)return false;
-    _configuration_project_dirty=true;++_project_save_revision;_update_configuration_save_status();
-    if(!force){_queue_autosave();return true;}
-    _autosave_queued=false;_finish_autosave();
+    if(!force){
+        _configuration_project_dirty=true;++_project_save_revision;_update_configuration_save_status();
+        _queue_autosave();return true;
+    }
+    const bool queued=std::exchange(_autosave_queued,false);
+    _finish_autosave();
     if(_saving_configuration)return true;
-    _configuration_save_error.clear();
-    const QScopedValueRollback saving(_saving_configuration,true);
+    const bool autosave_pending=queued || _configuration_project_dirty || _configuration_preferences_dirty;
+    const bool saved=_save_current_project(force,saveAsPath,autosave_pending);
     _update_configuration_save_status();
-    const SavePhaseTrace trace("manual_project_save");
-    return _save_current_project(force,saveAsPath);
+    return saved;
 }
-bool CoreApplication::_save_current_project(bool force,const QString& saveAsPath) {
+bool CoreApplication::_save_current_project(bool force,const QString& saveAsPath,bool autosave_pending) {
+    const SavePhaseTrace trace("manual_project_save");
     SaveState state;
-    state.path=saveAsPath.isEmpty()?_config_manager.getConfigPath():QFileInfo(saveAsPath).absoluteFilePath();
+    state.save_as=!saveAsPath.isEmpty();
+    state.path=state.save_as?QFileInfo(saveAsPath).absoluteFilePath():_config_manager.getConfigPath();
     state.target=desktop::numeric_project_path(state.path);
     state.recover_source=!_configuration_load_error.isEmpty();
     if(state.recover_source && !force)return _report_save_failure(ui::text("This project could not be opened. Select a current preset and use Save As to create a new project."),state.path);
-    return _save_project(state,force);
+    const auto project_revision=_project_save_revision,preferences_revision=_preferences_save_revision;
+    const bool saved=_save_project(state,force);
+    if(state.canceled && _configuration_save_failure.error.isEmpty() &&
+        (autosave_pending || project_revision!=_project_save_revision ||
+         preferences_revision!=_preferences_save_revision))_queue_autosave();
+    return saved;
 }
 bool CoreApplication::_save_project(SaveState& state,bool force) {
+    const QScopedValueRollback saving(_saving_configuration,true);
+    _update_configuration_save_status();
     if(!_prepare_save_destination(state,force))return false;
+    _configuration_project_dirty=true;
     if(!_collect_save_draft(state))return false;
     if(!_prepare_save_document(state))return false;
     auto& document=state.new_document?*state.new_document:*_numeric_document;
-    QString error;
-    if(!_collect_save_presentation(document,state.delta,error))return _report_save_failure(error,state.path);
     return _write_saved_project(state,document);
 }
 bool CoreApplication::_write_saved_project(SaveState& state,desktop::NumericProjectDocument& document) {
+    QString error;
+    if(!state.snapshot.prepare_presentation(document,_config_manager,error))return _report_save_failure(error,state.path);
     desktop::NumericProjectDocument staged;
-    auto result=desktop::stage_numeric_draft(document,state.draft,staged);
-    if(result)result=desktop::stage_numeric_presentation(staged,state.delta,staged);
+    auto result=state.snapshot.stage(document,staged);
     if(result)result=desktop::save_numeric_project(staged,state.target,state.consent?&*state.consent:nullptr);
     if(!result)return _report_save_failure(result.error,state.path);
     document=std::move(staged);_commit_saved_project(state);return true;
 }
 bool CoreApplication::_prepare_save_destination(SaveState& state,bool force) {
     if(!force)return true;
+    if(state.save_as && _numeric_document &&
+        desktop::same_numeric_project_target(_numeric_document->active_path,state.target))return true;
     desktop::NumericSaveConsent destination;
     const auto inspected=desktop::inspect_numeric_save_destination(state.target,destination);
     if(!inspected)return _report_save_failure(inspected.error,state.path);
     const bool unsupported=destination.existed && !_readable_save_destination(destination);
     // Exact observed bytes authorize recreation or confirmed replacement only.
     if(!destination.existed || unsupported)state.consent=std::move(destination);
-    if(!unsupported || _confirm_configuration_overwrite(state.target))return true;
-    _main_window->set_configuration_save_state(state.recover_source?MainWindow::ConfigurationSaveState::LoadError:MainWindow::ConfigurationSaveState::Unsaved,_config_manager.getConfigPath(),_configuration_load_error);
-    return false;
+    state.canceled=unsupported && !_confirm_configuration_overwrite(state.target);
+    return !state.canceled;
 }
 bool CoreApplication::_readable_save_destination(const desktop::NumericSaveConsent& destination) const {
     desktop::NumericProjectDocument readable;application::editor_graph::NumericProcessingGraph loaded;
@@ -140,39 +153,18 @@ bool CoreApplication::_collect_save_draft(SaveState& state) {
     const SavePhaseTrace trace("capture_draft");
     auto* model=dynamic_cast<NumericEditorGraphModel*>(_ctx.data_flow_graph.get());
     if(!model || (!_numeric_draft_loaded && !model->has_numeric_nodes()))return _report_save_failure(QStringLiteral("Canonical numeric editor is unavailable"),state.path);
-    auto* editor=_main_window->data_flow_editor();
-    if(!editor)return _report_save_failure(ui::text("Numeric editor unavailable"),state.path);
     QString error;
-    if(!editor->numeric_draft(state.draft,&error,false))return _report_save_failure(error,state.path);
-    editor->flush_presentation();return true;
+    if(!_capture_save_graph(state.snapshot,error,true))return _report_save_failure(error,state.path);
+    _capture_save_settings(state.snapshot);
+    _capture_applied_graph(state.snapshot,true);
+    return true;
 }
 bool CoreApplication::_prepare_save_document(SaveState& state) {
     if(_numeric_document && !state.recover_source)return true;
-    if(state.recover_source && state.draft.nodes.empty())return _report_save_failure(ui::text("This project could not be opened. Select a current preset and use Save As to create a new project."),state.path);
+    if(state.recover_source && state.snapshot.draft.nodes.empty())return _report_save_failure(ui::text("This project could not be opened. Select a current preset and use Save As to create a new project."),state.path);
     state.new_document=std::make_unique<desktop::NumericProjectDocument>();
-    const auto result=desktop::create_numeric_project(state.draft,{},*state.new_document);
+    const auto result=desktop::create_numeric_project(state.snapshot.draft,{},*state.new_document);
     return result?true:_report_save_failure(result.error,state.path);
-}
-bool CoreApplication::_collect_save_presentation(const desktop::NumericProjectDocument& document,desktop::NumericDraftPresentation& delta,QString& error) {
-    const SavePhaseTrace trace("capture_presentation");
-    desktop::NumericDraftPresentation before;
-    const auto read=desktop::read_numeric_presentation(document,before);
-    if(!read){error=read.error;return false;}
-    delta.applied_graph=_presenter->applied_numeric_graph();
-    auto* model=static_cast<NumericEditorGraphModel*>(_ctx.data_flow_graph.get());
-    for(auto id:model->allNodeIds())_collect_node_presentation(*model,id,before,delta);
-    delta.editor_view=configuration::changed_fields(before.editor_view,_ctx.file_configs.ui.editor_view);
-    return _config_manager.numericSettingsDelta(document,_ctx.file_configs,delta.application_settings,&error);
-}
-void CoreApplication::_collect_node_presentation(NumericEditorGraphModel& model,unsigned int id,const desktop::NumericDraftPresentation& before,desktop::NumericDraftPresentation& delta) const {
-    const auto key=QString::number(id);
-    const auto point=model.nodeData(id,QtNodes::NodeRole::Position).toPointF();
-    const auto changed=configuration::changed_fields(before.positions.value(key).toObject(),QJsonObject{{"x",point.x()},{"y",point.y()}});
-    if(!changed.isEmpty())delta.positions[key]=changed;
-    auto* node=model.delegateModel<AudioNodeModel>(id);if(!node)return;
-    if(before.node_adapters.value(key).toObject()!=node->adapter())delta.node_adapters[key]=node->adapter();
-    const auto changed_presentation=configuration::changed_fields(before.node_presentations.value(key).toObject(),_persisted_node_presentation(node->presentation()));
-    if(!changed_presentation.isEmpty())delta.node_presentations[key]=changed_presentation;
 }
 QJsonObject CoreApplication::_persisted_node_presentation(const QJsonObject& presentation) const {
     QJsonObject out{{"inline_parameters",presentation.value("inline_parameters").toArray()},
@@ -189,6 +181,7 @@ QJsonObject CoreApplication::_persisted_node_presentation(const QJsonObject& pre
     return out;
 }
 void CoreApplication::_commit_saved_project(SaveState& state) {
+    _remember_saved_applied(state.snapshot);
     _clear_save_changes();
     auto& document=state.new_document?*state.new_document:*_numeric_document;
     _config_manager.setConfigPath(document.active_path);
@@ -196,5 +189,5 @@ void CoreApplication::_commit_saved_project(SaveState& state) {
     if(state.recover_source){_configuration_load_error.clear();_presenter->clear_file_protection_warning();}
     _numeric_draft_loaded=true;_ctx.editor_draft_modified=false;
     _configuration_project_dirty=false;_configuration_preferences_dirty=false;
-    _main_window->set_configuration_save_state(MainWindow::ConfigurationSaveState::Saved,_config_manager.getConfigPath());
+    _configuration_save_failure={};
 }

@@ -121,35 +121,49 @@ EmptyParent empty_parent(const PlanNode& node,PortId port) noexcept {
     return found==1?result:EmptyParent{};
 }
 std::optional<Status> direct_empty_history(const PlanNode& node,const State& state,PortId port,const NumericContract& requested,
-    DataFrameView& output,std::uint64_t* filled,std::uint64_t* ordinal) noexcept {
+    DataFrameView& output,std::uint64_t* filled,std::uint64_t* ordinal,graph_core::frames::HistoryStorageRevision* storage) noexcept {
     if(port!=0 || state.row_ordinal || state.progress)return {};
     const auto status=initialize_empty_history(node,state,port,output,filled,ordinal);
     if(status!=Status::ok && status!=Status::unavailable)return {};
     if(auto* value=std::get_if<NumericView>(&output.payload))value->contract=&requested;
+    if(storage && status==Status::ok)*storage=direct_history_storage(node,port,history_owner_generation(node,state,port));
     return status;
 }
 std::optional<Status> reset_empty_publication(std::span<const PlanNode> nodes,std::span<const State> states,
     const HistoryPublication& publication,const NumericContract& requested,DataFrameView& output,
-    std::uint64_t* filled,std::uint64_t* ordinal) noexcept {
+    std::uint64_t* filled,std::uint64_t* ordinal,graph_core::frames::HistoryStorageRevision* storage) noexcept {
     // Only the recorded storage locator can establish this reset transition;
     // a newer content origin cannot invalidate an independent snapshot.
     const auto at=index(nodes,publication.storage.node);
     if(at==absent || nodes[at].operation!=ProcessingOperation::History || publication.storage.port!=0)return {};
     const auto& node=nodes[at];const auto& state=states[at];
     if(state.numeric_marker || history_owner_generation(node,state,publication.storage.port)==publication.storage_generation)return {};
-    return direct_empty_history(node,state,publication.storage.port,requested,output,filled,ordinal);
+    return direct_empty_history(node,state,publication.storage.port,requested,output,filled,ordinal,
+        publication.storage==publication.origin?storage:nullptr);
+}
+graph_core::frames::HistoryStorageRevision published_storage(std::span<const PlanNode> nodes,
+    const HistoryPublication& publication) noexcept {
+    if(publication.storage!=publication.origin)return {};
+    const auto at=index(nodes,publication.storage.node);
+    return at==absent?graph_core::frames::HistoryStorageRevision{}:
+        direct_history_storage(nodes[at],publication.storage.port,publication.storage_generation);
 }
 Status published_history(std::span<const PlanNode> nodes,std::span<const State> states,std::size_t at,
-    const NumericContract& contract,std::size_t slot,DataFrameView& output,std::uint64_t* filled,std::uint64_t* ordinal) noexcept {
-    if(const auto empty=reset_empty_publication(nodes,states,states[at].history_sources[slot],contract,output,filled,ordinal))return *empty;
-    return PublicationQuery(nodes,states,at,contract,slot).read(output,filled,ordinal);
+    const NumericContract& contract,std::size_t slot,DataFrameView& output,std::uint64_t* filled,std::uint64_t* ordinal,
+    graph_core::frames::HistoryStorageRevision* storage) noexcept {
+    const auto& publication=states[at].history_sources[slot];
+    if(const auto empty=reset_empty_publication(nodes,states,publication,contract,output,filled,ordinal,storage))return *empty;
+    const auto status=PublicationQuery(nodes,states,at,contract,slot).read(output,filled,ordinal);
+    if(storage && status==Status::ok)*storage=published_storage(nodes,publication);
+    return status;
 }
 std::optional<Status> empty_history(std::span<const PlanNode> nodes,std::span<const State> states,std::size_t at,PortId port,
-    const NumericContract& requested,DataFrameView& output,std::uint64_t* filled,std::uint64_t* ordinal) noexcept {
+    const NumericContract& requested,DataFrameView& output,std::uint64_t* filled,std::uint64_t* ordinal,
+    graph_core::frames::HistoryStorageRevision* storage) noexcept {
     // No publication exists. Follow only an unambiguous compiled empty binding.
     for(std::size_t step=0;step<nodes.size() && at<nodes.size();++step){
         const auto& node=nodes[at];const auto& state=states[at];
-        if(node.operation==ProcessingOperation::History)return direct_empty_history(node,state,port,requested,output,filled,ordinal);
+        if(node.operation==ProcessingOperation::History)return direct_empty_history(node,state,port,requested,output,filled,ordinal,storage);
         const auto slot=history_port_slot(node,port);
         if(slot<state.history_sources.size() && state.history_sources[slot].known)return {};
         const auto parent=empty_parent(node,port);at=parent.node;port=parent.port;
@@ -163,16 +177,17 @@ Status unpublished(const PlanNode& node,const State& state,PortId port,const Num
     if(filled)*filled=0;if(ordinal)*ordinal=0;output={stamp,view};return Status::unavailable;
 }
 Status query_unpublished_history(std::span<const PlanNode> nodes,std::span<const State> states,std::size_t requested,PortId port,
-    const NumericContract& contract,DataFrameView& output,std::uint64_t* filled,std::uint64_t* ordinal) noexcept {
+    const NumericContract& contract,DataFrameView& output,std::uint64_t* filled,std::uint64_t* ordinal,
+    graph_core::frames::HistoryStorageRevision* storage) noexcept {
     DataFrameView empty;std::uint64_t empty_filled=0,empty_ordinal=0;
-    if(const auto status=empty_history(nodes,states,requested,port,contract,empty,&empty_filled,&empty_ordinal)){
+    if(const auto status=empty_history(nodes,states,requested,port,contract,empty,&empty_filled,&empty_ordinal,storage)){
         output=empty;if(filled)*filled=empty_filled;if(ordinal)*ordinal=empty_ordinal;return *status;
     }
     return unpublished(nodes[requested],states[requested],port,contract,output,filled,ordinal);
 }
 }
 Status query_history_publication(std::span<const PlanNode> nodes,std::span<const State> states,std::size_t requested,PortId port,
-    DataFrameView& output,std::uint64_t* filled,std::uint64_t* ordinal) noexcept {
+    DataFrameView& output,std::uint64_t* filled,std::uint64_t* ordinal,graph_core::frames::HistoryStorageRevision* storage) noexcept {
     if(requested>=nodes.size() || states.size()!=nodes.size())return Status::invalid_argument;
     const auto& node=nodes[requested];const auto& state=states[requested];
     const auto* contract=endpoint_contract(node,port);
@@ -180,7 +195,7 @@ Status query_history_publication(std::span<const PlanNode> nodes,std::span<const
     const auto slot=history_port_slot(node,port);
     if(slot<state.history_sources.size() && state.history_sources[slot].dense)return Status::incompatible_contract;
     if(slot<state.history_sources.size() && state.history_sources[slot].known)
-        return published_history(nodes,states,requested,*contract,slot,output,filled,ordinal);
-    return query_unpublished_history(nodes,states,requested,port,*contract,output,filled,ordinal);
+        return published_history(nodes,states,requested,*contract,slot,output,filled,ordinal,storage);
+    return query_unpublished_history(nodes,states,requested,port,*contract,output,filled,ordinal,storage);
 }
 }

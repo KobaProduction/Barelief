@@ -241,6 +241,8 @@ frames::Status retain_history_payload(const frames::HistoryRow& input,frames::Po
     const auto status=retain_numeric_delivery(row.compact.context,row.compact.delivery,input.compact,Status::ok,pool,row.compact,true);
     if(status!=Status::ok)return status;
     numeric_delivery_detail::copy_history_metadata(input,row);
+    if(input.storage.reset_generation)
+        row.compact.history_storage_revision=HistoryStorageRevision{input.storage.owner_node,input.storage.owner_port,input.storage.reset_generation};
     return Status::ok;
 }
 }

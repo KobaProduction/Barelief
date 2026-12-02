@@ -264,11 +264,11 @@ QAction *MainWindow::setup_processor_manager(presentation::ProcessorDirectoryMod
     const auto network=_application.state().file_configs.raw_document.value("aggregator").toObject();
     auto *registry_dialog=new presentation::ProcessorManagerDialog(*directory,network.value("host").toString("127.0.0.1"),quint16(network.value("port").toInt(8212)),this);
     const auto refreshWarning=[this,registry_dialog] { registry_dialog->set_warning(_application.client().network_warning()); };
-    refreshWarning();
-    connect(&_application,&GuiPresenter::apply_status_changed,registry_dialog,refreshWarning);
-    connect(&_application,&GuiPresenter::selected_device_changed,registry_dialog,refreshWarning);
+    connect(&_application,&GuiPresenter::processing_state_changed,registry_dialog,[registry_dialog,refreshWarning] {
+        if(registry_dialog->isVisible())refreshWarning();
+    });
     auto *manage=_commands->register_command({"openEngineRegistry","Manage processors",QKeySequence("Alt+P"),presentation::UiCommandContext::Workspace,
-        [registry_dialog] { registry_dialog->show(); registry_dialog->raise(); registry_dialog->activateWindow(); },{}});
+        [registry_dialog,refreshWarning] { refreshWarning(); registry_dialog->show(); registry_dialog->raise(); registry_dialog->activateWindow(); },{}});
     findChild<QMenu *>("settingsMenu")->addAction(manage);
     return manage;
 }
@@ -419,7 +419,7 @@ void MainWindow::refresh_static_chart_fps() {
                                                                     {"fft", _amplitudes_chart},
                                                                     {"mel", _test_amplitudes_chart}};
         for (auto [id, chart] : charts) {
-            if (!_render_visible.value(id)) continue;
+            if (!graph_subscription_exposed(id)) continue;
             if (auto *panel = qobject_cast<GraphPanel *>(_panels[id]->widget()); panel && panel->isVisible())
                 _panels[id]->setRenderFPS(panel->display_fps(),true);
             else if (chart->isVisible())
@@ -429,7 +429,7 @@ void MainWindow::refresh_static_chart_fps() {
         refresh_spectrogram_fps();
 }
 void MainWindow::refresh_spectrogram_fps() {
-        if (_render_visible.value("spectrogram")) {
+        if (graph_subscription_exposed("spectrogram")) {
             if (auto *panel = qobject_cast<GraphPanel *>(_panels["spectrogram"]->widget()); panel && panel->isVisible())
                 _panels["spectrogram"]->setRenderFPS(panel->display_fps(),true);
             else if (_spectrogram_view->isVisible())
@@ -440,7 +440,7 @@ void MainWindow::refresh_spectrogram_fps() {
 void MainWindow::refresh_node_view_fps() {
         for (auto it = _node_views.cbegin(); it != _node_views.cend(); ++it) {
             const auto &view = it.value();
-            if (!view.dock || !_render_visible.value(it.key())) continue;
+            if (!graph_subscription_exposed(it.key())) continue;
             if (auto *panel = qobject_cast<GraphPanel *>(view.dock->widget()); panel && panel->isVisible())
                 view.dock->setRenderFPS(panel->display_fps(),true);
             else if (view.spectrogram && view.spectrogram->isVisible())
@@ -481,7 +481,8 @@ void MainWindow::bind_status_visibility() {
     connect(statusBar(),&QStatusBar::messageChanged,this,refreshStatusVisibility);
 }
 
-MainWindow::MainWindow(GuiPresenter &application, std::shared_ptr<presentation::ProcessorDiscoveryPort> discovery) : _application(application) {
+MainWindow::MainWindow(GuiPresenter &application, std::shared_ptr<presentation::ProcessorDiscoveryPort> discovery,
+                       std::function<void(SchemeEditorWidget&)> install_initial_draft) : _application(application) {
     setup_command_registry();
     ui::Theme::instance().set(_application.state().file_configs.ui.theme);
     ui::Language::instance().set(_application.state().file_configs.ui.language);
@@ -489,7 +490,8 @@ MainWindow::MainWindow(GuiPresenter &application, std::shared_ptr<presentation::
     setMinimumSize(800, 600);
     resize(1000, 800);
     setup_numeric_render_timer();
-    setup_ui();
+    bind_workspace_exposure();
+    setup_ui(install_initial_draft);
     apply_render_rate();
     _numeric_render_timer.start();
     setup_editor_commands();
@@ -523,8 +525,7 @@ void MainWindow::setup_numeric_render_timer() {
     _numeric_render_timer.setTimerType(Qt::PreciseTimer);
     connect(&_numeric_render_timer,&QTimer::timeout,this,[this] {
         core::perf::Scope profile(core::perf::Stage::NumericRenderTimer);
-        if(!_numeric_render_dirty)return;
-        _numeric_render_dirty=false;render_numeric_views(true);
+        if(_numeric_render_dirty && !_numeric_render_queued)flush_numeric_render();
     });
 }
 
@@ -743,7 +744,7 @@ void MainWindow::bind_workspace_position_changes(SettingsWidget* settings_widget
         const bool restoring=_restoring_layout; _restoring_layout=true;
         rebuild_graph_areas(nullptr,nullptr,-1);
 
-        _restoring_layout=restoring; refresh_subscriptions(); _workspace_save_timer.start();
+        _restoring_layout=restoring; schedule_workspace_reconciliation(); _workspace_save_timer.start();
     });
 }
 
@@ -783,20 +784,17 @@ bool MainWindow::restore_workspace_state(const QJsonObject& workspace,int layout
 }
 
 void MainWindow::restore_workspace_dock_visibility(const QJsonObject& visibility,int layout_version) {
-    for(auto it=_panels.begin();it!=_panels.end();++it)
-        if(layout_version>=4 && visibility.value(it.key()).isBool() &&
-           it.value()->isClosed()==visibility.value(it.key()).toBool())
-            it.value()->toggleView(visibility.value(it.key()).toBool());
+    if(layout_version>=4)for(auto it=_panels.cbegin();it!=_panels.cend();++it) {
+        const bool open=saved_dock_open(visibility,it.key(),!it.value()->isClosed());
+        if(it.value()->isClosed()==open)it.value()->toggleView(open);
+    }
     for(auto it=_node_views.begin();it!=_node_views.end();++it) {
-        const auto identity="nodeView_"+it.key();
-        // ADS restored the current tab already. Opening an already
-        // open dock raises it and would overwrite that saved selection.
-        if(layout_version>=4 && visibility.value(identity).isBool() &&
-           it.value().dock->isClosed()==visibility.value(identity).toBool())
-            it.value().dock->toggleView(visibility.value(identity).toBool());
-        auto presentation=_application.state().file_configs.ui.graph_views[it.key()].toObject();
-        presentation["open"]=!it.value().dock->isClosed();
-        _application.state().file_configs.ui.graph_views[it.key()]=presentation;
+        const auto preferences=_application.state().file_configs.ui.graph_views.value(it.key()).toObject();
+        auto* dock=it->dock;
+        const bool fallback=dock->dockAreaWidget()? !dock->isClosed():preferences.value("open").toBool();
+        const bool open=layout_version>=4?saved_dock_open(visibility,node_view_visibility_key(it.key()),fallback):fallback;
+        restore_graph_dock_open(dock,open);
+        project_node_open(it.key(),!dock->isClosed());
     }
 }
 
@@ -805,8 +803,7 @@ void MainWindow::sync_workspace_config_visibility(const QJsonObject& saved_visib
     // can temporarily close or hide a dock until its host becomes visible.
     // Older workspaces without an explicit choice use the restored ADS state.
     const auto open=[this,&saved_visibility](const char* key){
-        const auto value=saved_visibility.value(key);
-        return value.isBool()?value.toBool():!_panels[key]->isClosed();
+        return saved_dock_open(saved_visibility,QString::fromLatin1(key),!_panels[key]->isClosed());
     };
     auto &ui=_application.state().file_configs.ui;
     ui.show_spectrogram=open("spectrogram");
@@ -829,12 +826,12 @@ void MainWindow::setup_workspace_layout() {
     restore_node_views();
     const bool restored_workspace=restore_serialized_workspace(saved_ui);
     if (!restored_workspace)restore_default_workspace_visibility(saved_ui);
-    _restoring_layout=false;
     QTimer::singleShot(0,this,[this,restored_workspace] {
         recover_offscreen_panels();
         if(!restored_workspace && !_panels["spectrogram"]->isClosed() && !_panels["dataFlow"]->isClosed())
             resizeDocks({_panels["spectrogram"],_panels["dataFlow"]},{560,320},Qt::Vertical);
-        refresh_subscriptions();
+        _restoring_layout=false;
+        schedule_workspace_reconciliation();
     });
     connect(qApp, &QGuiApplication::screenRemoved, this, [this] { recover_offscreen_panels(); });
 }
@@ -884,11 +881,10 @@ void MainWindow::restore_default_node_visibility(const UIApplicationConfig& save
     const auto choices=saved_ui.workspace.value("visibility").toObject();
     // restore_node_views already filters these docks by the loaded device/graph.
     for(auto it=_node_views.begin();it!=_node_views.end();++it) {
-        const auto stored=choices.value("nodeView_"+it.key());
         const auto preferences=saved_ui.graph_views.value(it.key()).toObject();
-        const bool open=it->device==_application.device_id() && (stored.isBool()
-            ?stored.toBool():preferences.value("open").toBool(false));
-        if(it->dock->isClosed()==open)it->dock->toggleView(open);
+        const bool open=it->device==_application.device_id() &&
+            saved_dock_open(choices,node_view_visibility_key(it.key()),preferences.value("open").toBool(false));
+        restore_graph_dock_open(it->dock,open);
     }
 }
 
@@ -1035,13 +1031,14 @@ void MainWindow::register_editor_menu_actions(SchemeEditorWidget *editor) {
     }
 }
 
-void MainWindow::setup_ui() {
+void MainWindow::setup_ui(const std::function<void(SchemeEditorWidget&)>& install_initial_draft) {
     const auto file_actions=setup_file_menu();
     setup_static_charts();
     setup_spectrogram();
 
     auto [settings_widget,settings_menu]=setup_settings_dialog();
     auto [editor,pipeline_action]=setup_editor_panel(settings_widget);
+    if(install_initial_draft)install_initial_draft(*editor);
     setup_view_menu(settings_menu,editor,pipeline_action,file_actions);
     setup_workspace_layout();
     // Инициализируем видимость графиков на основе текущего конфига

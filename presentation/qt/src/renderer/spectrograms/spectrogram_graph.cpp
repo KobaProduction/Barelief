@@ -1429,15 +1429,18 @@ void SpectrogramGraph::create_surface_model(){
     m_spectrogram_graph->history_capacity=_history_capacity;m_spectrogram_graph->configured_bands=_history_bands;
     m_spectrogram_graph->axes=_axis_metadata;m_spectrogram_graph->projection_status=_projection_status;m_spectrogram_graph->options=surface_settings();
     m_spectrogram_graph->colors=ui::Theme::instance().palette();m_spectrogram_graph->labelFont=font();m_spectrogram_graph->language=ui::Language::instance().code();
+    sync_automatic_amplitude_range(false);
     m_spectrogram_graph->setRenderVisible(_render_visible);m_spectrogram_graph->setRenderFps(_render_fps);
 }
 void SpectrogramGraph::create_surface_view(const QSize& minimum,const QSize& maximum){
     static const int registered=qmlRegisterType<SurfaceQuickItem>("Barelief.Surface",1,0,"SurfaceCanvas");
     static const int overlayRegistered=qmlRegisterType<SurfaceOverlayItem>("Barelief.Surface",1,0,"SurfaceOverlay");
     Q_UNUSED(registered);Q_UNUSED(overlayRegistered);
-    if(presentation::RenderPreparationPolicy::plot_host==presentation::PlotHost::NativeWindow)
-        m_container=new ui::quick::SceneHost(presentation::PlotHost::NativeWindow,this);
-    else m_container=_quick_view=new QQuickWidget(this);
+    if(presentation::RenderPreparationPolicy::plot_host==presentation::PlotHost::NativeWindow){
+        auto* host=new ui::quick::SceneHost(presentation::PlotHost::NativeWindow,this);
+        host->setSceneEnabled(_render_visible);
+        m_container=host;
+    }else m_container=_quick_view=new QQuickWidget(this);
     m_container->setObjectName("spectrogramQuickView");
     m_container->setMinimumSize(minimum);m_container->setMaximumSize(maximum);
 }
@@ -1595,6 +1598,7 @@ void SpectrogramGraph::set_render_visible(bool visible) {
     _render_visible=visible;
     if(!visible) _stop_camera();
     if(m_spectrogram_graph) m_spectrogram_graph->setRenderVisible(visible);
+    if(auto* host=qobject_cast<ui::quick::SceneHost*>(m_container))host->setSceneEnabled(visible);
     setUpdatesEnabled(visible);
 }
 QPair<float,float> SpectrogramGraph::y_range() const {

@@ -59,8 +59,8 @@ protected:
     void refresh_presentation() override {++revision_;pump_.request();}
     void resizeEvent(QResizeEvent* event) override {layout_dirty_=true;QuickPlotWidget::resizeEvent(event);}
     void changeEvent(QEvent* event) override {QuickPlotWidget::changeEvent(event);if(event->type()==QEvent::FontChange)refresh_presentation();}
-    void showEvent(QShowEvent* event) override {QWidget::showEvent(event);pump_.setVisible(rendering_enabled_);if(rendering_enabled_)refresh_presentation();}
-    void hideEvent(QHideEvent* event) override {pump_.setVisible(false);QWidget::hideEvent(event);}
+    void showEvent(QShowEvent* event) override {QuickPlotWidget::showEvent(event);pump_.setVisible(rendering_enabled_);if(rendering_enabled_)refresh_presentation();}
+    void hideEvent(QHideEvent* event) override {pump_.setVisible(false);QuickPlotWidget::hideEvent(event);}
 private:
     std::pair<unsigned,unsigned> white_keyboard_bounds() const {
         auto begin=first_;if(black_key(begin))--begin;

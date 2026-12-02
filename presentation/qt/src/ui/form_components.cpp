@@ -62,8 +62,7 @@ void ValidationMessage::setMessage(const QString &message) {
 FieldRow::FieldRow(const char *key, QWidget *editor, QWidget *parent)
     : FieldRow(QString::fromUtf8(key), editor, parent) {}
 FieldRow::FieldRow(const QString &key, QWidget *editor, QWidget *parent)
-    : QWidget(parent), _label(new QLabel(this)), _editor(editor), _help(new QLabel(this)),
-      _error(new ValidationMessage(this)), _line(new QHBoxLayout) {
+    : QWidget(parent), _label(new QLabel(this)), _editor(editor), _line(new QHBoxLayout) {
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(4);
@@ -71,11 +70,6 @@ FieldRow::FieldRow(const QString &key, QWidget *editor, QWidget *parent)
     _line->addWidget(_label);
     _line->addWidget(editor, 1);
     layout->addLayout(_line);
-    _help->setWordWrap(true);
-    _help->setTextFormat(Qt::PlainText);
-    _help->hide();
-    layout->addWidget(_help);
-    layout->addWidget(_error);
     setupAccessibility(focusTarget);
 }
 QWidget *FieldRow::setupLabel(const QString &key, QWidget *editor) {
@@ -94,15 +88,31 @@ void FieldRow::setupAccessibility(QWidget *focusTarget) {
     updateAccessibility();
 }
 void FieldRow::setHelp(const QString &help) {
-    _help->setText(help);
-    _help->setVisible(!help.isEmpty());
+    const bool shown = !help.isEmpty();
+    if (shown && !_help) {
+        _help = new QLabel(this);
+        _help->setWordWrap(true);
+        _help->setTextFormat(Qt::PlainText);
+        _help->hide();
+        static_cast<QVBoxLayout *>(layout())->insertWidget(1, _help);
+    }
+    if (_help) {
+        _help->setText(help);
+        _help->setVisible(shown);
+    }
     _editor->setToolTip(help);
     _editor->setAccessibleDescription(help);
 }
 void FieldRow::setError(const QString &error) {
-    _error->setMessage(error);
-    _editor->setProperty("validationError", !error.isEmpty());
-    _editor->setAccessibleDescription(error.isEmpty() ? _help->text() : error);
+    const bool invalid = !error.isEmpty();
+    if (invalid && !_error) {
+        _error = new ValidationMessage(this);
+        layout()->addWidget(_error);
+    }
+    if (_error) _error->setMessage(error);
+    _editor->setProperty("validationError", invalid);
+    const auto description = invalid ? error : (_help ? _help->text() : QString{});
+    _editor->setAccessibleDescription(description);
 }
 void FieldRow::setResetControl(QWidget *control) { _line->addWidget(control); }
 CollapsibleSection::CollapsibleSection(const char *key, QWidget *parent)

@@ -14,6 +14,7 @@
 #include "core_app/scheme_editor/node_parameter_form.h"
 #include "core_app/scheme_editor/numeric_node_operations.h"
 #include "core_app/scheme_editor/editor_geometry.h"
+#include "core_app/ui/field_row.h"
 #include "barelief/ui_text.h"
 #include <desktop/numeric_project_document.h>
 #include <pipeline/numeric_projection.h>
@@ -42,6 +43,7 @@
 #include <QJsonDocument>
 #include <QtTest/QTest>
 #include <QtTest/QSignalSpy>
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <limits>
@@ -653,6 +655,35 @@ static void explicit_profile_controls_checks(){
     selector.set_admission_limits(std::nullopt);QApplication::processEvents();count=inspector->findChild<QSpinBox*>("numericInputs");
     require(count && count->value()==3 && !count->isEnabled() && selector.save()==before,"Missing profile uses fallback policy or mutates draft");
 }
+static void add_stream_uses_negotiated_profile() {
+    AudioNodeModel selector("InputSelector");
+    auto node=*selector.numeric_node();
+    auto profile=numeric_editor::limits();
+    const auto original_ports=profile.max_ports_per_node;
+    require(numeric_editor::set_selector_channels(node,2) &&
+        numeric_editor::set_input_count(node,std::uint16_t(original_ports/2)),"Grouped selector at the draft default limit");
+    selector.set_numeric_node(node);
+    profile.max_ports_per_node=original_ports+2;
+    selector.set_admission_limits(profile);
+    QMenu allowed;selector.populate_selector_menu(&allowed);
+    const auto allowed_actions=allowed.actions();
+    auto* add=allowed_actions.front();
+    require(add->isEnabled(),"Add stream ignores the wider negotiated limit");
+    add->trigger();
+    require(selector.numeric_node()->inputs.size()==profile.max_ports_per_node,"Enabled Add stream did not add both ports");
+    const auto after=selector.save();
+    QMenu full;selector.populate_selector_menu(&full);
+    const auto full_actions=full.actions();
+    require(!full_actions.front()->isEnabled() && full.toolTipsVisible(),"Add stream gives no diagnostic at the negotiated limit");
+    add->trigger();
+    require(selector.save()==after,"A previously enabled Add stream bypassed action-time admission");
+
+    auto mono=*AudioNodeModel("InputSelector").numeric_node();
+    require(numeric_editor::set_input_count(mono,std::uint16_t(profile.max_ports_per_node/2),profile),"Set up mono streams below the negotiated limit");
+    selector.set_numeric_node(mono);
+    require(selector.parameter_model()->edit("numericSelectorChannels",2) &&
+        selector.numeric_node()->inputs.size()==profile.max_ports_per_node,"Selector width edit ignores the negotiated limit");
+}
 static void literal_operation_summary_checks(){
     AudioNodeModel fft("MatrixFFT");
     require(fft.parameter_model()->editLiteral("fft_size","512",0),"Matrix FFT size edit rejected");
@@ -662,7 +693,7 @@ static void literal_operation_summary_checks(){
     require(row.operation_summary().endsWith(": 1"),"Matrix row summary reads a literal as an integer editor index");
 }
 static void canonical_parameter_checks(){
-    literal_operation_summary_checks();canonical_selector_checks();canonical_routing_checks();canonical_processing_controls_checks();sparse_node_parameter_checks();canonical_capture_controls_checks();literal_device_caption_checks();canonical_mixer_controls_checks();explicit_profile_controls_checks();
+    literal_operation_summary_checks();canonical_selector_checks();canonical_routing_checks();canonical_processing_controls_checks();sparse_node_parameter_checks();canonical_capture_controls_checks();literal_device_caption_checks();canonical_mixer_controls_checks();explicit_profile_controls_checks();add_stream_uses_negotiated_profile();
 }
 struct PreviewPools {
     alignas(64) std::array<std::byte,8192> payload{},metadata{};
@@ -836,14 +867,56 @@ static void preview_model_checks(){
     ScalarPreviewChecks scalar;scalar.run();
     HistoryPreviewChecks history;history.run();
 }
-static void collect_catalogue_leaves(QTreeWidgetItem* item,QStringList& result){
-    const auto kind=item->data(0,Qt::UserRole).toString();if(!kind.isEmpty())result.append(kind);
-    for(int i=0;i<item->childCount();++i)collect_catalogue_leaves(item->child(i),result);
+static QStringList catalogue_item_path(const QTreeWidgetItem& item){
+    QStringList path;
+    for(auto* entry=&item;entry;entry=entry->parent())path.prepend(entry->text(0));
+    return path;
 }
-static QStringList catalogue_leaves(QTreeWidget& tree){
-    QStringList result;
-    for(int i=0;i<tree.topLevelItemCount();++i)collect_catalogue_leaves(tree.topLevelItem(i),result);
-    result.sort();return result;
+using CataloguePaths=QMap<QString,QStringList>;
+static CataloguePaths catalogue_paths(QTreeWidget& tree){
+    CataloguePaths paths;
+    for(QTreeWidgetItemIterator item(&tree);*item;++item){
+        const auto kind=(*item)->data(0,Qt::UserRole).toString();
+        if(kind.isEmpty())continue;
+        const auto path=catalogue_item_path(**item);
+        require(path.size()>=3,qPrintable("Missing catalog group for "+kind));
+        require(!paths.contains(kind),qPrintable("Duplicate catalog entry for "+kind));
+        paths.insert(kind,path);
+    }
+    return paths;
+}
+static void verify_catalogue_groups(const CataloguePaths& paths){
+    require(paths.value("AxisSum").mid(0,3)==QStringList{"Processors","Numeric operations","Arrays and matrices"},"Shared arithmetic in its own section");
+    require(paths.value("InverseFourier").mid(0,3)==QStringList{"Processors","Signal analysis","Fourier transforms"},"Inverse Fourier alongside Fourier transforms");
+    require(paths.value("NoteSpectrum").mid(0,3)==QStringList{"Processors","Musical analysis","Pitch and notes"},"Pitch separate from rhythm analysis");
+    require(paths.value("RhythmAnalyzer").mid(0,3)==QStringList{"Processors","Rhythm analysis","Tempo and pulse"},"Shared rhythm operations without a library owner");
+    const QMap<QString,QString> library_kinds{{"OnsetDescriptor","aubio"},{"BTrackBeatDecision","BTrack"},
+        {"PeriodPath","Essentia"},{"BufferedBandFlux","Essentia"},{"BeatIntervalSummary","Essentia"},
+        {"OnsetStrength","librosa"},{"TempoRatios","librosa"},{"ActivationPeakMatrix","madmom"}};
+    for(auto it=library_kinds.cbegin();it!=library_kinds.cend();++it)
+        require(paths.value(it.key()).mid(0,3)==QStringList{"Processors","Rhythm analysis",it.value()},qPrintable("Wrong library section for "+it.key()));
+}
+static void verify_localized_catalogue(const CataloguePaths& english,const CataloguePaths& russian){
+    require(std::equal(english.keyBegin(),english.keyEnd(),russian.keyBegin(),russian.keyEnd()),"Switching language changes selectable kinds");
+    const QStringList brands{"aubio","BTrack","Essentia","librosa","madmom","Mel","WLED","BDSP"};
+    for(auto it=english.cbegin();it!=english.cend();++it){
+        const auto localized=russian.value(it.key());
+        require(localized.size()==it.value().size(),"Switching language changes the catalog hierarchy");
+        for(qsizetype index=0;index<localized.size();++index){
+            const auto& source=it.value()[index];
+            require(localized[index]!=source || brands.contains(source),qPrintable("Missing Russian catalog label for "+source));
+        }
+    }
+    const auto novelty=russian.value("SpectralNovelty");
+    require(!novelty.isEmpty() && novelty.last()==QString::fromUtf8("Спектральная новизна"),"Missing translated caption for spectral novelty");
+}
+static void verify_catalogue_filter(QTreeWidget& tree){
+    numeric_editor::filter_catalog(&tree,QString::fromUtf8("Анализ ритма"));
+    for(QTreeWidgetItemIterator item(&tree);*item;++item){
+        const auto kind=(*item)->data(0,Qt::UserRole).toString();
+        if(kind=="TempoRatios")require(!(*item)->isHidden() && (*item)->parent()->isExpanded(),"Translated search reveals rhythm nodes");
+        if(kind=="NoteSpectrum")require((*item)->isHidden(),"Rhythm search excludes note analysis");
+    }
 }
 static void widget_catalogue_checks(SchemeEditorWidget& editor){
     auto* library=editor.findChild<QTreeWidget*>("pipelineNodeLibrary");require(library && library->topLevelItemCount()==4,"Sidebar must expose sources, processors, outputs and graphs");
@@ -851,7 +924,16 @@ static void widget_catalogue_checks(SchemeEditorWidget& editor){
     std::unique_ptr<QMenu> menu(scene->createSceneMenu({9000,9000}));
     auto* context=menu->findChild<QTreeWidget*>("numericContextCatalog");require(context && context->topLevelItemCount()==4,"Context catalog must expose the same four root sections");
     auto expected=numeric_editor::visible_catalog();expected.sort();
-    require(catalogue_leaves(*context)==catalogue_leaves(*library) && catalogue_leaves(*library)==expected,"Sidebar/context must expose every public catalog leaf in the shared hierarchy");
+    const auto english=catalogue_paths(*library);
+    require(catalogue_paths(*context)==english && std::equal(english.keyBegin(),english.keyEnd(),expected.cbegin(),expected.cend()),
+        "Sidebar and context menu must share the complete catalog hierarchy");
+    verify_catalogue_groups(english);
+    require(ui::Language::instance().set("ru"),"Load Russian catalog labels");
+    const auto russian=catalogue_paths(*library);
+    require(catalogue_paths(*context)==russian,"Sidebar and context menu must update the same labels");
+    verify_localized_catalogue(english,russian);
+    verify_catalogue_filter(*context);
+    ui::Language::instance().set("en");
 }
 static void connection_policy_checks(SchemeEditorWidget& editor,NumericEditorGraphModel& graph){
     const auto source=graph.addNode("AudioSource"),sink=graph.addNode("Converter");auto node=*graph.delegateModel<AudioNodeModel>(sink)->numeric_node();
@@ -875,9 +957,16 @@ static void rejected_pinned_import(SchemeEditorWidget& editor,NumericEditorGraph
     const auto before=editor.document();const auto undoIndex=editor.history().index(),undoCount=editor.history().count();QString error;
     require(!editor.load_numeric_draft(graph,&error,adapters) && editor.document()==before && editor.history().index()==undoIndex && editor.history().count()==undoCount && model.delegateModel<AudioNodeModel>(1)->adapter().value("device_identity")=="saved-three","Rejected widget pinned import changed graph, bindings or Undo");
 }
+static void install_pinned_capture_lookup(NumericEditorGraphModel& model,const std::shared_ptr<QJsonArray>& devices){
+    model.set_capture_device_provider([](int,QString*){return QJsonArray{};},
+        [devices](int,const QString& id,QString*){
+            if(id=="saved-three")return devices->at(1).toObject();
+            return id.isEmpty()?devices->at(0).toObject():QJsonObject{};
+        });
+}
 static void pinned_capture_import(SchemeEditorWidget& editor,NumericEditorGraphModel& model){
     auto devices=std::make_shared<QJsonArray>(QJsonArray{QJsonObject{{"id","default-mono"},{"is_default",true},{"native_sample_rate",48000},{"native_channels",1}},QJsonObject{{"id","saved-three"},{"is_default",false},{"native_sample_rate",44100},{"native_channels",3}}});
-    model.set_admission_limits(numeric_editor::limits());model.set_capture_device_provider([devices](int,QString*){return *devices;});
+    model.set_admission_limits(numeric_editor::limits());install_pinned_capture_lookup(model,devices);
     const auto graph=pinned_capture_graph();const QJsonObject adapters{{"1",QJsonObject{{"device_identity","saved-three"}}}};QString error;
     require(editor.load_numeric_draft(graph,&error,adapters),"Atomic widget pinned graph and adapter import");
     application::editor_graph::NumericProcessingGraph applied;
@@ -1150,11 +1239,24 @@ static std::shared_ptr<NumericEditorGraphModel> widget_graph(GuiState& state){
     auto graph=std::make_shared<NumericEditorGraphModel>(state.delegate_model_registry);state.data_flow_graph=graph;
     application::editor_graph::NumericProcessingGraph empty;empty.graph_id="main";require(graph->set_numeric_graph(empty),"Empty canonical fixture rejected");state.file_configs.scene_graph=graph->save();return graph;
 }
+static void capability_refresh_preserves_draft(GuiState& state,NumericEditorGraphModel& graph) {
+    const auto id=graph.addNode("Number");
+    auto* node=graph.delegateModel<AudioNodeModel>(id);
+    require(node,"Capability test node absent");
+    QSignalSpy refreshed(node,&AudioNodeModel::parameter_structure_changed);
+    const auto before=graph.save();
+    state.editor_draft_modified=false;
+    graph.set_admission_limits(numeric_editor::limits());
+    require(refreshed.count()==1,"Capability refresh must update parameter controls");
+    require(!state.editor_draft_modified && graph.save()==before,"Capability refresh must not record a graph edit");
+    graph.deleteNode(id);
+}
 static void widget_acceptance_checks(){
         GuiState state;auto graph=widget_graph(state);
         GuiPresenter presenter(state,test_fixture::synthetic_engine_provider(false));SchemeEditorWidget editor(presenter);editor.resize(1000,700);editor.show();QApplication::processEvents();
         QSignalSpy typedSave(&editor,&SchemeEditorWidget::numeric_draft_changed),applied(&presenter,&GuiPresenter::graph_apply_finished);
         capture_status_checks(editor,presenter);
+        capability_refresh_preserves_draft(state,*graph);
         widget_catalogue_checks(editor);connection_policy_checks(editor,*graph);pinned_capture_import(editor,*graph);connected_bypass_undo(editor,*graph);
         exact_document_checks(editor,*graph,presenter,state,typedSave,applied);
         preview_lifecycle_checks(editor,*graph,presenter,applied);
@@ -1163,6 +1265,47 @@ static void report_editor_phase(const char* phase) {
     QElapsedTimer timer;timer.start();
     std::fprintf(stderr,"editor phase=%s monotonic_ms=%lld\n",phase,static_cast<long long>(timer.msecsSinceReference()));
     std::fflush(stderr);
+}
+
+static void check_inline_validation_message(QWidget& body){
+    auto* row=dynamic_cast<ui::FieldRow*>(body.findChild<QWidget*>("numericNan_row"));
+    require(row,"Pinned field must have a validation row");
+    auto* editor=row->editor();
+    auto* layout=row->layout();
+    require(layout && layout->count()==1 && !row->findChild<QLabel*>("validationMessage"),"A clean row must have a layout without decoration");
+    const auto size=row->sizeHint(),minimum=row->minimumSizeHint();
+    row->setHelp({});
+    row->setError({});
+    require(layout->count()==1 && editor->property("validationError").isValid() &&
+            !editor->property("validationError").toBool() && editor->accessibleDescription().isEmpty() && editor->toolTip().isEmpty(),
+            "Empty help and a clean update must avoid decoration and clear the accessible description and tooltip");
+    const QString error=QStringLiteral("Inline field error");
+    row->setError(error);
+    auto* label=row->findChild<QLabel*>("validationMessage");
+    require(label && label->isVisibleTo(row) && label->text()==error && label->accessibleName()==error &&
+            editor->property("validationError").toBool() && editor->accessibleDescription()==error,
+            "The first error must create a visible and accessible validation label");
+    const QString help=QStringLiteral("Inline field help");
+    row->setHelp(help);
+    auto* help_label=qobject_cast<QLabel*>(layout->itemAt(1) ? layout->itemAt(1)->widget() : nullptr);
+    require(layout->count()==3 && help_label && help_label->isVisibleTo(row) && help_label->text()==help &&
+            layout->indexOf(label)==2 && editor->toolTip()==help && editor->accessibleDescription()==help,
+            "Help added after an error must appear before the error and update the accessible description");
+    row->setError({});
+    require(row->findChild<QLabel*>("validationMessage")==label && label->isHidden() &&
+            !editor->property("validationError").toBool() && editor->accessibleDescription()==help,
+            "Clearing an error must retain the hidden label and restore the accessible help");
+    row->setHelp({});
+    require(help_label->isHidden() && editor->toolTip().isEmpty() && editor->accessibleDescription().isEmpty() &&
+            row->sizeHint()==size && row->minimumSizeHint()==minimum,
+            "Clearing help must restore clean geometry and clear the tooltip and accessible description");
+    row->setError(error);
+    row->setHelp(help);
+    require(row->findChild<QLabel*>("validationMessage")==label && label->isVisibleTo(row) &&
+            layout->indexOf(help_label)==1 && help_label->isVisibleTo(row),
+            "Repeated errors and help must reuse their labels");
+    row->setError({});
+    row->setHelp({});
 }
 
 static void lazy_inline_fields_checks(){
@@ -1178,6 +1321,7 @@ static void lazy_inline_fields_checks(){
     report_editor_phase("lazy pin processEvents begin");QCoreApplication::processEvents();
     report_editor_phase("lazy pin end");
     QPointer<QLineEdit> edit=body->findChild<QLineEdit*>("numericNan");require(edit,"Pinned field was not materialized");
+    check_inline_validation_message(*body);
     edit->setText("-");edit->setModified(true);emit edit->textEdited(edit->text());
     report_editor_phase("lazy unpin begin");
     require(node.set_parameter_on_block("numericNan",false),"Unpinning field failed");

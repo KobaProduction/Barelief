@@ -24,6 +24,9 @@ struct Config {
     domain::NumericArray ratio_factors{{.5f,1.f,2.f}};
     // Additional settings use existing public operations and their validators.
     domain::TransformProcessingParameters peak_settings;
+    // Optional zero-padding geometry for the signed linear ACF. Window and lag grid are unchanged.
+    bool power_of_two_acf=false;
+    bool reuse_pulse_windows=false;
 };
 struct Ports {
     Port mel,log_power,feature_history,filled_frames,refresh;

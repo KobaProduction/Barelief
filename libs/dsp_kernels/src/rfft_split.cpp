@@ -76,7 +76,17 @@ bool fft_all_finite(const float* data, std::size_t n) noexcept {
 #if defined(DSP_FFT_AE32)
     return dsp_fft_all_finite_ae32(data, n);
 #else
-    for (std::size_t i = 0; i < n; ++i)
+    std::size_t i=0;
+#if DSP_RFFT_SSE2
+    const auto exponent=_mm_set1_epi32(0x7f800000);
+    auto nonfinite=_mm_setzero_si128();
+    for(;i+4<=n;i+=4){
+        const auto values=_mm_castps_si128(_mm_loadu_ps(data+i));
+        nonfinite=_mm_or_si128(nonfinite,_mm_cmpeq_epi32(_mm_and_si128(values,exponent),exponent));
+    }
+    if(_mm_movemask_epi8(nonfinite))return false;
+#endif
+    for (; i < n; ++i)
         if ((std::bit_cast<std::uint32_t>(data[i]) & 0x7f800000u) == 0x7f800000u) return false;
     return true;
 #endif

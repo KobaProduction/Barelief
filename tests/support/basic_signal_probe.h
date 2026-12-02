@@ -35,6 +35,7 @@ struct Observation {
     std::array<std::int64_t,retained_samples> timestamps{};
     std::size_t size;DeliveryStamp fence;bool bad=false;const char* reason="";
     std::uint64_t sources=0,windows=0,views=0,last_window=0,last_view=0;std::int64_t last_begin=0;
+    std::uint64_t first_window=0,first_view=0;
     DeliveredNumericFrame pending_window,pending_view;
     Observation(std::size_t count,DeliveryStamp delivery):size(count),fence(delivery){positions.fill(-1);}
     void fail(const char* message){if(!bad)reason=message;bad=true;}
@@ -77,9 +78,15 @@ struct Observation {
         }
         return true;
     }
+    void view_progress(const FrameStamp& stamp) {
+        if(views && stamp.sequence!=last_view+1)fail("View input progression");
+        if(!views)first_view=stamp.sequence;
+        ++views;last_view=stamp.sequence;
+    }
     void progress(const FrameStamp& stamp,bool sink) {
-        if(sink){++views;last_view=stamp.sequence;return;}
+        if(sink){view_progress(stamp);return;}
         if(windows&&(stamp.sequence!=last_window+1||stamp.sample_begin<=last_begin))fail("Window input progression");
+        if(!windows)first_window=stamp.sequence;
         ++windows;last_window=stamp.sequence;last_begin=stamp.sample_begin;
     }
     bool window_geometry(const NumericView& numeric,const FrameStamp& stamp) {
@@ -117,11 +124,17 @@ struct Observation {
         const auto frame=pipeline::frame_view(delivered.frame);const auto* numeric=std::get_if<NumericView>(&frame.payload);
         if(valid(delivered,frame,numeric))route(delivered,frame,*numeric);
     }
-    bool ready(){std::lock_guard lock(mutex);return bad||(windows>=3&&views>=3&&last_window==last_view);}
-    bool good(){std::lock_guard lock(mutex);return !bad&&sources>=3&&windows>=3&&views>=3&&last_window==last_view;}
+    bool matched_frames() const {
+        if(sources<3 || windows<3 || views<3)return false;
+        const auto first=std::max(first_window,first_view);
+        const auto last=std::min(last_window,last_view);
+        return last>=first && last-first>=2;
+    }
+    bool ready(){std::lock_guard lock(mutex);return bad||matched_frames();}
+    bool good(){std::lock_guard lock(mutex);return !bad&&matched_frames();}
     void report(const char* phase) {
         std::lock_guard lock(mutex);
-        std::fprintf(stderr,"basic phase=%s N=%zu generator_packets=%llu Window_outputs=%llu view_inputs=%llu last_output=%llu reason=%s\n",phase,size,(unsigned long long)sources,(unsigned long long)windows,(unsigned long long)views,(unsigned long long)last_window,reason);
+        std::fprintf(stderr,"basic phase=%s N=%zu generator_packets=%llu Window_outputs=%llu view_inputs=%llu last_output=%llu last_view=%llu reason=%s\n",phase,size,(unsigned long long)sources,(unsigned long long)windows,(unsigned long long)views,(unsigned long long)last_window,(unsigned long long)last_view,reason);
     }
 };
 }

@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <new>
 #include <cstring>
 
@@ -164,15 +165,15 @@ struct WindowSeen {
         ++self.count;
     }
 };
-void window_packet_timestamps(std::size_t packet,std::int64_t origin,std::int64_t scale=1) {
+void window_packet_timestamps(std::size_t packet,std::int64_t origin,std::int64_t scale=1,std::size_t stride=1) {
     auto input=input_contract(false);input.semantic=Semantic::PCM;input.shape.axes[0]=Axis::Sample;
     input.clock.tick_seconds.denominator=44100*std::uint64_t(scale);
     const auto g=graph(input,"FrameBuffer",TransformProcessingParameters{{{"size",NumericLiteral{std::uint64_t{16}}},{"hop_samples",NumericLiteral{std::uint64_t{5}}}}},true);
     std::shared_ptr<const PreparedGraph> plan;std::unique_ptr<RuntimeContext> state;
     check(PreparedGraph::prepare_numeric(g,profile(),plan,state)==Status::ok,"prepare packet timestamp regression");
-    const PlaneLayout plane{0,{sizeof(float),0}};std::array<float,4096> storage{};WindowSeen seen{0,origin,scale};const auto before=allocations;
+    const PlaneLayout plane{0,{stride*sizeof(float),0}};std::array<float,8192> storage{};WindowSeen seen{0,origin,scale};const auto before=allocations;
     for(std::size_t start=0;start<320;start+=packet){
-        const auto size=std::min(packet,320-start);for(std::size_t k=0;k<size;++k)storage[k]=float(start+k);
+        const auto size=std::min(packet,320-start);for(std::size_t k=0;k<size;++k)storage[k*stride]=float(start+k);
         FrameStamp stamp;stamp.producer_epoch=7;stamp.sequence=stamp.source_sequence=start/packet+1;
         stamp.timestamp_ticks=origin+std::int64_t(start)*scale;stamp.sample_begin=std::int64_t(start);stamp.sample_count=size;stamp.has_sample_interval=true;
         const auto frame=numeric_test_builders::frame(stamp,input,std::as_bytes(std::span(storage)),std::span(&plane,1),{size,1});
@@ -180,6 +181,82 @@ void window_packet_timestamps(std::size_t packet,std::int64_t origin,std::int64_
     }
     check(seen.count==61 && allocations==before,"all complete windows and no hot allocation");
 }
+void window_packet_layouts() {
+    window_packet_timestamps(3,170000);
+    window_packet_timestamps(97,-170000,2);
+    window_packet_timestamps(97,-170000,2,2);
+}
+constexpr std::size_t pcm_window_size=4096,pcm_hop=600;
+std::int16_t pcm_sample(std::int64_t tick) noexcept {
+    if(tick%11==0)return std::numeric_limits<std::int16_t>::min();
+    if(tick%11==1)return std::numeric_limits<std::int16_t>::max();
+    return std::int16_t(tick%32749-16374);
+}
+struct PcmWindowSeen {
+    std::int64_t next_begin=0;
+    std::uint64_t ingress_sequence=0;
+    std::size_t count=0;
+    bool expect_discontinuity=false;
+    static void output(void* context,const NumericPortFrameView& event) {
+        if(event.direction!=PortDirection::Output || event.identity.node!=2 || event.status==Status::unavailable)return;
+        auto& self=*static_cast<PcmWindowSeen*>(context);
+        const auto& stamp=event.frame.stamp;
+        check(event.status==Status::ok && stamp.has_sample_interval && stamp.timestamp_ticks==self.next_begin &&
+              stamp.sample_begin==self.next_begin && stamp.sample_count==pcm_window_size &&
+              stamp.source_sequence==self.ingress_sequence,"Int16 window interval and source packet");
+        if(self.expect_discontinuity || self.count)
+            check(stamp.discontinuity==self.expect_discontinuity,"Int16 discontinuity marks only the first complete window after a gap");
+        const auto& view=std::get<NumericView>(event.frame.payload);
+        check(view.contract->dtype==DType::Int16 && view.actual[0]==pcm_window_size,"Int16 window geometry");
+        for(std::size_t i=0;i<pcm_window_size;++i){
+            std::int16_t value=0;
+            check(load_element(view,{0,i,0},value)==Status::ok && value==pcm_sample(self.next_begin+std::int64_t(i)),
+                  "Int16 ring wrap preserves exact PCM including signed extrema");
+        }
+        self.expect_discontinuity=false;
+        self.next_begin+=pcm_hop;
+        ++self.count;
+    }
+};
+void feed_pcm_window(const PreparedGraph& plan,RuntimeContext& state,const NumericContract& input,
+                     PcmWindowSeen& seen,std::int64_t begin,std::size_t count,std::size_t stride,bool discontinuity=false) {
+    std::array<std::int16_t,pcm_window_size*2> samples{};
+    for(std::size_t i=0;i<count;++i)samples[i*stride]=pcm_sample(begin+std::int64_t(i));
+    const PlaneLayout plane{0,{stride*sizeof(std::int16_t),0}};
+    FrameStamp stamp;
+    stamp.producer_epoch=stamp.generation=1;
+    stamp.sequence=stamp.source_sequence=++seen.ingress_sequence;
+    stamp.timestamp_ticks=stamp.sample_begin=begin;
+    stamp.has_sample_interval=true;stamp.sample_count=count;stamp.discontinuity=discontinuity;
+    const auto frame=numeric_test_builders::frame(stamp,input,std::as_bytes(std::span(samples)),std::span(&plane,1),{count,1});
+    check(plan.process_numeric_ports(1,0,frame,state,{}, {PcmWindowSeen::output,nullptr,nullptr,&seen})==Status::ok,
+          "Int16 packet must process successfully");
+}
+void pcm_window_packets(std::size_t stride) {
+    auto input=input_contract(false);
+    input.dtype=DType::Int16;input.semantic=Semantic::PCM;input.shape.axes[0]=Axis::Sample;
+    input.representation.alignment=alignof(std::int16_t);input.representation.normalization=Normalization::SignedUnit;
+    const auto g=graph(input,"FrameBuffer",TransformProcessingParameters{{{"size",NumericLiteral{std::uint64_t{pcm_window_size}}},
+        {"hop_samples",NumericLiteral{std::uint64_t{pcm_hop}}}}},true);
+    std::shared_ptr<const PreparedGraph> plan;std::unique_ptr<RuntimeContext> state;
+    check(PreparedGraph::prepare_numeric(g,profile(),plan,state)==Status::ok,"prepare Int16 FrameBuffer");
+    PcmWindowSeen seen;
+    const auto before=allocations;
+    feed_pcm_window(*plan,*state,input,seen,0,480,stride);
+    check(seen.count==0,"Int16 partial startup publishes no window");
+    feed_pcm_window(*plan,*state,input,seen,480,pcm_window_size,stride);
+    check(seen.count==1,"Int16 startup publishes the first full window");
+    feed_pcm_window(*plan,*state,input,seen,480+pcm_window_size,2501,stride);
+    check(seen.count==5,"One Int16 packet emits several overlapping windows");
+    seen.next_begin=16000;seen.expect_discontinuity=true;
+    feed_pcm_window(*plan,*state,input,seen,16000,1297,stride,true);
+    check(seen.count==5,"Int16 discontinuity discards the old partial window");
+    feed_pcm_window(*plan,*state,input,seen,17297,2799,stride);
+    check(seen.count==6,"Int16 post-gap window fills before publishing");
+    feed_pcm_window(*plan,*state,input,seen,20096,2*pcm_hop,stride);
+    check(seen.count==8 && allocations==before,"Int16 continuation emits two full windows with no hot allocation");
+}
+void pcm_window_layouts() {pcm_window_packets(1);pcm_window_packets(2);}
 struct OverflowSeen {
     unsigned available=0,overflow=0;
     static void output(void* context,const NumericPortFrameView& event) {
@@ -207,12 +284,12 @@ void operator delete(void* value) noexcept{std::free(value);}
 void operator delete(void* value,std::size_t) noexcept{std::free(value);}
 int main(int argc,char** argv){
     if(argc>1 && std::strcmp(argv[1],"--frame-stamps")==0){
-        window_packet_timestamps(3,170000);window_packet_timestamps(97,-170000,2);
-        window_packet_timestamps(4096,170000);window_timestamp_overflow();
+        window_packet_layouts();
+        window_packet_timestamps(4096,170000);window_timestamp_overflow();pcm_window_layouts();
         std::puts("reference frame timestamps PASS");return 0;
     }
     retired_pcm_onset_factory_refused();
     matrix_disabled();framing_disabled();product_clock_provenance();sparse_history_snapshot();
-    window_packet_timestamps(3,170000);window_packet_timestamps(97,-170000,2);window_timestamp_overflow();
+    window_packet_layouts();window_timestamp_overflow();pcm_window_layouts();
     std::puts("reference disabled geometry PASS");
 }

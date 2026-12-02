@@ -2,6 +2,7 @@
 #include <dsp_graph_adapters/factory.h>
 #include <domain/numeric/temporal_operations.h>
 #include <dsp_kernels/tempogram_sequence.h>
+#include <signal_contracts/native_float_rows.h>
 #include <algorithm>
 
 namespace dsp_graph_adapters::detail {
@@ -42,6 +43,10 @@ bool valid_outputs(const NumericOperationNodeView& n,const Settings& p,std::size
 }
 bool write_row(NumericOperationOutput& out,std::size_t row,std::span<const float> values,
                std::size_t stride=1,std::size_t start=0) noexcept {
+    const auto columns=out.value.actual[1];
+    if(!columns)return true;
+    if(!stride || start>=values.size() || (columns-1)>(values.size()-1-start)/stride)return false;
+    if(try_write_native_float32_row(out.value,row,values.subspan(start),stride))return true;
     for(std::size_t column=0;column<out.value.actual[1];++column)
         if(store_element(out.value,{0,row,column},values[start+column*stride])!=Status::ok)return false;
     return true;

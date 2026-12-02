@@ -113,7 +113,7 @@ Status CommonOperation::preflight_inputs(std::span<const NumericOperationInput> 
         const auto& input=in[k];const auto c=contract(node,domain::PortDirection::Input,domain::PortId(k));
         if(input.port!=k || !c || !input.value.contract || !same_physical_contract(*input.value.contract,*c))return Status::incompatible_contract;
         if(input.status!=Status::ok)return Status::unavailable;
-        if(validate_view(input.value,limits_.frame)!=Status::ok || validate_values(input.value,descriptor_->policy.inputs[k].values,limits_.frame)!=Status::ok)return Status::invalid_argument;
+        if(validate_values(input.value,descriptor_->policy.inputs[k].values,limits_.frame)!=Status::ok)return Status::invalid_argument;
     }
     return Status::ok;
 }
@@ -140,7 +140,7 @@ bool CommonOperation::publish(std::span<NumericOperationOutput> out,const Numeri
         const auto mode=descriptor_->node.kind=="FeatureAggregate" && o.value.contract->shape.rank==Rank::Scalar?NumericOperationPublication::Point:NumericOperationPublication::Frame;
         o.origin=numeric_operation_origin(input.origin,mode);
         const auto domain=descriptor_->policy.output_values[o.port];
-        if(validate_view(o.value.view(),limits_.frame)!=Status::ok || validate_values(o.value.view(),domain,limits_.frame)!=Status::ok)return false;
+        if(validate_values(o.value.view(),domain,limits_.frame)!=Status::ok)return false;
     }
     for(auto& o:out)o.status=Status::ok;
     return true;

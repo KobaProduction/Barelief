@@ -24,20 +24,30 @@ public:
     bool process(FloatMatrixSource complex,std::size_t frames,std::span<float> pulse,
                  std::span<const float> log_prior={},FloatMatrixSource log_prior_rows={}) noexcept;
 private:
+    friend class PreparedEnvelopeLocalPulse;
+    struct CachedFrames {
+        std::span<float> values;
+        std::size_t first=0,reused_first=0,reused_end=0;
+    };
+    bool process_frames(FloatMatrixSource,std::size_t,std::span<float>,std::span<const float>,
+                        FloatMatrixSource,CachedFrames,bool ordered_weights=false) noexcept;
+    bool add_frame(FloatMatrixSource,std::size_t,std::span<const float>,CachedFrames) noexcept;
     void prepare_buffers(std::size_t,LocalPulseConfig);
+    void prepare_tempo_band(const LocalPulseConfig&) noexcept;
     bool read_prior(FloatMatrixSource,std::size_t,std::span<const float>&) noexcept;
     bool load(FloatMatrixSource,std::size_t,std::span<const float>) noexcept;
-    bool score_bins(std::span<const float>) noexcept;
+    bool score_bins(std::span<const float>,std::size_t first,std::size_t end) noexcept;
+    float peak_score(std::size_t first,std::size_t end) const noexcept;
     bool select(std::span<const float>) noexcept;
     void expand_spectrum() noexcept;
-    bool reconstruct(std::size_t frame) noexcept;
+    bool reconstruct() noexcept;
     bool finish(std::span<float>) noexcept;
-    float divisor() const noexcept;
+    float divisor(std::size_t first,std::size_t end) const noexcept;
     PreparedTemporalWindow window_;
     PreparedFourierTransform inverse_;
     PreparedOverlapAdd overlap_;
-    LocalPulseConfig config_;
     std::size_t maximum_samples_=0,bins_=0;
+    std::size_t first_tempo_bin_=0,end_tempo_bin_=0;
     std::vector<float> spectrum_,score_,real_,imaginary_,transformed_,frame_,pulse_,prior_row_;
 };
 }

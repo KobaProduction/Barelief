@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <new>
 #include <limits>
 #include <source_location>
@@ -220,7 +221,8 @@ void stream(Fixture& f,std::size_t count,std::size_t packet,float bpm=120,bool s
         f.feed(std::span(values).first(n));count-=n;}
 }
 void partition_case(std::uint32_t rate) {
-    Fixture a({},settings(),rate),b({},settings(),rate);stream(a,rate*3,97);stream(b,rate*3,4096);
+    auto cached=settings();cached.reuse_pulse_windows=true;
+    Fixture a({},cached,rate),b({},settings(),rate);stream(a,rate*3,97);stream(b,rate*3,4096);
     if(a.seen.pulses<=3 || a.seen.pulses!=b.seen.pulses){std::fprintf(stderr,"snapshots a%zu b%zu ODFa%zu b%zu spectra%zu\n",a.seen.pulses,b.seen.pulses,a.seen.odfs,b.seen.odfs,a.seen.spectra);a.healthy();b.healthy();}
     check(a.seen.pulses>3 && a.seen.pulses==b.seen.pulses,"partition-invariant snapshot counts");
     for(std::size_t i=0;i<a.seen.pulses;++i){check(a.seen.pulse_hash[i]==b.seen.pulse_hash[i],"partition-invariant pulse");check(a.seen.odf_hash[i]==b.seen.odf_hash[i],"partition-invariant ODF");}
@@ -545,6 +547,28 @@ void partitioned_tempogram_rows() {
     check(serial.seen.tempogram_hash==partitioned.seen.tempogram_hash,"exact values, coordinates, status and lineage despite reversed row scheduling");
     serial.healthy();partitioned.healthy();
 }
+void equivalent_acf_padding() {
+    using namespace dsp_kernels;
+    TempogramSequenceConfig config;
+    config.frame_rate=60;
+    config.autocorrelation.window.length=480;
+    config.autocorrelation.correlation=real_linear_autocorrelation_config();
+    PreparedTempogramSequence smooth,power;
+    check(smooth.prepare(config),"prepare source-size ACF");
+    config.autocorrelation.correlation.length=AutocorrelationFftLength::PowerOfTwo;
+    check(power.prepare(config),"prepare power-of-two ACF with the same window");
+    std::array<float,720> envelope{};
+    for(std::size_t i=0;i<envelope.size();++i)envelope[i]=float(std::cos(tau*double(i)/30))*float((i%17)+1)/17.f;
+    for(const auto row:{std::size_t{0},envelope.size()/2,envelope.size()-1}){
+        check(smooth.process_frame(envelope,row) && power.process_frame(envelope,row),"evaluate head, interior and tail");
+        const auto a=smooth.view(),b=power.view();
+        check(std::equal(a.autocorrelation.windowed_input.begin(),a.autocorrelation.windowed_input.end(),
+                         b.autocorrelation.windowed_input.begin(),b.autocorrelation.windowed_input.end()),"same windowed input after padding selection");
+        check(std::equal(a.coordinates_bpm.begin(),a.coordinates_bpm.end(),b.coordinates_bpm.begin(),b.coordinates_bpm.end()),"same lag coordinates");
+        check(std::equal(a.values.begin(),a.values.end(),b.values.begin(),b.values.end(),
+                         [](float x,float y){return std::abs(x-y)<2e-6f;}),"same normalized linear ACF within Float32 error");
+    }
+}
 void interpolation_and_ratios() {
     using namespace dsp_kernels;const std::array grid{240.f,120.f,60.f},values{.4f,1.f,.3f},factors{.5f,1.f,2.f};float sample=0;
     check(interpolate_tempo_curve(grid,values,180,sample) && std::abs(sample-.7f)<1e-6,"descending tempo-grid interpolation");
@@ -554,6 +578,184 @@ void interpolation_and_ratios() {
     std::array<float,9> a{},b{};check(metrical_tempogram(curve,factors,a) && metrical_tempogram(curve,curve.coordinates(),curve.values(),factors,b) && a==b,"metrical convenience reuses explicit curve path");
     check(metrical_tempogram(grid,values,factors,b),"allocation-free descending raw-grid metrical path");
     for(std::size_t f=0;f<3;++f)for(std::size_t i=0;i<3;++i)check(a[3*f+i]==b[3*f+2-i],"metrical outputs retain their explicit coordinate order");
+}
+
+void compare_pulse_cache(dsp_kernels::PreparedEnvelopeLocalPulse& cached,dsp_kernels::PreparedEnvelopeLocalPulse& direct,
+                         std::span<const float> envelope,std::span<const float> prior={}) {
+    std::array<float,128> warm{},reference{};
+    auto actual=std::span(warm).first(envelope.size());
+    auto expected=std::span(reference).first(envelope.size());
+    const auto before=allocations;
+    check(cached.process(envelope,actual,prior) && direct.process(envelope,expected,prior),"evaluate both local pulse plans");
+    check(std::memcmp(actual.data(),expected.data(),actual.size_bytes())==0,"reused local pulse frames preserve output bits");
+    check(allocations==before,"local pulse reuse cannot allocate while processing");
+}
+
+void pulse_window_reuse(std::size_t length,std::size_t hop) {
+    using namespace dsp_kernels;
+    EnvelopeLocalPulseConfig config;
+    config.sample_rate=48000;config.hop_samples=800;
+    config.pulse.window.length=length;config.pulse.window.hop=hop;config.pulse.window.odd_center_ceil=length%2!=0;
+    PreparedEnvelopeLocalPulse cached,direct;
+    check(direct.prepare(128,config),"prepare uncached local pulse");
+    config.reuse_complete_windows=true;
+    std::size_t bound=0;
+    check(PreparedEnvelopeLocalPulse::storage_bytes(128,config,{},bound) && cached.prepare(128,config) &&
+        cached.workspace_bytes()>direct.workspace_bytes() && cached.workspace_bytes()<=bound,"cache has prepared, accounted storage");
+    std::array<float,384> envelope{};
+    for(std::size_t i=0;i<envelope.size();++i)envelope[i]=i%13?float(std::abs(std::sin(.37*i)*std::cos(.013*i))):-0.f;
+    const auto input=std::span(envelope);
+    for(auto size:{72u,95u,128u})compare_pulse_cache(cached,direct,input.first(size));
+    compare_pulse_cache(cached,direct,input.subspan(2*hop,128));
+    compare_pulse_cache(cached,direct,input.subspan(4*hop,109));
+    compare_pulse_cache(cached,direct,input.subspan(151,128));
+    auto replaced=std::array<float,128>{};
+    std::copy_n(input.begin()+151+hop,replaced.size(),replaced.begin());
+    replaced[50]=4.25f;
+    compare_pulse_cache(cached,direct,replaced);
+    replaced[50]=std::numeric_limits<float>::quiet_NaN();
+    std::array<float,128> output{};
+    check(!cached.process(replaced,output),"changed non-finite data cannot reuse a successful window");
+    std::array<float,17> prior{};
+    prior[3]=6.f;
+    compare_pulse_cache(cached,direct,input.subspan(151,128));
+    check(cached.last_reused_frames()==0,"a failed snapshot invalidates earlier cached windows");
+    compare_pulse_cache(cached,direct,input.subspan(151,128),std::span(prior).first(length/2+1));
+    compare_pulse_cache(cached,direct,input.subspan(151+hop,128));
+    check(cached.last_reused_frames()==0,"a snapshot with an explicit prior invalidates earlier cached windows");
+    std::copy_n(input.begin()+151+2*hop,replaced.size(),replaced.begin());
+    check(direct.process(replaced,output) && cached.process(replaced,replaced),"local pulse supports an aliased publication buffer");
+    check(std::memcmp(replaced.data(),output.data(),sizeof(output))==0,"aliased output is bit-exact");
+    compare_pulse_cache(cached,direct,input.subspan(151+3*hop,128));
+}
+
+void pulse_reuses_stable_windows() {
+    using namespace dsp_kernels;
+    EnvelopeLocalPulseConfig config;
+    config.pulse.window.length=32;
+    config.pulse.window.hop=1;
+    config.pulse.window.center=true;
+    PreparedEnvelopeLocalPulse cached,direct;
+    check(direct.prepare(128,config),"prepare uncached local pulse");
+    config.reuse_complete_windows=true;
+    check(cached.prepare(128,config),"prepare cached local pulse");
+    std::array<float,128> envelope{};
+    for(std::size_t i=0;i<envelope.size();++i)envelope[i]=float(i+1)/128.f;
+    const auto input=std::span(envelope);
+    compare_pulse_cache(cached,direct,input.first(24));
+    check(cached.last_reused_frames()==0,"the first snapshot has no cached windows");
+    compare_pulse_cache(cached,direct,input.first(28));
+    check(cached.last_reused_frames()==9,"unchanged left-padded windows are reused while right-padded windows are rebuilt");
+
+    cached.reset_reuse();
+    compare_pulse_cache(cached,direct,input.first(96));
+    auto changed=envelope;
+    changed.front()=11.f;
+    changed[95]=-13.f;
+    compare_pulse_cache(cached,direct,std::span(changed).first(96));
+    check(cached.last_reused_frames()==63,"an unchanged interior is reusable through edits on both sides");
+
+    cached.reset_reuse();
+    compare_pulse_cache(cached,direct,input.first(96));
+    check(cached.last_reused_frames()==0,"the first snapshot after a reset cannot reuse windows");
+    compare_pulse_cache(cached,direct,input.subspan(4,96));
+    check(cached.last_reused_frames()==61,"a shifted origin reuses only complete matching windows");
+}
+
+void pulse_overlap_weight_reuse() {
+    using namespace dsp_kernels;
+    const std::array window{-.17f,0.f,.37f,.82f,-.61f};
+    PreparedOverlapAdd ordered,generic;
+    check(ordered.prepare(6,window,2,true) && generic.prepare(6,window,2,true),"prepare both pulse overlap paths");
+    const auto before=allocations;
+    std::array<float,13> actual{},expected{};
+    for(const auto frames:{6u,6u,3u,3u,6u,0u}){
+        generic.reset();
+        check(ordered.reset_ordered(frames),"select complete ordered pulse geometry");
+        if(!frames)check(!ordered.add(0,std::array{1.f,2.f,3.f,4.f,5.f}),"empty ordered overlap rejects a row");
+        for(unsigned frame=0;frame<frames;++frame){
+            const auto v=float(frame+1)*.177f;
+            const std::array values{v,-v,-0.f,-v/3.f,v/7.f};
+            check(generic.add(frame,values) && ordered.add(frame,values),"add the same finite pulse row");
+        }
+        check(generic.finish(expected) && ordered.finish(actual),"finish both pulse overlap paths");
+        check(std::memcmp(actual.data(),expected.data(),sizeof(actual))==0,"reused squared weights preserve raw float bits");
+    }
+    check(ordered.reset_ordered(6) && !ordered.finish(actual),"incomplete ordered overlap may not publish");
+    check(allocations==before,"ordered overlap never allocates while processing");
+}
+
+using PulseBandRow=std::array<float,18>;
+using PulseBandRows=std::array<PulseBandRow,2>;
+bool read_pulse_band_row(const void* context,std::size_t frame,std::span<float> output) noexcept {
+    const auto& rows=*static_cast<const PulseBandRows*>(context);
+    if(frame>=rows.size() || output.size()!=PulseBandRow{}.size())return false;
+    const auto& row=rows[frame];
+    std::copy(row.begin(),row.end(),output.begin());
+    return true;
+}
+
+dsp_kernels::PreparedLocalPulse prepared_pulse_band(float lower,float upper) {
+    dsp_kernels::LocalPulseConfig config;
+    config.window.length=16;config.window.center=false;
+    config.frame_rate=16.f;config.min_bpm=lower;config.max_bpm=upper;
+    dsp_kernels::PreparedLocalPulse pulse;
+    check(pulse.prepare(17,config),"prepare an explicit local pulse tempo band");
+    return pulse;
+}
+
+void pulse_band_preserves_full_row() {
+    using namespace dsp_kernels;
+    // The overlap makes the relative divisor of the two rows observable after
+    // maximum normalization. The first row can select an implicit complex zero.
+    const PulseBandRows rows{{
+        {-1.f,-0.f,-0.f,-1.f,-1.f,0.f,0.f,-1.f,-0.f,0.f,.5f,-.5f,0.f,.75f,-0.f,-0.f,1.f,-0.f},
+        {0.f,0.f,1.f,0.f,0.f,1.f,1.f,-0.f,0.f,-0.f,0.f,.5f,.5f,0.f,-0.f,-0.f,1.f,0.f}
+    }};
+    constexpr std::array<float,9> zero_prior{};
+    for(const auto band:{std::array{30.f,180.f},std::array{-1.f,180.f},std::array{120.f,1000.f},
+                        std::array{121.f,179.f},std::array{500.f,550.f},std::array{240.f,241.f},std::array{-1.f,1000.f}}){
+        auto pulse=prepared_pulse_band(band[0],band[1]);
+        std::array<float,17> restricted{},full{};
+        const FloatMatrixSource input{&rows,read_pulse_band_row};
+        const auto before=allocations;
+        check(pulse.process(input,2,restricted) && pulse.process(input,2,full,zero_prior),
+              "both no-prior and full zero-prior paths accept the same complex rows");
+        check(std::memcmp(restricted.data(),full.data(),sizeof(full))==0,
+              "band selection preserves implicit zero bins, lexicographic ties and output bits");
+        check(allocations==before,"local pulse band selection does not allocate");
+    }
+}
+
+void pulse_band_validates_omitted_bins() {
+    using namespace dsp_kernels;
+    auto pulse=prepared_pulse_band(60.f,180.f);
+    PulseBandRows rows{};
+    rows[0][0]=std::numeric_limits<float>::quiet_NaN();
+    std::array<float,17> output;
+    output.fill(3.f);
+    const auto before=output;
+    const FloatMatrixSource input{&rows,read_pulse_band_row};
+    check(!pulse.process(input,2,output) && output==before,"nonfinite data in a masked bin rejects before publication");
+    rows[0][0]=0.f;
+    rows[0][2]=std::numeric_limits<float>::max();
+    check(!pulse.process(input,2,output) && output==before,"in-band score overflow rejects before publication");
+}
+
+void pulse_window_cache_cases() {
+    pulse_band_preserves_full_row();
+    pulse_band_validates_omitted_bins();
+    pulse_overlap_weight_reuse();
+    pulse_window_reuse(32,1);
+    pulse_window_reuse(31,3);
+    pulse_reuses_stable_windows();
+}
+
+void kernel_cases(std::string_view mode) {
+    if(mode=="all" || mode=="--geometry"){tempo_grid_geometry();tempo_period_geometry();}
+    if(mode=="all" || mode=="--acf-padding")equivalent_acf_padding();
+    if(mode=="all" || mode=="--pulse-reuse")pulse_window_cache_cases();
+    if(mode=="all" || mode=="--core"){grouped_lag_detrend();tempo_octaves_and_transition();diagnostic_contracts_and_resources();interpolation_and_ratios();}
 }
 }
 void* operator new(std::size_t n){++allocations;if(void* p=std::malloc(n?n:1))return p;throw std::bad_alloc();}
@@ -572,8 +774,7 @@ int main(int argc,char** argv){
     if(mode=="all" || mode=="--variants")configurable_variants();
     if(mode=="all" || mode=="--transition")runtime_tempo_transition();
     if(mode=="all" || mode=="--beat-silence")per_frame_silence();
-    if(mode=="all" || mode=="--geometry"){tempo_grid_geometry();tempo_period_geometry();}
     if(mode=="all" || mode=="--tempogram-rows")partitioned_tempogram_rows();
-    if(mode=="all" || mode=="--core"){grouped_lag_detrend();tempo_octaves_and_transition();diagnostic_contracts_and_resources();interpolation_and_ratios();}
+    kernel_cases(mode);
     std::puts("librosa adapted selected checks PASS");
 }

@@ -28,4 +28,10 @@ signal_contracts::Status array_math_at(const ArrayMathOptions&,std::span<const f
 signal_contracts::Status array_math_at(const ArrayMathOptions&,std::span<const double>,
     std::size_t column,double& result) noexcept;
 
+// Evaluate a Float32 output prefix using the same lane layout and arithmetic.
+// Operands and output must be disjoint. On failure only the completed prefix
+// may be written. An empty output is a no-op.
+signal_contracts::Status array_math_float32(const ArrayMathOptions&,std::span<const float> operands,
+    std::span<float> output) noexcept;
+
 }

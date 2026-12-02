@@ -241,7 +241,7 @@ class CliRuntime {
             [routing](const QJsonObject& graph,QString* error){return routing->validate_graph_routes(graph,error);},
             [routing](const QJsonObject& graph){routing->configure_graph_routes(graph);},
             [routing](const QJsonObject& config,QString* error){return routing->configure(config,error);},
-            [routing]{return routing->diagnostics().value("error").toString();}});
+            [routing]{return routing->warning();}});
     }
     bool configure_network() {
         bind_routing();QString error;

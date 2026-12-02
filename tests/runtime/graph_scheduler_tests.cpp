@@ -703,6 +703,50 @@ void staged_workspace_waiters_replay_once() {
     }
     reclaimed(run.executor.scheduler_diagnostics());
 }
+NumericProcessingGraph terminal_credit_graph() {
+    auto definition=stateless_graph();
+    auto intermediate=definition.nodes.back();
+    intermediate.id=2;
+    definition.nodes.push_back(std::move(intermediate));
+    definition.edges={{1,2,0,0},{2,3,0,0}};
+    return definition;
+}
+void source_receipts_have_their_own_budget(std::size_t credits) {
+    auto settings=stateless_profile();
+    settings.source_terminal_slots=credits;
+    Running run(2,16,8,3,terminal_credit_graph(),2,settings);
+    run.capture.minimum_node=2;
+    run.workers.paused_node=3;run.workers.paused_sequence=1;run.workers.start(2);
+    const std::array<float,4> input{1,2,3,4};
+    std::vector<std::uint64_t> tickets;
+    for(std::size_t sequence=1;sequence<=credits;++sequence){
+        const auto packet=run.submit(sequence,input);
+        require(packet.admission==NumericAdmission::Accepted && packet.ticket,"source may reuse its results while descendant receipts are held");
+        tickets.push_back(packet.ticket);
+        if(sequence==1)pump_until_paused(run);
+        if(sequence<=settings.result_slots_per_node)wait_output(run,2,sequence);
+    }
+    const auto held=run.executor.scheduler_diagnostics();
+    require(held.result_record_capacity==6 && held.ingress_capacity==credits &&
+        held.active_ingress==credits && run.capture.terminals.empty(),"receipt budget is independent of two result slots per node");
+    const auto refused=run.submit(credits+1,input);
+    require(refused.admission==NumericAdmission::NotAccepted && !refused.ticket,"full receipt budget refuses the incoming packet");
+    graph_core::frames::Stamp retry;
+    retry.sequence=retry.source_sequence=credits+1;retry.producer_epoch=7;retry.generation=1;
+    retry.has_sample_interval=true;retry.sample_count=input.size();
+    retry.timestamp_ticks=retry.sample_begin=std::int64_t(credits*input.size());
+    require(run.executor.source_retry_state(1,0,retry)==dataflow_runtime::SourceRetryState::TerminalCredit &&
+        !run.executor.source_retry_ready(1,0,retry),"retry observation identifies the exhausted receipt budget");
+    resume(run.workers);run.drain();
+    require(run.executor.source_retry_state(1,0,retry)==dataflow_runtime::SourceRetryState::Ready &&
+        run.executor.source_retry_ready(1,0,retry),"retry readiness returns with terminal credit");
+    require(run.capture.terminals.size()==tickets.size() && !run.workers.barrier_timeout,"every admitted packet completes after release");
+    for(const auto ticket:tickets)
+        require(std::ranges::count_if(run.capture.terminals,[ticket](const auto& terminal){
+            return terminal.ticket==ticket && terminal.terminal==NumericTerminal::Succeeded;
+        })==1,"one successful terminal per accepted ticket");
+    reclaimed(run.executor.scheduler_diagnostics());
+}
 std::size_t pooled_windows(const Capture& capture,NodeId node) {
     return fanout_sequences(capture,node).size();
 }
@@ -1285,6 +1329,7 @@ int main(int argc,char** argv) {
         credit_refusal_is_not_replayed();completion_credit_pressure_progresses_without_a_new_packet();
         independent_fft_recipient_progresses_while_first_waits();
         final_workspace_reservation_policy();staged_workspace_waiters_replay_once();
+        source_receipts_have_their_own_budget(2);source_receipts_have_their_own_budget(3);
         ready_result_records_saturate_then_reclaim();
         owned_switch_output_does_not_pin_upstream_fft_results();
         held_publication_pressure_is_bounded_and_recovers();resource_admission_failure_preserves_live_graph();

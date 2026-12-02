@@ -752,6 +752,7 @@ class PerformanceCase {
 #endif
         } else
             panel().show();
+        QCoreApplication::processEvents();
         renderer = rendererFor(panel(), mode);
         check(renderer, "active renderer absent");
         repaintTarget = renderer;

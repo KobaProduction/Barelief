@@ -57,9 +57,9 @@ class NodeParameterForm final : public QWidget {
     void bindControlRefresh(ui::FieldRow*,const ControlBinding&,const QString&);
     void configureRow(ui::FieldRow*,const Field&);
     QAction* addPlacement(ui::CollapsibleSection*,ui::FieldRow*,const Field&);
-    void refreshRow(ui::FieldRow*,QWidget*,QAction*,const Field&);
+    void refreshRow(ui::FieldRow*,QWidget*,QAction*,const QString& key,bool hide_inline);
     void refreshPlacement(QAction*,const QString&,bool);
-    void refreshVisibility(ui::FieldRow*,const Field&,bool);
+    void refreshVisibility(ui::FieldRow*,bool visible);
     void bindRow(ui::FieldRow*,ControlBinding,QAction*,const Field&);
     QVBoxLayout* createSection(QVBoxLayout*,NodeParameterModel::Section);
     void rebuild();

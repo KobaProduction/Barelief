@@ -27,6 +27,7 @@ enum class ReadyTaskEvent {Ready,Start,Finish,Commit,Discard,FftEnter,FftExit};
 enum class ReadyTaskOrder {Submission,Completion};
 enum class ReadyTaskCancel {Cancelled,Running,Finished,Unknown};
 enum class ReadyTaskOutcome {Finished,Cancelled};
+enum class TaskWorkState : std::uint8_t {None,Waiting,Ready,Running,Finished,Cancelling,AwaitingAcknowledgement};
 struct ReadyTaskCompletion {std::size_t slot;std::uint64_t generation;};
 struct ReadyQueueDiagnostics {
     std::size_t capacity=0,pending=0,ready=0,finished=0,peak_ready=0,peak_finished=0;
@@ -82,6 +83,8 @@ public:
     // final slot without calling back into the destroyed graph.
     void abandon() noexcept;
 private:
+    friend class TaskScheduler;
+    TaskWorkState work_state(ReadyTaskCompletion) const noexcept;
     enum class Phase : unsigned char {Free,Ready,Running,Cancelling,Complete,Retiring,Retired};
     struct Slot {
         std::atomic<Phase> phase{Phase::Free};

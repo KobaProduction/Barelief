@@ -21,6 +21,22 @@ bool valid(const LocalPulseConfig& c) noexcept {
 bool finite_prior(std::span<const float> prior) noexcept {
     return std::all_of(prior.begin(),prior.end(),[](float x){return !std::isnan(x) && x!=std::numeric_limits<float>::infinity();});
 }
+bool reset_overlap(PreparedOverlapAdd& overlap,std::size_t frames,bool ordered_weights) noexcept {
+    if(ordered_weights)return overlap.reset_ordered(frames);
+    overlap.reset();
+    return true;
+}
+float bin_bpm(const LocalPulseConfig& config,std::size_t bin) noexcept {
+    return 60.f*config.frame_rate*float(bin)/float(config.window.length);
+}
+float log_magnitude(float real,float imaginary) noexcept {
+    if(real==0.f && imaginary==0.f)return 0.f;
+    return std::log1p(1e6f*std::hypot(real,imaginary));
+}
+void clear_weaker_bins(std::span<float> spectrum,std::span<const float> scores,
+                       std::size_t first,std::size_t end,float peak) noexcept {
+    for(std::size_t i=first;i<end;++i)if(scores[i]<peak){spectrum[2*i]=0;spectrum[2*i+1]=0;}
+}
 }
 bool PreparedLocalPulse::prepare(std::size_t maximum,LocalPulseConfig config,std::span<const float> coefficients) {
     std::size_t required=0;if(!storage_bytes(maximum,config,coefficients,required))return false;
@@ -32,10 +48,10 @@ bool PreparedLocalPulse::prepare(std::size_t maximum,LocalPulseConfig config,std
     *this=std::move(next);return true;
 }
 void PreparedLocalPulse::prepare_buffers(std::size_t maximum,LocalPulseConfig config) {
-    config_=config;
     maximum_samples_=maximum;
     const auto length=config.window.length;
     bins_=length/2+1;
+    prepare_tempo_band(config);
     spectrum_.resize(2*bins_);
     score_.resize(bins_);
     real_.resize(length);
@@ -45,38 +61,55 @@ void PreparedLocalPulse::prepare_buffers(std::size_t maximum,LocalPulseConfig co
     pulse_.resize(maximum);
     prior_row_.resize(bins_);
 }
+void PreparedLocalPulse::prepare_tempo_band(const LocalPulseConfig& config) noexcept {
+    while(config.limit_min && first_tempo_bin_<bins_ && bin_bpm(config,first_tempo_bin_)<config.min_bpm)
+        ++first_tempo_bin_;
+    end_tempo_bin_=first_tempo_bin_;
+    while(end_tempo_bin_<bins_ && (!config.limit_max || bin_bpm(config,end_tempo_bin_)<=config.max_bpm))
+        ++end_tempo_bin_;
+}
 bool PreparedLocalPulse::load(FloatMatrixSource source,std::size_t index,std::span<const float> prior) noexcept {
     if(!source.read || !source.read(source.context,index,spectrum_))return false;
     if(!std::all_of(spectrum_.begin(),spectrum_.end(),[](float x){return std::isfinite(x);}))return false;
-    for(std::size_t i=0;i<bins_;++i){
-        const float bpm=60.f*config_.frame_rate*float(i)/float(config_.window.length);
-        if((config_.limit_min && bpm<config_.min_bpm) || (config_.limit_max && bpm>config_.max_bpm)){spectrum_[2*i]=0;spectrum_[2*i+1]=0;}
-    }
+    std::fill_n(spectrum_.begin(),2*first_tempo_bin_,0.f);
+    std::fill(spectrum_.data()+2*end_tempo_bin_,spectrum_.data()+spectrum_.size(),0.f);
     return select(prior);
 }
-bool PreparedLocalPulse::score_bins(std::span<const float> prior) noexcept {
-    for(std::size_t i=0;i<bins_;++i){
-        score_[i]=std::log1p(1e6f*std::hypot(spectrum_[2*i],spectrum_[2*i+1]))+(prior.empty()?0:prior[i]);
+bool PreparedLocalPulse::score_bins(std::span<const float> prior,std::size_t first,std::size_t end) noexcept {
+    for(std::size_t i=first;i<end;++i){
+        score_[i]=log_magnitude(spectrum_[2*i],spectrum_[2*i+1])+(prior.empty()?0:prior[i]);
         if(std::isnan(score_[i]) || score_[i]==std::numeric_limits<float>::infinity())return false;
     }
     return true;
 }
+float PreparedLocalPulse::peak_score(std::size_t first,std::size_t end) const noexcept {
+    if(first==end)return 0.f;
+    const float peak=*std::max_element(score_.begin()+first,score_.begin()+end);
+    // Each omitted bin has score +0. Keep its original precedence on ties.
+    if(first)return std::max(0.f,peak);
+    return end<bins_?std::max(peak,0.f):peak;
+}
 bool PreparedLocalPulse::select(std::span<const float> prior) noexcept {
-    if(!score_bins(prior))return false;
-    const float peak=*std::max_element(score_.begin(),score_.end());
-    for(std::size_t i=0;i<bins_;++i)if(score_[i]<peak){spectrum_[2*i]=0;spectrum_[2*i+1]=0;}
-    const float scale=divisor();
-    for(auto& value:spectrum_)value/=scale;
+    // A prior can select the masked-out bins, so it still scores the full row.
+    const auto first=prior.empty()?first_tempo_bin_:0;
+    const auto end=prior.empty()?end_tempo_bin_:bins_;
+    if(!score_bins(prior,first,end))return false;
+    const float peak=peak_score(first,end);
+    clear_weaker_bins(spectrum_,score_,first,end,peak);
+    const float scale=divisor(first,end);
+    for(auto& value:std::span(spectrum_).subspan(2*first,2*(end-first)))if(value!=0.f)value/=scale;
     return true;
 }
-float PreparedLocalPulse::divisor() const noexcept {
+float PreparedLocalPulse::divisor(std::size_t first,std::size_t end) const noexcept {
     // Original np.max on complex bins is lexicographic, NOT max(abs(bin)).
-    float re=spectrum_[0],im=spectrum_[1];
-    for(std::size_t i=1;i<bins_;++i)if(spectrum_[2*i]>re || (spectrum_[2*i]==re && spectrum_[2*i+1]>im)){re=spectrum_[2*i];im=spectrum_[2*i+1];}
+    // A run of discarded +0 bins is represented by its first occurrence.
+    float re=0.f,im=0.f;
+    if(!first && end){re=spectrum_[0];im=spectrum_[1];++first;}
+    for(std::size_t i=first;i<end;++i)if(spectrum_[2*i]>re || (spectrum_[2*i]==re && spectrum_[2*i+1]>im)){re=spectrum_[2*i];im=spectrum_[2*i+1];}
+    if(end<bins_ && (0.f>re || (0.f==re && 0.f>im))){re=0.f;im=0.f;}
     return std::sqrt(std::numeric_limits<float>::min())+std::hypot(re,im);
 }
 void PreparedLocalPulse::expand_spectrum() noexcept {
-    std::fill(real_.begin(),real_.end(),0.f);std::fill(imaginary_.begin(),imaginary_.end(),0.f);
     for(std::size_t i=0;i<bins_;++i){
         real_[i]=spectrum_[2*i];imaginary_[i]=spectrum_[2*i+1];
         const auto mirror=real_.size()-i;
@@ -84,10 +117,21 @@ void PreparedLocalPulse::expand_spectrum() noexcept {
     }
     imaginary_[0]=0;if(real_.size()%2==0)imaginary_[real_.size()/2]=0;
 }
-bool PreparedLocalPulse::reconstruct(std::size_t index) noexcept {
+bool PreparedLocalPulse::reconstruct() noexcept {
     expand_spectrum();
     if(!inverse_.process(real_,imaginary_,transformed_,true))return false;
     for(std::size_t i=0;i<frame_.size();++i)frame_[i]=transformed_[2*i];
+    return true;
+}
+bool PreparedLocalPulse::add_frame(FloatMatrixSource source,std::size_t index,std::span<const float> prior,
+                                   CachedFrames cache) noexcept {
+    std::span<float> saved;
+    const auto slot=index-cache.first;
+    if(!cache.values.empty() && index>=cache.first && slot<cache.values.size()/frame_.size())
+        saved=cache.values.subspan(slot*frame_.size(),frame_.size());
+    if(!saved.empty() && slot>=cache.reused_first && slot<cache.reused_end)return overlap_.add(index,saved);
+    if(!load(source,index,prior) || !reconstruct())return false;
+    if(!saved.empty())std::copy(frame_.begin(),frame_.end(),saved.begin());
     return overlap_.add(index,frame_);
 }
 bool PreparedLocalPulse::read_prior(FloatMatrixSource rows,std::size_t index,std::span<const float>& prior) noexcept {
@@ -96,12 +140,17 @@ bool PreparedLocalPulse::read_prior(FloatMatrixSource rows,std::size_t index,std
     return true;
 }
 bool PreparedLocalPulse::process(FloatMatrixSource source,std::size_t frames,std::span<float> output,std::span<const float> prior,FloatMatrixSource prior_rows) noexcept {
-    if(!maximum_samples_ || output.size()>maximum_samples_ || frames!=window_.frames(output.size()))return false;
-    if((!prior.empty() && prior.size()!=bins_) || !finite_prior(prior) || (prior_rows.read && !prior.empty()))return false;
-    overlap_.reset();
+    return process_frames(source,frames,output,prior,prior_rows,{});
+}
+bool PreparedLocalPulse::process_frames(FloatMatrixSource source,std::size_t frames,std::span<float> output,
+                                        std::span<const float> prior,FloatMatrixSource prior_rows,CachedFrames cache,
+                                        bool ordered_weights) noexcept {
+    if(!maximum_samples_ || output.size()>maximum_samples_ || frames!=window_.frames(output.size()) ||
+       (!prior.empty() && prior.size()!=bins_) || !finite_prior(prior) || (prior_rows.read && !prior.empty()))return false;
+    if(!reset_overlap(overlap_,frames,ordered_weights))return false;
     for(std::size_t i=0;i<frames;++i){
         if(prior_rows.read && !read_prior(prior_rows,i,prior))return false;
-        if(!load(source,i,prior) || !reconstruct(i))return false;
+        if(!add_frame(source,i,prior,cache))return false;
     }
     return finish(output);
 }

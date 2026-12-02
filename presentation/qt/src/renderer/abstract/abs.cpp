@@ -159,5 +159,5 @@ void AbstractChartView::paintEvent(QPaintEvent* event){
     core::perf::Scope trace(core::perf::Stage::ChartPaint);
     QuickPlotWidget::paintEvent(event);
 }
-void AbstractChartView::showEvent(QShowEvent* event){QWidget::showEvent(event);_frame_pump.setVisible(_render_visible);if(_render_visible)refresh_presentation();}
-void AbstractChartView::hideEvent(QHideEvent* event){_frame_pump.setVisible(false);QWidget::hideEvent(event);}
+void AbstractChartView::showEvent(QShowEvent* event){QuickPlotWidget::showEvent(event);_frame_pump.setVisible(_render_visible);if(_render_visible)refresh_presentation();}
+void AbstractChartView::hideEvent(QHideEvent* event){_frame_pump.setVisible(false);QuickPlotWidget::hideEvent(event);}

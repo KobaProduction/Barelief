@@ -48,6 +48,7 @@ void own_projection_source(GraphProjection& projection,const GraphTask& parent,f
     row->compact=frames::detail::own_view(record.compact.frame);
     row->time_coordinate=record.compact.row.time_coordinate;
     row->selected_mask=record.compact.row.selected_mask;
+    row->storage=record.storage;
 }
 }
 TaskResult GraphProjection::compute(void* raw) noexcept {

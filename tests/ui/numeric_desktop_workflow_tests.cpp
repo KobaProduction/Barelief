@@ -22,6 +22,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSignalSpy>
+#include <QSemaphore>
 #include <QTemporaryDir>
 #include <QThread>
 #include <array>
@@ -209,6 +210,97 @@ static void prepare_cold_history(CoreApplication& app,const EndpointIdentity& hi
         require(coldView.actual[0]==400 && coldView.actual[1]==50 && coldOrdinal==0 && coldFilled==0,"cold History must expose 400 prepared rows without advancing");
         render_cold_workflow(coldView,cold,history,historyDisplay,surface);
 }
+struct WorkflowHistorySnapshot {
+    DeliveredNumericFrame frame;
+    std::uint64_t ordinal=0,filled=0;
+};
+static bool newer_workflow_history(const DeliveredNumericFrame& current,const DeliveredNumericFrame& before) {
+    return history_storage_order(current.history_storage_revision,current.delivery,before.history_storage_revision,before.delivery)
+        ==HistoryStorageOrder::Newer;
+}
+static void verify_history_reset_recovery(CoreApplication& app,const std::shared_ptr<Probe>& probe,std::uint64_t& sequence) {
+    const EndpointIdentity alias{"main",8,pipeline::PortDirection::Input,0};
+    WorkflowHistorySnapshot before,after;
+    require(desktop_frame_fixture::query_until_ready(app.pipeline(),alias,before.frame,&before.ordinal,&before.filled)
+        ==signal_contracts::Status::ok && before.frame.history_storage_revision && before.ordinal>=400 && before.filled==400,
+        "The forwarding view must start with an owned, stamped full History snapshot");
+    require(before.frame.history_storage_revision->owner_node==7,"The forwarding view must identify its actual History owner");
+    auto* inspector=app._ctx.data_flow_graph->delegateModel<AudioNodeModel>(8);
+    require(inspector && inspector->preview_history_snapshot(before.frame,before.ordinal,before.filled),"Install full History in the view inspector");
+    presentation::NumericViewAdapter display({1,{400,50,1048576,{true,32768}},{true,32768}});
+    SpectrogramGraph surface;
+    render_fixture::Target target{nullptr,&surface,nullptr,true};
+    require(display.bind(alias)==pipeline::SessionStatus::ok &&
+        display.accept_history_snapshot(before.frame,before.ordinal,before.filled)==pipeline::SessionStatus::ok &&
+        display.render(alias,0,target)==pipeline::SessionStatus::ok,"Install the same full History in the renderer");
+    QObject observer;
+    QObject::connect(&app.presenter(),&GuiPresenter::numeric_history_snapshot_ready,&observer,[&](const auto& frame,quint64 ordinal,quint64 filled){
+        if(frame.context && frame.context->endpoint==alias && frame.status==pipeline::SessionStatus::ok && frame.frame &&
+           newer_workflow_history(frame,before.frame) && filled && ordinal>after.ordinal)after={frame,ordinal,filled};
+    });
+    app.presenter().set_observer_numeric_endpoints(&observer,{alias});
+    ++sequence;
+    feed_workflow_pcm(app.pipeline(),probe,16,sequence);
+    app.presenter().client().request_numeric_preview_snapshot(alias);
+    require(wait_for([&]{return after.ordinal!=0;}),"A physical PCM gap must publish a new owning History in the same graph binding");
+    const auto old_stamp=before.frame.frame.stamp(),new_stamp=after.frame.frame.stamp();
+    require(after.ordinal<before.ordinal && after.filled<before.filled && old_stamp.producer_epoch==new_stamp.producer_epoch &&
+        old_stamp.generation==new_stamp.generation,"A same-source reset must lower occupancy and ordinal in the new storage generation");
+    require(display.accept_history_snapshot(after.frame,after.ordinal,after.filled)==pipeline::SessionStatus::ok &&
+        display.render(alias,0,target)==pipeline::SessionStatus::ok &&
+        inspector->preview_history_snapshot(after.frame,after.ordinal,after.filled),"Renderer and inspector must both adopt the confirmed reset");
+    const auto projection=surface.projection_storage_identity();
+    require(display.accept_history_snapshot(before.frame,before.ordinal,before.filled)==pipeline::SessionStatus::would_block &&
+        !inspector->preview_history_snapshot(before.frame,before.ordinal,before.filled) &&
+        display.render(alias,0,target)==pipeline::SessionStatus::ok && surface.projection_storage_identity()==projection,
+        "A late owner from before the gap must not replace the new projection or inspector values");
+    const auto reset_ordinal=after.ordinal;
+    feed_workflow_pcm(app.pipeline(),probe,16,sequence);
+    app.presenter().client().request_numeric_preview_snapshot(alias);
+    require(wait_for([&]{return after.ordinal>reset_ordinal;}) &&
+        display.accept_history_snapshot(after.frame,after.ordinal,after.filled)==pipeline::SessionStatus::ok &&
+        inspector->preview_history_snapshot(after.frame,after.ordinal,after.filled),"The restarted History must continue at its next ordinal");
+}
+struct RebindHold {
+    QSemaphore entered,release;
+};
+static void reselect_while_worker_held(GuiPresenter& presenter,NumericEngine& engine) {
+    const auto gate=std::make_shared<RebindHold>();
+    require(QMetaObject::invokeMethod(&engine,[gate]{
+        gate->entered.release();
+        gate->release.tryAcquire(1,5000);
+    },Qt::QueuedConnection),"local subscription worker hold queued");
+    ScopeExit release{[gate]{gate->release.release();}};
+    require(gate->entered.tryAcquire(1,3000),"local subscription worker held before device changes");
+    QObject observer;
+    bool selected=false;
+    QObject::connect(&presenter,&GuiPresenter::workspace_subscription_requested,&observer,[&](bool& ready){
+        if(ready && presenter.device_id()==presenter.local_device_id())selected=true;
+    });
+    presenter.select_device(QStringLiteral("history-rebind-peer"),QStringLiteral("127.0.0.1"),0);
+    presenter.select_device(presenter.local_device_id(),{},0);
+    require(wait_for([&]{return selected;}),"same GUI selection reconciled before the local worker could apply detach");
+}
+static void verify_cached_history_rebind(CoreApplication& app,const EndpointIdentity& endpoint) {
+    auto& presenter=app.presenter();
+    auto& client=presenter.client();
+    const auto stamp=presenter.accepted_delivery();
+    QObject observer;
+    quint64 observed=0,occupancy=0;
+    QObject::connect(&presenter,&GuiPresenter::numeric_history_snapshot_ready,&observer,[&](const auto& frame,quint64 ordinal,quint64 filled){
+        if(frame.context && frame.context->endpoint==endpoint && frame.frame && stamp==frame.delivery && filled){
+            observed=ordinal;occupancy=filled;
+        }
+    });
+    presenter.set_observer_numeric_endpoints(&observer,{endpoint});
+    require(wait_for([&]{return observed>0;}),"initial subscribed History arrived before switching");
+    const auto expected=observed,filled=occupancy;
+    observed=0;occupancy=0;
+    reselect_while_worker_held(presenter,app.pipeline());
+    require(&presenter.client()==&client,"return selected a new local engine");
+    require(wait_for([&]{return observed>0;}) && observed==expected && occupancy==filled,
+        "same-set local rebind did not rebootstrap the retained History without new PCM");
+}
 static void history_workflow(CoreApplication& app,const auto& probes) {
     const EndpointIdentity history{"main",7,pipeline::PortDirection::Output,0};
     presentation::NumericViewAdapter historyDisplay({1,{400,50,1048576,{true,32768}},{true,32768}});SpectrogramGraph surface;
@@ -216,6 +308,8 @@ static void history_workflow(CoreApplication& app,const auto& probes) {
     std::uint64_t sequence=0;
     const auto feed=[&](const std::shared_ptr<Probe>& probe,int blocks){feed_workflow_pcm(app.pipeline(),probe,blocks,sequence);};
     full_history_workflow(app,history,historyDisplay,surface,feed,probes);
+    verify_history_reset_recovery(app,probes[0],sequence);
+    verify_cached_history_rebind(app,history);
     std::puts("full/rolling History, physical coordinates and renderer axis selectors PASS");
 }
 static void runtime_workflow(CoreApplication& app,SchemeEditorWidget* editor,auto& graph,const auto& probes,const auto& apply) {

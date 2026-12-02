@@ -13,6 +13,22 @@
 namespace pipeline {
 using Status=SessionStatus;
 using NumericLiteral=SessionNumericValue;
+enum class HistoryStorageOrder { Unproven, Older, Same, Newer };
+inline HistoryStorageOrder history_storage_order(const std::optional<HistoryStorageRevision>& incoming,DeliveryStamp incoming_fence,
+    const std::optional<HistoryStorageRevision>& current,DeliveryStamp current_fence) noexcept {
+    if(incoming_fence!=current_fence || !incoming || !current || incoming->owner_node!=current->owner_node ||
+       incoming->owner_port!=current->owner_port)return HistoryStorageOrder::Unproven;
+    if(incoming->reset_generation<current->reset_generation)return HistoryStorageOrder::Older;
+    if(incoming->reset_generation>current->reset_generation)return HistoryStorageOrder::Newer;
+    return HistoryStorageOrder::Same;
+}
+inline bool can_refresh_history_preview(const DeliveredNumericHistoryRow& row) noexcept {
+    if(row.event!=NumericHistoryEvent::Row || !row.compact.frame)return false;
+    const auto stamp=row.compact.frame.stamp();
+    return !stamp.discontinuity || (row.compact.history_storage_revision && row.compact.status==Status::ok &&
+        stamp.available && stamp.epoch==row.compact.delivery.epoch && stamp.graph_revision==row.compact.delivery.graph_revision &&
+        stamp.producer_epoch && stamp.generation && stamp.source_sequence && row.accepted_row_ordinal);
+}
 // Renderer conversion is explicit, bounded and never part of DSP compatibility.
 struct FloatProjectionPolicy { bool allow_precision_loss=false; std::size_t max_elements=0; };
 struct FloatProjectionReport { std::size_t elements=0, inexact_elements=0; };
@@ -203,6 +219,7 @@ class HistoryPresentation {
         SessionFrameStamp stamp;
         std::size_t columns=0;
         bool changed=false;
+        bool reset_storage=false;
     };
     struct SnapshotProjection {
         std::vector<float> values;
@@ -236,6 +253,7 @@ public:
     }
     void clear() noexcept {
         clear_rows();context_.reset();capacity_=columns_=0;fence_seen_=false;authoritative_snapshot_=false;
+        history_storage_revision_.reset();
         ring_.clear();row_losses_.clear();row_times_.clear();staged_row_.clear();explicit_columns_.clear();staged_snapshot_values_.clear();
     }
     std::size_t size() const noexcept{return count_;}
@@ -345,9 +363,26 @@ private:
         }
         const auto status=validate_compact_resources(event,input,plane);
         if(status!=Status::ok)return status;
+        return validate_compact_delivery(event,input,plane);
+    }
+    Status validate_compact_delivery(const DeliveredNumericHistoryRow& event,CompactInput& input,std::size_t plane) const {
         if(fence_seen_ && delivery_precedes(event.compact.delivery,delivery_fence_))return Status::would_block;
+        const auto order=storage_order(event.compact,plane);
+        if(order==HistoryStorageOrder::Older)return Status::would_block;
+        input.reset_storage=order==HistoryStorageOrder::Newer;
         input.changed=compact_layout_changed(event,input,plane);
         return Status::ok;
+    }
+    bool same_storage_scope(const DeliveredNumericFrame& input,std::size_t plane) const noexcept {
+        return context_ && input.context && context_->endpoint==input.context->endpoint && plane_==plane &&
+            input.delivery==delivery_fence_;
+    }
+    HistoryStorageOrder storage_order(const DeliveredNumericFrame& input,std::size_t plane) const noexcept {
+        return same_storage_scope(input,plane)?history_storage_order(input.history_storage_revision,input.delivery,
+            history_storage_revision_,delivery_fence_):HistoryStorageOrder::Unproven;
+    }
+    void remember_storage_revision(const DeliveredNumericFrame& input,std::size_t plane) noexcept {
+        if(input.history_storage_revision || !same_storage_scope(input,plane))history_storage_revision_=input.history_storage_revision;
     }
     void remember_delivery(const DeliveryStamp& delivery) {
         delivery_fence_=delivery;
@@ -361,6 +396,7 @@ private:
         plane_=plane;
     }
     Status compact_unavailable(const DeliveredNumericHistoryRow& event,const CompactInput& input,std::size_t plane) {
+        remember_storage_revision(event.compact,plane);
         if(input.changed) {
             const bool preserve=compatible_capacity_change(event.compact.context,plane,input.columns);
             install_compact_layout(event,plane,input.columns,preserve);
@@ -371,6 +407,7 @@ private:
         return Status::unavailable;
     }
     Status compact_reset(const DeliveredNumericHistoryRow& event,const CompactInput& input,std::size_t plane) {
+        remember_storage_revision(event.compact,plane);
         authoritative_snapshot_=false;
         if(input.changed)install_compact_layout(event,plane,input.columns,false);
         clear_rows();
@@ -420,7 +457,7 @@ private:
     }
     Status accept_compact_row(const DeliveredNumericHistoryRow& event,const CompactInput& input,std::size_t plane) {
         const bool preserve=input.changed && compatible_capacity_change(event.compact.context,plane,input.columns);
-        const bool same_stream=(!input.changed || preserve) && seen_
+        const bool same_stream=!input.reset_storage && (!input.changed || preserve) && seen_
             && epoch_==input.stamp.producer_epoch && generation_==input.stamp.generation;
         if(same_stream && event.accepted_row_ordinal<=ordinal_) {
             remember_delivery(event.compact.delivery);
@@ -430,6 +467,7 @@ private:
         FloatProjectionReport report;
         const auto status=project_compact_row(event,input,plane,report);
         if(status!=Status::ok)return status;
+        remember_storage_revision(event.compact,plane);
         prepare_compact_append(event,input,plane,preserve,same_stream);
         append_compact_row(event,report);
         install_compact_delivery(event,input.stamp);
@@ -517,25 +555,36 @@ private:
         const auto numeric=input.frame.description();
         if(!numeric || !input.frame.matches(input.context->contract))return Status::incompatible_contract;
         if(input.status!=Status::ok && input.status!=Status::unavailable)return input.status;
-        if(same_snapshot_stream(input,snapshot,plane) && ordinal<ordinal_)return Status::would_block;
+        if(storage_order(input,plane)!=HistoryStorageOrder::Newer && same_snapshot_stream(input,snapshot,plane) && ordinal<ordinal_)
+            return Status::would_block;
         snapshot.description=*numeric;
         snapshot.has_payload=!((input.status==Status::unavailable || !snapshot.stamp.available) && !numeric->has_storage);
+        return Status::ok;
+    }
+    static Status validate_snapshot_contract(const DeliveredNumericFrame& input,std::uint64_t ordinal,
+        std::uint64_t filled,SnapshotInput& snapshot) {
+        const auto history=input.context->contract.numeric();
+        if(!history || history->shape!=SessionFrameShape::Matrix)return Status::incompatible_contract;
+        if(filled>ordinal || filled>history->extents[0].maximum)return Status::malformed;
+        snapshot.contract=*history;
         return Status::ok;
     }
     Status validate_snapshot_input(const DeliveredNumericFrame& input,std::uint64_t ordinal,std::uint64_t filled,std::size_t plane,SnapshotInput& snapshot) const {
         if(!input.context || !input.context->contract)return Status::invalid_argument;
         if(fence_seen_ && delivery_precedes(input.delivery,delivery_fence_))return Status::would_block;
-        const auto history=input.context->contract.numeric();
-        if(!history || history->shape!=SessionFrameShape::Matrix)return Status::incompatible_contract;
-        if(filled>ordinal || filled>history->extents[0].maximum)return Status::malformed;
-        snapshot.contract=*history;
+        if(storage_order(input,plane)==HistoryStorageOrder::Older)return Status::would_block;
+        const auto status=validate_snapshot_contract(input,ordinal,filled,snapshot);
+        if(status!=Status::ok)return status;
         if(!input.frame)return input.status==Status::unavailable?Status::ok:Status::invalid_argument;
         snapshot.stamp=input.frame.stamp();
         return validate_snapshot_payload(input,ordinal,plane,snapshot);
     }
     Status unavailable_snapshot(const DeliveredNumericFrame& input,std::size_t plane) {
         // A capacity declaration alone never creates synthetic display samples.
+        remember_storage_revision(input,plane);
+        const auto revision=history_storage_revision_;
         clear();
+        history_storage_revision_=revision;
         context_=input.context;
         plane_=plane;
         authoritative_snapshot_=true;
@@ -658,6 +707,7 @@ private:
     }
     void install_snapshot_delivery(const DeliveredNumericFrame& input,const SessionFrameStamp& stamp,
         std::size_t plane,std::uint64_t ordinal,std::uint64_t filled,std::size_t loss_count) {
+        remember_storage_revision(input,plane);
         context_=input.context;
         plane_=plane;
         filled_count_=filled;
@@ -720,6 +770,7 @@ private:
     std::size_t start_=0,count_=0,capacity_=0,columns_=0,plane_=0,loss_count_=0;
     std::uint64_t ordinal_=0,epoch_=0,generation_=0,filled_count_=0;
     DeliveryStamp delivery_fence_;
+    std::optional<HistoryStorageRevision> history_storage_revision_;
     bool seen_=false,fence_seen_=false,available_=false,loss_=false,authoritative_snapshot_=false;
     DeliveredNumericHistoryRow latest_;
 };

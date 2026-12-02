@@ -86,11 +86,13 @@ void detection(examples::Builder& b,const rhythm_frontend::Profile& p,const Conf
     node(b,id+7,"OnsetDetection",std::move(settings));edge(b,{id+6,0},id+7);output(b,id+7,0,Rank::Vector,frames,1,DType::UInt64);
     node(b,id+8,"OnsetBacktrack",{});edge(b,{id+7,0},id+8);edge(b,{id+6,0},id+8,1);output(b,id+8,0,Rank::Vector,frames,1,DType::UInt64);
 }
-void tempograms(examples::Builder& b,const rhythm_frontend::Profile& p,NodeId id,std::size_t length) {
+void tempograms(examples::Builder& b,const rhythm_frontend::Profile& p,const Config& c,NodeId id,std::size_t length) {
     for(std::uint64_t method=0;method<2;++method){
         const auto target=id+9+NodeId(method);
-        b.chain(target,"TempogramSequence",id+6,transform({{"window_length",integer(length)},{"hop",integer(1)},{"method",integer(method)},
-            {"center",true},{"sample_rate",integer(p.sample_rate)},{"hop_samples",integer(p.hop_samples)}}));
+        auto parameters=transform({{"window_length",integer(length)},{"hop",integer(1)},{"method",integer(method)},
+            {"center",true},{"sample_rate",integer(p.sample_rate)},{"hop_samples",integer(p.hop_samples)}});
+        if(!method && c.power_of_two_acf)setting(parameters,"acf_fft_length",integer(0));
+        b.chain(target,"TempogramSequence",id+6,std::move(parameters));
     }
 }
 void evidence(examples::Builder& b,const rhythm_frontend::Profile& p,const Config& c,NodeId id,std::size_t length) {
@@ -122,8 +124,10 @@ void tracking(examples::Builder& b,const rhythm_frontend::Ports& f,const rhythm_
     output(b,id+13,2,Rank::Vector,frames);output(b,id+13,3,Rank::Vector,frames,1,DType::Int32);
 }
 void pulse(examples::Builder& b,const rhythm_frontend::Profile& p,const Config& c,NodeId id,std::size_t frames,std::size_t length) {
-    node(b,id+14,"EnvelopeLocalPulse",transform({{"sample_rate",integer(p.sample_rate)},{"hop_samples",integer(p.hop_samples)},
-        {"window_length",integer(length)},{"hop",integer(1)},{"center",true},{"minimum_bpm",literal(30.f)},{"maximum_bpm",literal(c.maximum_bpm)}}));
+    auto parameters=transform({{"sample_rate",integer(p.sample_rate)},{"hop_samples",integer(p.hop_samples)},
+        {"window_length",integer(length)},{"hop",integer(1)},{"center",true},{"minimum_bpm",literal(30.f)},{"maximum_bpm",literal(c.maximum_bpm)}});
+    if(c.reuse_pulse_windows)setting(parameters,"reuse_complete_windows",true);
+    node(b,id+14,"EnvelopeLocalPulse",std::move(parameters));
     edge(b,{id+6,0},id+14);output(b,id+14,0,Rank::Vector,frames);output(b,id+14,1,Rank::Vector,length/2+1);
 }
 }
@@ -151,7 +155,7 @@ Ports append(examples::Builder& b,const rhythm_frontend::Ports& f,const rhythm_f
     if(!rhythm_frontend::matches_profile(b,f,p))throw std::invalid_argument("Librosa frontend profile mismatch");
     reserve_ids(b,id);
     const auto frames=rhythm_frontend::frames_for_seconds(c.history_seconds,p),length=rhythm_frontend::frames_for_seconds(c.tempogram_seconds,p);
-    features(b,f,p,c,id,frames);detection(b,p,c,id,frames);tempograms(b,p,id,length);evidence(b,p,c,id,length);tempo(b,f,p,c,id,frames,length);
+    features(b,f,p,c,id,frames);detection(b,p,c,id,frames);tempograms(b,p,c,id,length);evidence(b,p,c,id,length);tempo(b,f,p,c,id,frames,length);
     ratios(b,p,c,id,frames);tracking(b,f,p,c,id,frames);pulse(b,p,c,id,frames,length);
     return endpoints(id);
 }

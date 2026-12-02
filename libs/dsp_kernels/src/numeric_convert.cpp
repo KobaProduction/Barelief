@@ -146,11 +146,11 @@ template<DType To> ElementResult encode_floating(Binary value,const ConversionPo
     }
     return {NumericStatus::Ok,packed.bits,(packed.rounded?std::uint32_t(LossFlag::Rounded):0)|(packed.underflow?std::uint32_t(LossFlag::Underflow):0)};
 }
-template<DType To> ElementResult saturated_integer(Binary value,unsigned bits) noexcept {
+template<DType To> ElementResult saturated_integer(bool negative,unsigned bits) noexcept {
     constexpr bool sign=typed_signed<To>;
-    const auto bound=sign?(value.negative?(std::uint64_t{1}<<(bits-1)):
+    const auto bound=sign?(negative?(std::uint64_t{1}<<(bits-1)):
         (std::uint64_t{1}<<(bits-1))-1):bits==64?UINT64_MAX:(std::uint64_t{1}<<bits)-1;
-    const auto result=!sign && value.negative?0:value.negative?~bound+1:bound;
+    const auto result=!sign && negative?0:negative?~bound+1:bound;
     return {NumericStatus::Ok,result,std::uint32_t(LossFlag::Saturated)};
 }
 
@@ -160,7 +160,7 @@ template<DType To> ElementResult encode_integer(Binary value,unsigned bits,const
     const auto packed=pack_integer(value,bits,typed_signed<To>,nearest,allow);
     if(packed.error==ArithmeticError::Overflow) {
         if(p.overflow==Overflow::Reject)return {NumericStatus::Overflow};
-        return saturated_integer<To>(value,bits);
+        return saturated_integer<To>(value.negative,bits);
     }
     if(packed.error==ArithmeticError::Inexact)return {NumericStatus::PrecisionLoss};
     return {NumericStatus::Ok,packed.bits,packed.rounded?std::uint32_t(LossFlag::Rounded):0};
@@ -361,6 +361,93 @@ template<DType From,DType To> NumericResult run(const PreparedConversion& plan,c
     publish_conversion(out,output,scratch,rows,columns,output_width);
     return staged;
 }
+bool native_pcm_vector(const ConversionRequest& request,DType from,DType to,ScaleMode scale) noexcept {
+    const auto& source=request.input;
+    const auto& target=request.output;
+    constexpr bool native_float32=sizeof(float)==4 && std::numeric_limits<float>::is_iec559 &&
+        (std::endian::native==std::endian::little || std::endian::native==std::endian::big);
+    return native_float32 && request.policy.scaling.mode==scale &&
+        source.dtype==from && target.dtype==to &&
+        source.shape.rank==Rank::Vector && source.channel_order.size()==1 &&
+        source.representation.encoding==StorageEncoding::Native &&
+        target.representation.encoding==StorageEncoding::Native &&
+        !source.representation.valid_bits && !target.representation.valid_bits;
+}
+bool packed_pcm_vector(const NumericView& input,const MutableNumericView& output,
+                       std::size_t input_width,std::size_t output_width) noexcept {
+    return !input.semantic_silence && !input.ring.capacity && !output.ring.capacity &&
+        input.planes.front().stride_bytes[0]==input_width && output.planes.front().stride_bytes[0]==output_width;
+}
+bool use_native_float32_to_q15(const ConversionRequest& request) noexcept {
+    const auto& policy=request.policy;
+    return native_pcm_vector(request,DType::Float32,DType::Int16,ScaleMode::PcmDenormalize) &&
+        policy.rounding==Rounding::NearestTiesEven && policy.overflow==Overflow::Saturate &&
+        policy.precision_loss==PrecisionLoss::AllowDeclared && policy.nonfinite==NonFinite::Reject;
+}
+void stage_pcm16(std::span<const std::byte> input,std::span<std::byte> scratch,std::size_t samples) noexcept {
+    for(std::size_t i=0;i<samples;++i){
+        std::int16_t sample=0;
+        std::memcpy(&sample,input.data()+i*sizeof(sample),sizeof(sample));
+        // The Int16 mantissa and power-of-two scaling are exact in Float32.
+        const float normalized=float(sample)*0x1p-15f;
+        std::memcpy(scratch.data()+i*sizeof(normalized),&normalized,sizeof(normalized));
+    }
+}
+NumericResult run_native_pcm16_vector(const PreparedConversion& plan,const NumericView& input,
+                                      MutableNumericView& output,std::span<std::byte> scratch) noexcept {
+    const auto& in=input.planes.front();
+    const auto& out=output.planes.front();
+    if(!packed_pcm_vector(input,output,sizeof(std::int16_t),sizeof(float)))
+        return run<DType::Int16,DType::Float32>(plan,input,output,scratch);
+    const auto samples=input.actual[0];
+    const auto bytes=samples*sizeof(float);
+    stage_pcm16(input.storage.subspan(in.offset),scratch,samples);
+    std::memcpy(output.storage.data()+out.offset,scratch.data(),bytes);
+    return {NumericStatus::Ok,bytes,plan.requirements.scratch_bytes};
+}
+ElementResult rounded_q15(std::uint32_t significand,unsigned shift,bool negative) noexcept {
+    const auto half=std::uint32_t{1}<<(shift-1);
+    const auto remainder=significand&((half<<1)-1);
+    const auto integral=significand>>shift;
+    const auto magnitude=integral+unsigned(remainder>half || (remainder==half && (integral&1)));
+    if(magnitude>(negative?32768u:32767u))return saturated_integer<DType::Int16>(negative,16);
+    const auto signed_value=negative?-std::int32_t(magnitude):std::int32_t(magnitude);
+    return {NumericStatus::Ok,std::uint16_t(signed_value),remainder?std::uint32_t(LossFlag::Rounded):0};
+}
+ElementResult pcm32_to_q15(std::uint32_t bits) noexcept {
+    const auto exponent=(bits>>23)&255u;
+    const auto fraction=bits&0x7fffffu;
+    const bool negative=(bits>>31)!=0;
+    if(exponent==255)return {NumericStatus::NonFiniteInput};
+    if(exponent>=128)return saturated_integer<DType::Int16>(negative,16);
+    // At exponent 110 or below, any nonzero value is below half a Q15 unit.
+    if(exponent<=110)return {NumericStatus::Ok,0,(exponent || fraction)?std::uint32_t(LossFlag::Rounded):0};
+    // Float32's 24-bit significand times 2^(exponent - 127 - 23 + 15).
+    return rounded_q15(fraction|0x800000u,135u-exponent,negative);
+}
+NumericResult stage_float32_to_q15(std::span<const std::byte> input,std::span<std::byte> scratch,
+                                    std::size_t samples,std::size_t required) noexcept {
+    std::uint32_t loss=0;
+    for(std::size_t i=0;i<samples;++i){
+        std::uint32_t bits=0;std::memcpy(&bits,input.data()+i*sizeof(bits),sizeof(bits));
+        const auto result=pcm32_to_q15(bits);
+        if(result.status!=NumericStatus::Ok)return {result.status,0,required,0,i};
+        const auto sample=std::uint16_t(result.bits);
+        std::memcpy(scratch.data()+i*sizeof(sample),&sample,sizeof(sample));
+        loss|=result.loss;
+    }
+    return {NumericStatus::Ok,samples*sizeof(std::int16_t),required,size_max,size_max,loss};
+}
+NumericResult run_native_float32_to_q15(const PreparedConversion& plan,const NumericView& input,
+                                       MutableNumericView& output,std::span<std::byte> scratch) noexcept {
+    if(!packed_pcm_vector(input,output,sizeof(float),sizeof(std::int16_t)))
+        return run<DType::Float32,DType::Int16>(plan,input,output,scratch);
+    const auto in=input.storage.subspan(input.planes.front().offset);
+    const auto staged=stage_float32_to_q15(in,scratch,input.actual[0],plan.requirements.scratch_bytes);
+    if(staged.status==NumericStatus::Ok)
+        std::memcpy(output.storage.data()+output.planes.front().offset,scratch.data(),staged.used_scratch);
+    return staged;
+}
 template<DType From> PreparedConversion::Function select_output(DType to) noexcept {
 #define D_ENTRY(T) case DType::T:return &run<From,DType::T>
     switch(to){D_ENTRY(Int8);D_ENTRY(UInt8);D_ENTRY(Int16);D_ENTRY(UInt16);D_ENTRY(Int32);D_ENTRY(UInt32);D_ENTRY(Int64);D_ENTRY(UInt64);D_ENTRY(Float32);D_ENTRY(Float64);}
@@ -372,6 +459,11 @@ PreparedConversion::Function select(DType from,DType to) noexcept {
     switch(from){D_ENTRY(Int8);D_ENTRY(UInt8);D_ENTRY(Int16);D_ENTRY(UInt16);D_ENTRY(Int32);D_ENTRY(UInt32);D_ENTRY(Int64);D_ENTRY(UInt64);D_ENTRY(Float32);D_ENTRY(Float64);}
 #undef D_ENTRY
     return nullptr;
+}
+PreparedConversion::Function select_function(const ConversionRequest& request) noexcept {
+    if(native_pcm_vector(request,DType::Int16,DType::Float32,ScaleMode::PcmNormalize))return run_native_pcm16_vector;
+    if(use_native_float32_to_q15(request))return run_native_float32_to_q15;
+    return select(request.input.dtype,request.output.dtype);
 }
 NumericStatus validate_conversion_contracts(const ConversionRequest& request,const KernelCapabilities& capabilities) noexcept {
     if(!capabilities.converter)return NumericStatus::UnsupportedCombination;
@@ -469,7 +561,8 @@ ConversionSupport conversion_support(const ConversionRequest& r,const KernelCapa
 NumericStatus prepare_conversion(const ConversionRequest& r,const KernelCapabilities& caps,PreparedConversion& out) noexcept {
     const auto support=conversion_support(r,caps);if(support.status!=NumericStatus::Ok)return support.status;
     PreparedConversion plan; snapshot(r.input,plan.input);snapshot(r.output,plan.output);
-    plan.policy=r.policy;plan.limits=r.limits;plan.frame_limits=r.frame_limits;plan.requirements=support.requirements;plan.function=select(r.input.dtype,r.output.dtype);
+    plan.policy=r.policy;plan.limits=r.limits;plan.frame_limits=r.frame_limits;plan.requirements=support.requirements;
+    plan.function=select_function(r);
     out=plan;return NumericStatus::Ok;
 }
 NumericResult convert(const PreparedConversion& plan,const NumericView& input,MutableNumericView& output,std::span<std::byte> scratch) noexcept {

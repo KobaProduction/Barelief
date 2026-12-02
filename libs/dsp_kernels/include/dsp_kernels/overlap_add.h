@@ -42,12 +42,21 @@ public:
                  OverlapNormalization=OverlapNormalization::WindowSquared,
                  OverlapSampleSelection=OverlapSampleSelection::All);
     void reset() noexcept;
+    // WindowSquared + All accepts exactly the ordered interval [0, frames).
+    // Only a completed sequence with the same geometry may reuse its weights.
+    // The ordered caller keeps its round-to-nearest environment during a run.
+    bool reset_ordered(std::size_t frames) noexcept;
     bool add(std::size_t frame,std::span<const float> values) noexcept;
     bool finish(std::span<float> output) const noexcept;
 private:
     void configure(std::size_t,std::span<const float>,std::size_t,bool,OverlapNormalization,OverlapSampleSelection);
     std::size_t maximum_frames_=0,hop_=1,offset_=0,used_=0;
+    void reset_signal() noexcept;
     bool accumulate(std::size_t,float,float) noexcept;
+    bool add_samples(std::size_t,std::span<const float>) noexcept;
+    bool add_with_cached_weights(std::size_t,std::span<const float>) noexcept;
+    std::size_t cached_weight_frames_=0,ordered_frames_=0,next_ordered_frame_=0;
+    bool cacheable_weights_=false,reuse_weights_=false,ordered_=false;
     OverlapNormalization normalization_=OverlapNormalization::WindowSquared;
     OverlapSampleSelection selection_=OverlapSampleSelection::All;
     bool valid_=false;

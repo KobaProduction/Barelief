@@ -30,15 +30,18 @@ public:
  void connect_remote()override;void disconnect_remote()override;
  PortDeliveryMode port_delivery_mode()const noexcept override;
  bool subscribe_numeric_frames(std::vector<EndpointIdentity>,QString* error=nullptr)override;
+ void request_numeric_frame_subscription(std::vector<EndpointIdentity>,SubscriptionRejection={})override;
  void set_numeric_frame_handler(std::function<void(DeliveredNumericFrame)>)override;
  void set_numeric_history_handler(std::function<void(DeliveredNumericHistoryRow)>)override;
  void set_numeric_history_snapshot_handler(std::function<void(DeliveredNumericFrame,std::uint64_t,std::uint64_t)>)override;
  void request_numeric_snapshots() override;
  void request_numeric_snapshot(const EndpointIdentity&) override;
+ void request_numeric_preview_snapshot(const EndpointIdentity&) override;
  void set_numeric_preview_cadence_hz(int);
  std::optional<SessionAdmissionLimits> admission_limits() const override;
  std::optional<EngineDiagnostic> check_node(SessionNodeView) const override;
  std::vector<AudioCaptureDevice> capture_devices(int,QString* error=nullptr) const override;
+ std::optional<AudioCaptureDevice> capture_device(int,const QString&,QString* error=nullptr) const override;
  void configure_registry(QHostAddress,quint16,int timeout_ms=1000);
  void disconnect_registry();
  void set_registry_capabilities(QJsonObject);

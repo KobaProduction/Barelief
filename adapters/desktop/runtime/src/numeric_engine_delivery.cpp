@@ -35,7 +35,12 @@ bool DeliveryHub::tap_selected(const EndpointIdentity& endpoint) const {
 bool DeliveryHub::selected(const EndpointIdentity& endpoint) const {
         return tap_selected(endpoint)||std::binary_search(subscriptions.begin(),subscriptions.end(),endpoint);
     }
+void DeliveryHub::record_output_rate(const frames::PortFrame& frame) noexcept {
+    if(frame.direction!=frames::Direction::Output || frame.status!=frames::Status::ok || !frame.frame.stamp.available)return;
+    if(auto counter=output_rates.find(frame.node);counter!=output_rates.end())++counter->second.published;
+}
 void DeliveryHub::output(const frames::PortFrame& borrowed) {
+        record_output_rate(borrowed);
         auto found=find_context(borrowed);
         if(found==contexts.end() || (!selected(found->first) &&
             !(borrowed.direction==frames::Direction::Input && wled_outputs.contains(borrowed.node))))return;
@@ -63,12 +68,8 @@ void DeliveryHub::update_wled_input(const frames::PortFrame& borrowed) {
 }
 std::size_t DeliveryHub::count_preview_matches(const EndpointIdentity& endpoint) {
     std::size_t matching=0;
-    const auto count=previews.size();
-    for(std::size_t i=0;i<count;++i){
-        auto old=previews.pop();
-        if(old && old->context && old->context->endpoint==endpoint)++matching;
-        if(old)previews.push(std::move(*old));
-    }
+    for(std::size_t i=0;i<previews.size();++i)
+        if(const auto& old=previews[i];old.context && old.context->endpoint==endpoint)++matching;
     return matching;
 }
 bool DeliveryHub::discard_preview(const DeliveredNumericFrame& old,const EndpointIdentity& endpoint,
@@ -83,14 +84,8 @@ bool DeliveryHub::discard_preview(const DeliveredNumericFrame& old,const Endpoin
 void DeliveryHub::coalesce_preview_frames(const EndpointIdentity& endpoint,const frames::Stamp& stamp,frames::Status status) {
     const auto depth=preview_depth_locked();
     auto matching=count_preview_matches(endpoint);
-    const auto count=previews.size();
     const bool reset=status!=frames::Status::ok || !stamp.available || stamp.discontinuity;
-    for(std::size_t i=0;i<count;++i){
-        auto old=previews.pop();
-        if(!old)continue;
-        if(discard_preview(*old,endpoint,stamp,reset,matching,depth))++preview_coalesced;
-        else previews.push(std::move(*old));
-    }
+    preview_coalesced+=previews.erase_if([&](const auto& old){return discard_preview(old,endpoint,stamp,reset,matching,depth);});
 }
 void DeliveryHub::record_transport_drop(ContextIterator found) {
     ++transport_frame_drops;

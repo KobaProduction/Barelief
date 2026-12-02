@@ -15,6 +15,7 @@
 #include <pipeline/numeric_engine.h>
 #include <barelief/quick/quick_ui.h>
 #include <barelief/render_preparation_policy.h>
+#include <barelief/rendering/latest_preparation.h>
 #include <QFile>
 #include <QJsonDocument>
 #include "../support/synthetic_capture.h"
@@ -30,6 +31,8 @@
 #include <QLabel>
 #include <QEventLoop>
 #include <QTimer>
+#include <QSemaphore>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 
@@ -176,6 +179,18 @@ public:
     quint64 revision() const {return raster_revision_;}
     quint64 axis_revision() const {return axis_revision_;}
 };
+void paint_ready_raster(ClassicSpectrogramWidget& view,QImage& image) {
+    QEventLoop completion;
+    bool published=false;
+    QObject::connect(&view,&ClassicSpectrogramWidget::raster_ready,&completion,[&]{published=true;completion.quit();});
+    view.render(&image);
+    if(!published) {
+        QTimer::singleShot(5000,&completion,&QEventLoop::quit);
+        completion.exec();
+    }
+    check(published,"background raster must be published");
+    view.render(&image);
+}
 void palette_rounding_oracle() {
     std::vector<float> values;
     for(unsigned code=0;code<255;++code) {
@@ -185,7 +200,7 @@ void palette_rounding_oracle() {
     values.push_back(255);
     RasterProbe view;view.resize(int(values.size()+200),400);
     view.set_snapshot(NumericMatrixSnapshot::take({values}),true);
-    QImage image(view.size(),QImage::Format_RGB32);view.render(&image);
+    QImage image(view.size(),QImage::Format_RGB32);paint_ready_raster(view,image);
     const auto colors=classicSpectrogramColors();const auto& raster=view.raster();
     check(raster.width()==int(values.size()) && raster.height()==1,"palette oracle keeps every value");
     for(size_t column=0;column<values.size();++column)
@@ -206,7 +221,7 @@ void classical_resolution_oracles(const QString& directory) {
     RasterProbe view;view.set_snapshot(dense_spectrum(),true);
     for(const auto* direction:{"vertical","horizontal"})for(const auto size:{QSize{700,400},QSize{480,240}}) {
         view.set_orientation(direction);view.resize(size);
-        QImage image(view.size(),QImage::Format_RGB32);view.render(&image);
+        QImage image(view.size(),QImage::Format_RGB32);paint_ready_raster(view,image);
         verify_resolved_peaks(view,QString::fromLatin1(direction)=="horizontal");
         if(!directory.isEmpty())check(image.save(QDir(directory).filePath(QString("classic-peaks-%1-%2.png").arg(direction).arg(size.width()))),"save full-spectrum peak-preserving renderer");
     }
@@ -244,7 +259,8 @@ void paint_oracles(CompactSpectrogramView& view,const QString& directory) {
     QRgb first=0;
     for(const auto* theme:{"light","dark"}) {
         ui::Theme::instance().set(theme);QCoreApplication::processEvents();
-        QImage image(view.size(),QImage::Format_RGB32);image.fill(Qt::transparent);view.render(&image);
+        QImage image(view.size(),QImage::Format_RGB32);image.fill(Qt::transparent);
+        if(!first)paint_ready_raster(view,image);else view.render(&image);
         check(!image.isNull(),"own widget renderer image");
         if(first)check(image.pixel(100,100)==first,"data color does not depend on interface theme");first=image.pixel(100,100);
         if(!directory.isEmpty())check(image.save(QDir(directory).filePath(QString("compact2d-%1.png").arg(theme))),"save grouped spectrum");
@@ -262,7 +278,7 @@ void classical_oracles(const QString& directory) {
     for(const auto* direction:{"vertical","horizontal"}) {
         view.set_orientation(direction);check(view.projection_storage_identity()==data.storage_identity(),"direction changes no samples or history");
         check(view.age(511)==0 && view.frequency(95)==960,"classical time and frequency coordinates");
-        QImage image(view.size(),QImage::Format_RGB32);view.render(&image);
+        QImage image(view.size(),QImage::Format_RGB32);paint_ready_raster(view,image);
         if(!directory.isEmpty())check(image.save(QDir(directory).filePath(QString("classic-%1.png").arg(direction))),"classical shared palette and raster");
     }
 }
@@ -291,20 +307,66 @@ int history_edit_probe() {
 }
 void raster_invalidation_oracles() {
     RasterProbe view;view.resize(700,400);auto data=dense_spectrum();view.set_snapshot(data,true);
-    QImage image(view.size(),QImage::Format_RGB32);view.render(&image);const auto revision=view.revision();
-    const auto* allocation=view.raster().constBits();
+    QImage image(view.size(),QImage::Format_RGB32);paint_ready_raster(view,image);
+    QEvent pixel_density_changed(QEvent::DevicePixelRatioChange);
+    QCoreApplication::sendEvent(&view,&pixel_density_changed);
+    check(view.raster().isNull(),"pixel-density changes retire old geometry even without a resize");
+    paint_ready_raster(view,image);
+    const auto revision=view.revision();
+    const auto original=view.raster();
     SpectrogramAxisMetadata axes;int axis_updates=0;QObject::connect(&view,&ClassicSpectrogramWidget::axis_metadata_changed,&view,[&]{++axis_updates;});
     check(view.set_axis_metadata(axes) && view.set_axis_metadata(axes) && axis_updates==0,"unchanged axes emit no invalidation");
     view.set_snapshot(data,true);view.render(&image);check(view.revision()==revision,"same immutable frame skips raster reconstruction");
     view.set_render_visible(false);
     for(int i=0;i<5;++i)view.set_snapshot(dense_spectrum(),true);
     check(view.revision()==revision,"hidden frames defer raster work");
-    view.set_render_visible(true);view.render(&image);
-    check(view.revision()==revision+1 && view.raster().constBits()==allocation,"latest pending frame reuses the raster allocation");
+    view.set_render_visible(true);paint_ready_raster(view,image);
+    check(view.revision()==revision+1 && view.raster()==original,"only the latest hidden frame is prepared on reopening");
     NumericMatrixSnapshot::Matrix rows(1024,std::vector<float>(96));rows.back().back()=255;
     view.set_snapshot(NumericMatrixSnapshot::take(std::move(rows)),true);axes.ages.resize(1024);
     check(view.set_axis_metadata(axes) && view.value_count()==98304,"classical history beyond 512 rows follows shared presentation limits");
-    view.render(&image);check(!view.raster().isNull(),"larger history remains drawable");
+    paint_ready_raster(view,image);check(!view.raster().isNull(),"larger history remains drawable");
+}
+void busy_raster_worker_oracle() {
+    RasterProbe view;
+    view.resize(700,400);
+    view.set_snapshot(NumericMatrixSnapshot::take({{10,20}}),true);
+    QImage image(view.size(),QImage::Format_RGB32);
+    paint_ready_raster(view,image);
+    const auto original=view.raster();
+    const auto revision=view.revision();
+    SpectrogramAxisMetadata corrected;
+    corrected.time_coordinates=true;corrected.ages={7.};
+    check(view.set_axis_metadata(corrected),"corrected time coordinates");
+    view.render(&image);
+    const auto axis_revision=view.axis_revision();
+
+    struct Hold {QSemaphore started,release;std::atomic_bool expired=false;};
+    auto hold=std::make_shared<Hold>();
+    auto& pool=barelief::rendering::preparationPool();
+    for(int i=0;i<pool.maxThreadCount();++i)pool.start([hold] {
+        hold->started.release();
+        if(!hold->release.tryAcquire(1,8000))hold->expired=true;
+    });
+    check(hold->started.tryAcquire(pool.maxThreadCount(),5000),"raster test occupies the worker pool");
+    for(float first:{30.f,60.f,90.f}) {
+        view.set_snapshot(NumericMatrixSnapshot::take({{first,20}}),true);
+        view.render(&image);
+    }
+    const bool unchanged=!hold->expired && view.revision()==revision &&
+        view.axis_revision()==axis_revision && view.raster()==original;
+    view.set_orientation("horizontal");
+    view.set_snapshot({},true);
+    view.render(&image);
+    const bool cleared=!hold->expired && view.raster().isNull();
+    view.set_snapshot(NumericMatrixSnapshot::take({{255,0}}),true);
+    hold->release.release(pool.maxThreadCount());
+    check(unchanged && cleared,"painting must not wait for a worker or keep retired pixels");
+    paint_ready_raster(view,image);
+    const auto colors=classicSpectrogramColors();
+    check(view.revision()==revision+1 && view.raster().size()==QSize(1,2) &&
+          view.raster().pixel(0,0)==colors.front() && view.raster().pixel(0,1)==colors.back(),
+          "only the last raster appears in the new orientation");
 }
 void classical_large_history_oracle() {
     NumericMatrixSnapshot::Matrix rows(8193,std::vector<float>(2048));rows.back().back()=255;
@@ -312,7 +374,7 @@ void classical_large_history_oracle() {
     SpectrogramAxisMetadata axes;axes.ages.resize(8193);axes.time_coordinates=true;
     for(size_t row=0;row<axes.ages.size();++row)axes.ages[row]=double(row)/60;
     check(view.set_axis_metadata(axes),"history timestamps have no 4096-row quota");
-    QImage image(view.size(),QImage::Format_RGB32);view.render(&image);
+    QImage image(view.size(),QImage::Format_RGB32);paint_ready_raster(view,image);
     check(view.value_count()==8193u*2048,"full user-sized classical history is preserved");
     const auto& raster=view.raster();check(raster.pixel(raster.width()-1,raster.height()-1)==classicSpectrogramColors().back(),"last bin of long history survives reduction");
 }
@@ -321,16 +383,16 @@ void axis_cache_oracles() {
     SpectrogramAxisMetadata axes;axes.time_coordinates=true;
     for(int row=0;row<64;++row)axes.ages.push_back(row/60.);
     check(view.set_axis_metadata(axes),"physical time axes accepted");
-    QImage image(view.size(),QImage::Format_RGB32);view.render(&image);const auto revision=view.axis_revision();
+    QImage image(view.size(),QImage::Format_RGB32);paint_ready_raster(view,image);const auto revision=view.axis_revision();
     for(auto& age:axes.ages)age+=1e-12;
-    view.set_axis_metadata(axes);view.set_snapshot(dense_spectrum(),true);view.render(&image);
+    view.set_axis_metadata(axes);view.set_snapshot(dense_spectrum(),true);paint_ready_raster(view,image);
     check(view.axis_revision()==revision,"unchanged visible tick labels reuse axes despite timestamp rounding noise");
     axes.ages.back()+=1;view.set_axis_metadata(axes);view.render(&image);
     check(view.axis_revision()==revision+1,"changed visible timestamps redraw the axes");
 }
 template<class View> void raster_benchmark(const char* name,NumericMatrixSnapshot data) {
     View view;view.set_layout(layout());view.resize(1100,750);view.set_snapshot(data,true);
-    QImage image(view.size(),QImage::Format_RGB32);view.render(&image);
+    QImage image(view.size(),QImage::Format_RGB32);paint_ready_raster(view,image);
     QElapsedTimer timer;timer.start();
     for(unsigned i=0;i<80;++i){view.set_snapshot(data,true);view.render(&image);}
     std::printf("SPECTROGRAM_BENCH %s repeated_us=%.1f values=%zu\n",name,double(timer.nsecsElapsed())/80000,view.value_count());
@@ -342,7 +404,7 @@ template<class View> void raster_benchmark(const char* name,NumericMatrixSnapsho
     }
     timer.restart();
     for(unsigned i=0;i<80;++i){view.set_snapshot(frames[i%3],true);view.render(&image);}
-    std::printf("SPECTROGRAM_BENCH %s changing_us=%.1f\n",name,double(timer.nsecsElapsed())/80000);
+    std::printf("SPECTROGRAM_BENCH %s changing_gui_us=%.1f\n",name,double(timer.nsecsElapsed())/80000);
 }
 int spectrogram_benchmarks() {
     raster_benchmark<ClassicSpectrogramWidget>("classic",dense_spectrum());
@@ -430,6 +492,6 @@ int main(int argc,char** argv) {
     if(argc==2 && QString::fromLocal8Bit(argv[1])=="--history-benchmark")return history_path_benchmark();
     const QString directory=argc==2?QString::fromLocal8Bit(argv[1]):QString{};
     if(!directory.isEmpty())check(QDir().mkpath(directory),"image directory");
-    CompactSpectrogramView view;axis_oracles(view);history_oracles(view);paint_oracles(view,directory);classical_oracles(directory);classical_resolution_oracles(directory);palette_rounding_oracle();raster_invalidation_oracles();axis_cache_oracles();classical_large_history_oracle();check(history_edit_probe()==0,"history capacity editor regression");frame_rate_oracles();
+    CompactSpectrogramView view;axis_oracles(view);history_oracles(view);paint_oracles(view,directory);classical_oracles(directory);classical_resolution_oracles(directory);palette_rounding_oracle();raster_invalidation_oracles();busy_raster_worker_oracle();axis_cache_oracles();classical_large_history_oracle();check(history_edit_probe()==0,"history capacity editor regression");frame_rate_oracles();
     std::puts("PASS compact2d: 48+48 axes, shared history, time direction, UInt8 scale, isolated Light/Dark rendering");return 0;
 }

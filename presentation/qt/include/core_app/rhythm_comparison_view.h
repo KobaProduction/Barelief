@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include <pipeline/numeric_delivery.h>
-#include <QDialog>
+#include <QWidget>
 #include <QElapsedTimer>
 #include <QString>
+#include <array>
 #include <map>
 #include <vector>
 #include <optional>
@@ -16,6 +17,7 @@ class QPlainTextEdit;
 class QLabel;
 class QCheckBox;
 class QVBoxLayout;
+class QTimer;
 class GuiPresenter;
 
 namespace core_app {
@@ -59,7 +61,7 @@ public:
     Event observe(const pipeline::SessionFrameStamp&);
     void clear() noexcept;
 private:
-    std::optional<pipeline::SessionFrameStamp> latest_,discontinuity_;
+    std::optional<std::array<std::uint64_t,3>> source_;
 };
 // Coalesced preview may miss a pair; unmatched updates never replace a valid window.
 class RhythmComparisonSnapshotPairing {
@@ -80,7 +82,7 @@ private:
 };
 class RhythmComparisonPlot;
 // Presentation owns bounded preview values, never processing frames or DSP state.
-class RhythmComparisonView final : public QDialog {
+class RhythmComparisonView final : public QWidget {
 public:
     RhythmComparisonView(RhythmComparisonCatalog,GuiPresenter&,QWidget* parent=nullptr);
     void accept_frame(const pipeline::DeliveredNumericFrame&);
@@ -103,8 +105,12 @@ private:
     QLabel* configuration_=nullptr;
     RhythmComparisonPlot* plot_=nullptr;
     QCheckBox* overlays_=nullptr;
+    QTimer* refresh_timer_=nullptr;
     QElapsedTimer clock_;
     std::vector<std::vector<RhythmComparisonValue>> values_;
+    std::vector<std::vector<bool>> dirty_outputs_;
+    std::vector<bool> dirty_methods_;
+    bool details_dirty_=false;
     std::vector<bool> method_receipts_;
     RhythmComparisonSnapshotPairing snapshots_;
     std::set<pipeline::EndpointIdentity> primary_fields_,primary_demand_;
@@ -119,6 +125,7 @@ private:
     void create_table(QVBoxLayout*);
     void create_details(QVBoxLayout*);
     void create_rows();
+    void configure_refresh_timer();
     void prepare_primary_demand();
     void add_output_demand(std::set<pipeline::EndpointIdentity>&,const RhythmComparisonOutput&) const;
     void reset_output_value(Location);
@@ -132,7 +139,7 @@ private:
     void subscribe(bool);
     std::vector<pipeline::EndpointIdentity> observation_endpoints() const;
     void refresh_method(std::size_t);
-    void refresh_method_output(Location,QString& status);
+    void summarize_method_output(Location,std::array<QString,4>& cells,QString& status) const;
     void accept_output(Location,const pipeline::DeliveredNumericFrame&);
     void commit_output(Location,RhythmComparisonValue);
     void commit_snapshot(Location);
@@ -141,6 +148,12 @@ private:
     bool observe_source(const pipeline::DeliveredNumericFrame&);
     bool source_endpoint(const pipeline::EndpointIdentity&) const;
     void show_output_details(Location,QString&);
+    void mark_details_dirty(Location);
+    void queue_output_refresh(Location);
+    void schedule_refresh();
+    void flush_updates();
+    void refresh_dirty_method(std::size_t);
+    void discard_pending_refresh();
     void refresh_output(Location);
     void show_details();
     void refresh_age();

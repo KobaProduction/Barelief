@@ -9,12 +9,15 @@
 #include <barelief/surface_settings.h>
 #include <barelief/quick/quick_ui.h>
 #include <barelief/quick/scene_host.h>
+#include <core/telemetry.h>
 #include <QQmlContext>
 #include <barelief/ui_text.h>
 #include <QStackedWidget>
 #include <QSplitter>
 #include <QVBoxLayout>
 #include <QTimer>
+#include <QScopedValueRollback>
+#include <QWindowStateChangeEvent>
 #include <QSignalBlocker>
 #include <QMap>
 #include <cmath>
@@ -107,8 +110,10 @@ void initialize_settings_scene(ui::quick::SceneHost& settings,QObject* model) {
     settings.setSource(QUrl("qrc:/common/GraphPanel.qml"));
 }
 }
-GraphPanel::GraphPanel(const QString& id,AbstractChartView* chart,QJsonObject prefs,QWidget* parent,SpectrogramGraph* surface,PlotCapabilities capabilities)
-    :QWidget(parent),_chart(chart),_surface(surface),_id(id),_preferences(std::move(prefs)) {
+GraphPanel::GraphPanel(const QString& id,AbstractChartView* chart,QJsonObject prefs,QWidget* parent,SpectrogramGraph* surface,
+                       PlotCapabilities capabilities,std::function<bool()> settled_surface_exposure)
+    :QWidget(parent),_chart(chart),_surface(surface),_id(id),_preferences(std::move(prefs)),
+     _settled_surface_exposure(std::move(settled_surface_exposure)) {
     _allowed_modes=std::move(capabilities.modes);_audio_scales=capabilities.audio_scales;
     if(_allowed_modes.isEmpty())_allowed_modes={"line"};
     setObjectName(id+"GraphPanel");
@@ -116,18 +121,81 @@ GraphPanel::GraphPanel(const QString& id,AbstractChartView* chart,QJsonObject pr
     _default_display_mode=_allowed_modes.contains(_chart->plot_style())?_chart->plot_style():_allowed_modes.front();
     restore_presentation(_preferences);
     _default_display_mode=_display_mode;
-    initialize_settings_scene(*_settings,this);
     start_information_timer();set_render_visible(true);
+}
+void GraphPanel::showEvent(QShowEvent* event) {
+    QWidget::showEvent(event);
+    _panel_shown=true;
+    watch_scene_window();
+    schedule_visible_settings();
+    schedule_visible_surface();
+}
+void GraphPanel::hideEvent(QHideEvent* event) {
+    _panel_shown=false;
+    QWidget::hideEvent(event);
+}
+bool GraphPanel::can_load_visible_scenes() const {
+    return _render_visible && _panel_shown && isVisible() && !window()->isMinimized();
+}
+bool GraphPanel::can_load_settings() const {
+    return !_settings && can_load_visible_scenes();
+}
+void GraphPanel::watch_scene_window() {
+    if(_settings && !_surface_needs_scene)return;
+    auto* top=window();
+    if(_scene_window==top)return;
+    if(_scene_window)_scene_window->removeEventFilter(this);
+    _scene_window=top;
+    top->installEventFilter(this);
+}
+void GraphPanel::release_scene_window_if_ready() {
+    if(!_settings || _surface_needs_scene || !_scene_window)return;
+    _scene_window->removeEventFilter(this);
+    _scene_window.clear();
+}
+bool GraphPanel::eventFilter(QObject* watched,QEvent* event) {
+    if(watched==_scene_window && event->type()==QEvent::WindowStateChange){
+        const auto* change=static_cast<QWindowStateChangeEvent*>(event);
+        const bool minimized=_scene_window->isMinimized();
+        if(minimized!=change->oldState().testFlag(Qt::WindowMinimized)){
+            _panel_shown=isVisible() && !minimized;
+            schedule_visible_settings();
+            schedule_visible_surface();
+        }
+    }
+    return QWidget::eventFilter(watched,event);
+}
+void GraphPanel::schedule_visible_settings() {
+    if(_settings_load_pending || !can_load_settings())return;
+    // Restoring dock groups briefly shows each tab. Wait for the selection to settle.
+    _settings_load_pending=true;
+    QTimer::singleShot(0,this,&GraphPanel::load_visible_settings);
+}
+void GraphPanel::load_visible_settings() {
+    _settings_load_pending=false;
+    if(!can_load_settings())return;
+    BARELIEF_PROFILE_FUNCTION();
+    const auto divider=_splitter->saveState();
+    using Policy=presentation::RenderPreparationPolicy;
+    _settings=new ui::quick::SceneHost(Policy::sidebar_host.value_or(Policy::plot_host),_settings_layout->parentWidget());
+    release_scene_window_if_ready();
+    if(auto* texture=_settings->findChild<QQuickWidget*>())texture->setObjectName("numericGraphSettings");
+    _settings_layout->addWidget(_settings);
+    initialize_settings_scene(*_settings,this);
+    _splitter->restoreState(divider);
 }
 void GraphPanel::build_layout(){
     auto* outer=new QVBoxLayout(this);outer->setContentsMargins(0,0,0,0);
     _splitter=new QSplitter(this);_splitter->setChildrenCollapsible(false);outer->addWidget(_splitter);
     build_renderers();
-    ui::quick::configure();
-    _settings=new ui::quick::SceneHost(presentation::RenderPreparationPolicy::plot_host,_splitter);
-    _settings->setObjectName("numericGraphSettings");_settings->setMinimumWidth(160);
-    // Retain the existing texture scene identity for widget-based UI probes.
-    if(auto* texture=_settings->findChild<QQuickWidget*>())texture->setObjectName(_settings->objectName());
+    // Reserve the splitter space before the settings scene exists, so the
+    // saved divider does not move when a graph tab is selected for the first time.
+    auto* settings_pane=new QWidget(_splitter);
+    settings_pane->setObjectName("numericGraphSettings");
+    settings_pane->setMinimumWidth(160);
+    settings_pane->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    _settings_layout=new QVBoxLayout(settings_pane);
+    _settings_layout->setContentsMargins(0,0,0,0);
     _splitter->setStretchFactor(0,1);_splitter->setStretchFactor(1,0);
 }
 void GraphPanel::build_renderers(){
@@ -417,8 +485,27 @@ void GraphPanel::prepare_surface_renderer(){
     _surface->set_controls_embedded(true);
     connect(_surface,&SpectrogramGraph::axis_metadata_changed,this,&GraphPanel::refresh_axis_display_controls);
     if(_preferences.contains("surface_options"))_surface->set_surface_settings(SurfaceSettings::normalized(_preferences.value("surface_options").toObject()));
-    _surface->set_render_fps(_render_fps);_surface->initialize({160,120},{4096,4096});
+    _surface->set_render_fps(_render_fps);
+    _surface_needs_scene=_settled_surface_exposure &&
+        presentation::RenderPreparationPolicy::plot_host==presentation::PlotHost::NativeWindow;
+    if(!_surface_needs_scene)_surface->initialize({160,120},{4096,4096});
     auto options=_surface->surface_settings();options["axis_precision"]=_axis_precision;_surface->set_surface_settings(options);apply_preferences();
+}
+void GraphPanel::schedule_visible_surface(){
+    if(!_surface_needs_scene || !active_spectrogram())return;
+    watch_scene_window();
+    if(_surface_load_pending || !can_load_visible_scenes())return;
+    _surface_load_pending=true;
+    QTimer::singleShot(0,this,&GraphPanel::load_visible_surface);
+}
+void GraphPanel::load_visible_surface(){
+    _surface_load_pending=false;
+    if(!_surface_needs_scene || !can_load_visible_scenes() || !active_spectrogram() ||
+       !_surface->isVisible() || !_settled_surface_exposure())return;
+    _surface_needs_scene=false;
+    release_scene_window_if_ready();
+    const QScopedValueRollback restoring(_restoring,true);
+    _surface->initialize({160,120},{4096,4096});
 }
 void GraphPanel::bind_surface_events(){
     connect(_surface,&SpectrogramGraph::surface_settings_changed,this,[this](const QJsonObject& options){
@@ -477,9 +564,22 @@ void GraphPanel::set_auxiliary_render_visibility(bool visible){
     if(_metrics)_metrics->set_render_visible(visible && (_display_mode=="metrics" || _display_mode=="signedbar"));
 }
 void GraphPanel::set_render_visible(bool visible){
-    _render_visible=visible;_chart->set_render_visible(visible && active_chart());if(_image)_image->set_render_visible(visible && image_view());if(_pie)_pie->set_render_visible(visible && pie_view());
+    _render_visible=visible;
+    _chart->set_render_visible(visible && active_chart());
+    if(_image)_image->set_render_visible(visible && image_view());
+    if(_pie)_pie->set_render_visible(visible && pie_view());
     set_auxiliary_render_visibility(visible);
-    if(_surface)_surface->set_render_visible(visible && active_spectrogram());if(_information_timer){if(visible)_information_timer->start();else _information_timer->stop();}
+    if(_surface)_surface->set_render_visible(visible && active_spectrogram());
+    update_controls_for_render_visibility(visible);
+    schedule_visible_surface();
+}
+void GraphPanel::update_controls_for_render_visibility(bool visible){
+    if(_information_timer){
+        if(visible)_information_timer->start();
+        else _information_timer->stop();
+    }
+    if(_settings)_settings->setSceneEnabled(visible);
+    else if(visible)schedule_visible_settings();
 }
 void GraphPanel::set_render_fps(int fps){_render_fps=std::clamp(fps,1,1000);_chart->set_render_fps(_render_fps);if(_piano)_piano->set_render_fps(_render_fps);if(_surface)_surface->set_render_fps(_render_fps);emit state_changed();}
 void GraphPanel::set_axis_precision(int precision){_axis_precision=std::clamp(precision,0,8);_chart->set_axis_precision(_axis_precision);if(_image)_image->set_axis_precision(_axis_precision);if(_surface){auto options=_surface->surface_settings();options["axis_precision"]=_axis_precision;const QSignalBlocker block(_surface);_surface->set_surface_settings(options);}emit state_changed();}

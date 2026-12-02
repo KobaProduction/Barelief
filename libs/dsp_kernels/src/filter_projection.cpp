@@ -37,6 +37,15 @@ void accumulate_filter_product(float product,float& sum,float& error,bool compen
         error=(next-sum)-term;sum=next;
     }else sum+=product;
 }
+void finish_zero_padding(std::size_t count,float& sum,float& error) noexcept {
+    // A zero term can still consume the compensation. Once both values are
+    // unchanged (or the error is zero), further zero terms have no effect.
+    while(count-- && error!=0){
+        const float before=sum,previous_error=error;
+        accumulate_filter_product(0.f,sum,error,true);
+        if(sum==before && error==previous_error)break;
+    }
+}
 bool sequential_fma_projection(std::span<const float> input,std::span<const float> weights,float& output,bool square_input) noexcept {
     float sum=0;
     for(std::size_t i=0;i<input.size();++i){
@@ -58,6 +67,25 @@ bool project_filter_weights(std::span<const float> input,std::span<const float> 
         const float product=value*weights[i];
         accumulate_filter_product(product,sum,error,options.compensated);
     }
+    if(!std::isfinite(sum))return false;
+    output=sum;return true;
+}
+FilterBandSupport nonzero_filter_support(std::span<const float> row) noexcept {
+    std::size_t first=0,last=row.size();
+    while(first<last && row[first]==0)++first;
+    while(last>first && row[last-1]==0)--last;
+    return {first,last-first};
+}
+bool project_zero_padded_filter(std::span<const float> input,std::span<const float> weights,
+                                FilterBandSupport support,float& output) noexcept {
+    if(input.size()!=weights.size() || support.first>weights.size() ||
+       support.count>weights.size()-support.first)return false;
+    float sum=0,error=0;
+    const auto end=support.first+support.count;
+    for(auto bin=support.first;bin<end;++bin)
+        accumulate_filter_product(input[bin]*weights[bin],sum,error,true);
+    if(!std::isfinite(sum))return false;
+    finish_zero_padding(weights.size()-end,sum,error);
     if(!std::isfinite(sum))return false;
     output=sum;return true;
 }

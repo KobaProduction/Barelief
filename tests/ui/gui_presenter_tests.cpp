@@ -16,7 +16,7 @@ static void require(bool b,const char* m){if(!b)throw std::runtime_error(m);}
 struct Port final:EnginePort {
  EngineSnapshot state;std::vector<EngineCommand> commands;std::vector<EndpointIdentity> endpoints;
  std::function<void(EngineSnapshot)> snapshots;std::function<void(EngineReply)> replies;
- quint64 next=0;int connections=0;
+ quint64 next=0;int connections=0,subscription_requests=0;
  quint64 submit(EngineCommand c)override{commands.push_back(std::move(c));return ++next;}
  void set_snapshot_handler(std::function<void(EngineSnapshot)> f)override{snapshots=std::move(f);}
  void set_reply_handler(std::function<void(EngineReply)> f)override{replies=std::move(f);}
@@ -24,7 +24,7 @@ struct Port final:EnginePort {
  bool configure_network(QJsonObject,QString*)override{return true;}
  QString network_warning()const override{return {};}
  void connect_remote()override{++connections;}void disconnect_remote()override{}
- bool subscribe_numeric_frames(std::vector<EndpointIdentity> e,QString*)override{endpoints=std::move(e);return true;}
+ bool subscribe_numeric_frames(std::vector<EndpointIdentity> e,QString*)override{++subscription_requests;endpoints=std::move(e);return true;}
  PortDeliveryMode port_delivery_mode()const noexcept override{return PortDeliveryMode::CanonicalNumericPortsV2;}
  void reply(quint64 id,bool accepted=true){if(accepted&&commands[id-1].kind==EngineCommand::ApplyGraph){state.processing=commands[id-1].processing.definition;++state.graph_revision;if(snapshots)snapshots(state);}if(replies)replies({id,accepted,accepted?QString{}:QStringLiteral("Rejected fixture"),state});}
 };
@@ -78,6 +78,35 @@ static void verify_apply_coalescing(GuiPresenter& presenter,Port* local,QJsonObj
  local->reply(3,false);require(!presenter.graph_request_pending()&&finished==3&&rejected==2&&presenter.applied_numeric_graph(),"rejection lost accepted graph");require(local->commands.size()==3,"rejected Apply starts producer");
  presenter.apply_pipeline_graph({});local->reply(4);require(local->commands.size()==4&&local->commands.back().kind==EngineCommand::ApplyGraph,"Apply emitted a separate lifecycle command");
 }
+static void verify_subscription_reconciliation(GuiPresenter& presenter,Port& local) {
+ const EndpointIdentity pcm{"main",9,pipeline::PortDirection::Input,0};
+ const EndpointIdentity history{"main",7,pipeline::PortDirection::Output,0};
+ QObject workspace;
+ bool visible=true,restoring=true;
+ QObject::connect(&presenter,&GuiPresenter::workspace_subscription_requested,&workspace,[&](bool& ready){
+     if(restoring){ready=false;return;}
+     presenter.set_numeric_endpoints(visible?std::vector{pcm}:std::vector<EndpointIdentity>{});
+ });
+ presenter.set_editor_numeric_endpoints({pcm,history});
+ presenter.schedule_subscription_update();
+ QCoreApplication::processEvents();
+ require(local.subscription_requests==0,"intermediate subscription escaped the GUI event turn");
+ restoring=false;
+ presenter.schedule_subscription_update();
+ QCoreApplication::processEvents();
+ require(local.subscription_requests==1 && local.endpoints==std::vector{history,pcm},"settled subscription union was not published once");
+ visible=false;
+ presenter.set_editor_numeric_endpoints({history,pcm});
+ QCoreApplication::processEvents();
+ require(local.subscription_requests==1,"unchanged union published again when workspace hid");
+ ++local.state.epoch;
+ local.snapshots(local.state);
+ QCoreApplication::processEvents();
+ require(local.subscription_requests==2 && local.endpoints==std::vector{history,pcm},"new service epoch did not refresh the same endpoint set");
+ presenter.set_editor_numeric_endpoints({});
+ QCoreApplication::processEvents();
+ require(local.subscription_requests==3 && local.endpoints.empty(),"hidden subscriptions retained");
+}
 static void verify_device_switching(GuiState& state,const std::shared_ptr<NumericEditorGraphModel>& model,
  GuiPresenter& presenter,const std::shared_ptr<Provider>& provider,Port* local,int& clears) {
  state.file_configs.scene_graph=model->save();state.file_configs.ui.pipeline_presets=QJsonArray{QJsonObject{{"id","local-preset"}}};state.file_configs.raw_document["devices"]=QJsonObject{{"local",QJsonObject{{"unknown",42}}}};
@@ -109,8 +138,7 @@ int main(int argc,char**argv){QApplication app(argc,argv);try{
  presenter.set_graph_adapter_provider([&]{return QJsonObject{{"graph_id","main"},{"nodes",QJsonArray{QJsonObject{{"id",1},{"adapter",adapter}}}}};});
  int finished=0,rejected=0,clears=0;QObject::connect(&presenter,&GuiPresenter::graph_apply_finished,&app,[&](quint64,bool ok,QString){++finished;rejected+=!ok;});QObject::connect(&presenter,&GuiPresenter::views_cleared,&app,[&]{++clears;});
  verify_apply_coalescing(presenter,local,adapter,finished,rejected);
- const EndpointIdentity pcm{"main",9,pipeline::PortDirection::Input,0},history{"main",7,pipeline::PortDirection::Output,0};
- presenter.set_numeric_endpoints({pcm});presenter.set_editor_numeric_endpoints({pcm,history});require(local->endpoints.size()==2,"subscription union");presenter.set_numeric_endpoints({});require(local->endpoints.size()==2,"view hide removes editor subscription");presenter.set_editor_numeric_endpoints({});require(local->endpoints.empty(),"hidden subscriptions retained");
+ verify_subscription_reconciliation(presenter,*local);
  verify_device_switching(state,model,presenter,provider,local,clears);
  verify_rejected_edge_projection(false);verify_rejected_edge_projection(true);
  gui_cli_cases();

@@ -1,5 +1,8 @@
 #pragma once
 #include "numeric_engine_delivery.h"
+#if BARELIEF_DEV_TELEMETRY
+#include "numeric_capture_pressure_trace.h"
+#endif
 #include <dataflow_runtime/pcm_packet_queue.h>
 #include <atomic>
 #include <optional>
@@ -37,6 +40,9 @@ struct SourceIngress {
         std::uint64_t producer_epoch=0;
         bool gap=true;
         std::optional<frames::Stamp> retry_stamp; // Owned block pinned in bytes until admission.
+#if BARELIEF_DEV_TELEMETRY
+        std::optional<std::size_t> pressure_episode;
+#endif
         bool admission_failed=false;
         std::uint64_t next_sample=0,last_frame_ns=0,clock_origin_ns=0,clock_base_sample=0;
         bool synthetic=false;
@@ -85,6 +91,20 @@ struct SourceIngress {
     std::uint64_t capture_fence=1;
     QTimer clock_timer;
     std::function<void()> snapshot_changed;
+#if BARELIEF_DEV_TELEMETRY
+    std::unique_ptr<NumericCapturePressureTrace> capture_pressure;
+    NumericCapturePressureTrace::Witness capture_witness(const CaptureInput&) const noexcept;
+    void trace_capture_submission(CaptureInput&,const frames::Stamp&,const frames::Submission&,
+                                  NumericCapturePressureTrace::SubmitTime) noexcept;
+    void trace_capture_result(CaptureInput&,const frames::Stamp&,const frames::Submission&,std::uint64_t started) noexcept;
+    NumericCapturePressureTrace::OriginKey capture_origin_key(const CaptureInput&,std::uint64_t producer,
+                                                              std::uint64_t generation) const noexcept;
+    Status push_capture_packet(CaptureInput&,std::span<const float>,const frames::Stamp&) noexcept;
+    void trace_capture_overflow(const CaptureInput&,const NumericCapturePressureTrace::OriginKey&,
+        const frames::Stamp&,const NumericCapturePressureTrace::QueueStats&,unsigned) noexcept;
+    void trace_capture_visit(const CaptureInput&) noexcept;
+    void abandon_capture_pressure(CaptureInput&) noexcept;
+#endif
     SourceIngress(ExecutionBoundary&,DeliveryHub&,AudioSourceFactory);
     struct Staged {
         std::vector<CaptureInput> inputs_candidate;
@@ -138,9 +158,12 @@ struct SourceIngress {
     void capture(domain::NodeId node,std::uint64_t fence,const AudioFrame& frame);
     void process_admitted_capture(domain::NodeId,std::uint64_t,const AudioFrame&,bool finite);
     void post_capture_drain() noexcept;
+    void run_capture_drain(std::uint64_t posted,std::uint64_t entered);
+    void service_capture_drain(std::uint64_t posted,std::uint64_t entered);
     void resume_capture_after_ready() noexcept;
     void drain_capture_turn();
     bool capture_pending() const noexcept;
+    bool capture_retry_ready(const CaptureInput&) const noexcept;
     bool capture_admitted(domain::NodeId node,std::uint64_t fence) const;
     void drop_capture(domain::NodeId node,std::size_t packet_samples);
     std::uint64_t resumed_capture_epoch(domain::NodeId node,const AudioFrame& frame);
@@ -162,6 +185,7 @@ struct SourceIngress {
     static void abandon_unstaged_capture(CaptureInput&);
     static void reject_capture_packet(CaptureInput&,std::size_t samples);
     void drain_capture_packets(CaptureInput& input);
+    frames::Stamp current_delivery(frames::Stamp) const noexcept;
     void gather_capture_samples(CaptureInput&,std::size_t minimum);
     bool append_queued_capture(CaptureInput&);
     void note_external(domain::NodeId node,const frames::View& frame,Status status,domain::PortId port=0);

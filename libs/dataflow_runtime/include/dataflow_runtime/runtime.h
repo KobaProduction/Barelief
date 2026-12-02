@@ -14,6 +14,42 @@ namespace dataflow_runtime {
 using signal_contracts::Status;
 using graph_core::frames::IngressDelivery;
 enum class NumericAdmission {Accepted,NotAccepted,Rejected};
+enum class SourceRetryState : std::uint8_t {
+    Ready,Inactive,InvalidSource,Servicing,HistoryFence,ResumeBarrier,TerminalCredit,TaskCredit
+};
+enum class SourceResultPhase {Free,Pending,Computing,Finished,Routing,Retained};
+enum class SourceResultLinkKind : std::uint8_t {RoutePending,RouteCausalWait,RouteResultWait,TaskReader,ProjectionReader};
+// Owner-side diagnostics. Slots and wait keys use prepared-plan numbering.
+// The event identifies this occupancy of a physical record within the plan.
+struct SourceResultRecord {
+    std::size_t slot=0,readers=0,ring_readers=0,wait_key=std::size_t(-1);
+    std::uint64_t event=0,invocation=0,epoch=0,revision=0,producer_epoch=0,generation=0,sequence=0,sample_count=0;
+    std::int64_t sample_begin=0,timestamp_ticks=0;
+    domain::NodeId wait_node=-1;
+    domain::PortId ingress_port=0;
+    SourceResultPhase phase=SourceResultPhase::Free;
+    TaskWorkState work=TaskWorkState::None;
+    bool published=false,has_sample_interval=false,discontinuity=false;
+    bool operator==(const SourceResultRecord&) const noexcept=default;
+};
+struct SourceResultLink {
+    std::size_t owner_slot=0,slot=0,lane=0,wait_key=std::size_t(-1),workspace_wait_key=std::size_t(-1);
+    std::uint64_t invocation=0;
+    domain::NodeId node=-1,wait_node=-1;
+    std::optional<domain::PortId> port;
+    SourceResultLinkKind kind=SourceResultLinkKind::RoutePending;
+    SourceResultPhase phase=SourceResultPhase::Free;
+    TaskWorkState work=TaskWorkState::None;
+    bool ring_reader=false;
+    bool operator==(const SourceResultLink&) const noexcept=default;
+};
+struct SourceResultWitness {
+    std::array<SourceResultRecord,8> records{};
+    std::array<SourceResultLink,24> links{};
+    std::size_t occupied=0,links_used=0;
+    bool links_truncated=false;
+    bool operator==(const SourceResultWitness&) const noexcept=default;
+};
 struct NumericSubmission {
     NumericAdmission admission=NumericAdmission::Rejected;
     std::uint64_t ticket=0;
@@ -114,6 +150,9 @@ struct NumericRuntimeProfile {
     // Immutable continuation/result records per node. This is separate from
     // the two writable workspaces of an independent invocation binding.
     std::size_t result_slots_per_node=2;
+    // Completion receipts for each Source, retained until all descendants
+    // finish. An unset limit follows result_slots_per_node.
+    std::optional<std::size_t> source_terminal_slots={};
 };
 struct NumericPortFrameView {
     std::string_view graph_id;
@@ -137,6 +176,7 @@ struct NumericHistoryRowView {
     signal_contracts::NumericContract history_contract;
     signal_contracts::NumericGatherOutput compact;
     std::uint64_t filled_count=0,capacity=0,accepted_row_ordinal=0;
+    graph_core::frames::HistoryStorageRevision storage{};
 };
 using NumericPortFrameCallback=void (*)(void*,const NumericPortFrameView&);
 using NumericHistoryCallback=void (*)(void*,const NumericHistoryRowView&);
@@ -278,8 +318,9 @@ private:
     Status process_numeric_impl(domain::NodeId,const signal_contracts::DataFrameView&,RuntimeContext&,DeliveryStamp,
         NumericRuntimeCallbacks,const signal_contracts::OwnedDataFrame*,std::optional<std::uint64_t>,std::shared_ptr<const void>,std::optional<std::uint64_t>,
         domain::PortId=0,bool=true,IngressDelivery=IngressDelivery::Retryable) const noexcept;
+    enum class HistoryRead {Ordered,LatestCommitted,Pinned};
     Status history_impl(domain::NodeId,domain::PortId,const RuntimeContext&,signal_contracts::DataFrameView&,
-        std::uint64_t*,std::uint64_t*,bool) const noexcept;
+        std::uint64_t*,std::uint64_t*,HistoryRead,graph_core::frames::HistoryStorageRevision* =nullptr) const noexcept;
     Status process_numeric_source(std::size_t,signal_contracts::DataFrameView&,RuntimeContext&,DeliveryStamp,
         NumericRuntimeCallbacks,const signal_contracts::OwnedDataFrame*,std::optional<std::uint64_t>,
         std::shared_ptr<const void>&,std::optional<std::uint64_t>,domain::PortId,bool,IngressDelivery) const noexcept;
@@ -352,6 +393,12 @@ public:
     // This path never mutates the live scheduler's read fence or diagnostics.
     graph_core::frames::Status pinned_history_frame(const PreparationBase&,domain::NodeId,domain::PortId,
         graph_core::frames::View&,std::uint64_t* filled=nullptr,std::uint64_t* ordinal=nullptr) const noexcept;
+    // After a successful asynchronous history_frame, extend that read's strand
+    // pins across an owning copy. Unrelated processing can continue. The owner
+    // must acknowledge under serialization before mutation requiring quiescence
+    // or destruction. The returned charge excludes the currently active graph.
+    std::optional<std::size_t> detach_history_read() noexcept;
+    void release_detached_history_read() noexcept;
     Status prepare_numeric_detached(const domain::NumericProcessingGraph&,const graph_core::NumericRuntimeLimits&,
         const PreparationBase&,graph_core::PreparedExecution&) const;
     Status prepare_resolved_detached(const graph_core::ProcessingPreparationDefinition&,const graph_core::NumericRuntimeLimits&,
@@ -381,6 +428,18 @@ public:
     graph_core::frames::Status defer_projection(const graph_core::frames::ProjectionRequest&) noexcept override;
     graph_core::frames::Submission submit_frame(domain::NodeId,domain::PortId,const graph_core::frames::View&,
         graph_core::frames::Delivery,graph_core::frames::Callbacks={},IngressDelivery=IngressDelivery::Retryable) noexcept override;
+    // Query a previously blocked source head under the same serialization as
+    // submit_frame. Does not reserve a slot or validate its payload.
+    bool source_retry_ready(domain::NodeId,domain::PortId,const graph_core::frames::Stamp&) const noexcept;
+    // Same observation, with the first failed readiness check when blocked.
+    SourceRetryState source_retry_state(domain::NodeId,domain::PortId,const graph_core::frames::Stamp&) const noexcept;
+    // Sample on the serialized owner only for a TaskCredit veto. Value-only;
+    // worker phases are individual observations, not a simultaneous snapshot.
+    SourceRetryState source_retry_state(domain::NodeId,domain::PortId,const graph_core::frames::Stamp&,
+                                        SourceResultWitness*) const noexcept;
+    // Observe a prepared node under the same owner serialization as submit_frame,
+    // outside service. Missing graph or node returns no witness.
+    std::optional<SourceResultWitness> result_witness(domain::NodeId) const noexcept;
     graph_core::frames::Status process_owned_frame(domain::NodeId,const graph_core::frames::OwnedFrame&,
         graph_core::frames::Delivery,graph_core::frames::Callbacks={},std::optional<std::uint64_t> history_ordinal={},
         std::shared_ptr<const void> retention_owner={},std::optional<std::uint64_t> history_filled={}) noexcept override;
@@ -396,6 +455,15 @@ public:
     graph_core::frames::Status commit_frames(graph_core::frames::Delivery,graph_core::frames::Callbacks={}) noexcept override;
     graph_core::frames::Status history_frame(domain::NodeId,domain::PortId,graph_core::frames::View&,
         std::uint64_t* filled=nullptr,std::uint64_t* ordinal=nullptr) const noexcept override;
+    // Borrow the currently published History without waiting for accepted work
+    // to reach this endpoint. Busy owners or another active read may refuse;
+    // refusal installs no ingress fence. The regular read lease rules apply.
+    graph_core::frames::Status latest_history_frame(domain::NodeId,domain::PortId,graph_core::frames::View&,
+        std::uint64_t* filled=nullptr,std::uint64_t* ordinal=nullptr) const noexcept;
+    graph_core::frames::Status history_frame(domain::NodeId,domain::PortId,graph_core::frames::View&,
+        graph_core::frames::HistoryReadProgress&) const noexcept;
+    graph_core::frames::Status latest_history_frame(domain::NodeId,domain::PortId,graph_core::frames::View&,
+        graph_core::frames::HistoryReadProgress&) const noexcept;
     Status advance_unavailable_source(domain::NodeId,const signal_contracts::FrameStamp&,DeliveryStamp,NumericRuntimeCallbacks={},domain::PortId=0) noexcept;
     std::optional<NodeStats> node_stats(domain::NodeId) const noexcept;
     std::optional<MixerInputStats> mixer_input_stats(domain::NodeId,domain::PortId) const noexcept;
@@ -408,6 +476,8 @@ public:
     const RuntimeContext* context() const noexcept {return context_.get();}
     RuntimeContext* context() noexcept {return context_.get();}
 private:
+    graph_core::frames::Status read_history_frame(domain::NodeId,domain::PortId,graph_core::frames::View&,
+        std::uint64_t*,std::uint64_t*,PreparedGraph::HistoryRead,graph_core::frames::HistoryStorageRevision* =nullptr) const noexcept;
     bool retained_streams_fit(const PreparedGraph&,const RuntimeContext&) const noexcept;
     bool retained_streams_fit(const PreparedGraph&,const RuntimeContext&,const PreparedGraph&,const RuntimeContext&) const noexcept;
     void record_prepared(const std::shared_ptr<const PreparedGraph>&,const PreparationBase&,const graph_core::RuntimeContext*) noexcept;
@@ -431,6 +501,7 @@ private:
     bool reserve_context(const std::shared_ptr<const RuntimeContext>&,graph_core::MemoryRequirements) const noexcept;
     Status retain_prepared_context(const std::shared_ptr<RuntimeContext>&,graph_core::MemoryRequirements) noexcept;
     Status clone_preparation_snapshot(PreparationBase&) const;
+    PreparationBase capture_preparation_base() const noexcept;
     std::size_t retired_bytes() const noexcept;
     bool admit_cutover(const PreparedGraph&) const noexcept;
     bool admit_refresh(const PreparedGraph&) const noexcept;

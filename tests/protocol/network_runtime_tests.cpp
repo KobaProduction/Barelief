@@ -228,7 +228,9 @@ int main(int argc,char** argv){QCoreApplication app(argc,argv);try{
     input["adapter"]=QJsonObject{{"host","127.0.0.1"}};nodes[0]=input;metadata["nodes"]=nodes;
     require(routing.validate_graph_routes(metadata,&error)&&routing.configure_graph_routes(metadata,&error),"partial draft metadata rejected");
     require(wait([&]{return arrives(23);}),"graph metadata overrode explicit routes");
-    require(routing.configure({}),"clear explicit configuration");routing.refresh();
+    require(routing.configure({}),"clear explicit configuration");
+    require(!routing.refresh(&error) && !error.isEmpty() && routing.warning()==error,
+        "route refresh must report the accepted graph's unavailable binding");
     require(routing.diagnostics().value("peer_count").toInt()==0,"incomplete route kept prior direct peer");
     require(wait([&]{return !observation.available();}),"removed/replaced route retained stale ingress");
     require(!routing.diagnostics().value("error").toString().isEmpty(),"missing binding diagnostic");

@@ -1,10 +1,12 @@
 #include <dsp_kernels/array_transform.h>
 #include <dsp_kernels/sequence_statistics.h>
+#include <signal_contracts/native_float_rows.h>
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <numeric>
 #include <type_traits>
@@ -129,6 +131,15 @@ bool compatible(const NumericView& input,const MutableNumericView& output) noexc
         input.planes.size()==output.planes.size() && !input.planes.empty();
 }
 
+bool try_copy_packed_float32_vector(const NumericView& input,MutableNumericView& output) noexcept {
+    const auto source=packed_native_float32_vector_bytes(input);
+    if(source.empty())return false;
+    const auto destination=packed_native_float32_vector_bytes(output);
+    if(source.size()!=destination.size())return false;
+    std::memcpy(destination.data(),source.data(),source.size());
+    return true;
+}
+
 bool matching_float32_matrices(const NumericView& input,const MutableNumericView& output) noexcept {
     return compatible(input,output) && input.contract->dtype==DType::Float32 && input.planes.size()==1 &&
         input.contract->shape.rank==Rank::Matrix && output.contract->shape.rank==Rank::Matrix && input.actual==output.actual;
@@ -218,6 +229,8 @@ Status copy_numeric_array(const NumericView& input,MutableNumericView& output,bo
     auto expected=input.actual;
     if(transpose)std::swap(expected[0],expected[1]);
     if(output.actual!=expected)return Status::incompatible_contract;
+    if(!transpose && (try_copy_packed_float32_vector(input,output) ||
+                      try_copy_native_float_matrix(input,output)))return Status::ok;
     return copy_values(input,output,[transpose](const NumericView& source,ElementIndex index,std::uint64_t& bits){
         if(transpose)std::swap(index.row,index.column);
         return load_bits(source,index,source.contract->dtype,bits);

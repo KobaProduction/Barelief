@@ -2,6 +2,7 @@
 #include "operation_io.h"
 #include "parameter_values.h"
 #include <dsp_kernels/kernel_support.h>
+#include <signal_contracts/native_float_rows.h>
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -88,15 +89,25 @@ bool output_shape(const dataflow_runtime::NumericOperationNodeView& node,domain:
 }
 namespace {
 
-Status validate_proof_values(const dataflow_runtime::NumericOperationInput& input) noexcept {
+Status match_logical_vector_proof(const dataflow_runtime::NumericOperationInput& input,bool require_finite) noexcept {
     for(std::size_t i=0;i<input.contiguous_float32.size();++i){
         float logical=0;const auto status=load_element(input.value,{0,i,0},logical);
         if(status!=Status::ok)return status;
-        if(!std::isfinite(logical) || std::bit_cast<std::uint32_t>(logical)!=
+        if((require_finite && !std::isfinite(logical)) || std::bit_cast<std::uint32_t>(logical)!=
             std::bit_cast<std::uint32_t>(input.contiguous_float32[i]))return Status::invalid_argument;
     }
     return Status::ok;
 }
+}
+
+Status match_vector_proof(const dataflow_runtime::NumericOperationInput& input,bool require_finite) noexcept {
+    const auto values=input.contiguous_float32;
+    if(values.size()!=input.value.actual[0])return Status::incompatible_contract;
+    const auto match=match_native_float32_vector(input.value,values);
+    if(!match)return match_logical_vector_proof(input,require_finite);
+    if(!*match || (require_finite && !std::all_of(values.begin(),values.end(),[](float x){return std::isfinite(x); })))
+        return Status::invalid_argument;
+    return Status::ok;
 }
 
 Status validate_vector(const dataflow_runtime::NumericOperationInput& input,std::size_t maximum,
@@ -108,7 +119,7 @@ Status validate_vector(const dataflow_runtime::NumericOperationInput& input,std:
        input.value.actual[0]>maximum || input.contiguous_float32.size()!=input.value.actual[0] ||
        (!input.contiguous_float32.empty() && !input.contiguous_float32.data()))return Status::invalid_argument;
     const auto status=validate_view(input.value,limits);
-    return status==Status::ok?validate_proof_values(input):status;
+    return status==Status::ok?match_vector_proof(input,true):status;
 }
 Status validate_outputs(std::span<dataflow_runtime::NumericOperationOutput> outputs,const FrameLimits& limits) noexcept {
     for(const auto& output:outputs){
@@ -138,9 +149,18 @@ void invalidate_outputs(std::span<dataflow_runtime::NumericOperationOutput> outp
 dataflow_runtime::NumericOperationOrigin batch_stamp(const dataflow_runtime::NumericOperationOrigin& input) noexcept {
     return dataflow_runtime::numeric_operation_origin(input,dataflow_runtime::NumericOperationPublication::Batch);
 }
+Status store_float32_vector(MutableNumericBufferView& output,std::span<const float> values) noexcept {
+    if(output.contract && output.contract->shape.rank==Rank::Vector &&
+       try_write_native_float32_row(output,0,values))return Status::ok;
+    for(std::size_t i=0;i<values.size();++i){
+        const auto status=store_element(output,{0,i,0},values[i]);
+        if(status!=Status::ok)return status;
+    }
+    return Status::ok;
+}
 Status write_vector(dataflow_runtime::NumericOperationOutput& output,std::span<const float> values,const dataflow_runtime::NumericOperationOrigin& stamp) noexcept {
     output.value.actual={values.size(),1};
-    for(std::size_t i=0;i<values.size();++i){const auto status=store_element(output.value,{0,i,0},values[i]);if(status!=Status::ok)return status;}
+    const auto status=store_float32_vector(output.value,values);if(status!=Status::ok)return status;
     output.origin=stamp;output.status=Status::ok;return Status::ok;
 }
 Status write_scalar(dataflow_runtime::NumericOperationOutput& output,float value,const dataflow_runtime::NumericOperationOrigin& stamp) noexcept {

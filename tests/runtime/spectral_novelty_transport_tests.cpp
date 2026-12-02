@@ -520,6 +520,35 @@ std::uint64_t overlap_regression() {
     const auto fractional=madmom_unified::make(alternate).finish();
     return hash(value,rolling_lifecycle(stage_node(fractional,9),601./36000));
 }
+void rolling_phase_variants() {
+    const auto graph=madmom_unified::make().finish();
+    for(const auto method:{4u,6u,7u,8u,10u}){
+        auto node=stage_node(graph,method);
+        auto& parameters=std::get<TransformProcessingParameters>(node.parameters).values;
+        for(auto& parameter:parameters)
+            if(parameter.key=="lag")parameter.value=NumericLiteral{std::uint64_t{7}};
+        RollingFixture run(node);
+        run.publish(5,0,{});
+        run.publish(10,0,{5,5});
+        run.publish(24,0,{10,10});
+        run.publish(24,4,{20,20},true);
+        RollingInputs changed(node,24,8,1);
+        changed.phase.logical[3*changed.phase.columns+5]+=.5f;
+        run.publish(changed,{20,0});
+        run.publish(24,12,{20,20});
+    }
+}
+void wide_phase_mask_stays_on_full_snapshots() {
+    const auto graph=madmom_unified::make().finish();
+    auto node=stage_node(graph,4);
+    auto& parameters=std::get<TransformProcessingParameters>(node.parameters).values;
+    for(auto& parameter:parameters)
+        if(parameter.key=="temporal_maximum")parameter.value=NumericLiteral{std::uint64_t{3}};
+    RollingFixture run(node);
+    run.publish(12,0,{});
+    run.publish(24,0,{});
+    run.publish(24,4,{},true);
+}
 std::uint64_t regression() {
     const auto graph=madmom_unified::make().finish();auto result=seed;
     for(std::size_t method=0;method<12;++method){
@@ -571,4 +600,6 @@ int main(int argc,char** argv) {
         static_cast<unsigned long long>(regression()));
     std::printf("SpectralNovelty owned latch overlap: 600x2049, replay/failure/reset/clone/Apply; golden=%016llx\n",
         static_cast<unsigned long long>(overlap_regression()));
+    rolling_phase_variants();
+    wide_phase_mask_stays_on_full_snapshots();
 }

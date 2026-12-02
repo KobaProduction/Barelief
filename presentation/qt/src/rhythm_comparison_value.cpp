@@ -11,12 +11,6 @@ namespace {
 auto publication_key(const pipeline::SessionFrameStamp& stamp) {
     return std::tuple(stamp.epoch,stamp.producer_epoch,stamp.generation,stamp.graph_revision,stamp.sequence,stamp.source_sequence);
 }
-auto source_key(const pipeline::SessionFrameStamp& stamp) {
-    return std::tuple(stamp.epoch,stamp.producer_epoch,stamp.generation);
-}
-void own_stamp(std::optional<pipeline::SessionFrameStamp>& target,const pipeline::SessionFrameStamp& stamp) {
-    target=stamp;target->stream_id={};
-}
 QString delivery_status(const pipeline::DeliveredNumericFrame& frame) {
     using Status=pipeline::SessionStatus;
     if(frame.status==Status::unavailable || frame.status==Status::disconnected)return "Unavailable";
@@ -94,16 +88,15 @@ bool same_rhythm_publication(const pipeline::SessionFrameStamp& a,const pipeline
         a.graph_revision==b.graph_revision && a.sequence==b.sequence && a.source_sequence==b.source_sequence;
 }
 RhythmComparisonSourceFence::Event RhythmComparisonSourceFence::observe(const pipeline::SessionFrameStamp& stamp) {
-    if(latest_ && source_key(stamp)<source_key(*latest_))return Event::Stale;
-    const bool changed=latest_ && source_key(stamp)!=source_key(*latest_);
-    if(changed)clear();
-    if(stamp.discontinuity && latest_ && publication_key(stamp)<publication_key(*latest_))return Event::Stale;
-    const bool interrupted=stamp.discontinuity && (!discontinuity_ || !same_rhythm_publication(stamp,*discontinuity_));
-    if(!latest_ || publication_key(stamp)>=publication_key(*latest_))own_stamp(latest_,stamp);
-    if(interrupted)own_stamp(discontinuity_,stamp);
-    return changed || interrupted?Event::Reset:Event::Accept;
+    // Output sequences and preview gaps are local to a route. Only the shared
+    // source identity can invalidate results from other methods.
+    const std::array source{stamp.epoch,stamp.producer_epoch,stamp.generation};
+    if(source_ && source<*source_)return Event::Stale;
+    const bool changed=source_ && source!=*source_;
+    source_=source;
+    return changed?Event::Reset:Event::Accept;
 }
-void RhythmComparisonSourceFence::clear() noexcept {latest_.reset();discontinuity_.reset();}
+void RhythmComparisonSourceFence::clear() noexcept {source_.reset();}
 void RhythmComparisonSnapshotPairing::add(Location location,pipeline::EndpointIdentity anchor) {
     if(anchor.node<0)return;
     routes_[anchor].push_back(location);pending_.emplace(location,Pending{std::move(anchor),{},0});

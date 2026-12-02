@@ -34,7 +34,7 @@ struct GraphTaskHistory {
     Status assign_compact(const NumericHistoryRowView&,std::size_t) noexcept;
 };
 struct GraphTask {
-    enum class Phase {Free,Pending,Computing,Finished,Routing,Retained};
+    using Phase=SourceResultPhase;
     std::size_t slot=0,node=0,source=0,parent=absent,lane=0,readers=0;
     std::size_t root=absent,edge_begin=0,accounted_outputs=0;
     std::size_t pending_inputs=0;
@@ -152,6 +152,8 @@ public:
     Status accept(std::size_t,PortId,const DataFrameView&,DeliveryStamp,const OwnedDataFrame* =nullptr,
                   std::optional<std::uint64_t> ={},std::shared_ptr<const void> ={},std::optional<std::uint64_t> ={},
                   IngressDelivery=IngressDelivery::Retryable) noexcept;
+    SourceRetryState source_retry_state(std::size_t,PortId,const FrameStamp&) const noexcept;
+    SourceResultWitness source_result_witness(std::size_t) const noexcept;
     Status commit(DeliveryStamp,NumericRuntimeCallbacks) noexcept;
     Status drain_inline(DeliveryStamp,NumericRuntimeCallbacks,const DataFrameView* ingress=nullptr) noexcept;
     Status clock(std::size_t,const FrameStamp&,DeliveryStamp) noexcept;
@@ -172,13 +174,17 @@ public:
     bool completions() const noexcept;
     bool node_busy(std::size_t) const noexcept;
     Status begin_read(std::size_t,PortId) noexcept;
-    Status query_history(std::size_t,PortId,DataFrameView&,std::uint64_t*,std::uint64_t*) noexcept;
+    Status query_history(std::size_t,PortId,DataFrameView&,std::uint64_t*,std::uint64_t*,graph_core::frames::HistoryStorageRevision*) noexcept;
+    Status query_latest_history(std::size_t,PortId,DataFrameView&,std::uint64_t*,std::uint64_t*,graph_core::frames::HistoryStorageRevision*) noexcept;
     std::size_t writer_strand(std::size_t,PortId) const noexcept;
     bool read_busy(std::size_t) const noexcept;
     bool read_recovering(std::size_t) const noexcept;
     void request_read(std::size_t) noexcept;
     void read_complete(std::size_t) noexcept;
     void release_reads() noexcept;
+    bool detach_history_read() noexcept;
+    void release_detached_history_read() noexcept;
+    bool detached_history_read() const noexcept {return read_.detached;}
     void cancel() noexcept;
     std::shared_ptr<ReadyTaskQueue> queue() const noexcept {return scheduler_->queue();}
     std::size_t owned_bytes() const noexcept;
@@ -243,7 +249,7 @@ private:
         std::size_t node=absent;
         PortId port=0;
         std::uint64_t watermark=0;
-        bool held=false;
+        bool held=false,detached=false,latest=false;
         std::vector<std::size_t> pins;
     } read_;
     std::vector<std::vector<std::size_t>> writer_strands_;
@@ -273,6 +279,8 @@ private:
     Status accept_packet(std::size_t,PortId,const DataFrameView&,DeliveryStamp,const OwnedDataFrame*,
         std::optional<std::uint64_t>,std::shared_ptr<const void>,std::optional<std::uint64_t>) noexcept;
     Status admit_ingress(std::size_t,PortId,bool) noexcept;
+    SourceRetryState ingress_state(std::size_t,PortId,bool) const noexcept;
+    bool packet_boundary(std::size_t,PortId,const FrameStamp&) const noexcept;
     void publish_terminals(NumericRuntimeCallbacks) noexcept;
     void finish_service() noexcept;
     void begin_service(DeliveryStamp) noexcept;
@@ -292,12 +300,13 @@ private:
     bool read_remaining_pending(const GraphTask&) const noexcept;
     bool read_output_pending(const GraphTask&,const GraphTaskOutput&) const noexcept;
     bool pin_read_endpoint(PortIdentity) noexcept;
-    bool pin_read_publication() noexcept;
+    bool pin_read_publication(std::size_t,PortId,bool pin_empty_path) noexcept;
     bool pin_read_metadata(const HistoryPublication&) noexcept;
-    bool pin_read_empty(std::size_t,PortId) noexcept;
+    bool pin_read_empty(std::size_t,PortId,bool pin_path) noexcept;
     void unpin_read_owners() noexcept;
     void start_read(std::size_t,PortId) noexcept;
-    Status pin_read_owners(std::size_t,PortId) noexcept;
+    Status pin_read_owners(std::size_t,PortId,bool pin_empty_path=false) noexcept;
+    Status read_history(std::size_t,PortId,DataFrameView&,std::uint64_t*,std::uint64_t*,graph_core::frames::HistoryStorageRevision*) noexcept;
     void prepare_writer_strands();
     void mutation_strands(GraphTask&) noexcept;
     void append_boundary_writers(GraphTask&) noexcept;
@@ -310,6 +319,7 @@ private:
     void commit_packet(GraphTask&,std::size_t,PortId,const FrameStamp&,DeliveryStamp) noexcept;
     void register_ingress(GraphTask&,const FrameStamp&,bool,bool) noexcept;
     void prepare_ingress_registry();
+    std::size_t ingress_capacity_for(std::size_t) const noexcept;
     bool clock_ingress(std::size_t) const noexcept;
     std::size_t free_ingress(std::size_t) const noexcept;
     void release_ingress(const GraphTask&) noexcept;
@@ -393,6 +403,7 @@ private:
     Status prepare_geometry(const NumericProcessingGraph&,std::size_t);
     void prepare_admission_tables();
     Status prepare_scheduler();
+    bool valid_scheduler_storage() const noexcept;
     Status allocate_scheduler();
     std::size_t scheduler_memberships() const noexcept;
     void record_storage_capacity() noexcept;
@@ -449,6 +460,19 @@ private:
     void stale_result(GraphTask&) noexcept;
     void link_reader(GraphTask&) noexcept;
     void unlink_reader(GraphTask&) noexcept;
+    SourceResultRecord describe_source_record(const GraphTask&) const noexcept;
+    void describe_source_links(const GraphTask&,SourceResultWitness&) const noexcept;
+    void describe_source_routes(const GraphTask&,SourceResultWitness&) const noexcept;
+    bool describe_source_output_routes(const GraphTask&,const GraphTaskOutput&,std::size_t&,SourceResultWitness&) const noexcept;
+    void describe_source_route(const GraphTask&,const GraphTaskOutput&,std::size_t,SourceResultWitness&) const noexcept;
+    void describe_source_children(const GraphTask&,SourceResultWitness&) const noexcept;
+    struct SourceWitnessChildren;
+    bool describe_source_child_routes(const GraphTask&,std::span<const GraphTaskRoute>,SourceWitnessChildren&,
+                                      SourceResultWitness&) const noexcept;
+    bool describe_source_readers(const GraphTask&,std::size_t,std::size_t&,SourceResultWitness&) const noexcept;
+    void describe_projection_readers(const GraphTask&,SourceResultWitness&) const noexcept;
+    domain::NodeId source_wait_node(std::size_t) const noexcept;
+    TaskWorkState observed_work(const GraphTask&) const noexcept;
     void wake(std::size_t) noexcept;
     void wake_edges(SchedulerIndex&,std::size_t) noexcept;
     void wake_lineage(std::size_t) noexcept;

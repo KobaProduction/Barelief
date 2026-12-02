@@ -11,7 +11,7 @@ using namespace domain;
 using namespace signal_contracts;
 RuntimeContext::RuntimeContext() : impl_(std::make_unique<Impl>()) {}
 bool RuntimeContext::has_pending_tasks() const noexcept {
-    return impl_ && impl_->tasks && impl_->tasks->pending();
+    return impl_ && impl_->tasks && (impl_->tasks->pending() || impl_->tasks->detached_history_read());
 }
 bool RuntimeContext::has_ready_completions() const noexcept {
     return impl_ && impl_->tasks && impl_->tasks->completions();
@@ -91,10 +91,27 @@ const RoutingAlias* history_alias(std::span<const RoutingAlias> aliases,NodeId i
         if(alias.node==id && alias.kind==NodeKind::Reroute)return &alias;
     return nullptr;
 }
-bool history_query_contract(const std::optional<DataContract>& contract) noexcept {
+bool history_query_contract(const PreparedGraph& graph,const PlanNode& node,PortId port) noexcept {
+    const auto direction=node.operation==ProcessingOperation::Sink?PortDirection::Input:PortDirection::Output;
+    const auto contract=graph.port_contract(node.node.id,direction,port);
     const auto* numeric=contract?std::get_if<NumericContract>(&*contract):nullptr;
     return numeric && (numeric->shape.rank==Rank::Matrix || numeric->semantic==Semantic::History);
 }
+struct HistoryReadRequest {
+    std::size_t node;
+    PortId port;
+    DataFrameView& output;
+    std::uint64_t* filled;
+    std::uint64_t* ordinal;
+    graph_core::frames::HistoryStorageRevision* storage;
+
+    Status read(std::span<const PlanNode> nodes,std::span<const State> states,GraphTasks* tasks,
+        bool latest,bool ordered) const noexcept {
+        if(latest && tasks)return tasks->query_latest_history(node,port,output,filled,ordinal,storage);
+        if(ordered && tasks)return tasks->query_history(node,port,output,filled,ordinal,storage);
+        return query_history_publication(nodes,states,node,port,output,filled,ordinal,storage);
+    }
+};
 bool history_descendant(std::span<const PlanNode> nodes,std::size_t at,std::size_t source) noexcept {
     if(nodes[at].operation!=ProcessingOperation::History)return false;
     while(nodes[at].parent!=absent && at!=source)at=nodes[at].parent;
@@ -112,23 +129,23 @@ void rebase_producer_stamps(std::span<State> states,std::uint64_t previous,std::
 }
 }
 Status PreparedGraph::history(NodeId id,std::uint16_t port,const RuntimeContext& context,DataFrameView& output,std::uint64_t* filled,std::uint64_t* ordinal) const noexcept {
-    return history_impl(id,port,context,output,filled,ordinal,true);
+    return history_impl(id,port,context,output,filled,ordinal,HistoryRead::Ordered);
 }
 Status PreparedGraph::history_impl(NodeId id,PortId port,const RuntimeContext& context,DataFrameView& output,
-    std::uint64_t* filled,std::uint64_t* ordinal,bool fenced) const noexcept {
+    std::uint64_t* filled,std::uint64_t* ordinal,HistoryRead mode,graph_core::frames::HistoryStorageRevision* storage) const noexcept {
     if(!context.impl_ || context.impl_->plan!=this)return Status::invalid_argument;
-    if(const auto* alias=history_alias(impl_->routing_aliases,id))
-        return port?Status::invalid_argument:alias->source<0?Status::unavailable:
-            history_impl(alias->source,alias->source_port,context,output,filled,ordinal,fenced);
+    if(const auto* alias=history_alias(impl_->routing_aliases,id)){
+        if(port)return Status::invalid_argument;
+        return alias->source<0?Status::unavailable:history_impl(alias->source,alias->source_port,context,output,filled,ordinal,mode,storage);
+    }
     const auto at=index(impl_->nodes,id);if(at==absent)return Status::invalid_argument;
-    const auto direction=impl_->nodes[at].operation==ProcessingOperation::Sink?PortDirection::Input:PortDirection::Output;
-    const auto contract=port_contract(id,direction,port);
-    if(!history_query_contract(contract))return Status::incompatible_contract;
+    if(!history_query_contract(*this,impl_->nodes[at],port))return Status::incompatible_contract;
     // Owner-serialized inline reads can inspect multiple quiescent endpoints.
     // Only work that can still write requires the bounded asynchronous fence.
     const bool asynchronous=impl_->numeric_profile.ready_task_executor || context.has_pending_tasks();
-    return fenced && asynchronous && context.impl_->tasks?context.impl_->tasks->query_history(at,port,output,filled,ordinal):
-        query_history_publication(impl_->nodes,context.impl_->states,at,port,output,filled,ordinal);
+    const HistoryReadRequest request{at,port,output,filled,ordinal,storage};
+    return request.read(impl_->nodes,context.impl_->states,context.impl_->tasks.get(),
+        mode==HistoryRead::LatestCommitted,mode==HistoryRead::Ordered && asynchronous);
 }
 std::vector<NodeId> PreparedGraph::clear_ingress(NodeId id,RuntimeContext& context) const {
     std::vector<NodeId> changed;clear_ingress(id,context,changed);return changed;

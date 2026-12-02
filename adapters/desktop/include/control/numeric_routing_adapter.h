@@ -21,8 +21,11 @@ public:
     // Supply ORIGINAL metadata only AFTER a successful graph Apply. Explicit
     // network.routes take precedence over graph nodes' adapter metadata. Visual3
     // internal-data adapter keys are supported; no legacy graph is executed.
+    // Installation may be pending while unavailable markers retire. The graph
+    // is already accepted, and the next refresh retries its routing metadata.
     bool configure_graph_routes(const QJsonObject& accepted_graph,QString* error=nullptr);
     bool refresh(QString* error=nullptr);
+    QString warning() const;
     QJsonObject diagnostics() const;
 private:
     struct Impl;std::unique_ptr<Impl> impl_;

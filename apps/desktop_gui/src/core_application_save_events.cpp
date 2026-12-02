@@ -44,11 +44,12 @@ void CoreApplication::_bind_incremental_saves() {
     connect(model,&NumericEditorGraphModel::persistence_topology_changed,this,[this]{_save_graph_all=true;});
     connect(_main_window->data_flow_editor(),&SchemeEditorWidget::execution_settings_changed,this,&CoreApplication::_invalidate_save_graph);
 }
-void CoreApplication::_capture_autosave_presentation(AsyncSave& job,NumericEditorGraphModel& model) {
+void CoreApplication::_capture_save_presentation(ProjectSaveSnapshot& job,NumericEditorGraphModel& model) {
     auto ids=_save_positions|_save_presentations|_save_adapters;
     if(job.full_graph)for(auto id:model.allNodeIds())ids.insert(id);
     for(auto id:std::as_const(ids)) {
-        capture_placement(job.presentation,model,id,job.full_graph || _save_positions.contains(id),job.full_graph || _save_adapters.contains(id));
+        const bool position=!job.presentation.clear_positions && (job.full_graph || _save_positions.contains(id));
+        capture_placement(job.presentation,model,id,position,job.full_graph || _save_adapters.contains(id));
         if(job.full_graph || _save_presentations.contains(id))
             if(auto* node=model.delegateModel<AudioNodeModel>(id))job.presentation.node_presentations[QString::number(id)]=_persisted_node_presentation(node->presentation());
     }

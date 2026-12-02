@@ -98,6 +98,7 @@ Pane {
                 }
             }
             ColumnLayout {
+                id: scaleSection
                 visible: root.presentation.audioScales && root.presentation.displayMode !== "compact2d" && root.presentation.displayMode !== "classic2d" && root.presentation.displayMode !== "piano" && root.presentation.displayMode !== "metrics" && root.presentation.displayMode !== "signedbar" && root.presentation.displayMode !== "pie"
                 Layout.fillWidth: true
                 CompactButton {
@@ -106,41 +107,56 @@ Pane {
                     text: (root.scaleOpen ? "▾ " : "▸ ") + root.tr("Value scale")
                     onClicked: root.scaleOpen = !root.scaleOpen
                 }
-                ColumnLayout {
-                    visible: root.scaleOpen
+                Loader {
+                    property bool instantiated: false
                     Layout.fillWidth: true
                     Layout.leftMargin: 8
-                CompactComboBox {
-                    objectName:"valueScale";Layout.fillWidth:true
-                    model:[root.tr("Source values"),root.tr("Linear values"),root.tr("Decibels")]
-                    currentIndex:["source","linear","db"].indexOf(root.presentation.preferences.value_scale)
-                    onActivated: (index) => root.presentation.changePreference("value_scale",["source","linear","db"][index])
-                }
-                ColumnLayout {
-                    visible:root.presentation.preferences.value_scale !== "source"
-                    Layout.fillWidth:true
-                    Label {text:root.tr("dB conversion");Layout.fillWidth:true}
-                    CompactComboBox {
-                        objectName:"dbFactor";Layout.fillWidth:true
-                        model:[root.tr("Auto (source quantity)"),root.tr("Amplitude (20 log10)"),root.tr("Power / PSD (10 log10)")]
-                        currentIndex:[0,20,10].indexOf(root.presentation.preferences.db_factor)
-                        onActivated:(index)=>root.presentation.changePreference("db_factor",[0,20,10][index])
-                    }
-                    Repeater {
-                        model:[{key:"db_reference",label:"dB reference",low:1e-30,high:1e30},{key:"db_floor",label:"dB floor",low:-300,high:-0.001}]
-                        delegate:RowLayout {
-                            id:dbEditor;required property var modelData;Layout.fillWidth:true
-                            Label {text:root.tr(dbEditor.modelData.label);Layout.fillWidth:true;wrapMode:Text.Wrap}
-                            CompactField {
-                                objectName:dbEditor.modelData.key;Layout.preferredWidth:64
-                                text:String(root.presentation.preferences[dbEditor.modelData.key])
-                                validator:DoubleValidator {bottom:dbEditor.modelData.low;top:dbEditor.modelData.high;locale:"C"}
-                                onEditingFinished:{root.presentation.changePreference(dbEditor.modelData.key,Number(text));text=Qt.binding(function(){return String(root.presentation.preferences[dbEditor.modelData.key])})}
+                    readonly property bool requested: root.scaleOpen && scaleSection.visible
+                    active: instantiated || requested
+                    visible: root.scaleOpen
+                    onRequestedChanged: if (requested) instantiated = true
+                    Component.onCompleted: if (requested) instantiated = true
+                    sourceComponent: ColumnLayout {
+                        CompactComboBox {
+                            objectName:"valueScale";Layout.fillWidth:true
+                            model:[root.tr("Source values"),root.tr("Linear values"),root.tr("Decibels")]
+                            currentIndex:["source","linear","db"].indexOf(root.presentation.preferences.value_scale)
+                            onActivated: (index) => root.presentation.changePreference("value_scale",["source","linear","db"][index])
+                        }
+                        Loader {
+                            property bool instantiated: false
+                            readonly property bool conversion: root.presentation.preferences.value_scale !== "source"
+                            Layout.fillWidth: true
+                            readonly property bool requested: root.scaleOpen && scaleSection.visible && conversion
+                            active: instantiated || requested
+                            visible: conversion
+                            onRequestedChanged: if (requested) instantiated = true
+                            Component.onCompleted: if (requested) instantiated = true
+                            sourceComponent: ColumnLayout {
+                                Label {text:root.tr("dB conversion");Layout.fillWidth:true}
+                                CompactComboBox {
+                                    objectName:"dbFactor";Layout.fillWidth:true
+                                    model:[root.tr("Auto (source quantity)"),root.tr("Amplitude (20 log10)"),root.tr("Power / PSD (10 log10)")]
+                                    currentIndex:[0,20,10].indexOf(root.presentation.preferences.db_factor)
+                                    onActivated:(index)=>root.presentation.changePreference("db_factor",[0,20,10][index])
+                                }
+                                Repeater {
+                                    model:[{key:"db_reference",label:"dB reference",low:1e-30,high:1e30},{key:"db_floor",label:"dB floor",low:-300,high:-0.001}]
+                                    delegate:RowLayout {
+                                        id:dbEditor;required property var modelData;Layout.fillWidth:true
+                                        Label {text:root.tr(dbEditor.modelData.label);Layout.fillWidth:true;wrapMode:Text.Wrap}
+                                        CompactField {
+                                            objectName:dbEditor.modelData.key;Layout.preferredWidth:64
+                                            text:String(root.presentation.preferences[dbEditor.modelData.key])
+                                            validator:DoubleValidator {bottom:dbEditor.modelData.low;top:dbEditor.modelData.high;locale:"C"}
+                                            onEditingFinished:{root.presentation.changePreference(dbEditor.modelData.key,Number(text));text=Qt.binding(function(){return String(root.presentation.preferences[dbEditor.modelData.key])})}
+                                        }
+                                    }
+                                }
+                                Label {text:root.tr("Input dB is not logged again. For conversion to linear, set the reference used by the source.");Layout.fillWidth:true;wrapMode:Text.Wrap}
                             }
                         }
                     }
-                    Label {text:root.tr("Input dB is not logged again. For conversion to linear, set the reference used by the source.");Layout.fillWidth:true;wrapMode:Text.Wrap}
-                }
                 }
             }
             Label { visible: root.presentation.planeCount > 1; text: root.tr("Channels") }
@@ -196,6 +212,7 @@ Pane {
                     id: axisEditor
                     required property string modelData
                     property bool xAxis: modelData === "x"
+                    readonly property bool expanded: xAxis ? root.axisXOpen : root.axisYOpen
                     property string lowKey: xAxis ? "minimum_x" : "minimum"
                     property string highKey: xAxis ? "maximum_x" : "maximum"
                     property string autoKey: xAxis ? "auto_range_x" : "auto_range"
@@ -203,82 +220,89 @@ Pane {
                     CompactButton {
                         objectName: axisEditor.xAxis ? "axisMenuX" : "axisMenuY"
                         Layout.fillWidth: true
-                        text: ((axisEditor.xAxis ? root.axisXOpen : root.axisYOpen) ? "▾ " : "▸ ") + root.tr(axisEditor.xAxis ? "Axis X" : "Axis Y")
+                        text: (axisEditor.expanded ? "▾ " : "▸ ") + root.tr(axisEditor.xAxis ? "Axis X" : "Axis Y")
                         onClicked: {
                             if(axisEditor.xAxis) root.axisXOpen = !root.axisXOpen
                             else root.axisYOpen = !root.axisYOpen
                         }
                     }
-                    ColumnLayout {
-                        objectName: axisEditor.xAxis ? "axisSettingsX" : "axisSettingsY"
-                        visible: axisEditor.xAxis ? root.axisXOpen : root.axisYOpen
+                    Loader {
+                        property bool instantiated: false
                         Layout.fillWidth: true
                         Layout.leftMargin: 8
-                        spacing: 4
-                        RowLayout {
-                            spacing: 8
-                            CompactCheckBox {
-                                text: root.tr("Auto")
-                                checked: Boolean(root.presentation.preferences[axisEditor.autoKey])
-                                onClicked: root.presentation.changePreference(axisEditor.autoKey, checked)
-                            }
-                            CompactCheckBox {
-                                text: root.tr("Reverse")
-                                checked: Boolean(root.presentation.preferences[axisEditor.xAxis ? "reverse_x" : "reverse_y"])
-                                onClicked: root.presentation.changePreference(axisEditor.xAxis ? "reverse_x" : "reverse_y", checked)
-                            }
-                        }
-                        RowLayout {
-                            Layout.fillWidth: true
+                        readonly property bool requested: axisEditor.expanded
+                        active: instantiated || requested
+                        visible: axisEditor.expanded
+                        onRequestedChanged: if (requested) instantiated = true
+                        Component.onCompleted: if (requested) instantiated = true
+                        sourceComponent: ColumnLayout {
+                            objectName: axisEditor.xAxis ? "axisSettingsX" : "axisSettingsY"
                             spacing: 4
-                            Label { text: root.tr("Min") }
-                            CompactField {
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: 32
-                                enabled: !root.presentation.preferences[axisEditor.autoKey]
-                                text: String(root.presentation.preferences[axisEditor.lowKey])
-                                Accessible.name: root.tr("Minimum")
-                                validator: DoubleValidator { locale: "C" }
-                                onEditingFinished: { root.presentation.changePreference(axisEditor.lowKey, Number(text)); text = Qt.binding(function() { return String(root.presentation.preferences[axisEditor.lowKey]) }) }
-                            }
-                            Label { text: root.tr("Max") }
-                            CompactField {
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: 32
-                                enabled: !root.presentation.preferences[axisEditor.autoKey]
-                                text: String(root.presentation.preferences[axisEditor.highKey])
-                                Accessible.name: root.tr("Maximum")
-                                validator: DoubleValidator { locale: "C" }
-                                onEditingFinished: { root.presentation.changePreference(axisEditor.highKey, Number(text)); text = Qt.binding(function() { return String(root.presentation.preferences[axisEditor.highKey]) }) }
-                            }
-                        }
-                        Repeater {
-                            model:[{key:axisEditor.xAxis?"grid_lines_x":"grid_lines_y",label:axisEditor.xAxis?"Vertical grid lines":"Horizontal grid lines"},{key:axisEditor.xAxis?"axis_labels_x":"axis_labels_y",label:axisEditor.xAxis?"X labels":"Y labels"}]
-                            delegate:RowLayout {
-                                id:densityEditor;required property var modelData;Layout.fillWidth:true
-                                Label {text:root.tr(densityEditor.modelData.label);Layout.fillWidth:true;wrapMode:Text.Wrap}
-                                CompactField {
-                                    objectName:densityEditor.modelData.key;Layout.preferredWidth:48
-                                    text:String(root.presentation.preferences[densityEditor.modelData.key])
-                                    validator:IntValidator {bottom:-1;top:128}
-                                    onEditingFinished:{root.presentation.changePreference(densityEditor.modelData.key,Number(text));text=Qt.binding(function(){return String(root.presentation.preferences[densityEditor.modelData.key])})}
+                            RowLayout {
+                                spacing: 8
+                                CompactCheckBox {
+                                    text: root.tr("Auto")
+                                    checked: Boolean(root.presentation.preferences[axisEditor.autoKey])
+                                    onClicked: root.presentation.changePreference(axisEditor.autoKey, checked)
+                                }
+                                CompactCheckBox {
+                                    text: root.tr("Reverse")
+                                    checked: Boolean(root.presentation.preferences[axisEditor.xAxis ? "reverse_x" : "reverse_y"])
+                                    onClicked: root.presentation.changePreference(axisEditor.xAxis ? "reverse_x" : "reverse_y", checked)
                                 }
                             }
-                        }
-                        Label {text:root.tr("0 = auto; -1 = hidden; 1–128 = count (including edges)");Layout.fillWidth:true;wrapMode:Text.Wrap}
-                        RowLayout {
-                            visible: !axisEditor.xAxis
-                            Layout.fillWidth: true
-                            spacing: 4
-                            Label { text: root.tr("Auto range interval (s)"); Layout.fillWidth: true; wrapMode: Text.Wrap }
-                            CompactField {
-                                Layout.preferredWidth: 48
-                                Layout.maximumWidth: 64
-                                enabled: root.presentation.preferences.auto_range
-                                text: String(root.presentation.preferences.auto_range_interval_seconds)
-                                Accessible.name: root.tr("Auto range interval (s)")
-                                validator: DoubleValidator { bottom: 1; top: 60; locale: "C" }
-                                onEditingFinished: { root.presentation.changePreference("auto_range_interval_seconds", Number(text)); text = Qt.binding(function() { return String(root.presentation.preferences.auto_range_interval_seconds) }) }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 4
+                                Label { text: root.tr("Min") }
+                                CompactField {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 32
+                                    enabled: !root.presentation.preferences[axisEditor.autoKey]
+                                    text: String(root.presentation.preferences[axisEditor.lowKey])
+                                    Accessible.name: root.tr("Minimum")
+                                    validator: DoubleValidator { locale: "C" }
+                                    onEditingFinished: { root.presentation.changePreference(axisEditor.lowKey, Number(text)); text = Qt.binding(function() { return String(root.presentation.preferences[axisEditor.lowKey]) }) }
+                                }
+                                Label { text: root.tr("Max") }
+                                CompactField {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 32
+                                    enabled: !root.presentation.preferences[axisEditor.autoKey]
+                                    text: String(root.presentation.preferences[axisEditor.highKey])
+                                    Accessible.name: root.tr("Maximum")
+                                    validator: DoubleValidator { locale: "C" }
+                                    onEditingFinished: { root.presentation.changePreference(axisEditor.highKey, Number(text)); text = Qt.binding(function() { return String(root.presentation.preferences[axisEditor.highKey]) }) }
+                                }
+                            }
+                            Repeater {
+                                model:[{key:axisEditor.xAxis?"grid_lines_x":"grid_lines_y",label:axisEditor.xAxis?"Vertical grid lines":"Horizontal grid lines"},{key:axisEditor.xAxis?"axis_labels_x":"axis_labels_y",label:axisEditor.xAxis?"X labels":"Y labels"}]
+                                delegate:RowLayout {
+                                    id:densityEditor;required property var modelData;Layout.fillWidth:true
+                                    Label {text:root.tr(densityEditor.modelData.label);Layout.fillWidth:true;wrapMode:Text.Wrap}
+                                    CompactField {
+                                        objectName:densityEditor.modelData.key;Layout.preferredWidth:48
+                                        text:String(root.presentation.preferences[densityEditor.modelData.key])
+                                        validator:IntValidator {bottom:-1;top:128}
+                                        onEditingFinished:{root.presentation.changePreference(densityEditor.modelData.key,Number(text));text=Qt.binding(function(){return String(root.presentation.preferences[densityEditor.modelData.key])})}
+                                    }
+                                }
+                            }
+                            Label {text:root.tr("0 = auto; -1 = hidden; 1–128 = count (including edges)");Layout.fillWidth:true;wrapMode:Text.Wrap}
+                            RowLayout {
+                                visible: !axisEditor.xAxis
+                                Layout.fillWidth: true
+                                spacing: 4
+                                Label { text: root.tr("Auto range interval (s)"); Layout.fillWidth: true; wrapMode: Text.Wrap }
+                                CompactField {
+                                    Layout.preferredWidth: 48
+                                    Layout.maximumWidth: 64
+                                    enabled: root.presentation.preferences.auto_range
+                                    text: String(root.presentation.preferences.auto_range_interval_seconds)
+                                    Accessible.name: root.tr("Auto range interval (s)")
+                                    validator: DoubleValidator { bottom: 1; top: 60; locale: "C" }
+                                    onEditingFinished: { root.presentation.changePreference("auto_range_interval_seconds", Number(text)); text = Qt.binding(function() { return String(root.presentation.preferences.auto_range_interval_seconds) }) }
+                                }
                             }
                         }
                     }

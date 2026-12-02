@@ -4,6 +4,9 @@
 #include <dsp_kernels/prepared_resampler.h>
 
 #include <array>
+#include <bit>
+#include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -48,6 +51,27 @@ void arithmetic_handles_large_and_invalid_operands() {
     require(array_math_at(options,invalid,0,result)==Status::invalid_argument && result==0x1p600,"nonfinite input rejected");
     require(array_math_at(options,factors,1,result)==Status::invalid_argument,"lane stride bounds the selected column");
 }
+void float32_prefix_is_bit_exact() {
+    constexpr auto tiny=std::numeric_limits<float>::denorm_min();
+    constexpr auto maximum=std::numeric_limits<float>::max();
+    const std::array inputs{1.25f,-0.f,0.f,tiny,maximum,1.f, 2.f,3.f,-4.f,-.5f,1.f,2.f};
+    const std::array expected{2.5f,-0.f,-0.f,-0.f,maximum};
+    std::array<float,5> output{};
+    const ArrayMathOptions options{ArrayMath::Multiply,6,2,0,0,{}};
+    require(array_math_float32(options,inputs,output)==Status::ok,"write shortened Float32 output with padded lanes");
+    for(std::size_t i=0;i<output.size();++i)
+        require(std::bit_cast<std::uint32_t>(output[i])==std::bit_cast<std::uint32_t>(expected[i]),"preserve exact Float32 product bits");
+}
+void float32_batch_rejects_invalid_columns() {
+    std::array operands{1.f,std::numeric_limits<float>::max(),3.f, 2.f,2.f,2.f};
+    std::array output{9.f,9.f,9.f};
+    const ArrayMathOptions options{ArrayMath::Multiply,3,2,0,0,{}};
+    require(array_math_float32(options,operands,output)==Status::overflow && output==std::array{2.f,9.f,9.f},"overflow leaves failing column and suffix untouched");
+    operands[1]=std::numeric_limits<float>::quiet_NaN();
+    require(array_math_float32(options,operands,output)==Status::invalid_argument,"reject NaN operand");
+    require(array_math_float32(options,operands,std::span(operands).subspan(1,3))==Status::invalid_argument && std::isnan(operands[1]),"reject aliased output before modifying operands");
+    require(array_math_float32(options,std::span(operands).first(5),output)==Status::invalid_argument,"reject incomplete lane storage");
+}
 
 NumericContract matrix(std::size_t rows,std::size_t columns,DType dtype=DType::UInt64) {
     static constexpr std::array<std::uint32_t,1> channels{0};
@@ -74,6 +98,37 @@ struct MatrixDestination {
     std::array<Sample,Rows*Columns> values{};
     MutableNumericView view() noexcept {return {&contract,std::as_writable_bytes(std::span(values)),std::span(&plane,1),{Rows,Columns},{},{}};}
 };
+
+void copy_float32_vector_uses_actual_extent_and_layout() {
+    static constexpr std::array<std::uint32_t,1> channels{0};
+    constexpr auto width=sizeof(std::uint32_t);
+    constexpr std::uint32_t guard=0xffffffffu,negative_zero=0x80000000u,nan_payload=0x7fc01234u,tiny=1u;
+    NumericContract contract;
+    contract.semantic=Semantic::Numeric;
+    contract.shape={Rank::Vector,{Axis::Declared,Axis::None},{{{0,4},{1,1}}}};
+    contract.channel_order=channels;
+    contract.representation.alignment=alignof(std::uint32_t);
+
+    const PlaneLayout packed_source{width,{width,0}},strided_source{width,{2*width,0}};
+    const PlaneLayout packed_target{2*width,{width,0}},strided_target{2*width,{2*width,0}};
+    const std::array<std::uint32_t,9> packed{0,negative_zero,nan_payload,tiny,0,0,0,0,0};
+    const std::array<std::uint32_t,9> strided{0,negative_zero,0,nan_payload,0,tiny,0,0,0};
+    const std::array<std::uint32_t,9> packed_expected{guard,guard,negative_zero,nan_payload,tiny,guard,guard,guard,guard};
+    const std::array<std::uint32_t,9> strided_expected{guard,guard,negative_zero,guard,nan_payload,guard,tiny,guard,guard};
+    std::array<std::uint32_t,9> destination;
+    const auto copy=[&](const auto& words,const PlaneLayout& from,const PlaneLayout& to) {
+        destination.fill(guard);
+        const NumericView input{&contract,std::as_bytes(std::span(words)),std::span(&from,1),{3,1},{},{}};
+        MutableNumericView output{&contract,std::as_writable_bytes(std::span(destination)),std::span(&to,1),{3,1},{},{}};
+        return copy_numeric_array(input,output);
+    };
+    require(copy(packed,packed_source,packed_target)==Status::ok && destination==packed_expected,
+            "packed Float32 copy preserves bits and writes only the actual extent at the destination offset");
+    require(copy(strided,strided_source,packed_target)==Status::ok && destination==packed_expected,
+            "Float32 copy falls back to logical values for a strided source");
+    require(copy(packed,packed_source,strided_target)==Status::ok && destination==strided_expected,
+            "Float32 copy preserves the gaps in a strided destination");
+}
 
 void transpose_preserves_uint64_bits() {
     const MatrixSource source;
@@ -206,6 +261,9 @@ void split_fourier_rejects_aliased_staging() {
 int main() {
     arithmetic_uses_explicit_lane_order();
     arithmetic_handles_large_and_invalid_operands();
+    float32_prefix_is_bit_exact();
+    float32_batch_rejects_invalid_columns();
+    copy_float32_vector_uses_actual_extent_and_layout();
     transpose_preserves_uint64_bits();
     extraction_honors_indices_and_padding();
     center_and_window_each_row_independently();

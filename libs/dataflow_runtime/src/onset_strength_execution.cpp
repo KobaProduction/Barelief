@@ -1,4 +1,5 @@
 #include "operation_kernel_state.h"
+#include <signal_contracts/native_float_rows.h>
 #include "frame_access.h"
 #include "preparation_support.h"
 #include <domain/music/contracts.h>
@@ -18,6 +19,7 @@ dsp_kernels::OnsetStrengthConfig config(const domain::OnsetStrengthParameters& p
 }
 bool read_row(const void* context,std::size_t time,std::span<float> row) noexcept {
     const auto& source=*static_cast<const NumericView*>(context);
+    if(try_read_native_float32_row(source,time,row))return true;
     for(std::size_t band=0;band<row.size();++band){
         const auto status=load_element(source,{0,time,band},row[band]);if(status!=Status::ok)return false;
     }
@@ -38,11 +40,14 @@ Status copy_feature_coordinates(const NumericView& source,State& state,MutableNu
 }
 bool write_features(void* context,std::size_t time,std::span<const float> values) noexcept {
     auto& destination=*static_cast<MutableNumericView*>(context);
+    if(try_write_native_float32_row(destination,time,values))return true;
     for(std::size_t feature=0;feature<values.size();++feature)
         if(store_element(destination,{0,time,feature},values[feature])!=Status::ok)return false;
     return true;
 }
 Status write_envelope(std::span<const float> output,MutableNumericView& destination) noexcept {
+    if(destination.contract->shape.rank==Rank::Vector &&
+       try_write_native_float32_row(destination,0,output))return Status::ok;
     for(std::size_t time=0;time<output.size();++time){
         const auto status=store_element(destination,{0,time,0},output[time]);if(status!=Status::ok)return status;
     }
@@ -67,6 +72,7 @@ bool stream_storage(const NumericContract& input,const domain::OnsetStrengthPara
         numeric_mul(count,sizeof(float),bytes);
 }
 Status read_stream_frame(const NumericView& source,std::span<float> current) noexcept {
+    if(source.contract->shape.rank==Rank::Vector && try_read_native_float32_row(source,0,current))return Status::ok;
     for(std::size_t i=0;i<current.size();++i){
         const auto status=load_element(source,{0,i,0},current[i]);if(status!=Status::ok)return status;
     }

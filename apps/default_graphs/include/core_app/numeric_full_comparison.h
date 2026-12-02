@@ -44,5 +44,6 @@ struct Composition {
 // Stable disjoint ranges: prefix10000, observer11000, librosa12000,
 // aubio13000..13159, btrack14000..14079, madmom20000, essentia21000.
 Composition make(const Config& = {});
+NumericExampleGraph finish_example(Composition&&);
 NumericExampleGraph example(const Config& = {});
 }

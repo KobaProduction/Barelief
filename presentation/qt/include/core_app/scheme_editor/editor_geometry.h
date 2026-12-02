@@ -12,19 +12,53 @@
 #include <QFontMetricsF>
 #include <QLayout>
 #include <QStyleOptionButton>
+#include <QStyleOptionGraphicsItem>
 #include <QStyle>
 #include <QPolygonF>
+#include <QScopedValueRollback>
 #include "embedded_widget_layout.h"
 #include <cmath>
 #include <core/telemetry.h>
 
 // Presentation ordering only: every geometry API still addresses stable port indices.
 class EditorNodeGeometry final : public QtNodes::DefaultHorizontalNodeGeometry {
+    struct PortLabelMetrics {
+        double width=0;
+        int lines=1;
+    };
+    struct CreationMeasurement {
+        QtNodes::NodeId id;
+        QWidget* body=nullptr;
+        QGraphicsProxyWidget* proxy=nullptr;
+        QSize body_size;
+        bool measured=false;
+
+        bool matches(QWidget* widget) const {
+            if(!measured || widget!=body)return false;
+            return !widget || (widget->graphicsProxyWidget()==proxy && widget->size()==body_size &&
+                               !(widget->sizePolicy().verticalPolicy() & QSizePolicy::ExpandFlag));
+        }
+        void record(QWidget* widget) {
+            body=widget;
+            proxy=widget?widget->graphicsProxyWidget():nullptr;
+            body_size=widget?widget->size():QSize{};
+            measured=true;
+        }
+    };
 public:
     EditorNodeGeometry(QtNodes::AbstractGraphModel& model,std::function<QJsonObject()> settings)
         :DefaultHorizontalNodeGeometry(model),settings_(std::move(settings)){}
+    template<class Create>
+    void during_node_creation(QtNodes::NodeId id,Create create) {
+        // QtNodes measures before and after embedding the widget, then asks
+        // again at the end of the same constructor.
+        CreationMeasurement measurement{.id=id};
+        const QScopedValueRollback scope(creation_,&measurement);
+        create();
+    }
     double setting(const char* key,double fallback,double low,double high) const {return std::clamp(settings_().value(key).toDouble(fallback),low,high);}
     QFont label_font() const {auto f=QApplication::font();f.setPointSizeF(setting("port_font",9,7,16));return f;}
+    static bool details_visible(double scale,const QFont& font) {return scale*QFontMetricsF(font).height()>=5.;}
     double pitch() const {return std::max(setting("port_spacing",52,40,160),QFontMetricsF(label_font()).height()*3+8);}
     double port_offset(QtNodes::NodeId id,QtNodes::PortType side,unsigned position) const {
         auto* n=model(id);const auto channels=n?n->grouped_channels(side):0;
@@ -37,37 +71,64 @@ public:
     QRectF boundingRect(QtNodes::NodeId id) const override {const double margin=radius()+10;return QRectF(QPointF{},size(id)).adjusted(-margin,-margin,margin,margin);}
     double top(QtNodes::NodeId id) const {
         int lines=1;for(const auto side:{QtNodes::PortType::In,QtNodes::PortType::Out})for(unsigned port=0;port<count(id,side);++port)lines=std::max(lines,int(label(id,side,port).count('\n')+1));
-        return std::max(captionRect(id).height()+labelRect(id).height()+24,
-            2*captionRect(id).height()+14+QFontMetricsF(label_font()).height()*lines/2);
+        return header_height(id,captionRect(id).height(),QFontMetricsF(label_font()),lines);
     }
     unsigned count(QtNodes::NodeId id,QtNodes::PortType side) const {return _graphModel.nodeData(id,side==QtNodes::PortType::In?QtNodes::NodeRole::InPortCount:QtNodes::NodeRole::OutPortCount).toUInt();}
     QString label(QtNodes::NodeId id,QtNodes::PortType side,unsigned port) const {return _graphModel.portData(id,side,port,QtNodes::PortRole::Caption).toString();}
     double text_width(QtNodes::NodeId id,QtNodes::PortType side) const {
-        double width=0;
-        const QFontMetricsF metrics(label_font());
-        for(unsigned port=0;port<count(id,side);++port){
-            const auto lines=label(id,side,port).split('\n');
-            for(const auto& line:lines)width=std::max(width,metrics.horizontalAdvance(line));
-        }
-        return width+(side==QtNodes::PortType::In && model(id) && model(id)->name()=="InputSelector"?30:0);
+        return port_label_metrics(id,side,QFontMetricsF(label_font())).width;
     }
     void recomputeSize(QtNodes::NodeId id) const override {
+        BARELIEF_PROFILE_FUNCTION();
         auto* body=_graphModel.nodeData(id,QtNodes::NodeRole::Widget).value<QWidget*>();
-        if(body){
-            const int preferred=int(setting("node_width",200,140,400));
-            body->setProperty("nodePreferredWidth",preferred);
-            body->setFixedWidth(embeddedContentWidth(body,preferred));
-            if(auto* layout=body->layout()){
-                layout->activate();
-                const int height=embeddedContentHeight(body);
-                body->setFixedHeight(std::max(0,height));layout->activate();
-            }
+        auto* creation=creation_ && creation_->id==id?creation_:nullptr;
+        if(creation && creation->matches(body))return;
+        // Qt shows an implicitly hidden widget when embedding it into a proxy.
+        // A sliced rebuild chooses actual visibility after fitting the canvas.
+        if(creation && !creation->measured && body && !body->graphicsProxyWidget())body->hide();
+        measure_node(id,body);
+        if(creation)creation->record(body);
+    }
+private:
+    double header_height(QtNodes::NodeId id,double caption_height,const QFontMetricsF& metrics,int lines) const {
+        return std::max(caption_height+labelRect(id).height()+24,2*caption_height+14+metrics.height()*lines/2);
+    }
+    PortLabelMetrics port_label_metrics(QtNodes::NodeId id,QtNodes::PortType side,const QFontMetricsF& metrics) const {
+        PortLabelMetrics result;
+        const auto ports=count(id,side);
+        for(unsigned port=0;port<ports;++port){
+            const auto lines=label(id,side,port).split('\n');
+            result.lines=std::max(result.lines,int(lines.size()));
+            for(const auto& line:lines)result.width=std::max(result.width,metrics.horizontalAdvance(line));
         }
-        const double height=std::max(top(id)+(body?body->height()+16.0:0.0),2*top(id)+std::max(side_span(id,QtNodes::PortType::In),side_span(id,QtNodes::PortType::Out)));
-        const auto* delegate=model(id);const bool bypass=delegate && delegate->parameter_model()->supportsBypass();
-        const double width=std::max(captionRect(id).width()+(bypass?200:80),text_width(id,QtNodes::PortType::In)+text_width(id,QtNodes::PortType::Out)+(body?body->width():0)+64);
+        const auto* input=side==QtNodes::PortType::In?model(id):nullptr;
+        if(input && input->name()=="InputSelector")result.width+=30;
+        return result;
+    }
+    void size_node_body(QWidget& body) const {
+        const int preferred=int(setting("node_width",200,140,400));
+        body.setProperty("nodePreferredWidth",preferred);
+        body.setFixedWidth(embeddedContentWidth(&body,preferred));
+        if(auto* layout=body.layout()){
+            const int height=embeddedContentHeight(&body);
+            body.setFixedHeight(std::max(0,height));
+            layout->activate();
+        }
+    }
+    void measure_node(QtNodes::NodeId id,QWidget* body) const {
+        BARELIEF_PROFILE_FUNCTION();
+        if(body)size_node_body(*body);
+        const auto caption=captionRect(id);
+        const QFontMetricsF metrics(label_font());
+        const auto inputs=port_label_metrics(id,QtNodes::PortType::In,metrics);
+        const auto outputs=port_label_metrics(id,QtNodes::PortType::Out,metrics);
+        const auto header=header_height(id,caption.height(),metrics,std::max(inputs.lines,outputs.lines));
+        const double height=std::max(header+(body?body->height()+16.0:0.0),2*header+std::max(side_span(id,QtNodes::PortType::In),side_span(id,QtNodes::PortType::Out)));
+        const auto* delegate=model(id);const bool bypass=delegate && delegate->supports_bypass();
+        const double width=std::max(caption.width()+(bypass?200:80),inputs.width+outputs.width+(body?body->width():0)+64);
         _graphModel.setNodeData(id,QtNodes::NodeRole::Size,QSize(int(std::ceil(width)),int(std::ceil(height))));
     }
+public:
     QPointF captionPosition(QtNodes::NodeId id) const override {
         const auto caption=captionRect(id);
         return {(size(id).width()-caption.width())/2.,8+caption.height()};
@@ -105,7 +166,7 @@ public:
         auto* graph=dynamic_cast<QtNodes::DataFlowGraphModel*>(&_graphModel);return graph?graph->delegateModel<AudioNodeModel>(id):nullptr;
     }
     QRectF bypassRect(QtNodes::NodeId id) const {
-        const auto* delegate=model(id);if(!delegate || !delegate->parameter_model()->supportsBypass())return {};
+        const auto* delegate=model(id);if(!delegate || !delegate->supports_bypass())return {};
         return {double(size(id).width())-88,4,80,std::max(22.,captionRect(id).height())};
     }
     QRectF selectorButtonRect(QtNodes::NodeId id,QtNodes::PortIndex port,const QPointF* supplied=nullptr) const {
@@ -126,20 +187,30 @@ public:
     int getPortSpacing() override{return int(pitch());}
 private:
     std::function<QJsonObject()> settings_;
+    CreationMeasurement* creation_=nullptr;
 };
 class EditorNodePainter final : public QtNodes::DefaultNodePainter {
 public:
     void paint(QPainter* painter,QtNodes::NodeGraphicsObject& node) const override {
         BARELIEF_PROFILE_FUNCTION();
-        drawNodeRect(painter,node);drawNodeCaption(painter,node);drawNodeLabel(painter,node);
+        drawNodeRect(painter,node);
         const auto& geometry=static_cast<EditorNodeGeometry&>(node.nodeScene()->nodeGeometry());
-        painter->save();painter->setFont(geometry.label_font());
-        for(auto side:{QtNodes::PortType::In,QtNodes::PortType::Out})
-            paint_ports(*painter,node,geometry,side);
-        paint_node_controls(*painter,node,geometry);
-        painter->restore();drawProcessingIndicator(painter,node);drawValidationIcon(painter,node);
+        const auto font=geometry.label_font();
+        const auto scale=QStyleOptionGraphicsItem::levelOfDetailFromTransform(painter->worldTransform());
+        // Keep the styled node and its validation border in overview.
+        if(!EditorNodeGeometry::details_visible(scale,font))return;
+        paint_details(*painter,node,geometry,font);
     }
 private:
+    void paint_details(QPainter& painter,QtNodes::NodeGraphicsObject& node,
+                       const EditorNodeGeometry& geometry,const QFont& font) const {
+        drawNodeCaption(&painter,node);drawNodeLabel(&painter,node);
+        painter.save();painter.setFont(font);
+        for(auto side:{QtNodes::PortType::In,QtNodes::PortType::Out})
+            paint_ports(painter,node,geometry,side);
+        paint_node_controls(painter,node,geometry);
+        painter.restore();drawProcessingIndicator(&painter,node);drawValidationIcon(&painter,node);
+    }
     static void paint_ports(QPainter& painter,QtNodes::NodeGraphicsObject& node,const EditorNodeGeometry& geometry,QtNodes::PortType side) {
         const auto positions=geometry.port_positions(node.nodeId(),side);
         for(unsigned port=0;port<positions.size();++port)paint_port(painter,node,geometry,side,port,positions[port]);
@@ -192,7 +263,7 @@ private:
         if(bypass.isEmpty())return;
         QStyleOptionButton option;option.rect=bypass.toAlignedRect();option.palette=QApplication::palette();
         option.fontMetrics=QFontMetrics(painter.font());option.text=ui::text("Bypass");
-        option.state=QStyle::State_Enabled|(delegate.parameter_model()->bypassed()?QStyle::State_On|QStyle::State_Sunken:QStyle::State_Off|QStyle::State_Raised);
+        option.state=QStyle::State_Enabled|(delegate.bypassed()?QStyle::State_On|QStyle::State_Sunken:QStyle::State_Off|QStyle::State_Raised);
         QApplication::style()->drawControl(QStyle::CE_PushButton,&option,&painter);
     }
     static void paint_node_controls(QPainter& painter,QtNodes::NodeGraphicsObject& node,const EditorNodeGeometry& geometry) {

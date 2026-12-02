@@ -18,6 +18,8 @@ bool packed_layout(const NumericView& view,std::size_t width,std::size_t row_byt
 std::size_t packed_width(const NumericContract& contract) noexcept {
     if(contract.representation.encoding!=StorageEncoding::Native)return 0;
     if(contract.dtype==DType::Float32)return sizeof(float);
+    if(contract.dtype==DType::Int16 &&
+       (!contract.representation.valid_bits || contract.representation.valid_bits==16))return sizeof(std::int16_t);
     return contract.dtype==DType::UInt8 && !contract.representation.valid_bits?1:0;
 }
 std::span<const std::byte> dense_values(const NumericView& view) noexcept {

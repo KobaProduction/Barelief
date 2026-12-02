@@ -69,13 +69,6 @@ public:
     QRectF viewport() const {return viewport_;}
     qreal rendered_fps() const {return rendering_enabled_ && isVisible()?rendered_fps_:0;}
 protected:
-private:
-    void bindNavigation();
-    void bindRenderTelemetry();
-    void bindFrameRate();
-    void initializeScene();
-protected:
-
     void publish(QVariantMap state);
     void publish_image(const QImage& image);
     virtual void refresh_presentation() {}
@@ -85,11 +78,21 @@ protected:
     void mark_submission(quint64 token) {submission_token_.store(token,std::memory_order_release);}
     void changeEvent(QEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
+    void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
     bool rendering_enabled_=true;
 private:
+    void bindNavigation();
+    void bindRenderTelemetry();
+    void bindFrameRate();
+    void scheduleSceneLoad();
+    void loadVisibleScene();
+    void resetFrameRate();
     QuickPlotModel* model_;
     class ImageProvider;
-    ImageProvider* provider_;
+    ImageProvider* provider_=nullptr;
+    QImage pending_image_;
+    bool scene_load_pending_=false;
     std::atomic<quint64> rendered_frames_{0};
     std::atomic<quint64> submission_token_{0},synchronized_token_{0},reported_token_{0};
     quint64 sampled_frames_=0;

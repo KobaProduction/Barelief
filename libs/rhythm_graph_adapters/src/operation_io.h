@@ -18,11 +18,13 @@ bool output_shape(const dataflow_runtime::NumericOperationNode&,domain::PortId,s
 bool output_shape(const dataflow_runtime::NumericOperationNodeView&,domain::PortId,signal_contracts::Rank,std::size_t,std::size_t=1,bool variable_rows=false) noexcept;
 Status validate_vector(const dataflow_runtime::NumericOperationInput&,std::size_t maximum,
     const signal_contracts::NumericBufferContract& expected,const signal_contracts::FrameLimits&) noexcept;
+Status match_vector_proof(const dataflow_runtime::NumericOperationInput&,bool require_finite=false) noexcept;
 Status validate_outputs(std::span<dataflow_runtime::NumericOperationOutput>,const signal_contracts::FrameLimits&) noexcept;
 bool disjoint_operation_buffers(std::span<const dataflow_runtime::NumericOperationInput>,
     std::span<const dataflow_runtime::NumericOperationOutput>) noexcept;
 void invalidate_outputs(std::span<dataflow_runtime::NumericOperationOutput>) noexcept;
 dataflow_runtime::NumericOperationOrigin batch_stamp(const dataflow_runtime::NumericOperationOrigin&) noexcept;
+Status store_float32_vector(signal_contracts::MutableNumericBufferView&,std::span<const float>) noexcept;
 Status write_vector(dataflow_runtime::NumericOperationOutput&,std::span<const float>,const dataflow_runtime::NumericOperationOrigin&) noexcept;
 Status write_scalar(dataflow_runtime::NumericOperationOutput&,float,const dataflow_runtime::NumericOperationOrigin&) noexcept;
 }

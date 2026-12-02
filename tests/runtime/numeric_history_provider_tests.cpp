@@ -208,8 +208,9 @@ class HistoryProviderScenario {
     void send_when_ready() {
         const auto scheduler=engine.scheduler_diagnostics();
         require(scheduler.value("pcm_dropped_samples").toString().toULongLong()==0,"paced capture has no dropped PCM");
+        // A coalesced packet descriptor can hold several capture intervals.
         if(capture && capture->is_running() && !scheduler.value("admission_closed").toBool() &&
-            scheduler.value("pcm_pending_packets").toString().toULongLong()<4)capture->send();
+            scheduler.value("pcm_pending_packets").toString().toULongLong()==0)capture->send();
     }
     template<class Predicate> void advance_until(Predicate ready,const char* message,int timeout=3000) {
         require(wait_for([&]{if(ready())return true;send_when_ready();return false;},timeout),message);

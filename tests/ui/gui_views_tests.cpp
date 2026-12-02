@@ -28,6 +28,38 @@ static AbstractChartView* chart(WorkspaceDock* dock) {
     auto* result=panel?panel->active_chart():nullptr;
     gui_fixture::check(result,"explicit active chart renderer");return result;
 }
+static auto explicit_frequency_step(const std::shared_ptr<pipeline::NumericDeliveryContext>& context,
+    pipeline::DeliveryStamp delivery,double value) {
+    using namespace signal_contracts;
+    const auto contract=std::get<NumericContract>(pipeline::contract_view(context->contract));
+    const std::array<PlaneLayout,1> planes{{{0,{8,8}}}};
+    const NumericView view{&contract,std::as_bytes(std::span(&value,1)),planes,{1,1}};
+    return gui_fixture::retain_fixture_vector(context,delivery,{gui_fixture::fixture_stamp(1),view},false);
+}
+static double view_frequency_step(WorkspaceDock* dock) {
+    auto* panel=qobject_cast<GraphPanel*>(dock->widget());
+    gui_fixture::check(panel,"frequency grid panel missing");
+    return panel->all_render_targets().frequency_grid.step;
+}
+static WorkspaceDock* duplicate_frequency_view(gui_fixture::App& app,WorkspaceDock* original) {
+    using namespace gui_fixture;
+    auto& presenter=app.presenter();
+    const auto state=presenter.client().snapshot();
+    check(wait([&]{return presenter.accepted_delivery()==pipeline::DeliveryStamp{state.graph_revision,state.epoch};}),
+        "frequency grid test requires announced revision");
+    constexpr double step=42.25;
+    const auto axis=context(app.graph,10,domain::PortDirection::Input,domain::frequency_step_input);
+    emit presenter.numeric_frame_ready(explicit_frequency_step(axis,*presenter.accepted_delivery(),step));
+    check(view_frequency_step(original)==step,"wired frequency step was not received");
+    auto* duplicate=app.open(10,0);
+    check(duplicate!=original && duplicate->isFloating(),"frequency grid requires an additional floating graph");
+    check(view_frequency_step(original)==step && view_frequency_step(duplicate)==step,
+        "opening a second frequency view reset the actual axis input without new ingress");
+    app.apply();
+    check(wait([&]{return view_frequency_step(original)!=step && view_frequency_step(duplicate)!=step;}),
+        "a new graph revision retained old explicit axis state");
+    return duplicate;
+}
 static void select_live_editor_preview(gui_fixture::App& app) {
     auto* scene=app.editor->findChild<QtNodes::DataFlowGraphicsScene*>();
     gui_fixture::check(scene && scene->nodeGraphicsObject(9),"live editor preview node");
@@ -196,7 +228,7 @@ static void delivery_lifecycle(gui_fixture::App& app, WorkspaceDock* internal, W
 int main(){
     try {
         using namespace gui_fixture;App app(numeric_test_graph(),{},{},true);app.apply();auto& presenter=app.presenter();
-        auto* internal=app.open(10,2);auto* external=app.open(10,0);auto* mel=app.open(11,2);
+        auto* internal=app.open(10,2);auto* external=duplicate_frequency_view(app,internal);auto* mel=app.open(11,2);
         check(internal!=external && external->isFloating(),"independent representations");
         auto snapshot=app.presenter().client().snapshot();auto ctx=context(app.graph,10,domain::PortDirection::Input);auto other=context(app.graph,11,domain::PortDirection::Input);
         const auto deliver=[&](std::uint64_t sequence,float value){emit presenter.numeric_frame_ready(floats(ctx,{snapshot.graph_revision,snapshot.epoch},sequence,value));};

@@ -3,10 +3,12 @@
 #include "preparation_support.h"
 #include "frame_access.h"
 #include "signal_time.h"
+#include <signal_contracts/native_float_rows.h>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <type_traits>
 namespace dataflow_runtime::detail {
 using namespace domain;using namespace signal_contracts;
 namespace {
@@ -15,12 +17,34 @@ bool same_interval(const FrameStamp& a,const FrameStamp& b) noexcept {
         a.graph_revision==b.graph_revision && a.timestamp_ticks==b.timestamp_ticks &&
         a.has_sample_interval==b.has_sample_interval && (!a.has_sample_interval || (a.sample_begin==b.sample_begin && a.sample_count==b.sample_count));
 }
-template<class Scalar> Status load_plane(OperationKernelState& kernel,const NumericView& source,std::span<Scalar> target,std::size_t stride) noexcept {
+bool try_load_float_plane(const NumericView& source,std::span<float> target,std::size_t stride) noexcept {
+    const auto rank=source.contract->shape.rank;
+    if(rank==Rank::Vector)return try_read_native_float32_row(source,0,target.first(source.actual[0]));
+    if(rank!=Rank::Matrix)return false;
+    for(std::size_t row=0;row<source.actual[0];++row)
+        if(!try_read_native_float32_row(source,row,target.subspan(row*stride,source.actual[1])))return false;
+    return true;
+}
+bool plane_fits(const NumericView& source,std::size_t capacity,std::size_t stride) noexcept {
+    const auto columns=source.actual[1];
+    return stride>=columns && columns<=capacity && (source.actual[0]-1)<=(capacity-columns)/stride;
+}
+template<class Scalar> Status load_plane_values(const NumericView& source,std::span<Scalar> target,std::size_t stride) noexcept {
+    if constexpr(std::is_same_v<Scalar,float>){
+        if(try_load_float_plane(source,target,stride))return Status::ok;
+    }
     for(std::size_t row=0;row<source.actual[0];++row)for(std::size_t column=0;column<source.actual[1];++column){
         const auto status=load_element(source,{0,row,column},target[row*stride+column]);
-        if(status!=Status::ok){kernel.pending={};return status;}
+        if(status!=Status::ok)return status;
     }
     return Status::ok;
+}
+template<class Scalar> Status load_plane(OperationKernelState& kernel,const NumericView& source,std::span<Scalar> target,std::size_t stride) noexcept {
+    if(!source.actual[0] || !source.actual[1])return Status::ok;
+    const auto status=plane_fits(source,target.size(),stride)?
+        load_plane_values(source,target,stride):Status::incompatible_contract;
+    if(status!=Status::ok)kernel.pending={};
+    return status;
 }
 Status retain_coordinates(OperationKernelState& kernel,std::size_t lane,const NumericView& source) noexcept {
     for(std::size_t axis=0;axis<2;++axis){
@@ -226,6 +250,37 @@ std::size_t polar_index(const OperationKernelState& kernel,const MutableNumericV
     const auto column=output.contract->shape.rank==Rank::Matrix?index%output.actual[1]:index;
     return 2*(row*bins+column+std::size_t(amplitude_phase && !kernel.polar_includes_dc))+port;
 }
+std::size_t output_index(const OperationKernelState& kernel,const PlanNode& node,const MutableNumericView& output,
+                         PortId port,std::size_t index) noexcept {
+    if(node.operation==ProcessingOperation::ArrayConcat)return index;
+    if(node.operation==ProcessingOperation::ComplexPolar)
+        return polar_index(kernel,output,port,index,node.node.kind==NodeKind::AmplitudePhase);
+    return fourier_index(kernel,output,port,index,node.node.kind==NodeKind::RealFourier);
+}
+std::size_t output_step(const OperationKernelState& kernel,const PlanNode& node,PortId port) noexcept {
+    if(node.operation==ProcessingOperation::ArrayConcat)return 1;
+    if(node.node.kind==NodeKind::AmplitudePhase && port==2)return 2*kernel.polar_geometry.bins;
+    return 2;
+}
+bool try_write_output_row(MutableNumericView& output,std::span<const float> values,std::size_t row,
+                         std::size_t first,std::size_t columns,std::size_t step) noexcept {
+    if(!step || first>=values.size() || columns-1>(values.size()-1-first)/step)return false;
+    const auto length=(columns-1)*step+1;
+    return try_write_native_float32_row(output,row,values.subspan(first,length),step);
+}
+bool try_write_output_plane(const OperationKernelState& kernel,const PlanNode& node,MutableNumericView& output,PortId port) noexcept {
+    const auto rank=output.contract->shape.rank;
+    if(rank!=Rank::Vector && rank!=Rank::Matrix)return false;
+    const auto rows=rank==Rank::Matrix?output.actual[0]:1;
+    const auto columns=output.actual[rank==Rank::Matrix?1:0];
+    if(!columns)return true;
+    const auto step=output_step(kernel,node,port);
+    for(std::size_t row=0;row<rows;++row){
+        const auto first=output_index(kernel,node,output,port,row*columns);
+        if(!try_write_output_row(output,kernel.output,row,first,columns,step))return false;
+    }
+    return true;
+}
 Status write_polar_dc(const OperationKernelState& kernel,MutableNumericView& output,std::size_t count) noexcept {
     for(std::size_t i=0;i<count;++i){
         float offset=0;
@@ -237,10 +292,9 @@ Status write_polar_dc(const OperationKernelState& kernel,MutableNumericView& out
 Status write_plane(const OperationKernelState& kernel,const PlanNode& node,MutableNumericView& output,PortId port,std::size_t count) noexcept {
     if(node.node.kind==NodeKind::AmplitudePhase && port==2 && kernel.polar_includes_dc && node.node.enabled)
         return write_polar_dc(kernel,output,count);
-    const bool concat=node.operation==ProcessingOperation::ArrayConcat,polar=node.operation==ProcessingOperation::ComplexPolar;
+    if(try_write_output_plane(kernel,node,output,port))return Status::ok;
     for(std::size_t i=0;i<count;++i){
-        const auto index=concat?i:polar?polar_index(kernel,output,port,i,node.node.kind==NodeKind::AmplitudePhase):
-            fourier_index(kernel,output,port,i,node.node.kind==NodeKind::RealFourier);
+        const auto index=output_index(kernel,node,output,port,i);
         const auto status=store_element(output,{0,i/output.actual[1],i%output.actual[1]},kernel.output[index]);if(status!=Status::ok)return status;
     }
     return Status::ok;

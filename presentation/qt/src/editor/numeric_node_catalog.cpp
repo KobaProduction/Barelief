@@ -8,6 +8,7 @@
 #include <QJsonArray>
 #include <algorithm>
 #include <array>
+#include <initializer_list>
 #include <limits>
 #include <numeric>
 #include <cmath>
@@ -39,58 +40,95 @@ constexpr std::array fixed_view_modes{
     FixedViewMode{"CompactSpectrogramView","compact2d","Matrices",true},
     FixedViewMode{"ClassicSpectrogramView","classic2d","Matrices",true}
 };
-struct OperationGroup { const char* kind; const char* family; const char* operation; };
-constexpr std::array operation_groups{
-    OperationGroup{"WindowFunction","Signal processing","Windowing"},
-    OperationGroup{"MatrixWindowFunction","Signal processing","Windowing"},
-    OperationGroup{"WindowGain","Signal processing","Windowing"},
-    OperationGroup{"Fourier","Signal analysis","Fourier transforms"},
-    OperationGroup{"RealFourier","Signal analysis","Fourier transforms"},
-    OperationGroup{"RFFT","Signal analysis","Fourier transforms"},
-    OperationGroup{"MatrixFFT","Signal analysis","Fourier transforms"},
-    OperationGroup{"AmplitudePhase","Signal analysis","Fourier transforms"},
-    OperationGroup{"ComplexPolar","Signal analysis","Fourier transforms"},
-    OperationGroup{"SpectrumMerge","Signal analysis","Spectrum and scaling"},
-    OperationGroup{"SpectrumGain","Signal analysis","Spectrum and scaling"},
-    OperationGroup{"SpectrumAmplitude","Signal analysis","Spectrum and scaling"},
-    OperationGroup{"SpectrumPeak","Signal analysis","Spectrum and scaling"},
-    OperationGroup{"SpectrumProjection","Signal analysis","Spectrum and scaling"},
-    OperationGroup{"FrequencyNormalizer","Signal analysis","Spectrum and scaling"},
-    OperationGroup{"BarkWeighting","Signal analysis","Spectrum and scaling"},
-    OperationGroup{"Mel","Signal analysis","Spectrum and scaling"},
-    OperationGroup{"BroadbandRow","Signal analysis","Spectrum and scaling"},
-    OperationGroup{"BroadbandFeatures","Signal analysis","Spectrum and scaling"},
-    OperationGroup{"PcmResampler","Signal processing","Resampling and timing"},
-    OperationGroup{"SampleRate","Signal processing","Resampling and timing"},
-    OperationGroup{"FrequencyStep","Signal processing","Resampling and timing"},
-    OperationGroup{"MatrixTranspose","Numeric operations","Arrays and matrices"},
-    OperationGroup{"MatrixCenter","Numeric operations","Arrays and matrices"},
-    OperationGroup{"MatrixAutocorrelation","Numeric operations","Arrays and matrices"},
-    OperationGroup{"MatrixRow","Numeric operations","Arrays and matrices"},
-    OperationGroup{"ArrayFill","Numeric operations","Arrays and matrices"},
-    OperationGroup{"ArrayMultiply","Numeric operations","Arrays and matrices"},
-    OperationGroup{"TemporalFrameSequence","Signal processing","Resampling and timing"},
-    OperationGroup{"ArrayConcat","Numeric operations","Arrays and matrices"},
-    OperationGroup{"ArrayLength","Numeric operations","Arrays and matrices"},
-    OperationGroup{"IndexExtract","Numeric operations","Arrays and matrices"},
-    OperationGroup{"Converter","Numeric operations","Conversion"},
-    OperationGroup{"NoteSpectrum","Musical analysis","Features"},
-    OperationGroup{"NoteSalience","Musical analysis","Features"},
-    OperationGroup{"MusicalSpectrogram","Musical analysis","Features"},
-    OperationGroup{"SpectralQuantize","Musical analysis","Features"},
-    OperationGroup{"RhythmFeatures","Musical analysis","Features"},
-    OperationGroup{"RhythmAnalyzer","Musical analysis","Features"},
-    OperationGroup{"TempoEvidence","Musical analysis","Features"},
-    OperationGroup{"OnsetStrength","Musical analysis","Features"},
-    OperationGroup{"SpectralFlux","Musical analysis","Features"},
-    OperationGroup{"ComplexSpectralDifference","Musical analysis","Features"},
-    OperationGroup{"PhaseDeviation","Musical analysis","Features"},
-    OperationGroup{"HighFrequencyContent","Musical analysis","Features"},
-    OperationGroup{"PowerToDb","Signal analysis","Spectrum and scaling"},
-    OperationGroup{"ScalarReduce","Signal analysis","Measurements"},
-    OperationGroup{"ChannelComparison","Signal analysis","Measurements"},
-    OperationGroup{"Mixer","Signal processing","Mixing"},
-    OperationGroup{"WLEDEncode","Transport","Protocol encoding"}
+struct CatalogGroup {
+    const char* family;
+    const char* section;
+    const char* subsection;
+    std::initializer_list<const char*> kinds;
+};
+// Keep general operations by purpose and source-specific stages by library.
+constexpr CatalogGroup catalog_groups[]{
+    {"Audio",nullptr,nullptr,{"AudioSource"}},
+    {"Generators",nullptr,nullptr,{"SignalGenerator","TestSignal"}},
+    {"Numeric values",nullptr,nullptr,{"Fs","UInt32Constant","Number"}},
+    {"Timing",nullptr,nullptr,{"SampleClock"}},
+    {"Transport","BDSP",nullptr,{"NetworkInput","NetworkOutput"}},
+    {"Transport","WLED",nullptr,{"WLED","WLEDOutput","WLEDEncode"}},
+    {"Routing",nullptr,nullptr,{"InputSelector","Switch","Splitter","Gate","Reroute","FrameStride"}},
+    {"Accumulation",nullptr,nullptr,{"Window","Spectrogram","NumberAccumulator","FrameBuffer"}},
+    {"Numeric operations","Arithmetic",nullptr,
+        {"AbsoluteValue","Clamp","NumericMap","LogCompression","VectorNormalize"}},
+    {"Numeric operations","Arrays and matrices",nullptr,
+        {"ArrayFill","ArrayMultiply","ArrayConcat","ArrayLength","ArrayGather","IndexExtract","MatrixTranspose",
+         "MatrixCenter","MatrixRow","AxisMaximum","AxisSum","LinearExpansion","CurveInterpolation"}},
+    {"Numeric operations","Statistics",nullptr,
+        {"OrderedPeaks","ValueHistogram","InterpolatedPeaks","FeatureAggregate","QuantileMask"}},
+    {"Numeric operations","Conversion",nullptr,{"Converter"}},
+    {"Signal processing","Windowing",nullptr,{"WindowFunction","MatrixWindowFunction","WindowGain"}},
+    {"Signal processing","Resampling and timing",nullptr,
+        {"PcmResampler","SampleRate","FrequencyStep","TemporalFrameSequence"}},
+    {"Signal processing","Filters and smoothing",nullptr,
+        {"RecursiveFilter","SameConvolution","CombFilterBank"}},
+    {"Signal processing","Mixing",nullptr,{"Mixer"}},
+    {"Signal analysis","Fourier transforms",nullptr,
+        {"Fourier","RealFourier","RFFT","MatrixFFT","InverseFourier"}},
+    {"Signal analysis","Spectrum and scaling",nullptr,
+        {"AmplitudePhase","ComplexPolar","SpectrumMerge","SpectrumGain","SpectrumAmplitude",
+         "SpectrumPeak","SpectrumProjection","FrequencyNormalizer","BarkWeighting","Mel","PowerToDb"}},
+    {"Signal analysis","Frequency bands",nullptr,
+        {"BroadbandRow","BroadbandFeatures","FilterMatrixProjection"}},
+    {"Signal analysis","Measurements",nullptr,
+        {"ScalarReduce","ChannelComparison","DirectCorrelation","MatrixAutocorrelation","PcmSilence"}},
+    {"Musical analysis","Pitch and notes",nullptr,{"NoteSpectrum","NoteSalience","MusicalSpectrogram"}},
+    {"Musical analysis","Features",nullptr,{"SpectralQuantize"}},
+    {"Rhythm analysis","Onset detection",nullptr,
+        {"SpectralFlux","ComplexSpectralDifference","PhaseDeviation","HighFrequencyContent"}},
+    {"Rhythm analysis","Tempo and pulse",nullptr,
+        {"RhythmFeatures","RhythmAnalyzer","TempoEvidence"}},
+    {"Rhythm analysis","aubio","Onset detection",
+        {"OnsetMagnitude","OnsetDescriptor","HistogramOnset","AdaptivePeakPicker","OnsetDecision",
+         "SpectralWhitening"}},
+    {"Rhythm analysis","aubio","Beat tracking",{"ContextBeatTracker","ContextBeatSequence"}},
+    {"Rhythm analysis","BTrack","Onset detection",
+        {"BTrackOnset","BTrackHistory","BTrackHistoryResample","BTrackAdaptiveThreshold",
+         "AdaptedBTrackOnset","AdaptedBTrackHistory","AdaptedBTrackHistoryResample"}},
+    {"Rhythm analysis","BTrack","Beat tracking",
+        {"BTrackCombResponse","BTrackCombObservation","BTrackBeatDecision","AdaptedBTrackCombObservation",
+         "AdaptedBTrackBeatDecision"}},
+    {"Rhythm analysis","Essentia","Onset detection",
+        {"AdaptiveOnsetSelection","OnsetEvents","PolarNovelty","SpectralOnset","SpectralRmsFlux",
+         "BufferedBandFlux","ContrastPeakPicker","ContrastPeakAccumulator","EssentiaOnsetRows",
+         "EssentiaSharedOnsetRate"}},
+    {"Rhythm analysis","Essentia","Features",
+        {"NormalizedFeatureFusion","InformationGain","ErbFilterBank","FrameSilencePolicy",
+         "SpectralBandRatios","FrequencyBandEnergy","BeatBandSalience","EssentiaInformationRows",
+         "EssentiaNoveltyRows","EssentiaErbRows","EssentiaSharedFeatures","EssentiaAdaptedBandNovelty",
+         "EssentiaAdaptedBandEmphasis","DetrendedFluctuation","EssentiaSharedDanceability"}},
+    {"Rhythm analysis","Essentia","Filters and smoothing",{"BufferedMaximum","CausalAverage"}},
+    {"Rhythm analysis","Essentia","Tempo and pulse",
+        {"BandTempoFeatures","HarmonicComb","PeriodicPhaseResponse","LagObservationPool","LagTempoVote",
+         "LoopLengthFit","PulseTrainScoring","LagTempoConsensus","FourierTempoCandidates",
+         "WeightedTempoHistogram","BeatIntervalHistogram","HarmonicTempoCandidates","TempoChangeSections",
+         "EssentiaSharedPulseTempo","EssentiaSharedLoopDecision",
+         "EssentiaAdaptedFixedTempo","EssentiaAdaptedNoveltyHistogram",
+         "BeatIntervalSummary"}},
+    {"Rhythm analysis","Essentia","Beat tracking",
+        {"PeriodPath","RenewalBeatDecoder","BeatAgreement","PeriodPhaseTicks","TickSequenceRefinement",
+         "FrameTempoPath","EssentiaAgreement","EssentiaCandidateInputs","EssentiaSharedLegacy",
+         "EssentiaSharedTrajectory"}},
+    {"Rhythm analysis","librosa","Onset detection",
+        {"OnsetStrength","OnsetStrengthSequence","OnsetDetection","OnsetBacktrack"}},
+    {"Rhythm analysis","librosa","Tempo and pulse",
+        {"TempoEstimate","TempoRatios","EnvelopeLocalPulse","TempogramSequence"}},
+    {"Rhythm analysis","librosa","Beat tracking",{"DynamicBeatPath"}},
+    {"Rhythm analysis","madmom","Onset detection",
+        {"SpectralNovelty","ActivationPeakSequence","SpectralDifferenceSequence","ActivationPeakMatrix"}},
+    {"Rhythm analysis","madmom","Tempo and pulse",{"TempoAnalysis","TempoProbabilityHistogram"}},
+    {"Rhythm analysis","madmom","Beat tracking",
+        {"BeatTrackingSequence","CrfBeatSequence","AdaptedBeatTrackingSequence","AdaptedCrfBeatSequence",
+         "BeatStateSequence","DownbeatStateSequence","BarStateSequence","BeatFeatureSynchronization"}},
+    {"Rhythm analysis","madmom","Models",
+        {"GaussianMixtureScore","PatternStateSequence","ModelPredictionSelection"}},
 };
 QStringList catalog_path(const QString& kind);
 }
@@ -139,7 +177,11 @@ QTreeWidgetItem* catalog_parent(QTreeWidget* tree,QMap<QString,QTreeWidgetItem*>
         key+="/"+name;
         if(!groups.contains(key)){
             auto* item=parent?new QTreeWidgetItem(parent):new QTreeWidgetItem(tree);
-            item->setText(0,ui::text(name.toUtf8().constData()));item->setData(0,Qt::UserRole+1,name);groups[key]=item;
+            const auto caption=ui::text(name.toUtf8().constData());
+            item->setText(0,caption);
+            item->setToolTip(0,caption);
+            item->setData(0,Qt::UserRole+1,name);
+            groups[key]=item;
         }
         parent=groups[key];
     }
@@ -160,13 +202,14 @@ void add_catalog_leaf(QTreeWidget* tree,QMap<QString,QTreeWidgetItem*>& groups,
                       const QStringList& path,const QString& kind,const QString& caption) {
     auto* item=new QTreeWidgetItem(catalog_parent(tree,groups,path));
     item->setText(0,caption);
+    item->setToolTip(0,caption);
     item->setData(0,Qt::UserRole,kind);
 }
 void add_research_catalogue(QTreeWidget* tree,QMap<QString,QTreeWidgetItem*>& groups,
                             std::span<const ResearchNodeDescriptor> research) {
     for(const auto& entry:research) {
         if(!entry.default_node)continue;
-        const auto group=entry.musical_analysis?QStringLiteral("Musical analysis"):QStringLiteral("Research processing");
+        const auto group=entry.musical_analysis?QStringLiteral("Musical analysis"):QStringLiteral("Signal processing");
         add_catalog_leaf(tree,groups,{QStringLiteral("Processors"),group,entry.source_library},entry.kind,
                          research_node_caption(entry.kind,entry.display_name_key,entry.source_library));
     }
@@ -178,6 +221,7 @@ bool filter_catalog_item(QTreeWidgetItem* item,const QString& query,bool parent_
     bool show=own;
     for(int i=0;i<item->childCount();++i)show=filter_catalog_item(item->child(i),query,own) || show;
     item->setHidden(!show);
+    if(!query.isEmpty() && item->childCount())item->setExpanded(show);
     return show;
 }
 }
@@ -189,7 +233,7 @@ void populate_catalog(QTreeWidget* tree,std::span<const ResearchNodeDescriptor> 
         add_catalog_leaf(tree,groups,path,kind,AudioNodeModel::default_caption(kind));
     }
     add_research_catalogue(tree,groups,research);
-    tree->expandAll();
+    tree->expandToDepth(0);
 }
 void filter_catalog(QTreeWidget* tree,const QString& query) {
     for(int i=0;i<tree->topLevelItemCount();++i)filter_catalog_item(tree->topLevelItem(i),query,false);
@@ -239,30 +283,21 @@ QString category(const QString& kind) {
 }
 bool is_graph_view(const QString& kind) {return draft_view(kind.toStdString());}
 namespace {
-QString processing_direction_group(const QString& kind) {
-    if(is_graph_view(kind))return "Graphs";
-    if(QStringList{"InputSelector","Switch","Splitter","Gate","Reroute","FrameStride"}.contains(kind))return "Routing";
-    if(kind=="Window" || kind=="Spectrogram" || kind=="NumberAccumulator" || kind=="FrameBuffer")return "Accumulation";
-    return "Operations";
+bool contains_kind(const CatalogGroup& group,const QString& kind) {
+    return std::any_of(group.kinds.begin(),group.kinds.end(),
+                       [&kind](const char* candidate){return kind==candidate;});
 }
-}
-QString direction_group(const QString& kind) {
-    if(QStringList{"AudioSource","SpectrumPeak"}.contains(kind))return "Audio";
-    if(QStringList{"TestSignal","SignalGenerator"}.contains(kind))return "Generators";
-    if(QStringList{"Fs","UInt32Constant","Number","ArrayLength","SampleRate","FrequencyStep"}.contains(kind))return "Numeric values";
-    if(QStringList{"NetworkInput","WLEDOutput","WLEDEncode"}.contains(kind))return "Transport";
-    return processing_direction_group(kind);
-}
-
-namespace {
 QStringList catalog_path(const QString& kind) {
-    const auto parent=category(kind);
-    const auto branch=direction_group(kind);
-    if(parent!="Processors" || branch=="Routing" || branch=="Accumulation")return {parent,branch};
-    const auto found=std::find_if(operation_groups.begin(),operation_groups.end(),
-        [&](const auto& group){return kind==group.kind;});
-    if(found==operation_groups.end())return {parent,"Other operations"};
-    return {parent,QString::fromLatin1(found->family),QString::fromLatin1(found->operation)};
+    QStringList path{category(kind)};
+    const auto found=std::find_if(std::begin(catalog_groups),std::end(catalog_groups),
+                                  [&kind](const auto& group){return contains_kind(group,kind);});
+    if(found==std::end(catalog_groups)) {
+        qWarning("Missing catalog group for %s",qPrintable(kind));
+        return path;
+    }
+    for(const auto* segment:{found->family,found->section,found->subsection})
+        if(segment)path.append(QString::fromLatin1(segment));
+    return path;
 }
 }
 ConfiguredProcessingNode default_node(const QString& name) {

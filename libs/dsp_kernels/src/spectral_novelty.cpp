@@ -20,6 +20,16 @@ bool spectral_novelty_uses_overlap_lag(SpectralNoveltyMethod m) noexcept {
         m==SpectralNoveltyMethod::MaximumDifference || m==SpectralNoveltyMethod::PhaseMaskedDifference ||
         m==SpectralNoveltyMethod::RectifiedComplexDifference;
 }
+std::size_t spectral_novelty_phase_context(SpectralNoveltyMethod method,std::size_t lag) noexcept {
+    switch(method){
+    case SpectralNoveltyMethod::PhaseDeviation:
+    case SpectralNoveltyMethod::WeightedPhaseDeviation:
+    case SpectralNoveltyMethod::NormalizedWeightedPhaseDeviation:
+    case SpectralNoveltyMethod::ComplexDifference:return 2;
+    case SpectralNoveltyMethod::RectifiedComplexDifference:return std::max(std::size_t{2},lag);
+    default:return 0;
+    }
+}
 namespace {
 void complex_recipe(SpectralDescriptorConfig& d,SpectralNoveltyMethod method) noexcept {
     d.method=SpectralDescriptor::ComplexDifference;d.first_prediction_zero=true;
