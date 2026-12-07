@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
-from project_environment import activate
+from project_environment import activate, git_child_environment
 
 
 def main() -> int:
@@ -16,11 +16,12 @@ def main() -> int:
     sys.path.insert(0, str(root / "scripts"))
     with tempfile.TemporaryDirectory(prefix="quality-regressions-") as directory:
         environment = {
+            **git_child_environment(),
             "QUALITY_FULL": "0", "QUALITY_JOBS": "auto",
             "PRE_COMMIT_FROM_REF": "", "PRE_COMMIT_TO_REF": "",
             "QUALITY_PROGRESS_FILE": str(Path(directory) / "progress.jsonl"),
         }
-        with patch.dict(os.environ, environment):
+        with patch.dict(os.environ, environment, clear=True):
             suite = unittest.defaultTestLoader.loadTestsFromNames([
                 "quality_scope_tests", "quality_execution_tests", "quality_cpu_tests", "quality_compile_context_tests",
                 "run_clang_tidy_tests", "run_clazy_tests", "run_ctest_tests", "git_version_tests", "prepare_release_tests", "project_environment_tests",

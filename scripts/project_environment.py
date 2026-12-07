@@ -12,6 +12,17 @@ VARIABLES = frozenset({"QT_ROOT", "CC", "CXX", "CMAKE_EXE", "NINJA_EXE",
     "ESP_CLANG_TIDY", "ESP32_TOOLCHAIN_DIR", "GMF_FFT_SOURCE_DIR", "ESP_DSP_SOURCE_DIR", "BDSP_SOURCE_DIR"})
 
 
+def git_child_environment() -> dict[str, str]:
+    # Git hooks can export paths that override repository discovery even when
+    # a command is explicitly run in a dependency or temporary repository.
+    repository_paths = {
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_PREFIX", "GIT_QUARANTINE_PATH",
+    }
+    return {key: value for key, value in os.environ.items() if key not in repository_paths}
+
+
 def resolve(root: Path, environment: dict | None = None) -> dict[str, str]:
     environment = dict(os.environ if environment is None else environment)
     path = root / ".env.local"

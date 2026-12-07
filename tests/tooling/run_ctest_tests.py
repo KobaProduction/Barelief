@@ -60,7 +60,7 @@ class CTestGateTests(unittest.TestCase):
             self.assertEqual(run_ctest.main(ROOT), 1)
             execute.assert_called_once_with(
                 ["cmake", "--build", "--preset", "release", "--target", "barelief-quick-tests",
-                 "--parallel", "4"], cwd=ROOT, env=run_ctest.child_environment())
+                 "--parallel", "4"], cwd=ROOT, env=run_ctest.git_child_environment())
 
     def test_test_failure_is_returned_to_the_hook(self):
         results = [SimpleNamespace(returncode=0), SimpleNamespace(returncode=8)]
@@ -68,7 +68,7 @@ class CTestGateTests(unittest.TestCase):
                 patch("run_ctest.release_tools", return_value=("cmake", "ctest")), \
                 patch("run_ctest.subprocess.run", side_effect=results) as execute:
             self.assertEqual(run_ctest.main(ROOT), 8)
-            environment = run_ctest.child_environment()
+            environment = run_ctest.git_child_environment()
             self.assertEqual(execute.call_args_list, [
                 call(["cmake", "--build", "--preset", "release", "--target", "barelief-quick-tests",
                       "--parallel", "4"], cwd=ROOT, env=environment),

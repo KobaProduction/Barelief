@@ -9,18 +9,7 @@ import subprocess
 import sys
 
 from git_version import resolve
-from project_environment import activate
-
-
-def child_environment() -> dict[str, str]:
-    # A Git hook can export the current worktree's Git paths. CMake clones
-    # dependencies and must let Git resolve each repository from its own cwd.
-    repository_paths = {
-        "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_COMMON_DIR",
-        "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_PREFIX", "GIT_QUARANTINE_PATH",
-    }
-    return {key: value for key, value in os.environ.items() if key not in repository_paths}
+from project_environment import activate, git_child_environment
 
 
 def read_cache(build: Path) -> dict[str, str]:
@@ -73,7 +62,7 @@ def release_is_current(root: Path, cmake: str, cache: dict[str, str], source: di
             return False
         options.extend(f"-D{package}_{key}={value}" for key, value in values.items())
     check = subprocess.run([cmake, *options, "-P", str(root / "cmake/CheckArtifactInventory.cmake")],
-                           cwd=root, env=child_environment())
+                           cwd=root, env=git_child_environment())
     return check.returncode == 0
 
 
@@ -110,7 +99,7 @@ def prepare_release(root: Path, cmake: str) -> None:
     work = root / "cmake-build-sdk" / "push" / key
     sdk_build, sdk = work / "s", (work / "sdk").as_posix()
     core_build, core = work / "c", (work / "core").as_posix()
-    environment = child_environment()
+    environment = git_child_environment()
     subprocess.run([cmake, "--preset", "sdk-pc", "-B", str(sdk_build),
                     f"-DCMAKE_INSTALL_PREFIX={sdk}", "-DBUILD_TESTING=OFF", *tools],
                    cwd=root, env=environment, check=True)
@@ -142,7 +131,7 @@ def main(root: Path | None = None) -> int:
         print(f"CTest quick gate: {error}", file=sys.stderr)
         return 1
     print("CTest quick gate: updating the Release quick-test binaries", flush=True)
-    environment = child_environment()
+    environment = git_child_environment()
     build = subprocess.run([cmake, "--build", "--preset", "release",
                             "--target", "barelief-quick-tests", "--parallel", "4"],
                            cwd=root, env=environment)
@@ -154,4 +143,7 @@ def main(root: Path | None = None) -> int:
 
 
 if __name__ == "__main__":
+    environment = git_child_environment()
+    os.environ.clear()
+    os.environ.update(environment)
     sys.exit(main())
