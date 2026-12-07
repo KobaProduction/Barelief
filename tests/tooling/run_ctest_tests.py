@@ -60,7 +60,7 @@ class CTestGateTests(unittest.TestCase):
             self.assertEqual(run_ctest.main(ROOT), 1)
             execute.assert_called_once_with(
                 ["cmake", "--build", "--preset", "release", "--target", "barelief-quick-tests",
-                 "--parallel", "4"], cwd=ROOT)
+                 "--parallel", "4"], cwd=ROOT, env=run_ctest.child_environment())
 
     def test_test_failure_is_returned_to_the_hook(self):
         results = [SimpleNamespace(returncode=0), SimpleNamespace(returncode=8)]
@@ -68,10 +68,11 @@ class CTestGateTests(unittest.TestCase):
                 patch("run_ctest.release_tools", return_value=("cmake", "ctest")), \
                 patch("run_ctest.subprocess.run", side_effect=results) as execute:
             self.assertEqual(run_ctest.main(ROOT), 8)
+            environment = run_ctest.child_environment()
             self.assertEqual(execute.call_args_list, [
                 call(["cmake", "--build", "--preset", "release", "--target", "barelief-quick-tests",
-                      "--parallel", "4"], cwd=ROOT),
-                call(["ctest", "--preset", "local-push", "--no-tests=error"], cwd=ROOT),
+                      "--parallel", "4"], cwd=ROOT, env=environment),
+                call(["ctest", "--preset", "local-push", "--no-tests=error"], cwd=ROOT, env=environment),
             ])
 
     def test_current_release_reuses_its_installed_packages(self):
@@ -130,10 +131,19 @@ class CTestGateTests(unittest.TestCase):
                 "CMAKE_CXX_COMPILER:FILEPATH=compiler with spaces\nCMAKE_PREFIX_PATH:STRING=/qt;/prior-sdk\n"
                 "CMAKE_MSVC_RUNTIME_LIBRARY:STRING=MultiThreaded\nBARELIEF_MIR_ESSENTIA_REFERENCES:BOOL=ON\n",
                 encoding="utf-8")
-            with patch("run_ctest.resolve", return_value={"identity": {"build": "current-checkout", "version": "latest"}}), \
+            hook_environment = {"GIT_DIR": "parent/.git/worktrees/topic", "GIT_WORK_TREE": "parent/topic",
+                                "GIT_INDEX_FILE": "parent/.git/index", "GIT_CONFIG_COUNT": "1",
+                                "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": str(root)}
+            with patch.dict("run_ctest.os.environ", hook_environment), \
+                    patch("run_ctest.resolve", return_value={"identity": {"build": "current-checkout", "version": "latest"}}), \
                     patch("run_ctest.package_directory", side_effect=["/installed SDK/config", "/installed Core/config"]), \
                     patch("run_ctest.subprocess.run") as execute:
                 run_ctest.prepare_release(root, "cmake")
+            for record in execute.call_args_list:
+                environment = record.kwargs["env"]
+                for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+                    self.assertNotIn(key, environment)
+                self.assertEqual(environment["GIT_CONFIG_VALUE_0"], str(root))
             commands = [record.args[0] for record in execute.call_args_list]
             self.assertEqual([command[2] for command in commands[::2]], ["sdk-pc", "core-pc", "release"])
             for command in commands[0], commands[2]:
