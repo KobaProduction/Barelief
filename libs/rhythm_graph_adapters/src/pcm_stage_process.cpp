@@ -9,6 +9,18 @@ namespace rhythm_graph_adapters::detail {
 using namespace rhythm_reference_ports;
 using namespace dataflow_runtime;
 using namespace signal_contracts;
+namespace {
+void begin_progression(ContextAcfProgress* progression,NumericOperationControl control) noexcept {
+    if(!progression)return;
+    progression->work=ContextAcfWork::None;
+    if(!control.enabled || control.reset || control.event!=NumericOperationEvent::Continue)progression->abandon();
+}
+void finish_frame_publication(Status status,std::span<NumericOperationOutput> outputs,ContextAcfProgress* progression,
+    const NumericOperationInput* raw) noexcept {
+    if(status!=Status::ok)invalidate_outputs(outputs);
+    else if(progression)progression->commit(raw->origin);
+}
+}
 ContextAcfResult context_autocorrelation(std::span<const float> raw,bool due,std::span<float> output) noexcept {
     // In a 480-value window, each product is bounded by 2^100. Every
     // partial bound k * 2^100 is representable, so Float32 cannot overflow.
@@ -52,10 +64,7 @@ bool PcmStageOperation::prepare_autocorrelation(const NumericOperationInput& raw
 Status PcmStageOperation::process(std::span<const NumericOperationInput> inputs,std::span<NumericOperationOutput> outputs,
     NumericOperationControl control) noexcept {
     invalidate_outputs(outputs);
-    if(progression_){
-        progression_->work=ContextAcfWork::None;
-        if(!control.enabled || control.reset || control.event!=NumericOperationEvent::Continue)progression_->abandon();
-    }
+    begin_progression(progression_.get(),control);
     if(unsigned(control.event)>unsigned(NumericOperationEvent::EndOfStream))return Status::invalid_argument;
     const auto stamp=operation_frame_stamp(input_at(inputs,0),control.enabled && plan_.preserve_source_extent);
     if(!control.enabled){
@@ -69,14 +78,14 @@ Status PcmStageOperation::process(std::span<const NumericOperationInput> inputs,
 Status PcmStageOperation::process_enabled(std::span<const NumericOperationInput> inputs,std::span<NumericOperationOutput> outputs,
     NumericOperationControl control,const NumericOperationOrigin& stamp) noexcept {
     PcmStageControls controls;bool has_frame=false;
-    auto status=validate_call(inputs,outputs,controls,has_frame,control.event);if(status!=Status::ok || !has_frame)return status;
+    const auto validation=validate_call(inputs,outputs,controls,has_frame,control.event);
+    if(validation!=Status::ok || !has_frame)return validation;
     const auto* raw=input_at(inputs,context_sequence_ports::history_input);
     if(plan_.private_autocorrelation() && !prepare_autocorrelation(*raw))return Status::unavailable;
     if(!apply_controls(controls) || !calculate(inputs,controls))return Status::invalid_argument;
     // Outputs represent a window/frame stage, not the incoming hop's interval.
-    status=publish(inputs,outputs,stamp);
-    if(status!=Status::ok)invalidate_outputs(outputs);
-    else if(progression_)progression_->commit(raw->origin);
+    const auto status=publish(inputs,outputs,stamp);
+    finish_frame_publication(status,outputs,progression_.get(),raw);
     return status;
 }
 Status PcmStageOperation::publish_disabled(std::span<NumericOperationOutput> outputs,const dataflow_runtime::NumericOperationOrigin& stamp) const noexcept {

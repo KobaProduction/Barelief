@@ -15,6 +15,16 @@ void configure_limits(Composition& result) {
     result.graph.limits.frame.max_elements=4194304;result.graph.limits.frame.max_payload_bytes=16777216;
     result.graph.graph.graph_id="full-comparison-v1";
 }
+Composition prepare_frontend(const Config& config) {
+    Composition result{rhythm_frontend::make(config.frontend,config.source_rate,config.packet_samples)};
+    result.configuration=config;
+    result.frontend=rhythm_frontend::endpoints();
+    result.analysis_frame=frame_port(result);
+    configure_limits(result);
+    if(config.observer)result.observer=rhythm_frontend::append_compact_observer(result.graph,result.frontend,config.frontend,
+        config.frontend.sample_rate==36000 && config.frontend.fft_size==4096);
+    return result;
+}
 bool include_ancestors(const domain::NumericProcessingGraph& graph,std::set<domain::NodeId>& retained) {
     const auto before=retained.size();
     for(const auto& edge:graph.edges)if(retained.contains(edge.to))retained.insert(edge.from);
@@ -49,13 +59,7 @@ Composition make(const Config& config) {
     if(!rhythm_frontend::valid_profile(config.frontend))throw std::invalid_argument("FullComparison frontend profile");
     if(!config.aubio_btrack_pair && config.aubio_acf!=AubioAcfArm::Automatic && config.aubio_acf!=AubioAcfArm::EveryWindow)
         throw std::invalid_argument("Private Aubio autocorrelation requires the Aubio/BTrack pair");
-    Composition result{rhythm_frontend::make(config.frontend,config.source_rate,config.packet_samples)};
-    result.configuration=config;
-    result.frontend=rhythm_frontend::endpoints();
-    result.analysis_frame=frame_port(result);
-    configure_limits(result);
-    if(config.observer)result.observer=rhythm_frontend::append_compact_observer(result.graph,result.frontend,config.frontend,
-        config.frontend.sample_rate==36000 && config.frontend.fft_size==4096);
+    auto result=prepare_frontend(config);
     if(!config.aubio_btrack_pair)detail::append_librosa(result,config);
     detail::append_aubio_btrack(result,config);
     detail::reuse_identical_aubio(result);

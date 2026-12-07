@@ -66,6 +66,16 @@ bool store_overlap(float& slot,Products products,OverlapEnergyPolicy policy) noe
     if(!std::isfinite(value))return false;
     slot=value;return true;
 }
+bool store_remaining_overlaps(std::span<const float> input,std::span<float> output,std::size_t count,
+    float energy,OverlapEnergyPolicy policy) noexcept {
+    auto index=output.size()-1;
+    while(index>0){
+        const auto next=input[count++];
+        energy+=next*next;
+        if(!store_overlap(output[--index],products_with_prefix(input.last(count),input.first(count),energy),policy))return false;
+    }
+    return true;
+}
 }
 bool overlap_energy_autocorrelation(std::span<const float> input,std::size_t first,std::span<float> output,OverlapEnergyPolicy policy) noexcept {
     if(!valid_overlap(input,first,output,policy))return false;
@@ -80,16 +90,11 @@ bool detail::overlap_energy_autocorrelation_prefix(std::span<const float> input,
     std::span<float> output,OverlapEnergyPolicy policy) noexcept {
     if(!exact_overlap_energy_prefix || output.size()<2)return overlap_energy_autocorrelation(input,first,output,policy);
     if(!valid_overlap(input,first,output,policy))return false;
-    auto index=output.size()-1;
-    auto count=input.size()-(first+index);
+    const auto index=output.size()-1;
+    const auto count=input.size()-(first+index);
     const auto initial=products(input.last(count),input.first(count));
     if(!store_overlap(output[index],initial,policy))return false;
-    auto energy=initial.right;
-    while(index>0){
-        const auto next=input[count++];energy+=next*next;
-        if(!store_overlap(output[--index],products_with_prefix(input.last(count),input.first(count),energy),policy))return false;
-    }
-    return true;
+    return store_remaining_overlaps(input,output,count,initial.right,policy);
 }
 bool linear_crosscorrelation(std::span<const float> left,std::span<const float> right,std::ptrdiff_t first,std::span<float> output,CorrelationNormalization mode) noexcept {
     if(left.empty() || left.size()!=right.size() || left.size()>std::size_t(PTRDIFF_MAX)/2)return false;

@@ -18,15 +18,18 @@ bool valid_route(const ControlledAccentRoute& route,unsigned features) noexcept 
 bool shared_group(const ControlledAccentConfig& config) noexcept {
     return config.route_count==2 && config.routes[0].group==config.routes[1].group;
 }
+bool valid_route_combination(const ControlledAccentConfig& config) noexcept {
+    if(config.route_count<2)return true;
+    if(shared_group(config))return config.routes[0].kind==config.routes[1].kind;
+    return config.routes[0].band!=config.routes[1].band;
+}
 bool valid(const ControlledAccentConfig& config) noexcept {
     if(!config.feature_count || config.feature_count>max_onset_features)return false;
     if(config.model==ControlledAccentSourceModel::Disabled)return config.route_count==0;
     if(config.model!=ControlledAccentSourceModel::ControlledSignaturesV1 ||
        !config.route_count || config.route_count>max_controlled_accent_routes)return false;
     for(unsigned i=0;i<config.route_count;++i)if(!valid_route(config.routes[i],config.feature_count))return false;
-    if(config.route_count<2)return true;
-    if(shared_group(config))return config.routes[0].kind==config.routes[1].kind;
-    return config.routes[0].band!=config.routes[1].band;
+    return valid_route_combination(config);
 }
 OnsetConfig onset_config(const ControlledAccentConfig& config) noexcept {
     OnsetConfig result;result.feature_count=config.feature_count;result.channel_count=config.route_count;
