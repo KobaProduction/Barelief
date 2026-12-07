@@ -82,6 +82,7 @@ void CoreApplication::_populate_example_menu(SchemeEditorWidget* editor) {
     hide_replaced_example_actions(menu);
     auto* anchor=menu->findChild<QAction*>("loadActivePipeline");
     _add_example_action(menu,anchor,editor,numeric_compact_spectrogram_example());
+    _add_example_action(menu,anchor,editor,numeric_streaming_rhythm_example());
     auto* reference=rhythm_reference_menu(menu,anchor);
 #ifdef BARELIEF_RHYTHM_REFERENCE_GUI
     if(_remote_host.isEmpty()){

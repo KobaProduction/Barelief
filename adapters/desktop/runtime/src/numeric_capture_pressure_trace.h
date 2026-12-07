@@ -2,6 +2,7 @@
 #include "numeric_capture_dispatch_witness.h"
 #include "numeric_engine_execution.h"
 #include <dataflow_runtime/pcm_packet_queue.h>
+#include <graph_core/frame_runtime.h>
 #include <QDebug>
 #include <QDir>
 #include <QStringList>
@@ -15,6 +16,7 @@
 #include <vector>
 
 namespace pipeline::numeric_engine_detail {
+namespace frames = graph_core::frames;
 // Pressure calls are serialized by the engine mutex, except the dedicated
 // dispatch witness. The engine stops capture before destroying ingress.
 class NumericCapturePressureTrace {

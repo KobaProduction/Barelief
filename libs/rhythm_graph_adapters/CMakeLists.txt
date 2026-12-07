@@ -82,6 +82,7 @@ add_library(rhythm_graph_adapters STATIC
     src/pcm_stage_ports.cpp
     src/pcm_stage_prepare.cpp
     src/pcm_stage_process.cpp
+    src/pcm_stage_progressive_acf.cpp
     src/pcm_stage_recipe_outputs.cpp
     src/pcm_stage_settings.cpp
     src/period_tracking_operations.cpp

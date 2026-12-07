@@ -50,7 +50,7 @@ Status PcmStageOperation::publish_context(NumericOperationOutput& output,domain:
 }
 Status PcmStageOperation::publish_tracker(NumericOperationOutput& output,const dataflow_runtime::NumericOperationOrigin& stamp) noexcept {
     const auto& source=std::get<PreparedContextBeatTracker>(kernel_);const auto port=output.port;
-    if(port==context_tracker_ports::offsets)return write_vector(output,std::span<const float>(offsets_).first(offsets_count_),stamp);
+    if(port==context_tracker_ports::offsets)return write_vector(output,std::span<const float>(scratch_).first(offsets_count_),stamp);
     return port<context_tracker_ports::autocorrelation?tracker_scalar(output,source,stamp):tracker_rows(output,source,stamp);
 }
 }

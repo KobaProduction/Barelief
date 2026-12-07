@@ -13,7 +13,12 @@ bool tracker_plan(PcmStagePlan& plan) noexcept {
 bool sequence_plan(PcmStagePlan& plan) noexcept {
     if(!PreparedContextBeatSequence::resolve_configuration(plan.sequence,plan.sequence) ||
        !PreparedContextBeatSequence::storage_bytes(plan.sequence,plan.kernel_bytes))return false;
-    plan.history=plan.sequence.tracker.window;plan.input_rows=plan.history;return true;
+    plan.history=plan.sequence.tracker.window;plan.input_rows=plan.history;
+    if(!plan.private_autocorrelation())return true;
+    if(plan.history!=ContextAcfProgress::width || plan.sequence.tracker.refresh_frames!=ContextAcfProgress::period ||
+       !dataflow_runtime::numeric_operation_mul_bytes(plan.history,sizeof(float),plan.buffer_bytes))return false;
+    return !plan.progressive_autocorrelation || (progressive_autocorrelation_supported() &&
+        dataflow_runtime::numeric_operation_add_bytes(plan.buffer_bytes,sizeof(ContextAcfProgress)));
 }
 
 }

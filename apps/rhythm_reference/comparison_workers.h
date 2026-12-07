@@ -48,7 +48,6 @@ struct ComparisonThreadObservation {
     QJsonObject report(const char* role) const;
 };
 std::uint32_t comparison_os_thread_id() noexcept;
-std::optional<std::uint64_t> comparison_process_cpu_ns() noexcept;
 struct ComparisonReadyTrace {
     struct Stamp {std::uint64_t epoch=0,graph_revision=0,producer_epoch=0,generation=0,sequence=0,source_sequence=0;std::int64_t timestamp_ticks=0;};
     struct Causal {std::uint64_t sequence=0;std::int64_t timestamp_ticks=0;};

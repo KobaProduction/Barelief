@@ -40,6 +40,7 @@ struct NumericOperationBindingAccess {
     static signal_contracts::Status apply_extent(const NumericOperationOrigin&,signal_contracts::FrameStamp&) noexcept;
     static bool same_session(const NumericOperationOrigin&,const NumericOperationOrigin&) noexcept;
     static bool precedes(const NumericOperationOrigin&,const NumericOperationOrigin&) noexcept;
+    static bool consecutive(const NumericOperationOrigin&,const NumericOperationOrigin&) noexcept;
     static bool same_observation(const NumericOperationOrigin&,const NumericOperationOrigin&) noexcept;
     static bool same_step(const NumericOperationOrigin&,const NumericOperationOrigin&) noexcept;
     static bool same_coordinates(const NumericOperationOrigin&,const NumericOperationOrigin&) noexcept;

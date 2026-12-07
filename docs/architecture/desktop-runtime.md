@@ -411,6 +411,16 @@ histogram и deadline misses. Qt-адаптеры добавляют диагн�
 пока выход более приоритетной роли не начнёт публиковать данные. Счётчик
 публикаций доступен, когда рабочий поток занят следующим кадром.
 
+`RhythmAnalyzer` может явно включить `controlled-signatures.v1` для заранее
+объявленной модели контролируемых источников. Domain валидирует flat settings;
+переносимый prepared mapper переиспользует Onsets и per-group Fusion. Private
+runtime adapter владеет опциональным cold workspace, кеширует результат source
+frame и передаёт один и тот же typed-accent механизм в regular и Native paths.
+Explicit empty span отключает spectral fallback; disabled сохраняет прежний
+`nullopt` observer. Модель не выводит Kind/group из чужих метаданных или labels.
+Её область, время подтверждения, reset/copy/refusal и учёт памяти описаны в
+[руководстве анализа](../guides/rhythm-analysis.md#явная-модель-контролируемых-акустических-источников).
+
 Строка `RhythmAnalyzer` в `EngineSnapshot.diagnostics.node_stats` также содержит
 `clipped_frames`, `clipped_values` и `maximum_before_clamp`. Первые два поля —
 накопительные UInt64, сериализованные десятичными строками без потери точности;

@@ -1,4 +1,5 @@
 #include "support.h"
+#include <rhythm_replay/window_timing.h>
 #include <QDir>
 #include <QJsonArray>
 #include <algorithm>
@@ -103,11 +104,12 @@ bool ReferenceRecorder::retain_method(Method& method,const FrameStamp& stamp,dou
 }
 void ReferenceRecorder::write_envelope(const Method& method,std::size_t slot) {
     const auto& row=method.packet[slot];
-    const double start=double(row.begin)/44100.,end=(double(row.begin)+2047.)/44100.;
-    const double center=(double(row.begin)+1023.5)/44100.;
+    FrameStamp stamp;stamp.has_sample_interval=true;stamp.sample_begin=row.begin;stamp.sample_count=2048;
+    const auto timing=window_content_time(stamp,44100,{WindowCenter::FirstLastSamples,WindowEnd::LastSample,false});
+    require(timing.available(),"Reference window timing unavailable");
     require(std::fprintf(envelopes_.get(),"%s,%llu,44100,%lld,2048,%.17g,%.17g,%.17g,%.17g,%.17g,%.9g\n",
         method.name,static_cast<unsigned long long>(written_frames_+slot+1),static_cast<long long>(row.begin),
-        start,center,end,std::max(end,row.ready),row.latency,double(row.value))>0,"Cannot write reference envelope CSV");
+        timing.start_s,timing.center_s,timing.end_s,std::max(timing.end_s,row.ready),row.latency,double(row.value))>0,"Cannot write reference envelope CSV");
 }
 void ReferenceRecorder::finish_packet() {
     for(const auto& method:methods_)require(method.frames==spectral_frames_,"Reference packet did not drain every descriptor");

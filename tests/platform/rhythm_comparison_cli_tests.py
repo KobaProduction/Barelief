@@ -4,13 +4,16 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
+import wave
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPOSITORY / "tools" / "rhythm"))
 from measurement import load_measurement, load_reference, MetricConfig  # noqa: E402
+from measurement._aubio_context_timing import aubio_context_timing  # noqa: E402
 from evaluate_corpus import evaluate_files  # noqa: E402
 
 SAMPLE_RATE_OUTPUT = 65534
@@ -30,15 +33,71 @@ def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def validate(path):
+def exact_optional_counter(value):
+    check(value is None or (isinstance(value, str) and value.isascii() and value.isdecimal()),
+          "resource counters must be exact decimal strings or null")
+    return None if value is None else int(value)
+
+
+def validate_process_cpu(resource):
+    cpu = resource["cpu"]
+    check(cpu["metric_kind"] == "process_kernel_plus_user_cpu" and cpu["unit"] == "ns", "CPU metric scope and unit")
+    first, last, delta = [exact_optional_counter(cpu[key]) for key in ("first_ns", "last_ns", "delta_ns")]
+    provider = resource["provider"]["cpu"]
+    reason = ("unsupported_platform" if provider == "unsupported" else
+              "both_samples_unavailable" if first is None and last is None else
+              "first_sample_unavailable" if first is None else
+              "last_sample_unavailable" if last is None else
+              "counter_decreased" if last < first else None)
+    expected = "available" if reason is None else "invalid_counter_order" if reason == "counter_decreased" else "unsupported_or_query_failed"
+    check(cpu["availability"] == expected and cpu["reason"] == reason, "deterministic CPU availability semantics")
+    check(delta == (last-first if reason is None else None), "independent exact integer CPU subtraction including valid zero")
+    check(cpu["boundary_order"] == "memory.before_process > steady.started > optional_causal.begin > cpu.first > process.ingest_and_eof_drain > cpu.last > steady.finished > optional_causal.end_and_stack_queries > memory.after_eof_drain_before_report > report.encoding_and_writes", "frozen processing boundary order")
+
+
+def validate_process_memory(resource):
+    memory = resource["memory"]
+    check(memory["unit"] == "bytes" and memory["current_scope"] == "snapshot" and
+          memory["peak_scope"] == "process_start_through_snapshot", "memory snapshot and lifetime scopes differ")
+    for boundary in ("before_process", "after_eof_drain_before_report"):
+        snapshot = memory[boundary]
+        values = [exact_optional_counter(snapshot[key]) for key in ("working_set_bytes", "lifetime_peak_working_set_bytes", "private_commit_bytes", "lifetime_peak_private_commit_bytes")]
+        if snapshot["availability"] == "available":
+            check(snapshot["reason"] is None and all(value is not None for value in values), "valid memory snapshot has all four metrics")
+            check(values[0] <= values[1] and values[2] <= values[3], "Windows current resident/commit do not exceed respective lifetime peaks")
+        else:
+            check(snapshot["availability"] == "unsupported_or_query_failed" and all(value is None for value in values), "one unavailable query nulls every memory metric")
+            check(snapshot["reason"] == ("unsupported_platform" if resource["provider"]["memory"] == "unsupported" else "query_failed"), "unsupported/query-failed reasons remain distinct")
+
+
+def validate_process_resources(data):
+    resource = data["process_resources"]
+    check(resource["schema"] == "rhythm-process-resources.v1" and resource["platform"] in ("windows", "linux", "other"), "stable process resource schema/platform")
+    check(exact_optional_counter(resource["process_id"]) > 0, "actual measured process identity")
+    check(resource["graph_peak_ram_complete"] is False and resource["mcu_ram_admissible"] is None, "explicit graph/MCU memory coverage guards")
+    validate_process_cpu(resource)
+    validate_process_memory(resource)
+    if "thread_observation" in data:
+        threads, cpu = data["thread_observation"], resource["cpu"]
+        check([threads[key] for key in ("process_cpu_first_ns", "process_cpu_last_ns", "process_cpu_delta_ns")] ==
+              [cpu[key] for key in ("first_ns", "last_ns", "delta_ns")], "causal report reuses the same Session CPU snapshots")
+
+
+def validate(path, recorded_method=None):
     data = read(path)
+    validate_process_resources(data)
     measurement = load_measurement(data)
     telemetry = data["telemetry"]
     frames = telemetry["analysis_frames"]
     check(data["complete"] and data["processing_status"] == 0, "actual run must complete")
     check(frames > 0, "actual analysis frames required")
-    check({s.family for s in measurement.streams} == {"librosa", "aubio", "btrack", "madmom", "essentia"}, "all five families required")
-    check(len(measurement.streams) == len(data["catalog"]["methods"]) == 73, "all 73 catalog observations required")
+    check(len(data["catalog"]["methods"]) == 73, "complete catalog required")
+    if recorded_method is None:
+        check({s.family for s in measurement.streams} == {"librosa", "aubio", "btrack", "madmom", "essentia"}, "all five families required")
+        check(len(measurement.streams) == 73, "all 73 catalog observations required")
+    else:
+        check([(s.family, s.variant) for s in measurement.streams] == [recorded_method],
+              "selected capture must expose exactly the requested stream")
     for stream in measurement.streams:
         check(len(stream.observations) == frames, f"every analysis frame must be collected for {stream.family}/{stream.variant}")
         check(not any(f.status == "error" for f in stream.observations), f"unexpected numerical error in {stream.family}/{stream.variant}")
@@ -119,14 +178,14 @@ def check_packet_equivalence(runner, directory, milliseconds, wide):
     return None
 
 
-def run_case(runner, directory, name, extra, milliseconds):
+def run_case(runner, directory, name, extra, milliseconds, recorded_method=None):
     command = [str(runner), "--full-comparison", "--synthetic", "--duration", str(milliseconds),
                "--output", str(directory/name), *extra]
     result = subprocess.run(command, capture_output=True, text=True, timeout=900, encoding="utf-8", errors="replace")
     (directory/f"{name}.log").write_text(result.stdout+result.stderr, encoding="utf-8")
     check(result.returncode == 0, f"{name} exited {result.returncode}; see scenario log")
     measurement_path = directory/name/"measurements.json"
-    data = validate(measurement_path)
+    data = validate(measurement_path, recorded_method)
     reference_path = directory/name/"synthetic-reference.json"
     reference = read(reference_path)
     load_reference(reference)
@@ -141,18 +200,179 @@ def run_case(runner, directory, name, extra, milliseconds):
     return data
 
 
+def capture_selection_cases(runner, directory):
+    family, variant = method = ("btrack", "positive-complex-difference")
+    mark = ["--comparison-family", family, "--comparison-variant", variant]
+    input_options = ["--comparison-serial", "--packet-samples", "4096"]
+    baseline = run_case(runner, directory, "capture-all", [*input_options, *mark], 700)
+    selected = run_case(runner, directory, "capture-selected", [*input_options, *mark, "--comparison-capture-selected"], 700, method)
+    check(selected["catalog"] == baseline["catalog"] and selected["processing_graph_sha256"] == baseline["processing_graph_sha256"],
+          "recording selection leaves all catalog routes and the processing graph unchanged")
+    check(selected["input_sha256"] == baseline["input_sha256"] and selected["processed_extents"] == baseline["processed_extents"],
+          "same PCM content and complete accepted extent")
+    check(selected["profile"]["stream_capture"] == {"scope": "selected_method", "family": family, "variant": variant,
+                                                    "method_failure_attribution": "recorded_method_only"},
+          "persist selective observation scope separately from computation")
+    original = next(row for row in baseline["streams"] if (row["family"], row["variant"]) == method)
+    actual, = selected["streams"]
+    check(actual["selected"] and original["selected"], "marking a method alone keeps it among all 73 streams")
+    check({k: v for k, v in actual.items() if k != "frames"} == {k: v for k, v in original.items() if k != "frames"},
+          "selected endpoint diagnostics and configuration remain identical")
+    def comparable_frame(frame):
+        return {key: value for key, value in frame.items() if key != "commit_observed_monotonic_nanoseconds"}
+    check([comparable_frame(row) for row in actual["frames"]] == [comparable_frame(row) for row in original["frames"]],
+          "the retained stream preserves actual numerical outputs, lineage and accepted PCM frontiers")
+    def work(data):
+        return [(row["node"], {key: row.get("measured", {}).get(key) for key in ("calls", "produced", "errors")})
+                for row in data["telemetry"]["physical_stage_ledger"]]
+    check(work(selected) == work(baseline), "the same physical methods still execute with the same invocation/status counts")
+    reserved = "known_external_vector_reservation_bytes"
+    check(selected["resources"][reserved] < baseline["resources"][reserved],
+          "selected capture saves actual charged storage")
+    for label, options, expected in (
+        ("partial", ["--comparison-family", family], "exact family and variant"),
+        ("absent", ["--comparison-family", family, "--comparison-variant", "unknown-variant"], "absent from the catalog"),
+        ("capacity", ["--comparison-capacity", *mark], "requires an instrumented run"),
+    ):
+        output = directory/("capture-invalid-"+label)
+        command = [str(runner), "--full-comparison", "--synthetic", "--duration", "700",
+                   "--output", str(output), "--comparison-capture-selected", *options]
+        result = subprocess.run(command, capture_output=True, timeout=120, text=True, encoding="utf-8", errors="replace")
+        (directory/f"capture-invalid-{label}.log").write_text(result.stdout+result.stderr, encoding="utf-8")
+        check(result.returncode == 2 and expected in result.stderr and not output.exists(),
+              f"invalid {label} recording selection must reject before any artifact or processing")
+    return {"schema": "rhythm-comparison-capture-selection-tests.v1", "passed": True, "recorded_method": method,
+            "common_rows": len(actual["frames"]), "catalog_methods": len(selected["catalog"]["methods"]),
+            "unfiltered_reserved_bytes": baseline["resources"][reserved], "selected_reserved_bytes": selected["resources"][reserved]}
+
+
 def capacity_case(runner, directory, milliseconds, instrumented):
     command = [str(runner), "--comparison-capacity", "--synthetic", "--duration", str(milliseconds), "--output", str(directory/"capacity")]
     result = subprocess.run(command, capture_output=True, text=True, timeout=900, encoding="utf-8", errors="replace")
     (directory/"capacity.log").write_text(result.stdout+result.stderr, encoding="utf-8")
     check(result.returncode == 0, "actual all-method capacity run must complete")
     data = read(directory/"capacity"/"capacity.json")
+    validate_process_resources(data)
     check(data["schema"] == "rhythm-capacity.v1" and "streams" not in data, "capacity is distinct from quality measurements")
     check(data["input_sha256"] == instrumented["input_sha256"] and data["processing_graph_sha256"] == instrumented["processing_graph_sha256"], "same actual PCM and graph required for capacity comparison")
     check(not data["profile"]["instrumented"] and data["profile"]["binary_sha256"] == instrumented["profile"]["binary_sha256"], "same executable with operation clocks disabled")
     check(data["telemetry"]["frame_cpu_us"] is None and data["telemetry"]["node_errors"] == 0, "capacity must not infer frame quantiles and must expose numerical failures")
     check(data["telemetry"]["analysis_frames"] == instrumented["telemetry"]["analysis_frames"], "all methods retain actual analysis coverage without observation callbacks")
+    check(data["processed_extents"] == instrumented["processed_extents"] and data["complete"] and data["processing_status"] == 0, "same actual accepted/intended sample extents and successful drain")
+    check(data["telemetry"]["operation_samples"] == 0 and "ready_task_trace" not in data and "causal_observation" not in data, "CPU boundary queries do not enable trace arrays, callbacks or operation clocks")
     return data
+
+
+def accepted_pcm_observations(data):
+    observed = data["causal_observation"]
+    sources = observed["source_acceptance"]
+    packets = {p["ingress_ticket"]: p for p in data["packet_timings"] if p["ingress_accepted"]}
+    receipts = {r["ingress_ticket"]: r for r in sources["records"]}
+    check(len(sources["records"]) == len(receipts) == len(packets) == sources["known_packets"]
+          and receipts.keys() == packets.keys() and sources["truncated_callbacks"] == sources["missing_or_incompatible_packets"] == 0,
+          "all actual PCM acceptances bind to exactly one retained RAW ticket")
+    for ticket, receipt in receipts.items():
+        packet = packets[ticket]
+        check((receipt["node"], receipt["port"], receipt["sample_begin"], int(receipt["sample_count"])) ==
+              (1, 0, packet["sample_begin"], packet["accepted_sample_count"])
+              and int(receipt["source_sequence"]) == packet["packet_sequence"]
+              and int(receipt["monotonic_nanoseconds"]) >= int(packet["ingress_offer_monotonic_nanoseconds"]),
+              "bound actual owner admission after offer with original packet extent")
+    method = next(m for m in data["catalog"]["methods"]
+                  if (m["family"], m["variant"]) == ("aubio", "frequency-content"))
+    endpoint = next(p for p in method["outputs"] if p["semantic"] == "bpm")
+    output = [r for r in observed["deliveries"] if (r["node"], r["port"]) == (endpoint["node"], endpoint["port"])
+              and r["status"] == 0 and r["available"]]
+    markers = {r["causal_ticket"]: r for r in observed["deliveries"]
+               if (r["node"], r["port"]) == (10002, 0) and r["status"] == 0 and r["available"]}
+    check(output and len({r["causal_ticket"] for r in output}) == len(output),
+          "nonempty current Aubio BPM endpoint deliveries by exact W")
+    for row in output:
+        source = receipts[row["ingress_ticket"]]
+        marker = markers[row["causal_ticket"]]
+        fields = ("delivery_epoch", "delivery_revision", "frame_epoch", "frame_graph_revision",
+                  "producer_epoch", "generation", "source_sequence")
+        check(all(row[field] == source[field] == marker[field] for field in fields)
+              and all(row[field] == marker[field] for field in
+                      ("ingress_ticket", "causal_frame_sequence", "causal_frame_ticks"))
+              and int(row["monotonic_nanoseconds"]) >= int(source["monotonic_nanoseconds"])
+              and row["trigger_pcm_acceptance_monotonic_nanoseconds"] == source["monotonic_nanoseconds"],
+              "named real W endpoint joins the actual triggering PCM acceptance on the same clock")
+
+
+def complete_aubio_context_observations(data):
+    observed = aubio_context_timing(data)
+    check(observed["expected_windows"] == observed["observed_complete"] == observed["observed_all_available"] > 0
+          and observed["unobserved_windows"] == 0, "every actual synthetic W has an exact set of 14 available outputs")
+    causal = data["causal_observation"]
+    scope = causal["aubio_context_timing"]
+    windows = observed["rows"]
+    owner = scope["owner_node"]
+    first, following = [next(row for row in causal["deliveries"]
+                            if row["node"] == owner and row["port"] == 13 and row["causal_ticket"] == w["causal_ticket"])
+                        for w in windows[:2]]
+    check(first["ingress_ticket"] == following["ingress_ticket"] and first["causal_ticket"] != following["causal_ticket"],
+          "the adjacent W negative genuinely shares one accepted triggering PCM packet")
+    originals = [row for row in causal["deliveries"] if row["node"] == owner]
+    for window in windows:
+        rows = [r for r in originals if r["causal_ticket"] == window["causal_ticket"]]
+        check([r["port"] for r in window["port_status"]] == list(range(14))
+              and window["complete_monotonic_ns"] == max(int(r["monotonic_nanoseconds"]) for r in rows),
+              "complete callback time is the last actual timestamp in the exact accepted set")
+
+    def replace(port_rows):
+        amended = dict(causal, deliveries=[r for r in causal["deliveries"] if r is not first] + port_rows)
+        return aubio_context_timing(dict(data, causal_observation=amended))
+
+    for altered in ([], [first, first], [dict(following, causal_ticket=first["causal_ticket"])],
+                    [dict(first, producer_ticket=str(int(first["producer_ticket"]) + 1))]):
+        result = replace(altered)
+        current = next(w for w in result["rows"] if w["causal_ticket"] == first["causal_ticket"])
+        check(current["acceptance_to_complete_ns"] is None and current["all_ports_available"] is None
+              and result["observed_complete"] == len(windows) - 1 and result["expected_windows"] == len(windows),
+              "a missing, duplicate, foreign W or different producer cannot complete a cohort")
+    unavailable = dict(first, status=1, available=False, trigger_pcm_acceptance_monotonic_nanoseconds=None)
+    result = replace([unavailable])
+    current = result["rows"][0]
+    check(current["acceptance_to_complete_ns"] == windows[0]["acceptance_to_complete_ns"]
+          and current["all_ports_available"] is False and current["port_status"][-1]["status"] == 1
+          and result["observed_all_available"] == len(windows) - 1,
+          "typed unavailable delivery retains the complete timestamp and its real status")
+    truncated = dict(causal, counts=dict(causal["counts"], deliveries_truncated=1))
+    result = aubio_context_timing(dict(data, causal_observation=truncated))
+    check(result["expected_windows"] == len(windows) and result["observed_complete"] == 0,
+          "unlocalizable recorder truncation never yields a complete timing claim")
+    marker = next(r for r in causal["deliveries"] if (r["node"], r["port"], r["causal_ticket"]) ==
+                  (scope["frame_marker_node"], scope["frame_marker_port"], first["causal_ticket"]))
+    bad_marker = dict(marker, sequence=None, causal_frame_sequence=None, timestamp_ticks=None, causal_frame_ticks=None)
+    mixed = dict(causal, deliveries=[bad_marker if r is marker else r for r in causal["deliveries"]])
+    result = aubio_context_timing(dict(data, causal_observation=mixed))
+    check(result["expected_windows"] == len(windows) and all(
+          w["complete_monotonic_ns"] is None for w in result["rows"] if w["causal_ticket"] == first["causal_ticket"]),
+          "explicitly missing W coordinates cannot establish a shared origin")
+
+
+def process_resources_case(runner, directory):
+    measured = run_case(runner, directory, "resource-measurement", [], 700)
+    capacity = capacity_case(runner, directory, 700, measured)
+    causal = run_case(runner, directory, "resource-causal",
+                      ["--comparison-causal-metrics", "--comparison-aubio-context-timing"], 700)
+    check("thread_observation" in causal, "causal boundary counters must be checked against the shared process receipt")
+    check("causal_observation" not in measured and "causal_observation" not in capacity,
+          "the normal and compute-capacity paths retain no optional admission receipts")
+    accepted_pcm_observations(causal)
+    complete_aubio_context_observations(causal)
+    for data in (measured, capacity, causal):
+        validate_process_resources(data)
+        telemetry = data["telemetry"]
+        check(telemetry["node_errors"] == telemetry["dropped_ready_task_packets"] == telemetry["failed_ready_task_commits"] == 0,
+              "processing validity and drop/error/drain receipts remain authoritative")
+    report = {"schema": "rhythm-process-resources-tests.v1", "passed": True,
+              "input_sha256": measured["input_sha256"], "processing_graph_sha256": measured["processing_graph_sha256"],
+              "binary_sha256": measured["profile"]["binary_sha256"], "processed_extents": measured["processed_extents"],
+              "claims": "exact process CPU/memory receipts and matched capacity; graph peak RAM, MCU fit and full J quality remain unproven"}
+    (directory/"process-resources-report.json").write_text(json.dumps(report, indent=2)+"\n", encoding="utf-8")
+    return report
 
 
 def prefixed_row(output, prefix):
@@ -284,6 +504,116 @@ def discrete_option_cases(runner, directory):
     check(result.returncode == 0 and json.loads(result.stdout)["schema"] == "rhythm-comparison-catalog.v1", "valid discrete integers retain catalog composition")
 
 
+def write_pair_test_wave(path, sample_rate):
+    pulse = [round(12000 * math.exp(-28*i/sample_rate) * math.sin(math.tau*440*i/sample_rate))
+             for i in range(sample_rate // 2)]
+    with wave.open(str(path), "wb") as target:
+        target.setparams((1, 2, sample_rate, 0, "NONE", "not compressed"))
+        target.writeframes(struct.pack(f"<{len(pulse)}h", *pulse) * 25)
+
+
+def verify_pair_outputs(data, graph, expected_frames, due_only=False):
+    pair = [("aubio", "frequency-content"), ("btrack", "positive-complex-difference")]
+    methods = data["catalog"]["methods"]
+    check([(m["family"], m["variant"]) for m in methods] == pair, "exact running Aubio/BTrack catalog")
+    observed = load_measurement(data).streams
+    check([(m.family, m.variant) for m in observed] == pair, "both requested method streams are exported")
+    for method in observed:
+        rows = method.observations
+        check(len(rows) == expected_frames and not any(row.status == "error" for row in rows), "both streams cover each accepted W")
+        check(any(row.bpm and row.status == "available" for row in rows), f"live BPM for {method.family}")
+        check(any(row.beats for row in rows), f"live beat reports for {method.family}")
+    check([(m["outputs"][0]["node"], m["outputs"][0]["port"]) for m in methods] ==
+          [(13009, 4), (14053, 1)], "preserve canonical method BPM sources")
+    nodes = {item["id"]: item for item in graph["nodes"]}
+    check((len(nodes), len(graph["connections"])) == ((54, 75) if due_only else (55, 78)),
+          "accepted narrow graph closure with only the private ACF removed")
+    roots = {(10002, 0), (11003, 0), (11004, 0), (11007, 0)}
+    for method in methods:
+        for out in method["outputs"]:
+            roots.update((out[prefix + "node"], out[prefix + "port"]) for prefix in ("", "gate_", "snapshot_")
+                         if out[prefix + "node"] >= 0)
+    declared = {(node_id, port["id"]) for node_id, node in nodes.items() for port in node["outputs"]}
+    check(len(roots) == 60 and roots <= declared, "all sixty accepted receiver endpoints exist")
+    ledger = {row["node"]: row for row in data["telemetry"]["physical_stage_ledger"]}
+    context_inputs = {port["id"] for port in nodes[13009]["inputs"]}
+    context_settings = {row["key"]: row["value"] for row in nodes[13009]["parameters"]["values"]}
+    check(context_inputs == ({0, 1, 2} if due_only else {0, 1, 2, 3}) and
+          context_settings.get("due_only_autocorrelation", False) is due_only, "only Context ACF input changes")
+    check({port["id"] for port in nodes[13009]["outputs"]} == set(range(14)), "all fourteen Context outputs remain")
+    if due_only:
+        check(13032 not in nodes and 13032 not in ledger, "no separate per-window correlation stage prepares or executes")
+    else:
+        external = [(edge["in_id"], edge["in_index"]) for edge in graph["connections"] if edge["out_id"] == 13032]
+        check(external == [(13009, 3)] and ledger[13032]["measured"]["produced"] == expected_frames,
+              "private external ACF used once per real window by Context input 3")
+    for node, kind in {10001:"PcmResampler", 10002:"FrameBuffer", 10007:"RealFourier",
+                       11003:"BroadbandFeatures", 11004:"NoteSpectrum", 11007:"Spectrogram",
+                       13009:"ContextBeatSequence", 14053:"AdaptedBTrackBeatDecision"}.items():
+        check(nodes[node]["kind"] == ledger[node]["kind"] == kind and ledger[node]["measured"]["calls"] > 0,
+              f"required stage {node} performs real work")
+    for kind in ("AudioSource", "PcmResampler", "FrameBuffer", "RealFourier", "ContextBeatSequence", "AdaptedBTrackBeatDecision"):
+        check(sum(node["kind"] == kind for node in nodes.values()) == 1, f"exact scope has one {kind}")
+    check(all(ledger[node]["measured"]["calls"] == expected_frames for node in (10007, 11003, 11004, 11007)),
+          "shared PCM FFT and observer stages execute at the full W cadence")
+    retained_stages = {f"node/{node}" for node in nodes}
+    check(all(invocation["stage_id"] in retained_stages for invocation in data["operation_invocations"]),
+          "no invocation executes outside the retained graph")
+
+
+def run_pair_wav(base, directory, wav, name, extra, due_only):
+    destination = directory/name
+    result = subprocess.run([*base, "--full-comparison", "--comparison-max-seconds", "12.25", "--output", str(destination),
+                             "--comparison-causal-metrics", "--comparison-aubio-context-timing", *extra],
+                            capture_output=True, timeout=120)
+    (directory/f"{name}.log").write_bytes(result.stdout+result.stderr)
+    check(result.returncode == 0, "bounded real WAV pair completes; see pair.log")
+    data = read(destination/"measurements.json")
+    check(data["complete"] and data["processing_status"] == 0, "both lanes complete through EOF")
+    check(data["profile"]["execution_scope"] == "aubio-btrack-pair" and
+          data["configuration"]["execution_scope"] == "aubio-btrack-pair", "declare actual execution scope")
+    arm = "due-only" if due_only else "every-window"
+    check(data["profile"]["aubio_acf_arm"] == data["configuration"]["aubio_acf_arm"] == arm, "declare the resolved ACF arm")
+    check(data["input_sha256"] == hashlib.sha256(wav.read_bytes()).hexdigest() and
+          data["configuration"]["source_rate_hz"] == 44100, "actual original-rate decoder and hash")
+    check(data["processed_extents"] == [{"epoch": 1, "start_s": 0, "end_s": 12.25, "intended_end_s": 12.5}],
+          "processed a real prefix beyond twelve seconds")
+    packets = data["packet_timings"]
+    start = 0
+    for packet in packets:
+        check(packet["ingress_accepted"] and packet["sample_begin"] == start and
+              packet["sample_count"] == packet["accepted_sample_count"], "contiguous actual native-rate packets")
+        start += packet["accepted_sample_count"]
+    check(start == 540225 and len(packets) == 132 and packets[-1]["sample_count"] == 3649, "exact short final source packet")
+    check(data["telemetry"]["analysis_frames"] == 729, "all complete 36 kHz / 4096 / 600 windows")
+    verify_pair_outputs(data, read(destination/"graph.json")["scene_graph"], 729, due_only)
+    delivered = aubio_context_timing(data)
+    check(delivered["expected_windows"] == delivered["observed_complete"] == delivered["observed_all_available"] == 729,
+          "all fourteen Context ports retain a real same-owner, same-W callback set")
+    return data
+
+
+def aubio_btrack_pair_case(runner, directory):
+    wav = directory/"pair-input.wav"
+    write_pair_test_wave(wav, 44100)
+    mode, override = "--comparison-aubio-btrack-pair", "--comparison-aubio-acf-every-window"
+    common = [str(runner), "--input", str(wav), "--comparison-serial"]
+    rejected_scopes = (
+        ("missing-mode", [mode]), ("capture-conflict", [mode, "--full-comparison", "--comparison-capture-selected"]),
+        ("other-scope", [mode, "--full-comparison", "--whole-input"]), ("override-outside-pair", ["--full-comparison", override]),
+    )
+    for name, flags in rejected_scopes:
+        rejected = directory/name
+        result = subprocess.run([*common, *flags, "--output", str(rejected)], capture_output=True, timeout=30)
+        check(result.returncode == 2 and not rejected.exists(), f"{name} must reject before artifacts")
+    base = [*common, mode]
+    automatic = run_pair_wav(base, directory, wav, "pair", [], True)
+    external = run_pair_wav(base, directory, wav, "every-window", [override], False)
+    same_predictions(automatic, external)
+    fallback = run_pair_wav(base, directory, wav, "fallback", ["--grid-refresh", "0.25"], False)
+    check(fallback["configuration"]["grid_refresh_seconds"] == .25, "auto retains external ACF on the actual P15 configuration")
+
+
 def check_generic_trace(data, workers):
     tasks = {}
     for event in data["ready_task_trace"]:
@@ -372,9 +702,12 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--milliseconds", type=int, default=12000)
     parser.add_argument("--capacity", action="store_true", help="Add a distinct compute-only capacity artifact in the coordinator's isolated execution window")
+    parser.add_argument("--process-resources-only", action="store_true", help="Check a matched short measurement/capacity/causal process resource receipt in an isolated window")
     parser.add_argument("--parallel-scheduler", "--ready-pilot", dest="ready_pilot", action="store_true", help="Compare serial oracle and 1, 2, 4 computing workers on all methods")
     parser.add_argument("--project-roundtrip-only", action="store_true", help="Check the live output and prepared inventory of the wide FullComparison project")
     parser.add_argument("--packet-equivalence-only", action="store_true", help="Check the real 12-second packet4096/97 measurements and Madmom snapshot receipts")
+    parser.add_argument("--capture-selection-only", action="store_true", help="Check exact single-method recording on the unchanged graph")
+    parser.add_argument("--aubio-btrack-pair-only", action="store_true", help="Check the narrow stock execution on a bounded WAV")
     parser.add_argument("--project", type=Path, help="Use a retained packet4096 graph with --project-roundtrip-only")
     parser.add_argument("--project-fft-node", type=int, help="Shared PCM RFFT node from the retained wide-run measurement")
     args = parser.parse_args()
@@ -384,6 +717,18 @@ def main():
         parser.error("--packet-equivalence-only runs only the exact 12000 ms packet4096/97 pair")
     args.out.mkdir(parents=True, exist_ok=True)
     args.out = Path(tempfile.mkdtemp(prefix="run-", dir=args.out))
+    if args.aubio_btrack_pair_only:
+        aubio_btrack_pair_case(args.runner, args.out)
+        return
+    if args.capture_selection_only:
+        check(not (args.ready_pilot or args.project_roundtrip_only or args.packet_equivalence_only or args.capacity or args.process_resources_only),
+              "capture-selection-only has its own focused execution scope")
+        print(json.dumps(capture_selection_cases(args.runner, args.out)))
+        return
+    if args.process_resources_only:
+        check(not (args.ready_pilot or args.project_roundtrip_only or args.packet_equivalence_only or args.capacity), "resource-only mode is a separate focused execution scope")
+        print(json.dumps(process_resources_case(args.runner, args.out)))
+        return
     if args.project_roundtrip_only:
         project, fft_node = args.project, args.project_fft_node
         if project is None:
@@ -406,6 +751,7 @@ def main():
         print(evidence, end="")
         return
     discrete_option_cases(args.runner, args.out)
+    capture_selection_cases(args.runner, args.out)
     wide = run_wide(args.runner, args.out, args.milliseconds)
     project_case(args.runner, args.out, args.out/"packet4096"/"graph.json", wide["telemetry"]["shared_pcm_rfft_node"])
     check_packet_equivalence(args.runner, args.out, args.milliseconds, wide)

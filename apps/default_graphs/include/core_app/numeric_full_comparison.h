@@ -2,13 +2,17 @@
 #pragma once
 #include <core_app/numeric_shared_rhythm_frontend.h>
 #include <core_app/numeric_librosa_rhythm.h>
+#include <span>
 
 namespace full_comparison {
+enum class AubioAcfArm { Automatic, EveryWindow, DueOnly, Progressive };
 struct Config {
     rhythm_frontend::Profile frontend;
     std::uint32_t source_rate=48000,packet_samples=4096;
     bool observer=true;
     librosa_rhythm::Config librosa;
+    bool aubio_btrack_pair=false;
+    AubioAcfArm aubio_acf=AubioAcfArm::Automatic;
 };
 // Metadata describes returned public ports, including aliases. The collector
 // converts events according to encoding, never according to private node IDs.
@@ -40,10 +44,12 @@ struct Composition {
     // The independent Librosa Fourier tempogram is the ready-task pilot.
     domain::NodeId ready_tempogram=-1;
 };
-// All catalog members always execute. Display/export filters are observers.
+// The default builds every method. The pair keeps only Aubio frequency content
+// and BTrack positive complex difference with their shared compact observer.
 // Stable disjoint ranges: prefix10000, observer11000, librosa12000,
 // aubio13000..13159, btrack14000..14079, madmom20000, essentia21000.
 Composition make(const Config& = {});
+void retain_dependencies(domain::NumericProcessingGraph&,std::span<const domain::NodeId> roots);
 NumericExampleGraph finish_example(Composition&&);
 NumericExampleGraph example(const Config& = {});
 }

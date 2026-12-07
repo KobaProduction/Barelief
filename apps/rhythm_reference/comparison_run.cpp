@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "comparison_run.h"
+#include "aubio_candidate_receiver.h"
 #include "comparison_capture.h"
 #include "comparison_workers.h"
 #include "comparison_export.h"
 #include "comparison_input.h"
 #include "comparison_config.h"
+#include <rhythm_measurement/process_resources.h>
 #include "fourier_profile.h"
 #include "research_profile.h"
 #include <desktop/numeric_project_document.h>
@@ -13,12 +15,14 @@
 #include <QCommandLineParser>
 #include <QCryptographicHash>
 #include <QDebug>
+#include <QDir>
 #include <QJsonDocument>
 #include <QFileInfo>
 #include <QThread>
 #include <QCoreApplication>
 #include <QTextStream>
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <map>
@@ -26,6 +30,7 @@
 #include <tuple>
 #include <limits>
 #include <stdexcept>
+#include <thread>
 
 namespace {
 using namespace dataflow_runtime;
@@ -45,10 +50,28 @@ std::uint32_t checked_count(double value,std::uint32_t maximum) {
 std::uint32_t discrete(const QCommandLineParser& parser,const char* key,std::uint32_t maximum) {
     return checked_count(positive(parser,key,maximum),maximum);
 }
-void validate(const ComparisonArguments& args) {
+void validate_paced_receivers(const ComparisonArguments& args) {
+    require(!args.paced_aubio_receiver || (args.aubio_context_timing && !args.input.isEmpty()),
+        "Paced Aubio reception needs a decoded file and complete Aubio causal output");
+    require(!args.paced_btrack_receiver || (!args.paced_aubio_receiver && args.causal_metrics && !args.input.isEmpty()),
+        "Paced BTrack reception needs a decoded file, causal output and exclusive receiver selection");
+}
+void validate_observation_modes(const ComparisonArguments& args) {
     require(!(args.catalog && args.capacity),"Catalog and capacity modes are mutually exclusive");
+    require(!args.configuration.aubio_btrack_pair || (!args.catalog && !args.capacity && !args.capture_selected),
+        "Aubio/BTrack pair requires both method streams in an instrumented run");
     require(!args.dispatch_timing || (args.capacity && !args.serial_oracle),"Dispatcher timing requires worker-mode comparison capacity");
     require(!args.causal_metrics || (!args.capacity && !args.catalog),"Causal metrics require an instrumented FullComparison run");
+    require(!args.aubio_context_timing || args.causal_metrics,"Aubio context timing requires causal metrics");
+    validate_paced_receivers(args);
+    require(!args.capture_selected || (!args.capacity && !args.catalog && !args.family.isEmpty() && !args.variant.isEmpty()),
+        "Selected comparison capture requires an instrumented run and exact family and variant");
+}
+bool paced_receiver(const ComparisonArguments& args) noexcept {
+    return args.paced_aubio_receiver || args.paced_btrack_receiver;
+}
+void validate(const ComparisonArguments& args) {
+    validate_observation_modes(args);
     require(args.tempogram_workers>0 && args.tempogram_workers<=comparison_maximum_threads,
         "Comparison compute workers must be1..16");
     require(args.catalog || (!args.output.isEmpty() && (args.synthetic!=!args.input.isEmpty())),"Comparison requires exactly one synthetic or WAV input and a fresh output directory");
@@ -56,6 +79,19 @@ void validate(const ComparisonArguments& args) {
     require(args.configuration.packet_samples>0 && args.configuration.packet_samples<=4096,"Comparison packet samples must be 1..4096");
     require(std::isfinite(args.maximum_seconds) && args.maximum_seconds>=0,"Invalid comparison maximum seconds");
     require(args.catalog || !QFileInfo::exists(args.output),"Comparison output must be a fresh destination");
+}
+std::optional<std::size_t> capture_method(const full_comparison::Composition& composition,const ComparisonArguments& args) {
+    if(!args.capture_selected)return {};
+    const auto family=args.family.toStdString(),variant=args.variant.toStdString();
+    std::optional<std::size_t> index;
+    for(std::size_t i=0;i<composition.methods.size();++i){
+        const auto& method=composition.methods[i];
+        if(method.family!=family || method.variant!=variant)continue;
+        require(!index,"Selected comparison capture requires a unique catalog method");
+        index=i;
+    }
+    require(index.has_value(),"Selected comparison capture method is absent from the catalog");
+    return index;
 }
 struct Sample {
     domain::NodeId node=-1;
@@ -107,6 +143,44 @@ struct CommitReceipt {
     std::uint64_t ingress=0,causal=0,producer=0,monotonic_ns=0;
 };
 struct RouteReceipt {ReadyTaskRouteTrace route;std::uint64_t observed_ns;};
+struct SourceAcceptanceReceipt {NumericSourceAcceptance acceptance;std::uint64_t observed_ns;};
+std::uint64_t raw_end(const FrameStamp& stamp) noexcept {
+    if(!stamp.available || !stamp.has_sample_interval || stamp.sample_begin<0 ||
+        stamp.sample_count>UINT64_MAX-std::uint64_t(stamp.sample_begin))return 0;
+    return std::uint64_t(stamp.sample_begin)+stamp.sample_count;
+}
+QJsonObject phase_anchor_json(const comparison_aubio::Anchor& anchor) {
+    const auto& key=anchor.key;
+    QJsonObject result{{"sample",exact_counter(anchor.sample)},{"ingress",exact_counter(key.ingress)},{"causal",exact_counter(key.causal)},
+        {"producer",exact_counter(key.producer)},{"sequence",exact_counter(key.sequence)},{"source_sequence",exact_counter(key.source_sequence)},
+        {"timestamp_ticks",qint64(key.timestamp_ticks)},
+        {"raw_end",exact_counter(anchor.raw_end)},{"raw_accepted_ns",exact_counter(anchor.raw_accepted_ns)},
+        {"last_output_ns",exact_counter(anchor.last_output_ns)},{"accepted_ns",exact_counter(anchor.accepted_ns)}};
+    if(anchor.marker_producer){
+        result.insert("window_end",exact_counter(anchor.window_end));
+        result.insert("marker_producer",exact_counter(anchor.marker_producer));
+    }
+    return result;
+}
+QJsonObject phase_candidate_json(const comparison_aubio::Candidate& candidate) {
+    QJsonArray anchors,stream;
+    for(const auto& anchor:candidate.anchors)anchors.append(phase_anchor_json(anchor));
+    for(const auto value:candidate.anchors.front().key.stream)stream.append(exact_counter(value));
+    return {{"anchors",anchors},{"stream",stream},{"target_sample",exact_counter(candidate.target)},
+        {"target_lower_ns",exact_counter(candidate.target_lower_ns)},{"ready_ns",exact_counter(candidate.ready_ns)},
+        {"owner_ns",exact_counter(candidate.owner_ns)},{"receiver_ns",exact_counter(candidate.receiver_ns)},
+        {"lead_170ms",candidate.lead_170ms}};
+}
+QJsonObject source_acceptance_json(const SourceAcceptanceReceipt& receipt) {
+    const auto& value=receipt.acceptance;const auto& stamp=value.stamp;
+    return {{"ingress_ticket",exact_counter(value.ingress_ticket)},{"node",value.source.node},{"port",value.source.port},
+        {"delivery_epoch",exact_counter(value.delivery.epoch)},{"delivery_revision",exact_counter(value.delivery.graph_revision)},
+        {"frame_epoch",exact_counter(stamp.epoch)},{"frame_graph_revision",exact_counter(stamp.graph_revision)},
+        {"producer_epoch",exact_counter(stamp.producer_epoch)},{"generation",exact_counter(stamp.generation)},
+        {"sequence",exact_counter(stamp.sequence)},{"source_sequence",exact_counter(stamp.source_sequence)},
+        {"sample_begin",qint64(stamp.sample_begin)},{"sample_count",exact_counter(stamp.sample_count)},
+        {"discontinuity",stamp.discontinuity},{"monotonic_nanoseconds",exact_counter(receipt.observed_ns)}};
+}
 QJsonObject commit_json(const CommitReceipt& receipt) {
     const auto& stamp=receipt.stamp;
     return {{"ingress_ticket",exact_counter(receipt.ingress)},{"causal_ticket",exact_counter(receipt.causal)},
@@ -128,50 +202,127 @@ QJsonObject route_json(const RouteReceipt& receipt) {
 }
 class CausalObservation {
     using Port=std::pair<domain::NodeId,domain::PortId>;
+    using SourceReceipts=std::map<std::uint64_t,const SourceAcceptanceReceipt*>;
+    struct Window {
+        comparison_aubio::Cohort key;
+        std::uint64_t end;
+    };
     static constexpr std::size_t maximum_routes=1048576,maximum_deliveries=262144;
     std::vector<Port> endpoints_;
     std::vector<CommitReceipt> deliveries_;
     std::vector<RouteReceipt> routes_;
     std::vector<std::uint64_t> offer_ns_;
+    std::vector<SourceAcceptanceReceipt> source_receipts_;
     std::size_t seen_=0,excluded_=0,no_ingress_=0,no_causal_=0,no_producer_=0,delivery_truncated_=0,route_truncated_=0;
-    static std::vector<Port> selected_endpoints(const full_comparison::Composition& composition) {
-        std::vector<Port> endpoints;
+    std::size_t source_truncated_=0;
+    std::optional<domain::NodeId> aubio_context_;
+    std::optional<domain::NodeId> btrack_decision_;
+    std::optional<comparison_aubio::Receiver> receiver_;
+    std::vector<Window> windows_;
+    Port frame_marker_;
+    std::size_t unbound_context_callbacks_=0;
+    std::uint64_t paced_origin_=0;
+    std::uint32_t paced_target_rate_=0;
+    std::uint32_t btrack_window_samples_=0,btrack_hop_samples_=0;
+    bool marker_seen_=false;
+    static void append_method_endpoints(std::vector<Port>& endpoints,const full_comparison::Composition& composition) {
         const auto add=[&](rhythm_frontend::Port port){if(port.node>=0)endpoints.emplace_back(port.node,port.port);};
         add(composition.analysis_frame);add(composition.frontend.real);
         for(const auto& method:composition.methods)for(const auto& output:method.outputs)
             if(output.semantic!="diagnostic")add(output.port);
+    }
+    static std::vector<Port> selected_endpoints(const full_comparison::Composition& composition,
+        std::optional<domain::NodeId> context,std::optional<domain::NodeId> btrack) {
+        std::vector<Port> endpoints;
+        append_method_endpoints(endpoints,composition);
+        if(context)for(domain::PortId port=0;port<14;++port)endpoints.emplace_back(*context,port);
+        if(btrack){endpoints.emplace_back(*btrack,0);endpoints.emplace_back(*btrack,8);}
         std::ranges::sort(endpoints);endpoints.erase(std::unique(endpoints.begin(),endpoints.end()),endpoints.end());
         return endpoints;
     }
+    static domain::NodeId complete_aubio_context(const full_comparison::Composition& composition,
+        const domain::NumericProcessingGraph& graph) {
+        const auto method=std::ranges::find_if(composition.methods,[](const auto& item){
+            return item.family=="aubio" && item.variant=="frequency-content";
+        });
+        require(method!=composition.methods.end(),"Aubio context timing needs the declared frequency-content method");
+        const auto bpm=std::ranges::find(method->outputs,"bpm",&full_comparison::Output::semantic);
+        require(bpm!=method->outputs.end() && bpm->port.port==4,"Aubio BPM must name the actual context owner");
+        const auto node=std::ranges::find(graph.nodes,bpm->port.node,&domain::ConfiguredProcessingNode::id);
+        require(node!=graph.nodes.end() && node->enabled && node->kind=="ContextBeatSequence" && node->outputs.size()==14,
+            "Aubio context timing needs the active fourteen-output ContextBeatSequence");
+        for(domain::PortId port=0;port<14;++port)
+            require(std::ranges::count(node->outputs,port,&domain::ProcessingPort::id)==1,"Exact Aubio context output scope");
+        return node->id;
+    }
+    static domain::NodeId complete_btrack_decision(const full_comparison::Composition& composition,
+        const domain::NumericProcessingGraph& graph) {
+        const auto method=std::ranges::find_if(composition.methods,[](const auto& item){
+            return item.family=="btrack" && item.variant=="positive-complex-difference";
+        });
+        require(method!=composition.methods.end(),"Paced BTrack reception needs the declared positive complex difference method");
+        const auto beats=std::ranges::find(method->outputs,"beats",&full_comparison::Output::semantic);
+        const auto ready=std::ranges::find(method->outputs,"readiness",&full_comparison::Output::semantic);
+        require(beats!=method->outputs.end() && ready!=method->outputs.end() && beats->port.port==0 &&
+            ready->port.port==8 && beats->port.node==ready->port.node,"Paced BTrack needs one beat and readiness producer");
+        const auto node=std::ranges::find(graph.nodes,beats->port.node,&domain::ConfiguredProcessingNode::id);
+        require(node!=graph.nodes.end() && node->enabled && node->kind=="AdaptedBTrackBeatDecision",
+            "Paced BTrack requires the active stock decision node");
+        return node->id;
+    }
 public:
-    struct Reservation {std::vector<Port> endpoints;std::size_t deliveries=0,routes=0,offers=0;};
+    struct Reservation {
+        std::vector<Port> endpoints;
+        std::size_t deliveries=0,routes=0,offers=0;
+        std::optional<domain::NodeId> aubio_context;
+        std::optional<domain::NodeId> btrack_decision;
+        Port frame_marker;
+        std::size_t receiver_capacity=0;
+        std::uint32_t window_samples=0,hop_samples=0;
+    };
     ComparisonThreadObservation coordinator;
-    std::optional<std::uint64_t> process_first,process_last;
-    static Reservation admit(const full_comparison::Composition& composition,std::size_t maximum,std::size_t edges,
-                             std::size_t maximum_packets,std::size_t& remaining) {
+    static Reservation admit(const full_comparison::Composition& composition,const domain::NumericProcessingGraph& graph,
+        const ComparisonArguments& args,std::size_t maximum,std::size_t maximum_packets,std::size_t& remaining) {
         charge_material(remaining,1,sizeof(CausalObservation));
         charge_material(remaining,maximum_packets,sizeof(std::uint64_t));
-        Reservation plan{selected_endpoints(composition),0,0,maximum_packets};
+        charge_material(remaining,maximum_packets,sizeof(SourceAcceptanceReceipt));
+        auto plan=select_observation(composition,graph,args,maximum_packets);
         plan.deliveries=capped_product(maximum_deliveries,plan.endpoints.size(),maximum);
-        plan.routes=capped_product(maximum_routes,edges,capped_product(maximum_routes,2,maximum));
+        plan.routes=capped_product(maximum_routes,graph.edges.size(),capped_product(maximum_routes,2,maximum));
         charge_material(remaining,plan.endpoints.capacity(),sizeof(Port));
         charge_material(remaining,plan.deliveries,sizeof(CommitReceipt));
         charge_material(remaining,plan.routes,sizeof(RouteReceipt));
+        admit_receiver(plan,args,maximum,remaining);
         return plan;
     }
-    explicit CausalObservation(Reservation plan):endpoints_(std::move(plan.endpoints)),offer_ns_(plan.offers) {
+    explicit CausalObservation(Reservation plan):endpoints_(std::move(plan.endpoints)),offer_ns_(plan.offers),
+        aubio_context_(plan.aubio_context),btrack_decision_(plan.btrack_decision),frame_marker_(plan.frame_marker),
+        btrack_window_samples_(plan.window_samples),btrack_hop_samples_(plan.hop_samples) {
         deliveries_.reserve(plan.deliveries);
         routes_.reserve(plan.routes);
+        source_receipts_.reserve(plan.offers);
+        if(!plan.receiver_capacity)return;
+        using Input=comparison_aubio::Receiver::Input;
+        receiver_.emplace(plan.receiver_capacity,btrack_decision_?Input::BTrack:Input::Aubio);
+        if(btrack_decision_)windows_.reserve(plan.receiver_capacity);
+    }
+    void start_receiver(std::uint64_t origin,std::uint32_t rate) noexcept {
+        if(!receiver_)return;
+        paced_origin_=origin;paced_target_rate_=rate;
+        receiver_->start(origin,rate);
     }
     void record_offer(std::size_t packet,std::uint64_t timestamp) noexcept {offer_ns_[packet]=timestamp;}
     std::uint64_t offer(std::size_t packet) const noexcept {return offer_ns_[packet];}
     void observe(const NumericPortFrameView& event,const RuntimeContext& context) noexcept {
         if(event.direction!=domain::PortDirection::Output)return;
         ++seen_;
-        if(!std::ranges::binary_search(endpoints_,Port{event.identity.node,event.identity.port})){++excluded_;return;}
+        const Port endpoint{event.identity.node,event.identity.port};
+        if(!std::ranges::binary_search(endpoints_,endpoint)){++excluded_;return;}
         const auto ingress=context.numeric_publication_ingress(event.publication);
-        if(!ingress){++no_ingress_;return;}
-        if(!event.causal_ticket){++no_causal_;return;}
+        if(!ingress || !event.causal_ticket){
+            observe_unbound(endpoint,ingress);
+            return;
+        }
         observe_delivery(event,ingress,context.numeric_publication_invocation(event.publication));
     }
     void observe_delivery(const NumericPortFrameView& event,std::uint64_t ingress,std::uint64_t producer) noexcept {
@@ -181,36 +332,250 @@ public:
         deliveries_.push_back({event.identity,event.status,stamp.available,event.delivery,
             {stamp.epoch,stamp.graph_revision,stamp.producer_epoch,stamp.generation,stamp.sequence,stamp.source_sequence,stamp.timestamp_ticks},
             {event.causal_frame.sequence,event.causal_frame.timestamp_ticks},ingress,event.causal_ticket,producer,monotonic(nullptr)});
+        if(receiver_)observe_receiver(event,deliveries_.back());
     }
     static void routed(void* user,const ReadyTaskRouteTrace& route) noexcept {
         auto& state=*static_cast<CausalObservation*>(user);
         if(state.routes_.size()==state.routes_.capacity()){++state.route_truncated_;return;}
         state.routes_.push_back({route,monotonic(nullptr)});
     }
+    static void accepted_source(void* user,const NumericSourceAcceptance& receipt) noexcept {
+        if(receipt.source!=domain::PortIdentity{1,0})return;
+        const auto timestamp=monotonic(nullptr);
+        auto& state=*static_cast<CausalObservation*>(user);
+        if(state.source_receipts_.size()==state.source_receipts_.capacity()){++state.source_truncated_;return;}
+        if(state.receiver_)state.check_continuous_source(receipt.stamp);
+        state.source_receipts_.push_back({receipt,timestamp});
+    }
     std::size_t reserved_bytes() const noexcept {
         return sizeof(*this)+endpoints_.capacity()*sizeof(Port)+deliveries_.capacity()*sizeof(CommitReceipt)+
-            routes_.capacity()*sizeof(RouteReceipt)+offer_ns_.capacity()*sizeof(std::uint64_t);
+            routes_.capacity()*sizeof(RouteReceipt)+offer_ns_.capacity()*sizeof(std::uint64_t)+
+            source_receipts_.capacity()*sizeof(SourceAcceptanceReceipt)+windows_.capacity()*sizeof(Window)+
+            (receiver_?receiver_->reserved_bytes():0);
     }
     QJsonObject storage(std::size_t packets) const {
         const auto used=sizeof(*this)+endpoints_.size()*sizeof(Port)+deliveries_.size()*sizeof(CommitReceipt)+
-            routes_.size()*sizeof(RouteReceipt)+packets*sizeof(std::uint64_t);
-        return {{"used_bytes",qint64(used)},{"reserved_bytes",qint64(reserved_bytes())},
+            routes_.size()*sizeof(RouteReceipt)+packets*sizeof(std::uint64_t)+source_receipts_.size()*sizeof(SourceAcceptanceReceipt);
+        return {{"used_bytes",qint64(used+windows_.size()*sizeof(Window)+
+            (receiver_?receiver_->received().size()*sizeof(comparison_aubio::Candidate):0))},
+            {"reserved_bytes",qint64(reserved_bytes())},
             {"delivery_record_bytes",qint64(sizeof(CommitReceipt))},{"route_record_bytes",qint64(sizeof(RouteReceipt))},
+            {"source_acceptance_record_bytes",qint64(sizeof(SourceAcceptanceReceipt))},
             {"allocation_count",QJsonValue::Null},{"scope","causal recorder and explicit vectors only; excludes allocator overhead and cold JSON"}};
     }
     QJsonObject report(std::span<const Packet> packets) const {
-        QJsonArray deliveries,routes,scope;
+        QJsonArray routes,scope;
         const auto receipts=accepted_offers(packets);
+        const auto sources=bound_source_receipts(packets);
         std::size_t unmatched=0,reversed=0;
-        for(const auto& delivery:deliveries_){
-            audit_delivery(receipts,delivery,unmatched,reversed);
-            deliveries.append(commit_json(delivery));
-        }
+        const auto deliveries=delivery_report(receipts,sources,unmatched,reversed);
         for(const auto& route:routes_)routes.append(route_json(route));
         for(const auto& [node,port]:endpoints_)scope.append(QJsonObject{{"node",node},{"port",port}});
-        return report_json(deliveries,routes,scope,unmatched,reversed,receipts.size(),packets.size());
+        auto result=report_json(deliveries,routes,scope,unmatched,reversed,receipts.size(),packets.size());
+        result.insert("source_acceptance",source_acceptance_report(sources,receipts.size()));
+        append_receiver_reports(result);
+        return result;
     }
 private:
+    static Reservation select_observation(const full_comparison::Composition& composition,const domain::NumericProcessingGraph& graph,
+        const ComparisonArguments& args,std::size_t maximum_packets) {
+        const auto context=args.aubio_context_timing?std::optional(complete_aubio_context(composition,graph)):std::nullopt;
+        const auto btrack=args.paced_btrack_receiver?std::optional(complete_btrack_decision(composition,graph)):std::nullopt;
+        return {selected_endpoints(composition,context,btrack),0,0,maximum_packets,context,btrack,
+            {composition.analysis_frame.node,composition.analysis_frame.port}};
+    }
+    static void admit_receiver(Reservation& plan,const ComparisonArguments& args,std::size_t maximum,std::size_t& remaining) {
+        if(!paced_receiver(args))return;
+        plan.receiver_capacity=maximum;
+        charge_material(remaining,maximum,sizeof(comparison_aubio::Candidate));
+        if(plan.btrack_decision){
+            charge_material(remaining,maximum,sizeof(Window));
+            plan.window_samples=args.configuration.frontend.fft_size;
+            plan.hop_samples=args.configuration.frontend.hop_samples;
+        }
+    }
+    std::optional<domain::NodeId> receiver_node() const noexcept {
+        return btrack_decision_?btrack_decision_:aubio_context_;
+    }
+    void append_receiver_reports(QJsonObject& result) const {
+        if(aubio_context_)result.insert("aubio_context_timing",context_timing_scope());
+        if(receiver_)result.insert(btrack_decision_?"paced_btrack_receiver":"paced_aubio_receiver",receiver_report());
+    }
+    void observe_unbound(Port endpoint,std::uint64_t ingress) noexcept {
+        if(!ingress)++no_ingress_;else ++no_causal_;
+        if(aubio_context_ && (endpoint.first==*aubio_context_ || endpoint==frame_marker_))++unbound_context_callbacks_;
+        if(receiver_ && endpoint.first==receiver_node())receiver_->clear_history();
+    }
+    QJsonArray delivery_report(const std::map<std::uint64_t,std::uint64_t>& receipts,const SourceReceipts& sources,
+        std::size_t& unmatched,std::size_t& reversed) const {
+        QJsonArray result;
+        for(const auto& delivery:deliveries_){
+            audit_delivery(receipts,delivery,unmatched,reversed);
+            auto row=commit_json(delivery);
+            row.insert("trigger_pcm_acceptance_monotonic_nanoseconds",trigger_acceptance(sources,delivery));
+            result.append(row);
+        }
+        return result;
+    }
+    void check_continuous_source(const FrameStamp& stamp) noexcept {
+        const auto begin=source_receipts_.empty()?0:raw_end(source_receipts_.back().acceptance.stamp);
+        if(!raw_end(stamp) || stamp.sample_begin<0 || std::uint64_t(stamp.sample_begin)!=begin ||
+            (stamp.discontinuity && begin!=0))receiver_->invalidate_origin();
+        if(source_receipts_.empty())return;
+        const auto& prior=source_receipts_.back().acceptance.stamp;
+        if(stamp.epoch!=prior.epoch || stamp.graph_revision!=prior.graph_revision ||
+            stamp.producer_epoch!=prior.producer_epoch || stamp.generation!=prior.generation)
+            receiver_->invalidate_origin();
+    }
+    void verify_marker(const NumericPortFrameView& event) noexcept {
+        const auto& stamp=event.frame.stamp;
+        if((!marker_seen_ && (!stamp.has_sample_interval || stamp.sample_begin!=0 || stamp.timestamp_ticks!=0)) ||
+            (marker_seen_ && stamp.discontinuity))receiver_->invalidate_origin();
+        marker_seen_=true;
+    }
+    const SourceAcceptanceReceipt* source_for(const CommitReceipt& row) const noexcept {
+        const auto at=std::ranges::lower_bound(source_receipts_,row.ingress,{},[](const auto& source){
+            return source.acceptance.ingress_ticket;
+        });
+        return at!=source_receipts_.end() && at->acceptance.ingress_ticket==row.ingress &&
+            source_matches_delivery(*at,row)?&*at:nullptr;
+    }
+    static comparison_aubio::Cohort cohort_key(const CommitReceipt& row) noexcept {
+        const auto& frame=row.stamp;
+        return {{row.delivery.graph_revision,row.delivery.epoch,frame.epoch,frame.graph_revision,frame.producer_epoch,
+            frame.generation},row.ingress,row.causal,row.producer,frame.sequence,frame.source_sequence,frame.timestamp_ticks};
+    }
+    void receive_aubio_port(const NumericPortFrameView& event,const CommitReceipt& row,unsigned port) noexcept {
+        const auto* source=source_for(row);
+        const auto* view=std::get_if<NumericView>(&event.frame.payload);
+        const auto type=port==2?DType::Int64:DType::UInt8;
+        std::uint64_t payload=0;
+        if(!marker_seen_ || !row.producer || !source || !view || load_bits(*view,{0,0,0},type,payload)!=Status::ok){
+            receiver_->clear_history();return;
+        }
+        receiver_->observe({cohort_key(row),0,raw_end(source->acceptance.stamp),source->observed_ns,row.monotonic_ns},
+            port,payload,monotonic,nullptr);
+    }
+    void remember_window(const NumericPortFrameView& event,const CommitReceipt& row) noexcept {
+        const auto& stamp=event.frame.stamp;
+        const auto end=raw_end(stamp);
+        if(!end || !row.producer || !row.causal || stamp.sample_begin!=row.stamp.timestamp_ticks ||
+            stamp.sample_count!=btrack_window_samples_ || !continues_analysis_windows(row) ||
+            windows_.size()==windows_.capacity()){
+            receiver_->invalidate_origin();return;
+        }
+        windows_.push_back({cohort_key(row),end});
+    }
+    bool continues_analysis_windows(const CommitReceipt& row) const noexcept {
+        if(windows_.empty())return row.stamp.timestamp_ticks==0;
+        const auto& previous=windows_.back().key;
+        const auto ticks=row.stamp.timestamp_ticks;
+        return row.causal>previous.causal && ticks>previous.timestamp_ticks &&
+            std::uint64_t(ticks)-std::uint64_t(previous.timestamp_ticks)==btrack_hop_samples_;
+    }
+    const Window* window_for(const CommitReceipt& row,const comparison_aubio::Cohort& key) const noexcept {
+        const auto at=std::ranges::lower_bound(windows_,row.causal,{},[](const Window& window){return window.key.causal;});
+        if(at==windows_.end() || at->key.causal!=row.causal || at->key.stream!=key.stream ||
+            at->key.ingress!=key.ingress || at->key.source_sequence!=key.source_sequence ||
+            at->key.sequence!=row.causal_frame.sequence || at->key.timestamp_ticks!=row.causal_frame.timestamp_ticks ||
+            at->key.timestamp_ticks!=key.timestamp_ticks)return nullptr;
+        return &*at;
+    }
+    static std::optional<std::uint64_t> btrack_flag(const NumericView& view,bool ready) noexcept {
+        std::uint64_t bits=0;
+        if(load_bits(view,{0,0,0},ready?DType::UInt8:DType::Float32,bits)!=Status::ok)return {};
+        if(ready)return bits<=1?std::optional{bits}:std::nullopt;
+        const auto beat=std::bit_cast<float>(std::uint32_t(bits));
+        if(beat!=0.f && beat!=1.f)return {};
+        return beat==1.f?1:0;
+    }
+    void receive_btrack_port(const NumericPortFrameView& event,const CommitReceipt& row) noexcept {
+        if(event.identity.port!=0 && event.identity.port!=8)return;
+        const auto key=cohort_key(row);
+        const auto* source=source_for(row);
+        const auto* window=window_for(row,key);
+        const auto* view=std::get_if<NumericView>(&event.frame.payload);
+        const bool readiness=event.identity.port==8;
+        const auto payload=view?btrack_flag(*view,readiness):std::nullopt;
+        if(!row.producer || !source || !window || !payload){receiver_->clear_history();return;}
+        const comparison_aubio::Anchor anchor{key,std::uint64_t(key.timestamp_ticks),raw_end(source->acceptance.stamp),
+            source->observed_ns,row.monotonic_ns,0,window->end,window->key.producer};
+        receiver_->observe(anchor,readiness?1:0,*payload,monotonic,nullptr);
+    }
+    void observe_receiver(const NumericPortFrameView& event,const CommitReceipt& row) noexcept {
+        if(Port{event.identity.node,event.identity.port}==frame_marker_ && row.available && row.status==Status::ok){
+            verify_marker(event);
+            if(btrack_decision_)remember_window(event,row);
+        }
+        if(event.identity.node!=receiver_node())return;
+        if(btrack_decision_){
+            receive_btrack_port(event,row);
+            return;
+        }
+        if(event.identity.port<=1)receive_aubio_port(event,row,event.identity.port);
+        if(event.identity.port==6)receive_aubio_port(event,row,2);
+    }
+    QJsonObject receiver_report() const {
+        QJsonArray rows;
+        for(const auto& candidate:receiver_->received())rows.append(phase_candidate_json(candidate));
+        const auto scope=btrack_decision_?"BTrack p0/p8 and analysis-window bounded in-process next-target consumer on paced PCM":
+            "Aubio p0/p1/p6 bounded in-process next-target consumer on paced PCM";
+        QJsonObject result{{"scope",scope},{"owner_node",*receiver_node()},{"target_sample_rate_hz",qint64(paced_target_rate_)},
+            {"origin_ns",exact_counter(paced_origin_)},{"origin_available",receiver_->origin_available()},
+            {"received_anchors",qint64(receiver_->anchors())},
+            {"truncated_candidates",qint64(receiver_->truncated())},{"candidates",rows}};
+        if(btrack_decision_){
+            result.insert("frame_marker_node",frame_marker_.first);
+            result.insert("frame_marker_port",frame_marker_.second);
+        }
+        return result;
+    }
+    QJsonObject context_timing_scope() const {
+        QJsonArray ports;for(int port=0;port<14;++port)ports.append(port);
+        return {{"family","aubio"},{"variant","frequency-content"},{"owner_node",*aubio_context_},
+            {"required_ports",ports},{"frame_marker_node",frame_marker_.first},{"frame_marker_port",frame_marker_.second},
+            {"unbound_callbacks",qint64(unbound_context_callbacks_)}};
+    }
+    static bool source_matches_packet(const SourceAcceptanceReceipt& receipt,const Packet& packet,std::uint64_t offered) noexcept {
+        const auto& stamp=receipt.acceptance.stamp;
+        return receipt.observed_ns && offered && offered<=receipt.observed_ns && stamp.available &&
+            stamp.has_sample_interval && stamp.sample_begin>=0 && std::uint64_t(stamp.sample_begin)==packet.begin &&
+            stamp.sample_count && stamp.sample_count==packet.count;
+    }
+    SourceReceipts bound_source_receipts(std::span<const Packet> packets) const {
+        SourceReceipts candidates,result;
+        for(const auto& receipt:source_receipts_){
+            const auto [at,inserted]=candidates.emplace(receipt.acceptance.ingress_ticket,&receipt);
+            if(!inserted)at->second=nullptr;
+        }
+        for(std::size_t i=0;i<packets.size();++i){
+            const auto at=candidates.find(packets[i].ticket);
+            if(packets[i].ticket && at!=candidates.end() && at->second && source_matches_packet(*at->second,packets[i],offer(i)))
+                result.emplace(at->first,at->second);
+        }
+        return result;
+    }
+    static bool source_matches_delivery(const SourceAcceptanceReceipt& source,const CommitReceipt& output) noexcept {
+        const auto& raw=source.acceptance.stamp;const auto& stamp=output.stamp;
+        return output.available && output.status==Status::ok && source.observed_ns<=output.monotonic_ns &&
+            source.acceptance.delivery.epoch==output.delivery.epoch &&
+            source.acceptance.delivery.graph_revision==output.delivery.graph_revision && raw.epoch==stamp.epoch &&
+            raw.graph_revision==stamp.graph_revision && raw.producer_epoch==stamp.producer_epoch &&
+            raw.generation==stamp.generation && raw.source_sequence==stamp.source_sequence;
+    }
+    static QJsonValue trigger_acceptance(const SourceReceipts& receipts,const CommitReceipt& output) {
+        const auto at=receipts.find(output.ingress);
+        return at!=receipts.end() && source_matches_delivery(*at->second,output)?
+            QJsonValue(exact_counter(at->second->observed_ns)):QJsonValue(QJsonValue::Null);
+    }
+    QJsonObject source_acceptance_report(const SourceReceipts& receipts,std::size_t expected) const {
+        QJsonArray rows;
+        for(const auto& entry:receipts)rows.append(source_acceptance_json(*entry.second));
+        return {{"scope","serialized owner observed after retaining the RAW ticket and before dispatch"},
+            {"publication_join_scope","same triggering PCM ticket and source session; not minimum dependency or complete method"},
+            {"records",rows},{"known_packets",qint64(receipts.size())},{"missing_or_incompatible_packets",qint64(expected-receipts.size())},
+            {"truncated_callbacks",qint64(source_truncated_)}};
+    }
     static void audit_delivery(const std::map<std::uint64_t,std::uint64_t>& receipts,const CommitReceipt& delivery,
                                std::size_t& unmatched,std::size_t& reversed) {
         const auto at=receipts.find(delivery.ingress);
@@ -294,6 +659,7 @@ struct ReadyLifetime {
     }
 };
 class Session {
+    ComparisonPublicationObserver observer_;
     const full_comparison::Composition& composition_;
     std::shared_ptr<const PreparedGraph> plan_;
     std::unique_ptr<ComparisonCapture> capture_;
@@ -311,6 +677,7 @@ class Session {
     Status first_status_=Status::ok;
     std::size_t retained_budget_=0;
     ComparisonWorkerStorage worker_storage_;
+    ComparisonProcessResources process_resources_=comparison_process_resources();
     quintptr analysis_thread_=reinterpret_cast<quintptr>(QThread::currentThreadId());
     std::set<domain::NodeId> analysis_nodes_,shared_nodes_;
     std::size_t ready_waits_=0;
@@ -329,6 +696,11 @@ class Session {
             self.capture_->finish_frame(event.frame.stamp,0);
         }
         self.capture_->observe(event,self.capture_->observation(event.causal_ticket));
+        if(self.observer_.output)self.observer_.output(self.observer_.user,event);
+    }
+    static void history(void* user,const NumericHistoryRowView& event) noexcept {
+        const auto observer=static_cast<Session*>(user)->observer_;
+        observer.history(observer.user,event);
     }
     static void failed(void* user,const NumericNodeFailure& event) noexcept {
         auto& self=*static_cast<Session*>(user);
@@ -374,19 +746,23 @@ class Session {
         ready_.workers=std::make_unique<ComparisonReadyExecutor>(args.tempogram_workers,traces,dispatch_timing_,bool(causal_));
         worker_storage_=ready_.workers->storage();
     }
-    void prepare(const domain::NumericProcessingGraph& graph,const ComparisonArguments& args,std::size_t maximum) {
+    void prepare(const domain::NumericProcessingGraph& graph,const ComparisonArguments& args,std::size_t maximum,
+                 std::optional<std::size_t> method_index) {
         prepare_workers(args,maximum,graph.nodes.size());
         const auto runtime=profile(graph);
         result_slots_per_node_=runtime.result_slots_per_node;
         require(PreparedGraph::prepare_numeric(graph,runtime,plan_,ready_.context)==Status::ok,"FullComparison graph preparation failed");
-        if(causal_)ready_.context->set_ready_task_route_observer(CausalObservation::routed,causal_.get());
+        if(causal_){
+            ready_.context->set_ready_task_route_observer(CausalObservation::routed,causal_.get());
+            ready_.context->set_numeric_source_acceptance_observer(CausalObservation::accepted_source,causal_.get());
+        }
         require(!ready_.workers || ready_.context->ready_task_queue(),"Prepared graph scheduler is absent");
         const auto source=plan_->port_contract(1,domain::PortDirection::Output,0);
         require(source && std::holds_alternative<NumericContract>(*source),"Missing FullComparison source contract");
         source_=std::get<NumericContract>(*source);
         validate_source(args);
         if(!capacity_){
-            capture_=std::make_unique<ComparisonCapture>(composition_,*plan_,args.configuration.frontend,maximum,true,packets_.size());
+            capture_=std::make_unique<ComparisonCapture>(composition_,*plan_,args.configuration.frontend,maximum,true,packets_.size(),method_index);
             ready_.context->set_numeric_failure_observer(failed,this);
         }
         require(reserved_bytes(args.configuration.packet_samples)<=retained_budget_,"Known comparison capture/sample/packet reservation exceeds external retained admission budget");
@@ -403,11 +779,12 @@ class Session {
         require(source_.clock.sample_rate==source_rate_ && source_.clock.tick_seconds==Ratio{1,source_rate_},"Comparison ingress clock differs from native sample counter");
     }
     void reserve_storage(const domain::NumericProcessingGraph& graph,const ComparisonArguments& args,std::size_t maximum,std::size_t maximum_packets) {
+        const auto method_index=capture_method(composition_,args);
         retained_budget_=offline_research_profile({}).resources.retained_working_bytes;
         const auto count=capacity_?0:operation_sample_capacity(graph.nodes.size(),maximum);
         allocate_recorders(graph,args,maximum,maximum_packets,count);
         analysis_nodes_=descendants(graph,composition_.analysis_frame.node);analysis_nodes_.erase(composition_.analysis_frame.node);
-        shared_nodes_=shared_nodes(composition_.frontend);prepare(graph,args,maximum);
+        shared_nodes_=shared_nodes(composition_.frontend);prepare(graph,args,maximum,method_index);
     }
     static std::size_t operation_sample_capacity(std::size_t nodes,std::size_t maximum) noexcept {
         constexpr std::size_t limit=2097152;
@@ -421,13 +798,13 @@ class Session {
         charge_material(remaining,count,sizeof(Sample));
         charge_material(remaining,args.configuration.packet_samples,sizeof(float));
         if(args.causal_metrics){
-            auto plan=CausalObservation::admit(composition_,maximum,graph.edges.size(),maximum_packets,remaining);
+            auto plan=CausalObservation::admit(composition_,graph,args,maximum,maximum_packets,remaining);
             causal_=std::make_unique<CausalObservation>(std::move(plan));
         }
         samples_.resize(count);packets_.resize(maximum_packets);
     }
     NumericRuntimeCallbacks callbacks() noexcept {
-        return {capture_?output:nullptr,nullptr,nullptr,this,terminal};
+        return {capture_?output:nullptr,nullptr,observer_.history?history:nullptr,this,terminal};
     }
     auto measure_dispatch(CoordinatorTiming& cost,auto&& dispatch) noexcept {
         if(!dispatch_timing_)return dispatch();
@@ -470,7 +847,8 @@ class Session {
     }
 public:
     Session(const full_comparison::Composition& composition,const domain::NumericProcessingGraph& graph,
-            const ComparisonArguments& args,std::size_t maximum,std::size_t maximum_packets):composition_(composition),
+             const ComparisonArguments& args,std::size_t maximum,std::size_t maximum_packets,
+             ComparisonPublicationObserver observer):observer_(observer),composition_(composition),
         source_rate_(args.configuration.source_rate),capacity_(args.capacity),dispatch_timing_(args.dispatch_timing) {
         reserve_storage(graph,args,maximum,maximum_packets);
     }
@@ -486,6 +864,16 @@ public:
         const auto elapsed=double(monotonic(nullptr)-started)/1000.;
         accept_packet(submission,elapsed,count,started);
         return submission.status;
+    }
+    Status service_release(std::chrono::steady_clock::time_point deadline) noexcept {
+        if(ready_.workers)while(ready_.context->has_pending_tasks() && std::chrono::steady_clock::now()<deadline){
+            const auto prior=ready_.workers->completions();
+            const auto status=commit_ready();
+            if(status!=Status::ok)return complete_ready(status);
+            if(!ready_.context->has_pending_tasks())break;
+            if(!ready_.context->has_ready_completions() && !wait_after(prior,deadline))break;
+        }
+        return Status::ok;
     }
     Status drain_queue() noexcept {
         if(!ready_.workers)return first_status_;
@@ -586,13 +974,12 @@ public:
     }
     void begin_causal_observation(std::uint64_t timestamp) noexcept {
         if(!causal_)return;
-        causal_->process_first=comparison_process_cpu_ns();
         causal_->coordinator.begin(comparison_os_thread_id(),timestamp);
+        causal_->start_receiver(timestamp,composition_.configuration.frontend.sample_rate);
     }
     void end_causal_observation(std::uint64_t timestamp) noexcept {
         if(!causal_)return;
         causal_->coordinator.finish(timestamp);
-        causal_->process_last=comparison_process_cpu_ns();
         if(!ready_.context->has_pending_tasks()){
             causal_->coordinator.stack.end();
             if(ready_.workers)ready_.workers->sample_stacks_after_drain();
@@ -602,20 +989,26 @@ public:
         return value?QJsonValue(exact_counter(*value)):QJsonValue(QJsonValue::Null);
     }
     void insert_process_cpu(QJsonObject& threads) const {
-        const auto start=causal_->process_first,end=causal_->process_last;
+        const auto start=process_resources_.cpu_first_ns,end=process_resources_.cpu_last_ns;
         threads.insert("process_cpu_first_ns",cpu_sample(start));
         threads.insert("process_cpu_last_ns",cpu_sample(end));
         threads.insert("process_cpu_delta_ns",start && end && *end>=*start?cpu_sample(*end-*start):QJsonValue(QJsonValue::Null));
     }
-    void insert_causal_observation(QJsonObject& result) const {
+    void memory_before_process() noexcept {process_resources_.before_process=comparison_process_memory();}
+    void cpu_before_process() noexcept {process_resources_.cpu_first_ns=comparison_process_cpu_ns();}
+    void cpu_after_process() noexcept {process_resources_.cpu_last_ns=comparison_process_cpu_ns();}
+    void memory_after_process() noexcept {process_resources_.after_eof_drain_before_report=comparison_process_memory();}
+    QJsonObject process_resources() const {return process_resources_.report();}
+    void insert_causal_observation(QJsonObject& result,bool process_owner) const {
         if(!causal_)return;
+        result.insert("causal_observation",causal_->report(std::span(packets_).first(packet_count_)));
+        if(!process_owner)return;
         auto threads=ready_.workers?ready_.workers->thread_observation(causal_->coordinator):QJsonObject{
             {"coordinator",causal_->coordinator.report("serial_compute_owner")},{"workers",QJsonArray{}},
             {"requested_workers",0},{"unmatched_worker_events",0}};
         threads.insert("coordinator_boundary","processing entry and exit, including ingress waits and EOF drain");
         threads.insert("worker_boundary","first Start through last Finish on each actual worker, including intervening thread overhead and idle wall time");
         insert_process_cpu(threads);
-        result.insert("causal_observation",causal_->report(std::span(packets_).first(packet_count_)));
         result.insert("thread_observation",threads);
     }
     QJsonObject packet_distribution() const {
@@ -740,6 +1133,9 @@ QJsonObject measurement(const ComparisonArguments& args,const ComparisonInput& i
     auto profile=comparison_profile(args,session.backends());
     profile.insert("controlled_overlap",false);
     if(args.causal_metrics)profile.insert("causal_metrics",true);
+    if(args.aubio_context_timing)profile.insert("aubio_context_timing",true);
+    if(args.capture_selected)profile.insert("stream_capture",QJsonObject{{"scope","selected_method"},
+        {"family",args.family},{"variant",args.variant},{"method_failure_attribution","recorded_method_only"}});
     const auto identity=QCryptographicHash::hash(graph+QJsonDocument(configuration).toJson(QJsonDocument::Compact)+
         QJsonDocument(profile).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex();
     return {{"schema","rhythm-measurements.v1"},{"run_id",QString::fromLatin1(identity)+"/"+args.track_id},
@@ -752,7 +1148,7 @@ QJsonObject measurement(const ComparisonArguments& args,const ComparisonInput& i
         {"streams",session.streams(args)},{"timings",session.timings()},{"operation_invocations",session.invocations()},{"prepared_buffers",session.buffers()},
         {"packet_timings",session.packet_timings()},{"ready_task_trace",session.ready_trace()},
         {"controlled_overlap",QJsonValue::Null},
-        {"resources",session.resources()},{"telemetry",session.telemetry()},{"complete",session.complete()}};
+        {"resources",session.resources()},{"process_resources",session.process_resources()},{"telemetry",session.telemetry()},{"complete",session.complete()}};
 }
 QJsonObject capacity_report(const ComparisonArguments& args,const ComparisonInput& input,const Session& session,const QByteArray& graph) {
     return {{"schema","rhythm-capacity.v1"},{"track_id",args.track_id},{"input_sha256",QString::fromLatin1(input.hash())},
@@ -760,66 +1156,176 @@ QJsonObject capacity_report(const ComparisonArguments& args,const ComparisonInpu
         {"processing_graph_sha256",QString::fromLatin1(QCryptographicHash::hash(graph,QCryptographicHash::Sha256).toHex())},
         {"processed_extents",QJsonArray{QJsonObject{{"epoch",1},{"start_s",0.},{"end_s",double(session.processed())/input.sample_rate()},
             {"intended_end_s",double(input.intended_length())/input.sample_rate()}}}},
-        {"packet_timings",session.packet_timings()},{"resources",session.resources()},{"prepared_buffers",session.buffers()},
+        {"packet_timings",session.packet_timings()},{"resources",session.resources()},{"process_resources",session.process_resources()},{"prepared_buffers",session.buffers()},
         {"telemetry",session.telemetry()},{"complete",session.complete()},
         {"scheduler",session.scheduler_receipt()},{"dispatch_observation",session.dispatch_observation()},
         {"observation_policy","output collection and per-operation clocks disabled; every graph method still computes; no quality observations"}};
 }
-Status process(Session& session,ComparisonInput& input,std::size_t packet_size) {
-    std::vector<float> packet(packet_size);Status first=Status::ok;
-    for(std::size_t count=input.read(packet);count;count=input.read(packet)){
-        const auto status=session.feed(packet,count);
-        if(status!=Status::ok && first==Status::ok)first=status;
-        if(!session.ingress_accepted())return status==Status::ok?Status::invalid_argument:status;
+struct FeedTarget {
+    Session& session;
+    Status status=Status::ok;
+    void remember(Status next) noexcept {if(status==Status::ok)status=next;}
+    bool complete(std::uint64_t samples) const noexcept {
+        return status==Status::ok && session.processed()==samples && session.complete();
     }
-    const auto drained=session.drain();
-    return first==Status::ok?drained:first;
+};
+bool offer(std::span<FeedTarget> targets,std::span<const float> packet,std::size_t count) {
+    bool accepted=true;
+    for(auto& target:targets){
+        const auto status=target.session.feed(packet,count);
+        if(target.session.ingress_accepted())target.remember(status);
+        else{
+            target.status=status==Status::ok?Status::invalid_argument:status;
+            accepted=false;
+        }
+    }
+    return accepted;
+}
+Status release(FeedTarget& target,std::uint64_t origin,std::size_t count) noexcept {
+    const auto due=desktop::pcm_clock_nanoseconds(origin,target.session.processed()+count,48000,desktop::PcmTimeBound::Upper);
+    if(!due || *due>INT64_MAX)return Status::invalid_argument;
+    const auto deadline=std::chrono::time_point<std::chrono::steady_clock,std::chrono::nanoseconds>(
+        std::chrono::nanoseconds(std::int64_t(*due)));
+    const auto clock_deadline=std::chrono::ceil<std::chrono::steady_clock::duration>(deadline);
+    const auto status=target.session.service_release(clock_deadline);
+    if(status!=Status::ok)return status;
+    const bool released=comparison_aubio::await_pcm_release(*due,[]{return monotonic(nullptr);},
+        [clock_deadline]{std::this_thread::sleep_until(clock_deadline);});
+    return released?Status::ok:Status::invalid_argument;
+}
+bool release_for_offer(FeedTarget& target,std::optional<std::uint64_t> origin,std::size_t count) noexcept {
+    if(!origin)return true;
+    const auto status=release(target,*origin,count);
+    if(status==Status::ok)return true;
+    target.remember(status);
+    return false;
+}
+void process(std::span<FeedTarget> targets,ComparisonInput& input,std::size_t packet_size,std::optional<std::uint64_t> origin) {
+    std::vector<float> packet(packet_size);
+    for(std::size_t count=input.read(packet);count;count=input.read(packet)){
+        if(!release_for_offer(targets.front(),origin,count))break;
+        if(offer(targets,packet,count))continue;
+        if(targets.size()==1)return;
+        break;
+    }
+    for(auto& target:targets)target.remember(target.session.drain());
 }
 full_comparison::Config configuration(const QCommandLineParser& parser) {
     full_comparison::Config result;auto& p=result.frontend;
+    result.aubio_btrack_pair=parser.isSet("comparison-aubio-btrack-pair");
+    if(parser.isSet("comparison-aubio-acf-every-window"))result.aubio_acf=full_comparison::AubioAcfArm::EveryWindow;
     p.sample_rate=discrete(parser,"analysis-fs",192000);p.fft_size=discrete(parser,"analysis-fft",32768);
     const auto hop=double(p.sample_rate)/positive(parser,"analysis-rate",1000);
     require(parser.isSet("analysis-hop") || std::abs(hop-std::round(hop))<1e-9,"Analysis rate requires an integral hop; use explicit --analysis-hop");
     p.hop_samples=parser.isSet("analysis-hop")?discrete(parser,"analysis-hop",32768):checked_count(std::round(hop),32768);
     p.grid_refresh_seconds=positive(parser,"grid-refresh",120);result.packet_samples=discrete(parser,"packet-samples",4096);return result;
 }
-int execute(const ComparisonArguments& args,ComparisonInput& input,full_comparison::Composition& composition) {
-    const auto graph=composition.graph.finish();
-    const auto maximum=std::size_t(std::ceil(double(input.length())*args.configuration.frontend.sample_rate/input.sample_rate()/args.configuration.frontend.hop_samples))+16;
-    Session session(composition,graph,args,maximum,std::size_t(input.length()/args.configuration.packet_samples)+1);
+void measured_process(std::span<FeedTarget> targets,ComparisonInput& input,std::size_t packet_size,bool paced=false) {
+    auto& owner=targets.front().session;
+    owner.memory_before_process();
     const auto started=monotonic(nullptr);
-    session.begin_causal_observation(started);
-    const auto status=process(session,input,args.configuration.packet_samples);
+    owner.begin_causal_observation(started);
+    owner.cpu_before_process();
+    process(targets,input,packet_size,paced?std::optional{started}:std::nullopt);
+    owner.cpu_after_process();
     const auto finished=monotonic(nullptr);
-    session.end_causal_observation(finished);
-    session.measured_elapsed(finished-started);
-    const auto bytes=encoded(graph);auto report=args.capacity?capacity_report(args,input,session,bytes):measurement(args,input,session,bytes);
-    session.insert_causal_observation(report);
-    report.insert("processing_status",int(status));report.insert("catalog",comparison_catalog(composition));save_comparison_artifacts(args,graph,report);
-    qInfo().noquote()<<QJsonDocument(session.telemetry()).toJson(QJsonDocument::Compact);
-    return status==Status::ok && session.complete()?0:3;
+    owner.end_causal_observation(finished);
+    owner.memory_after_process();
+    for(auto& target:targets)target.session.measured_elapsed(finished-started);
+}
+std::size_t analysis_capacity(const ComparisonArguments& args,const ComparisonInput& input) {
+    const auto& profile=args.configuration.frontend;
+    return std::size_t(std::ceil(double(input.length())*profile.sample_rate/input.sample_rate()/profile.hop_samples))+16;
+}
+struct SplitExecution {unsigned session_index;bool session_complete,complete;};
+void describe_split(QJsonObject& report,const ComparisonArguments& args,const FeedTarget& target,SplitExecution split) {
+    const bool owner=split.session_index==0;
+    report.insert("input_feeder",QJsonObject{{"session_index",int(split.session_index)},{"sessions",2},
+        {"session_complete",split.session_complete},
+        {"shared_input_packet_bytes",owner?QJsonValue(qint64(args.configuration.packet_samples*sizeof(float))):QJsonValue(QJsonValue::Null)},
+        {"process_resource_session_index",0}});
+    report.insert("complete",split.complete);
+    auto resources=report.value("resources").toObject();
+    resources.insert("known_external_vector_reservation_bytes",qint64(target.session.reserved_bytes(0)));
+    report.insert("resources",resources);
+    auto process_resources=report.value("process_resources").toObject();
+    process_resources.insert("scope","one process from shared input entry through both session drains");
+    report.insert("process_resources",owner?QJsonValue(process_resources):QJsonValue(QJsonValue::Null));
+}
+void save_execution(const ComparisonArguments& args,const ComparisonInput& input,const full_comparison::Composition& composition,
+                    const domain::NumericProcessingGraph& graph,const FeedTarget& target,std::optional<SplitExecution> split={}) {
+    const auto bytes=encoded(graph);
+    auto report=args.capacity?capacity_report(args,input,target.session,bytes):measurement(args,input,target.session,bytes);
+    target.session.insert_causal_observation(report,!split || split->session_index==0);
+    if(split)describe_split(report,args,target,*split);
+    report.insert("processing_status",int(target.status));
+    report.insert("catalog",comparison_catalog(composition));save_comparison_artifacts(args,graph,report);
+    qInfo().noquote()<<QJsonDocument(target.session.telemetry()).toJson(QJsonDocument::Compact);
+}
+int execute(const ComparisonArguments& args,ComparisonInput& input,full_comparison::Composition& composition,
+            ComparisonPublicationObserver observer={}) {
+    require(!paced_receiver(args) || input.sample_rate()==48000,"Paced beat reception requires a 48 kHz decoded file");
+    const auto graph=composition.graph.finish();const auto size=args.configuration.packet_samples;
+    Session session(composition,graph,args,analysis_capacity(args,input),std::size_t(input.length()/size)+1,observer);
+    FeedTarget target{session};
+    measured_process({&target,1},input,size,paced_receiver(args));
+    save_execution(args,input,composition,graph,target);
+    return target.status==Status::ok && session.complete()?0:3;
+}
+ComparisonArguments lane_arguments(const ComparisonArguments& common,const ComparisonLane& lane) {
+    auto args=common;args.configuration=lane.composition.configuration;
+    args.output=lane.output;validate(args);
+    return args;
+}
+void validate_split(const ComparisonArguments& first,const ComparisonArguments& second) {
+    const auto a=QDir::cleanPath(QFileInfo(first.output).absoluteFilePath());
+    const auto b=QDir::cleanPath(QFileInfo(second.output).absoluteFilePath());
+#ifdef _WIN32
+    constexpr auto path_case=Qt::CaseInsensitive;
+#else
+    constexpr auto path_case=Qt::CaseSensitive;
+#endif
+    require(QString::compare(a,b,path_case)!=0 && !a.startsWith(b+"/",path_case) && !b.startsWith(a+"/",path_case),
+        "Split comparison requires distinct output directories");
+    const auto& x=first.configuration;const auto& y=second.configuration;
+    require(x.source_rate==y.source_rate && x.packet_samples==y.packet_samples &&
+        x.frontend.sample_rate==y.frontend.sample_rate && x.frontend.fft_size==y.frontend.fft_size &&
+        x.frontend.hop_samples==y.frontend.hop_samples && x.frontend.window_function==y.frontend.window_function &&
+        x.frontend.periodic==y.frontend.periodic && x.frontend.grid_refresh_seconds==y.frontend.grid_refresh_seconds,
+        "Split comparison requires the same source, packet, and frontend geometry");
 }
 }
 
+namespace {
+void add_frontend_options(QCommandLineParser& parser) {
+    parser.addOption({"analysis-rate","Requested analysis Hz (must divide analysis Fs unless --analysis-hop is given)","Hz","60"});
+    parser.addOption({"analysis-fs","Shared analysis sample rate","Hz","36000"});
+    parser.addOption({"analysis-hop","Explicit shared analysis hop in samples","samples"});
+    parser.addOption({"analysis-fft","Shared analysis FFT/window size","samples","4096"});
+    parser.addOption({"grid-refresh","Physical snapshot refresh period","seconds","0.2"});
+}
+}
 void add_comparison_options(QCommandLineParser& parser) {
     parser.addOption({"full-comparison","Run every classical family on one shared PCM frontend and export actual measurements"});
+    parser.addOption({"comparison-aubio-btrack-pair","Run Aubio frequency content and BTrack positive complex difference with the shared PCM frontend and compact observer"});
+    parser.addOption({"comparison-aubio-acf-every-window","Use external per-window Aubio autocorrelation in the Aubio/BTrack pair"});
     parser.addOption({"comparison-catalog","Print the complete typed common-method catalog without processing input"});
     parser.addOption({"comparison-capacity","Measure complete packet CPU capacity with all methods active and per-operation/output collection disabled"});
     parser.addOption({"comparison-dispatch-timing","Collect bounded dispatcher and ready-to-start timing in worker-mode comparison capacity"});
     parser.addOption({"comparison-causal-metrics","Collect bounded PCM-to-output and actual participant CPU observations in instrumented comparison"});
+    parser.addOption({"comparison-aubio-context-timing","Retain all fourteen Aubio context callbacks with causal metrics"});
+    parser.addOption({"comparison-paced-aubio-receiver","Observe a bounded Aubio next-beat receiver on paced 48 kHz file input"});
+    parser.addOption({"comparison-paced-btrack-receiver","Observe a bounded BTrack next-beat receiver on paced 48 kHz file input"});
     parser.addOption({"comparison-config","Strict versioned configuration for common method controls","path"});
     parser.addOption({"comparison-threads","Legacy total DSP threads including coordinator:1 selects serial oracle;2..16 reserve N-1 compute workers","count"});
     parser.addOption({"comparison-workers","Compute workers excluding coordinator (1..16)","count","4"});
     parser.addOption({"comparison-serial","Use the synchronous serial oracle"});
     parser.addOption({"comparison-family","Mark one family selected; every catalog member continues executing","family"});
     parser.addOption({"comparison-variant","Mark one variant selected; every catalog member continues executing","variant"});
+    parser.addOption({"comparison-capture-selected","Record only the exact selected family and variant; every catalog member continues executing"});
     parser.addOption({"comparison-track-id","External corpus track identity","id","changing-eight-tones"});
     parser.addOption({"comparison-max-seconds","Bound decoded WAV processing; 0 processes the entire input","seconds","0"});
-    parser.addOption({"analysis-rate","Requested analysis Hz (must divide analysis Fs unless --analysis-hop is given)","Hz","60"});
-    parser.addOption({"analysis-fs","Shared analysis sample rate","Hz","36000"});
-    parser.addOption({"analysis-hop","Explicit shared analysis hop in samples","samples"});
-    parser.addOption({"analysis-fft","Shared analysis FFT/window size","samples","4096"});
-    parser.addOption({"grid-refresh","Physical snapshot refresh period","seconds","0.2"});
+    add_frontend_options(parser);
 }
 namespace {
 void comparison_modes(const QCommandLineParser& parser,ComparisonArguments& result) {
@@ -827,6 +1333,10 @@ void comparison_modes(const QCommandLineParser& parser,ComparisonArguments& resu
     result.capacity=parser.isSet("comparison-capacity");
     result.dispatch_timing=parser.isSet("comparison-dispatch-timing");
     result.causal_metrics=parser.isSet("comparison-causal-metrics");
+    result.aubio_context_timing=parser.isSet("comparison-aubio-context-timing");
+    result.paced_aubio_receiver=parser.isSet("comparison-paced-aubio-receiver");
+    result.paced_btrack_receiver=parser.isSet("comparison-paced-btrack-receiver");
+    result.capture_selected=parser.isSet("comparison-capture-selected");
 }
 void comparison_scheduler(const QCommandLineParser& parser,ComparisonArguments& result) {
     require(!(parser.isSet("comparison-threads") && (parser.isSet("comparison-workers") || parser.isSet("comparison-serial"))),"Select legacy total threads or explicit compute workers/serial oracle");
@@ -854,12 +1364,37 @@ int run_comparison(const ComparisonArguments& requested) {
     validate(requested);auto args=requested;
     if(args.catalog){QTextStream(stdout)<<QJsonDocument(comparison_catalog(full_comparison::make(args.configuration))).toJson();return 0;}
     ComparisonInput input(args.input,args.synthetic_seconds,args.maximum_seconds);args.configuration.source_rate=input.sample_rate();
-    auto composition=full_comparison::make(args.configuration);return execute(args,input,composition);
+    auto composition=full_comparison::make(args.configuration);
+    args.configuration=composition.configuration;
+    return execute(args,input,composition);
 }
-int run_comparison(const ComparisonArguments& requested,full_comparison::Composition composition) {
+int run_comparison(const ComparisonArguments& requested,full_comparison::Composition composition,
+                   ComparisonPublicationObserver observer) {
     auto args=requested;args.configuration=composition.configuration;validate(args);
     require(!args.catalog,"Explicit composition entry point requires a finite input run");
+    require(!args.capacity || (!observer.output && !observer.history),"Publication observation requires comparison capture");
     ComparisonInput input(args.input,args.synthetic_seconds,args.maximum_seconds);
     require(input.sample_rate()==args.configuration.source_rate,"Explicit composition native rate differs from decoded PCM");
-    return execute(args,input,composition);
+    return execute(args,input,composition,observer);
+}
+int run_split_comparison(const ComparisonArguments& common,std::array<ComparisonLane,2> lanes) {
+    require(common.serial_oracle && !common.capacity && !common.catalog && !paced_receiver(common),
+        "Split comparison requires finite serial output observation");
+    const auto a=lane_arguments(common,lanes[0]),b=lane_arguments(common,lanes[1]);
+    validate_split(a,b);
+    ComparisonInput input(common.input,common.synthetic_seconds,common.maximum_seconds);
+    require(input.sample_rate()==a.configuration.source_rate,"Split comparison native rate differs from decoded PCM");
+    const auto first=lanes[0].composition.graph.finish(),second=lanes[1].composition.graph.finish();
+    const auto size=a.configuration.packet_samples;
+    const auto packets=std::size_t(input.length()/size)+1;
+    const auto maximum=analysis_capacity(a,input);
+    Session left(lanes[0].composition,first,a,maximum,packets,lanes[0].observer);
+    Session right(lanes[1].composition,second,b,maximum,packets,lanes[1].observer);
+    FeedTarget targets[]{{left},{right}};
+    measured_process(targets,input,size);
+    const bool left_complete=targets[0].complete(input.length()),right_complete=targets[1].complete(input.length());
+    const bool complete=left_complete && right_complete;
+    save_execution(a,input,lanes[0].composition,first,targets[0],SplitExecution{0,left_complete,complete});
+    save_execution(b,input,lanes[1].composition,second,targets[1],SplitExecution{1,right_complete,complete});
+    return complete?0:3;
 }

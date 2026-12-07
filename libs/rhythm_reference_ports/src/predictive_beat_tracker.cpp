@@ -15,6 +15,8 @@
 #include <dsp_kernels/prepared_storage.h>
 namespace rhythm_reference_ports {
 namespace {
+constexpr std::size_t first_comb_period=2,last_comb_period=127;
+
 bool normalized(std::span<float> values) noexcept {
     const float total=std::accumulate(values.begin(),values.end(),0.f);
     if(!std::isfinite(total))return false;
@@ -48,7 +50,7 @@ bool valid_comb_geometry(PredictiveTempoConfig c) noexcept {
     if(!valid_tempo_range(c) || !std::isfinite(factor) || factor<=0)return false;
     const float longest=std::round(factor/c.minimum_bpm);
     const float shortest=std::round(factor/(2.f*c.maximum_bpm));
-    return longest<=128 && shortest>=1;
+    return longest<=float(last_comb_period) && shortest>=float(first_comb_period);
 }
 float grid_tempo(PredictiveTempoConfig c,std::size_t index) noexcept {
     if(index==40)return c.maximum_bpm;
@@ -76,7 +78,7 @@ bool PreparedCombTempoTransition::storage_bytes(std::size_t hop,std::size_t& out
 bool PreparedCombTempoTransition::storage_bytes(PredictiveTempoConfig c,std::size_t& output) noexcept {
     const float factor=60.f*c.frame_rate;
     if(!std::isfinite(factor) || factor<=0 || !valid_comb_geometry(c) ||
-       !std::isfinite(factor/c.minimum_bpm))return false;
+       !std::isfinite(factor/c.minimum_bpm) || std::round(factor/c.maximum_bpm)<1.f)return false;
     output=0;return true;
 }
 void PreparedCombTempoTransition::prepare_weights() noexcept {
@@ -108,7 +110,7 @@ void PreparedBTrackCombResponse::prepare_weights(float preferred) noexcept {
 bool PreparedBTrackCombResponse::process(std::span<const float> input,std::span<float> output) const noexcept {
     if(input.size()!=512 || output.size()!=128)return false;
     std::fill(output.begin(),output.end(),0);
-    for(std::size_t period=2;period<=127;++period)
+    for(std::size_t period=first_comb_period;period<=last_comb_period;++period)
         for(std::ptrdiff_t harmonic=1;harmonic<=4;++harmonic)
             for(std::ptrdiff_t offset=1-harmonic;offset<=harmonic-1;++offset){
                 const auto index=std::size_t(std::ptrdiff_t(period)*harmonic+offset-1);

@@ -1,5 +1,6 @@
 #include "../graph/parameter_sets.h"
 #include <domain/graph/processing_model.h>
+#include <domain/music/contracts.h>
 #include <limits>
 #include "../graph/calibration_parameter_specs.h"
 namespace domain::detail {
@@ -88,9 +89,28 @@ constexpr ParameterDescriptor quantize[]{
 constexpr ParameterDescriptor rhythm[]{
     {"feature_rate_fps",C::Processing,V::Integer,30,60,60,{}},
     {"feature_bins",C::Processing,V::Integer,64,96,64,{}},
+    {"note_onset_lane",C::Processing,V::Boolean,0,1,0,{}},
     {"sample_rate",C::Processing,V::Number,1,4294967295.,32768,{}},
-    {"mode",C::Processing,V::String,0,0,0,"gated"},
-    {"budget_ops",C::Processing,V::Integer,0,4294967295.,30000,{}}};
+    {"feature_window_samples",C::Processing,V::Integer,0,4294967295.,0,{}},
+    {"feature_hop_samples",C::Processing,V::Integer,0,4294967295.,0,{}},
+    {tempo_refinement_key,C::Processing,V::String,0,0,0,"refine-when-needed"},
+    {beat_phase_update_key,C::Processing,V::String,0,0,0,"auto"},
+    {"budget_ops",C::Processing,V::Integer,0,4294967295.,30000,{}},
+    {"refinement_period_frames",C::Processing,V::Integer,1,4294967295.,1,{}},
+    {rhythm_adaptive_maximum_period_key,C::Processing,V::Integer,0,8,0,{}},
+    {rhythm_adaptive_stable_frames_key,C::Processing,V::Integer,0,4294967295.,0,{}},
+    {"accent_source_model",C::Processing,V::String,0,0,0,"disabled"},
+    {"accent_channel_count",C::Processing,V::Integer,0,2,0,{}},
+    {"accent_0_first",C::Processing,V::Integer,0,4294967295.,0,{}},
+    {"accent_0_count",C::Processing,V::Integer,1,4294967295.,1,{}},
+    {"accent_0_kind",C::Processing,V::String,0,0,0,"Unknown"},
+    {"accent_0_provenance",C::Processing,V::Integer,0,4294967295.,0,{}},
+    {"accent_0_group",C::Processing,V::Integer,0,4294967295.,0,{}},
+    {"accent_1_first",C::Processing,V::Integer,0,4294967295.,0,{}},
+    {"accent_1_count",C::Processing,V::Integer,1,4294967295.,1,{}},
+    {"accent_1_kind",C::Processing,V::String,0,0,0,"Unknown"},
+    {"accent_1_provenance",C::Processing,V::Integer,0,4294967295.,0,{}},
+    {"accent_1_group",C::Processing,V::Integer,0,4294967295.,0,{}}};
 constexpr ParameterDescriptor rhythm_features[]{
     {"feature_bins",C::Processing,V::Integer,64,96,64,{}},
     {"input_representation",C::Processing,V::String,0,0,0,"complex"}};

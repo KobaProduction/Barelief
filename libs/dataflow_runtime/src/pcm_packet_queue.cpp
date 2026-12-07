@@ -24,12 +24,13 @@ void PcmPacketQueue::copy_samples_in(std::span<const float> input) noexcept {
     std::copy_n(input.data(),first,samples_.data()+tail);
     std::copy_n(input.data()+first,input.size()-first,samples_.data());
 }
-void PcmPacketQueue::retain_packet(std::span<const float> input,const Stamp& stamp,bool gap,Packet* tail) noexcept {
+void PcmPacketQueue::retain_packet(std::span<const float> input,const Stamp& stamp,bool gap,Packet* tail,
+    PcmPacketProvenance provenance) noexcept {
     copy_samples_in(input);
     if(tail)tail->size+=input.size();
     else {
         auto& packet=packets_[(packet_head_+packet_count_)%packets_.size()];
-        packet={stamp,input.size(),0};
+        packet={stamp,input.size(),0,provenance};
         packet.stamp.stream_id={};
         packet.stamp.discontinuity=gap;
         ++packet_count_;
@@ -53,28 +54,28 @@ bool merge_metadata(const Stamp& a,const Stamp& b) noexcept {
         a.latency_seconds==b.latency_seconds && a.frequency_dependent_latency==b.frequency_dependent_latency;
 }
 }
-PcmPacketQueue::Packet* PcmPacketQueue::contiguous_tail(const Stamp& stamp,bool gap) noexcept {
+PcmPacketQueue::Packet* PcmPacketQueue::contiguous_tail(const Stamp& stamp,bool gap,PcmPacketProvenance provenance) noexcept {
     if(gap || !packet_count_ || packetization_!=PcmQueuePacketization::CoalesceIntervals)return nullptr;
     auto& tail=packets_[(packet_head_+packet_count_-1)%packets_.size()];
-    if(stamp.sample_count>samples_.size()-tail.size)return nullptr;
+    if(stamp.sample_count>samples_.size()-tail.size || tail.provenance!=provenance)return nullptr;
     return merge_metadata(tail.stamp,stamp)?&tail:nullptr;
 }
 Status PcmPacketQueue::drop_packet(std::size_t samples) noexcept {
     ++overflow_;dropped_+=samples;pending_gap_=true;return Status::exhausted;
 }
-Status PcmPacketQueue::push(std::span<const float> input,const Stamp& stamp) noexcept {
+Status PcmPacketQueue::push(std::span<const float> input,const Stamp& stamp,PcmPacketProvenance provenance) noexcept {
     if(!valid_packet(input,stamp))return Status::invalid_argument;
     if(marker_ && stamp.producer_epoch==last_.producer_epoch && stamp.generation==last_.generation && stamp.sequence<=last_.sequence)return Status::would_block;
     const bool gap=pending_gap_ || stamp.discontinuity || (marker_ && packet_discontinuous(last_,stamp));
     // A physical capture queue preserves already owned packets across loss.
     // Other callers can start a fresh queue at a discontinuity.
     const bool reset=gap && overflow_policy_==PcmQueueOverflow::ResetOnNextArrival;
-    auto* tail=contiguous_tail(stamp,gap);
+    auto* tail=contiguous_tail(stamp,gap,provenance);
     if(input.size()>samples_.size() || (!reset && (input.size()>samples_.size()-sample_count_ || (!tail && packet_count_==packets_.size()))))
         return drop_packet(input.size());
     if(reset)clear();
     if(gap)++discontinuities_;
-    retain_packet(input,stamp,gap,tail);
+    retain_packet(input,stamp,gap,tail,provenance);
     return Status::ok;
 }
 void PcmPacketQueue::publish_stamp(const Packet& packet,std::size_t count,Stamp& stamp) noexcept {
@@ -102,6 +103,9 @@ Status PcmPacketQueue::pop(std::span<float> output,std::size_t& written,Stamp& s
 }
 bool PcmPacketQueue::front_discontinuity() const noexcept {
     return packet_count_ && packets_[packet_head_].stamp.discontinuity && !packets_[packet_head_].consumed;
+}
+PcmPacketProvenance PcmPacketQueue::front_provenance() const noexcept {
+    return packet_count_?packets_[packet_head_].provenance:PcmPacketProvenance::Samples;
 }
 PcmPacketQueueStats PcmPacketQueue::stats() const noexcept {return {sample_count_,packet_count_,samples_.size(),packets_.size(),accepted_,overflow_,dropped_,discontinuities_};}
 std::size_t PcmPacketQueue::storage_bytes(std::size_t samples,std::size_t packets) noexcept {

@@ -91,7 +91,7 @@ using TerminalCallback=void (*)(void*,const TerminalEvent&) noexcept;
 enum class Admission {Accepted,NotAccepted,Rejected};
 // Capture may abandon a physical PCM packet after NotAccepted. A retryable
 // caller keeps the exact event and never signals a gap from backpressure.
-enum class IngressDelivery {Retryable,RealtimeDropNew};
+enum class IngressDelivery {Retryable,RealtimeDropNew,CapturedLoopback};
 struct Submission {Admission admission=Admission::Rejected;std::uint64_t ticket=0;Status status=Status::invalid_argument;};
 // Borrowed callback data is valid until return. Retention uses a prepared Pool.
 struct Callbacks {

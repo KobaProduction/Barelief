@@ -7,6 +7,7 @@ include_rules = [
     '+embedded_support', '+esp_idf_adapter', '+offline', '+pipeline',
     '+project_storage', '+signal_contracts', '+barelief', '+wled', '+wled_protocol',
     '+vendor', '+driver', '+freertos', '+lwip', '+pulse', '+wrl',
+    '-rhythm_measurement', '-apps/rhythm_measurement',
 ]
 skip_child_includes = [
     '.git', '.idea', '.agent-workspace', 'cmake-build-debug',

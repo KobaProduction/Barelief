@@ -20,6 +20,17 @@ QString processing_reason_caption(application::editor_graph::ProcessingReason re
     const auto index=std::size_t(reason);
     return index<std::size(captions)?ui::text(captions[index]):ui::text("Unsupported node settings");
 }
+QString processing_error_caption(const ProcessingDiagnostic& diagnostic) {
+    if(diagnostic.error==ProcessingError::UnsupportedCombination && diagnostic.parameter=="beat_phase_update")
+        return ui::text("The selected beat phase update requires compatible system audio or a source with verified PCM timing. Choose Automatic for this source.");
+    static constexpr const char* messages[]{"", "Unsupported version", "Graph exceeds limits", "Invalid node", "Unknown node kind",
+        "Invalid parameters", "Invalid port", "Invalid contract", "Incompatible connection", "Multiple connections to one input",
+        "Missing endpoint", "Graph contains a cycle", "Unsupported operation combination", "Resource limit exceeded", "Insufficient workspace",
+        "Preparation value unavailable", "Preparation value type mismatch", "Audio frontend settings do not match",
+        "Preparation value is invalid", "Preparation value is outside the allowed range"};
+    const auto index=std::size_t(diagnostic.error);
+    return ui::text(index<std::size(messages)?messages[index]:"Unsupported node settings");
+}
 }
 
 QString processing_reason_text(application::editor_graph::ProcessingReason reason,std::string_view parameter) {
@@ -32,15 +43,9 @@ QString processing_reason_text(application::editor_graph::ProcessingReason reaso
 }
 
 QString processing_diagnostic_text(const application::editor_graph::ProcessingDiagnostic& diagnostic) {
-    static constexpr const char* messages[]{"", "Unsupported version", "Graph exceeds limits", "Invalid node", "Unknown node kind",
-        "Invalid parameters", "Invalid port", "Invalid contract", "Incompatible connection", "Multiple connections to one input",
-        "Missing endpoint", "Graph contains a cycle", "Unsupported operation combination", "Resource limit exceeded", "Insufficient workspace",
-        "Preparation value unavailable", "Preparation value type mismatch", "Audio frontend settings do not match",
-        "Preparation value is invalid", "Preparation value is outside the allowed range"};
-    const auto index=std::size_t(diagnostic.error);
-    if(!index)return {};
+    if(diagnostic.error==ProcessingError::None)return {};
     const auto message=diagnostic.reason==application::editor_graph::ProcessingReason::None
-        ?ui::text(index<std::size(messages)?messages[index]:"Unsupported node settings")
+        ?processing_error_caption(diagnostic)
         :processing_reason_caption(diagnostic.reason);
     auto result=ui::text("Node %1, port %2: %3").arg(diagnostic.node).arg(diagnostic.port).arg(message);
     if(diagnostic.edge)result+="\n"+ui::text("Connection #%1").arg(qulonglong(*diagnostic.edge));

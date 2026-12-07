@@ -31,6 +31,8 @@ constexpr ParameterDescriptor fields[]{
     {"cartesian_input",C::Processing,V::Boolean,0,1,0,{}},
     {"window_shape",C::Processing,V::String,0,0,0,"hann"},
     {"poll_tatum",C::Processing,V::Boolean,0,1,0,{}},
+    {"due_only_autocorrelation",C::Processing,V::Boolean,0,1,0,{}},
+    {"progressive_autocorrelation",C::Processing,V::Boolean,0,1,0,{}},
     {"alpha",C::Processing,V::Number,-3.4e38,3.4e38,0,{}},
     {"automatic_lag",C::Processing,V::Boolean,0,1,0,{}},
     {"combine",C::Processing,V::Number,-3.4e38,3.4e38,0,{}},
@@ -193,13 +195,20 @@ constexpr ParameterDescriptor fields[]{
     {"zero_padding_factor",C::Processing,V::Integer,-9223372036854775808.,18446744073709551615.,0,{}},
     {"preserve_source_extent",C::Processing,V::Boolean,0,1,0,{}},
     {"refresh_frames",C::Processing,V::Integer,0,18446744073709551615.,0,{}},
+    {"tempo_update_receipt",C::Processing,V::Boolean,0,1,0,{}},
 };
+static_assert(fields[std::size(fields)-1].key=="tempo_update_receipt");
 }
 bool reference_operation_kind(std::string_view kind) noexcept {
     return std::find(std::begin(kinds),std::end(kinds),kind)!=std::end(kinds) ||
         std::find(std::begin(adapted_btrack_kinds),std::end(adapted_btrack_kinds),kind)!=std::end(adapted_btrack_kinds);
 }
-std::span<const ParameterDescriptor> reference_operation_parameters(std::string_view kind) noexcept {return reference_operation_kind(kind)?std::span<const ParameterDescriptor>(fields):std::span<const ParameterDescriptor>{};}
+std::span<const ParameterDescriptor> reference_operation_parameters(std::string_view kind) noexcept {
+    if(!reference_operation_kind(kind))return {};
+    const std::span<const ParameterDescriptor> schema(fields);
+    if(kind=="AdaptedBTrackBeatDecision")return schema;
+    return schema.first(schema.size()-1);
+}
 signal_contracts::Status reference_operation_output_contracts(const ConfiguredProcessingNode& n,const signal_contracts::NumericContract&,std::vector<OwnedProcessingContract>& out) noexcept {
     if(!reference_operation_kind(n.kind) || n.inputs.empty() || n.outputs.empty())return signal_contracts::Status::incompatible_contract;
     std::vector<OwnedProcessingContract> next;next.reserve(n.outputs.size());

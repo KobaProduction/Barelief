@@ -491,7 +491,10 @@ void numeric_extension_arity(NodeResolution& state) {
 void music_arity(NodeResolution& state) {
     numeric_extension_arity(state);
     if(state.kind==NodeKind::MusicalSpectrogram || state.kind==NodeKind::NoteSpectrum)state.output_count=4;
-    if(state.kind==NodeKind::RhythmAnalyzer)state.output_count=rhythm_output_count;
+    if(state.kind==NodeKind::RhythmAnalyzer){
+        state.input_count=state.inputs.size()==2?2:1;
+        state.output_count=state.outputs.size()==rhythm_scalar_output_count?rhythm_scalar_output_count:rhythm_output_count;
+    }
     if(state.operation==ProcessingOperation::TempoEvidence){state.input_count=tempo_evidence_inputs;state.output_count=tempo_evidence_outputs;}
 }
 void fixed_arity(NodeResolution& state) {

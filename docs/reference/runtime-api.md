@@ -35,6 +35,148 @@
 не означает завершение обработки. Владелец вызывает `commit_ready_tasks`,
 worker вызывает `ReadyTaskQueue::run_one` без обработки GUI.
 
+## Время и исход публикации потокового анализа ритма
+
+Этот раздел описывает принятый контракт #52 и объявленные source API. Весь новый
+срез ещё не прошёл whole CODE, admission, build и runtime-приёмку; отдельные
+source reviews и assertions размеров не означают выполненные проверки.
+
+Опциональный `NumericRuntimeProfile::streaming_rhythm_timing` включает исправленный
+временной контракт для потокового `RhythmAnalyzer`. Публичный
+[streaming_rhythm_timing.h](../../libs/dataflow_runtime/include/dataflow_runtime/streaming_rhythm_timing.h)
+задаёт `StreamingRhythmTimingPort`, `StreamingOutcomeHeader`, `StreamingOuterIdentity`
+и owning value `StreamingPublicationReceipt`. Source assertions требуют соответственно
+48B для header, 80B для outer identity и 128B для receipt; суффиксы размеров
+не входят в имена типов. Точные поля и offsets задаёт заголовок. Численная
+схема20 выходов описана в [руководстве ритма](../guides/rhythm-analysis.md).
+
+### Закрепление timing port
+
+Порт передаётся до Prepare и удерживается через `shared_ptr<const StreamingRhythmTimingPort>`.
+Его `timing` содержит immutable policy/mapping и владеющий `ClockSource`;
+`source_clock_domain`, `source_tick_seconds` и `source_sample_rate` задают
+проверяемый source-clock contract, а `kernel_profile` — отдельную identity профиля.
+Standalone `PreparedGraph` caller задаёт свой фактический
+`prepared_context_generation`; `GraphExecutor` подставляет зарегистрированное
+поколение контекста. Отсутствие generation не заменяется выдуманным0.
+
+Clock implementation и callback user storage должны жить до drain и завершения
+использующего их контекста. `sample_clock` может вызываться одновременно worker,
+owner и source-offer adapter; provider обязан быть coherent, concurrently-call-safe,
+`noexcept` и без роста памяти. Mapping неизменяем; epoch/order latches принадлежат
+сериализованному владельцу конкретного prepared binding. Отсутствующий sample —
+временная неопределённость, а не наблюдённый epoch0 или доказательство restart.
+Counters разных epochs нельзя сравнивать или маркировать старым mapping.
+
+Owner-only `resolve_dependency(user, context, ingress_ticket, stamp, out)` копирует
+сведения о действительно принятом исходном пакете. Worker его не вызывает.
+`user` удерживается через `owner`; resolver не извлекает вычислительные параметры
+из метаданных чужих узлов. Функциональный ledger и эти часы не отключаются вместе
+с optional evidence observer. Измерительный `monotonic_nanoseconds` остаётся
+отдельным необязательным hook и не заменяет timing port.
+
+`reserved_bytes` — явная cold reservation общей provider/adapter allocation.
+Runtime buffers и память потокового анализатора учитываются отдельно. Это описание charge
+boundary, а не измеренный total RAM или доказательство допустимости профиля.
+
+### Ключ, callback и owning receipt
+
+Ключ K состоит из четырёх UInt64: `prepared_context_generation`,
+`producer_invocation`, `analysis_version`, `kernel_profile`. В
+`key_presence_mask` им соответствуют биты0…3. Mask15 обозначает полный принятый
+ключ; mask11 — отказ до аналитического обновления, где analysis version отсутствует.
+Отсутствие определяется presence, а не числом0; точные UInt64 identity/ns нельзя
+проводить через Float64. Invocation — существующая идентификатор задания потокового производителя,
+а корневой ingress ticket остаётся отдельным причинным идентификатором.
+
+`StreamingOuterIdentity` сохраняет исходные Frame epoch/producer epoch/generation/
+graph revision/sequence/source sequence, отдельные Delivery graph revision/epoch
+и source/analyzer endpoint. Их нельзя подменять stamp другого графа или считать
+Frame, Delivery и ingress identity взаимозаменяемыми. Новый Prepare получает
+свой namespace; допустимый SourceReset не разрешает повторно использовать
+analysis/event IDs внутри прежнего namespace.
+
+Во время выходного callback или обработки ошибки потока вызов
+`RuntimeContext::streaming_publication_receipt(token)` возвращает owning copy исхода.
+Неверный kind, другой context, повторно использованный slot и token вне текущего
+callback возвращают `nullopt`. Query не продлевает borrowed FrameView lifetime.
+Скопированный receipt можно хранить после callback; заимствованные views — нельзя.
+
+`set_numeric_failure_observer(callback, user)` регистрируется между
+сериализованными service turns; user живёт до drain и снятия регистрации.
+Регистрация переезжает вместе с тем же контекстом, но не копируется в clone либо
+новый prepared context. Failure callback не должен reenter graph operations.
+Retiring OLD-context может сообщить свой замороженный K через диагностический
+callback: это не numerical routing и не публикация в replacement context.
+Query нового контекста старый token отвергает. Если observer не зарегистрирован,
+полной наблюдаемости исходов нет: counters/coverage не становятся durable history.
+
+### Исходы, controls и барьер записи
+
+`Issued` означает один целый cohort из20 типизированных выходов. Это не обещание,
+что каждое optional musical value известно. При принятом RAW и неизвестном
+обязательном receipt `IssuedUnavailable` выдаёт20 typed-unavailable, сохраняя
+принятую analysis version; неизвестное время не превращается в численный0.
+
+`RefusedBeforeUpdate` сохраняет прежние RAW, analysis version и PUBLIC-live.
+`NoDeliveryMiss` после принятого обновления сохраняет RAW и зарезервированные IDs,
+подавляет capture/history/routing данного результата и инвалидирует только
+PUBLIC-live того же контекста. Recovery не выполняет аналитический reset и не
+откатывает принятую версию. Retired OLD-context не инвалидирует replacement/new
+PUBLIC-live. Повторная выдача старой пачки событий запрещена.
+
+Настоящие SourceUnavailable/Disabled controls имеют отдельный
+`StreamingControlDisposition`, не выполняют анализ, не продвигают analysis version
+и не являются принятым наблюдением потокового анализа. Они используют собственный control
+путь; одного unavailable status либо отсутствующего receipt/token недостаточно,
+чтобы классифицировать clock, codec, preflight или processing failure как control.
+Доступный typed-zero вход с известным контрактом остаётся observation, а не таким
+control.
+
+Проверка всех20 LIVE и20 owning capture/history credits предшествует G и первой
+записи результата. Pending хранится приватно: generic emit/retain/history не
+публикует промежуточный RAW. Owner вычисляет G из sealed proof, затем применяет
+весь LIVE/capture cohort и header/release под strand. G и задержка publication
+не изменяют RAW ranking, episodes, accepted version или сохранённые primitive
+support/expiry. Нельзя омолодить старое evidence чтением нового текущего ACF.
+
+Reentrant commit во время callback возвращает `would_block`. Перед reset,
+clear ingress, source rebase, заменой graph/storage и влияющим source boundary
+владелец закрывает admission и дренирует принятую работу через run/commit.
+Проверка занятости должна предшествовать изменению storage/frontier; возврат
+`would_block` status-операцией означает отказ до изменения, а не завершённый drain.
+Cancel также не освобождает lifetime до worker acknowledgement/commit.
+
+Совместимое копирование corrected state требует quiescent source и действительно
+свежий, никогда не обработанный target с новым namespace, отдельной storage и тем
+же pinned timing implementation/ownership/mapping/policy. Reset уже обработанного
+target не делает его свежим; reset до первой обработки не означает processed
+history. Detached refresh создаёт свежую cold аналитическую storage перед переносом.
+Временное сосуществование старой и новой памяти входит в admission/peak budget.
+Эти условия не разрешают заменять mutable provider после Prepare.
+
+### Явный replay profile
+
+CLI `--graph streaming-rhythm --streaming-timing corrected-paced` — отдельная replay
+composition policy. Её origin фиксируется тем же provider до подготовки, а
+source packet release происходит не ранее checked integer
+`origin + ceil(packet_end*1e9/sourceFs)`. Actual offer отмечается после ожидания
+и не заменяется deadline; cold preparation, lateness, retry/refusal и drain
+остаются реальной работой, а origin не переносится для их сокрытия.
+
+Это определение source clock для replay тем же provider, а не доказательство
+синхронизации ADC/UTC или earliest hardware-ready. Заявленная source boundary —
+`SourceOfferEntryReceipt`; необходимое покрытие окна принятым source prefix
+не доказывает independently каждый historical/primitive ready receipt.
+`diagnostic-unpaced` остаётся отдельным диагностическим профилем, и его стоимость
+не выдаётся за стоимость paced Timely-публикации.
+
+В bridge profile все восемь primitive freshness leases, required lead и visibility
+остаются Unknown. Включение functional clocks само по себе не обещает Timely,
+Determined, hard deadline, physical RAM fit, full J, perceived A3 или готовый controller.
+Ресурсные численности sidecar/observer и source assertions остаются предметом
+последующих whole CODE/build/runtime проверок.
+
 Prepare/Apply/shutdown при незавершённых принятых задачах возвращают
 `would_block`; отмена тоже требует run/commit drain до подтверждения.
 History query при активном писателе возвращает `would_block` и устанавливает
@@ -383,6 +525,12 @@ owning numeric frame, History row и cold snapshot callbacks.
   отвергается. Сохраняются DC/Nyquist partition и масштаб диагностического R4.
   `RhythmAnalyzer` принимает Float32 историю этих полос либо другого
   совместимого линейного ряда. Byte encoders остаются отдельным DSP API.
+  Порты0–11 Analyzer сохраняют scalar Float32 диагностику. Порты12–19 выдают
+  Estimates, Alternatives, Events, EventSequence, State, Changes, Diagnostics
+  и Octave; точные dtype/shapes, masks, category IDs и column units заданы в
+  [rhythm_projection.h](../../domain/include/domain/music/rhythm_projection.h)
+  и [описании проекции](../guides/rhythm-analysis.md). Времена Float64 относятся
+  к source clock; timing_kind=SourceStampProjection не обещает physical deadlines.
 - `OnsetStrength` — отдельный перенос `librosa 0.11.0 onset_strength(S=…,
   ref=None)`: Float32 история `[время][полоса/bin]` → Float32 огибающая по времени.
   Вход S задаётся явно (обычно log-power Mel, unit Decibels; также Values), без

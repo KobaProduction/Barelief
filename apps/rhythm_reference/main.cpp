@@ -7,6 +7,7 @@
 #include "offline_run.h"
 #include "comparison_run.h"
 #include "project_synthetic.h"
+#include <core_app/numeric_adapted_reference_graphs.h>
 #include <core_app/numeric_essentia_reference_graph.h>
 #include <rhythm_replay/spectrum_beat_replay.h>
 #include <pipeline/numeric_engine.h>
@@ -41,11 +42,18 @@ pipeline::NumericEngine::ProfileDecorator profile_for(const NumericExampleGraph&
     return [&example,fourier=research_fourier_backend(example.graph)](auto profile){
         auto result=research_profile(std::move(profile),fourier);admission_ledger(example,result);return result;};
 }
+void add_streaming_options(QCommandLineParser& parser) {
+    parser.addOption({"streaming-btrack-grid","Paced streaming rhythm PCM with BTrack absent or warm, with grid selection off or on","absent|off|on"});
+    parser.addOption({"streaming-btrack-tempo","Publish and receive the streaming-first selected tempo on the paced BTrack route"});
+    parser.addOption({"streaming-owner-timing","Streaming rhythm owner timing [primitive leases, required lead, owner visibility lag], seconds","json"});
+    parser.addOption({"streaming-beat-phase-update","Beat phase update on the paced BTrack route","auto|per-block|hold-and-recalculate","per-block"});
+}
 void options(QCommandLineParser& parser) {
     add_whole_input_options(parser);
     add_comparison_options(parser);
+    add_streaming_options(parser);
     parser.addOption({"spectrum-beat","Replay the same 36 kHz STFT: complex, full, compact-float, compact-u8, compact-aubio-flux, full-aubio-flux, broadband48-aubio-flux, full-flux or broadband48-flux","mode"});
-    parser.addOption({"drop-sample","Skip one native PCM packet at the specified offset during spectrum replay","sample","0"});
+    parser.addOption({"drop-sample","Skip one source PCM packet at the specified offset during spectrum replay","sample","0"});
     parser.addHelpOption();parser.addOption({"export","Export fresh loadable research graph projects","directory"});
     parser.addOption({"preset","Library reference stable ID","id","aubio-reference"});
     parser.addOption({"project","Load a versioned graph project instead of a built-in recipe","path"});
@@ -55,7 +63,7 @@ void options(QCommandLineParser& parser) {
 }
 void add_probe_options(QCommandLineParser& parser) {
     parser.addOption({"observe","Require an available nonempty output and report its value","node:port"});
-    parser.addOption({"project-pcm-packets","For a synthetic project, feed this many complete native packets within --duration","count"});
+    parser.addOption({"project-pcm-packets","For a synthetic project, feed this many complete source packets within --duration","count"});
     parser.addOption({"project-frame-proof","Require this FrameBuffer node and exact number of output frames from the finite PCM prefix","node:count"});
 }
 pipeline::AudioSourceFactory capture_factory(bool synthetic) {
@@ -113,7 +121,7 @@ ProjectSyntheticInput::Scope project_scope(const QCommandLineParser& parser,unsi
 std::unique_ptr<ProjectSyntheticInput> finite_project(const QCommandLineParser& parser,const domain::NumericProcessingGraph& graph) {
     if(!parser.isSet("project-pcm-packets"))return {};
     bool valid=false;const auto packets=parser.value("project-pcm-packets").toUInt(&valid);
-    if(!valid || !packets)throw std::invalid_argument("Finite project input requires a positive native packet count");
+    if(!valid || !packets)throw std::invalid_argument("Finite project input requires a positive source packet count");
     return std::make_unique<ProjectSyntheticInput>(graph,project_scope(parser,packets));
 }
 int run_live(QCoreApplication& app,pipeline::NumericEngine& engine,const NumericExampleGraph& example,
@@ -163,6 +171,63 @@ int run_spectrum_beat(const QCommandLineParser& parser) {
     if(!result.success)qCritical().noquote()<<result.error;
     return result.success?0:2;
 }
+domain::NodeId streaming_analysis_frame(const examples::Builder& graph) {
+    const auto frontend=rhythm_frontend::endpoints();
+    const auto marker=std::ranges::find_if(graph.graph.edges,[&](const auto& edge){
+        return edge.to==frontend.unwindowed_pcm.node && edge.input_port==0 && edge.output_port==0;
+    });
+    if(marker==graph.graph.edges.end())throw std::invalid_argument("Missing shared BTrack analysis window");
+    return marker->from;
+}
+void attach_streaming_btrack(examples::Builder& graph,dataflow_runtime::NumericRuntimeProfile& profile,
+    rhythm_replay::StreamingBTrackGridMode mode,bool tempo) {
+    using Mode=rhythm_replay::StreamingBTrackGridMode;
+    profile=attach_research_operations(std::move(profile));
+    profile.analysis_frame_node=streaming_analysis_frame(graph);
+    if(mode==Mode::Absent)return;
+    btrack_adapted::Config settings;
+    settings.tempo_update_receipt=tempo;
+    const auto btrack=btrack_adapted::append(graph,rhythm_frontend::endpoints(),{},settings,14048);
+    profile.streaming_alternate_grid=dataflow_runtime::StreamingAlternateGridBinding{btrack.decision.node,mode==Mode::On};
+    if(tempo)profile.streaming_selected_tempo=dataflow_runtime::StreamingSelectedTempoBinding{btrack.decision.node,btrack.comb.node};
+}
+bool compatible_btrack_options(const QCommandLineParser& parser) {
+    for(const auto option:{"project","spectrum-beat","whole-input","full-comparison","comparison-catalog",
+        "comparison-capacity","comparison-config","export","drop-sample","synthetic"})
+        if(parser.isSet(option))return false;
+    return parser.isSet("input") && parser.isSet("output") && parser.values("streaming-owner-timing").size()==1 &&
+        (!parser.isSet("packet-samples") || parser.value("packet-samples")=="256") &&
+        (!parser.isSet("dsp-workers") || parser.value("dsp-workers")=="1");
+}
+rhythm_replay::Options streaming_btrack_options(const QCommandLineParser& parser) {
+    rhythm_replay::Options options;
+    options.input=parser.value("input");options.output_directory=parser.value("output");
+    options.beat_graph=rhythm_replay::BeatGraph::StreamingRhythm;
+    options.streaming_timing=rhythm_replay::StreamingTimingMode::CorrectedPaced;
+    options.streaming_owner_timing=parser.value("streaming-owner-timing");
+    options.streaming_postdurational_accents=true;
+    options.streaming_beat_phase_update=parser.value("streaming-beat-phase-update");
+    options.runtime_stats=true;
+    options.compute_workers=1;
+    return options;
+}
+std::optional<rhythm_replay::StreamingBTrackGridMode> streaming_btrack_mode(const QString& selection) {
+    using Mode=rhythm_replay::StreamingBTrackGridMode;
+    if(selection=="absent")return Mode::Absent;
+    if(selection=="off")return Mode::Off;
+    if(selection=="on")return Mode::On;
+    return {};
+}
+int run_streaming_btrack(const QCommandLineParser& parser) {
+    const auto mode=streaming_btrack_mode(parser.value("streaming-btrack-grid"));
+    const bool tempo=parser.isSet("streaming-btrack-tempo");
+    const auto energy=parser.value("streaming-beat-phase-update");
+    if(!mode || (*mode==rhythm_replay::StreamingBTrackGridMode::Absent && tempo) || !compatible_btrack_options(parser) ||
+       parser.values("streaming-beat-phase-update").size()>1 || (energy!="auto" && energy!="per-block" && energy!="hold-and-recalculate"))return 2;
+    const auto result=rhythm_replay::run_streaming_btrack(streaming_btrack_options(parser),{attach_streaming_btrack,*mode,tempo});
+    if(!result.success)qCritical().noquote()<<result.error;
+    return result.success?0:2;
+}
 int run_project(QCoreApplication& app,const QCommandLineParser& parser) {
     desktop::NumericProjectDocument document;domain::NumericProcessingGraph graph;
     const auto loaded=desktop::load_numeric_project(parser.value("project"),document,graph);
@@ -173,11 +238,27 @@ int run_project(QCoreApplication& app,const QCommandLineParser& parser) {
 }
 }
 namespace {
+void validate_aubio_btrack_pair(const QCommandLineParser& parser) {
+    if(!parser.isSet("comparison-aubio-btrack-pair")){
+        if(parser.isSet("comparison-aubio-acf-every-window"))
+            throw std::invalid_argument("--comparison-aubio-acf-every-window requires --comparison-aubio-btrack-pair");
+        return;
+    }
+    if(!parser.isSet("full-comparison"))
+        throw std::invalid_argument("--comparison-aubio-btrack-pair requires --full-comparison");
+    for(const auto option:{"comparison-config","project","whole-input","spectrum-beat","export"})
+        if(parser.isSet(option))throw std::invalid_argument(std::string("Aubio/BTrack pair is incompatible with --")+option);
+}
 void validate_measurement_options(const QCommandLineParser& parser) {
+    validate_aubio_btrack_pair(parser);
     if(parser.isSet("comparison-causal-metrics") && !parser.isSet("full-comparison"))
         throw std::invalid_argument("--comparison-causal-metrics requires --full-comparison");
+    if(parser.isSet("comparison-aubio-context-timing") && !parser.isSet("comparison-causal-metrics"))
+        throw std::invalid_argument("--comparison-aubio-context-timing requires --comparison-causal-metrics");
     if(parser.isSet("comparison-dispatch-timing") && !parser.isSet("comparison-capacity"))
         throw std::invalid_argument("--comparison-dispatch-timing requires --comparison-capacity");
+    if(parser.isSet("comparison-capture-selected") && !parser.isSet("full-comparison"))
+        throw std::invalid_argument("--comparison-capture-selected requires --full-comparison");
 }
 void validate_project_options(const QCommandLineParser& parser) {
     if(parser.isSet("project-pcm-packets")!=parser.isSet("project-frame-proof"))
@@ -217,6 +298,8 @@ int main(int argc,char** argv) {
     try {
         validate_project_options(parser);
         validate_measurement_options(parser);
+        if(parser.isSet("streaming-btrack-grid"))return run_streaming_btrack(parser);
+        if(parser.isSet("streaming-owner-timing") || parser.isSet("streaming-btrack-tempo") || parser.isSet("streaming-beat-phase-update"))return 2;
         return run_requested_mode(app,parser);
     }catch(const std::exception& error){qCritical()<<error.what();return 2;}
 }

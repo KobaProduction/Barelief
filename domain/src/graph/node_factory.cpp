@@ -154,7 +154,11 @@ void initialize_rhythm(Factory& f) {
     input.dtype=DType::Float32;input.representation.alignment=alignof(float);
     input.shape.rank=Rank::Matrix;input.shape.axes[1]=Axis::Band;input.shape.extents[1]={64,64};
     f.field("sample_rate",NumericLiteral{std::uint64_t(f.settings.sample_rate)});
-    f.io(input,f.scalar(),1,rhythm_output_count);
+    f.io(input,f.scalar(),1,f.settings.rhythm_diagnostic_outputs?rhythm_output_count:rhythm_scalar_output_count);
+    auto energy=f.scalar();
+    constexpr auto rate=streaming_rhythm_profile::source_rate_hz;
+    energy.clock={"local",{1,rate},rate};
+    f.port(PortDirection::Input,rhythm_pcm_energy_input,energy);
 }
 void initialize_librosa_onset(Factory& f) {
     auto input=f.vector(Semantic::History,f.settings.history_capacity,Axis::Time);

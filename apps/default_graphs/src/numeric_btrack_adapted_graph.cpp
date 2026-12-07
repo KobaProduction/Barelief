@@ -28,7 +28,9 @@ Ports append(examples::Builder& b,const rhythm_frontend::Ports& f,const rhythm_f
     b.chain(id+2,"FrameStride",id+1,transform({{"every_n",literal(std::uint64_t(rhythm_frontend::grid_refresh_frames(p)))},{"materialize",true}}));
     stage(b,id+3,"AdaptedBTrackHistoryResample",maker,s,{{{id+2,0}}});
     stage(b,id+4,"AdaptedBTrackCombObservation",maker,s,{{{id+3,0}}});
-    stage(b,id+5,"AdaptedBTrackBeatDecision",maker,s,{{{id,1}},{{id+4,0},1}});
+    auto prediction=s;
+    if(c.tempo_update_receipt)prediction.values.push_back({"tempo_update_receipt",true});
+    stage(b,id+5,"AdaptedBTrackBeatDecision",maker,prediction,{{{id,1}},{{id+4,0},1}});
     return {{id,0},{id+1,0},{id+2,0},{id+3,0},{id+4,0},{id+5,0}};
 }
 examples::Builder make(const rhythm_frontend::Profile& p,const Config& c,std::uint32_t rate,std::uint32_t packet) {

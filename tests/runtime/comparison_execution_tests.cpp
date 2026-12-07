@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "comparison_run.h"
+#include "aubio_candidate_receiver.h"
 #include "research_profile.h"
 #include <QCoreApplication>
 #include <QDir>
@@ -14,12 +15,97 @@
 #include <cstdio>
 #include <cstdlib>
 #include <set>
+#include <stdexcept>
 
 namespace {
 using namespace signal_contracts;
 using namespace dataflow_runtime;
 void check(bool value,const char* message) {
     if(!value){std::fprintf(stderr,"FAIL comparison execution: %s\n",message);std::exit(1);}
+}
+struct ReceiverClock {
+    std::uint64_t current=0,receiver_delay=0;
+    unsigned reads=0;
+    static std::uint64_t sample(void* user) noexcept {
+        auto& clock=*static_cast<ReceiverClock*>(user);
+        const auto read=clock.reads++;
+        return clock.current+read+(read==3?clock.receiver_delay:0);
+    }
+};
+comparison_aubio::Candidate received_candidate(std::uint64_t delay) {
+    constexpr std::uint64_t origin=1000000000;
+    comparison_aubio::Receiver receiver(1);receiver.start(origin,36000);
+    ReceiverClock clock;
+    for(std::uint64_t beat=1;beat<=4;++beat){
+        const auto accepted=origin+beat*500000000;
+        const comparison_aubio::Cohort key{{1,1,1,1,1,1},beat,beat,beat,beat,beat,0};
+        const comparison_aubio::Anchor source{key,0,beat*24000,accepted,accepted+1000,0};
+        clock={accepted+2000,delay,0};
+        receiver.observe(source,0,1,ReceiverClock::sample,&clock);
+        receiver.observe(source,1,0,ReceiverClock::sample,&clock);
+        receiver.observe(source,2,beat*18000,ReceiverClock::sample,&clock);
+    }
+    check(receiver.anchors()==4 && receiver.received().size()==1,"only complete accepted same-cohort ports produce a candidate");
+    return receiver.received().front();
+}
+void aubio_receiver_uses_its_actual_acceptance() {
+    using desktop::PcmTimeBound;
+    check(desktop::pcm_clock_nanoseconds(0,1,48000,PcmTimeBound::Upper)==20834 &&
+        desktop::pcm_clock_nanoseconds(0,1,48000,PcmTimeBound::Lower)==20833 &&
+        !desktop::pcm_clock_nanoseconds(UINT64_MAX,1,48000,PcmTimeBound::Upper),
+        "pacing ceiling and forecast floor share exact overflow-safe sample arithmetic");
+    const auto early=received_candidate(0),late=received_candidate(400000000);
+    check(early.target==90000 && late.target==early.target && late.ready_ns==early.ready_ns && late.owner_ns==early.owner_ns,
+        "advancing only the receiver preserves the same causal musical target and producer receipt");
+    check(early.anchors.back().accepted_ns<early.ready_ns && early.ready_ns<early.owner_ns && early.owner_ns<early.receiver_ns &&
+        early.lead_170ms && !late.lead_170ms && late.receiver_ns>early.receiver_ns,
+        "actual receiver acceptance controls the conservative physical lead");
+}
+void paced_source_rechecks_early_wake() {
+    const std::array<std::uint64_t,3> values{100,119,120};
+    std::size_t next=0,wakes=0;
+    check(comparison_aubio::await_pcm_release(120,[&]{return values.at(next++);},[&]{++wakes;}) &&
+        next==3 && wakes==2,"an early wake cannot release RAW before the exact steady deadline");
+    const std::array<std::uint64_t,2> reversed{100,99};
+    next=0;
+    check(!comparison_aubio::await_pcm_release(120,[&]{return reversed.at(next++);},[]{}),
+        "a reversed sample cannot authorize a paced release");
+}
+constexpr std::uint64_t btrack_origin=1000000000;
+comparison_aubio::Anchor btrack_window(std::uint64_t index,std::uint64_t begin) {
+    const auto end=begin+4096;
+    const auto raw=(end*4+2)/3;
+    const auto accepted=*desktop::pcm_clock_nanoseconds(btrack_origin,raw,48000,desktop::PcmTimeBound::Upper);
+    const comparison_aubio::Cohort key{{1,1,1,1,1,1},index,index+100,index+200,index,index,std::int64_t(begin)};
+    return {key,begin,raw,accepted,accepted+1000,0,end,index+300};
+}
+void btrack_window_ports(comparison_aubio::Receiver& receiver,const comparison_aubio::Anchor& window,
+                         bool beat,bool ready,ReceiverClock& clock) {
+    clock={window.last_output_ns+1000,0,0};
+    receiver.observe(window,0,beat,ReceiverClock::sample,&clock);
+    receiver.observe(window,1,ready,ReceiverClock::sample,&clock);
+}
+void btrack_receiver_keeps_paired_readiness() {
+    using Receiver=comparison_aubio::Receiver;
+    Receiver receiver(1,Receiver::Input::BTrack);receiver.start(btrack_origin,36000);
+    ReceiverClock clock;
+    btrack_window_ports(receiver,btrack_window(1,600),true,false,clock);
+    const auto unmatched=btrack_window(2,1200);
+    receiver.observe(unmatched,0,1,ReceiverClock::sample,&clock);
+    receiver.observe(btrack_window(3,1800),1,1,ReceiverClock::sample,&clock);
+    auto uncovered=btrack_window(4,2400);--uncovered.raw_end;
+    btrack_window_ports(receiver,uncovered,true,true,clock);
+    check(receiver.anchors()==0 && receiver.received().empty(),"unready, cross-cohort and incomplete RAW W cannot admit a beat");
+    for(std::uint64_t beat=1;beat<=4;++beat){
+        const auto begin=beat*18000;
+        btrack_window_ports(receiver,btrack_window(2*beat+3,begin-600),false,true,clock);
+        btrack_window_ports(receiver,btrack_window(2*beat+4,begin),true,true,clock);
+    }
+    check(receiver.anchors()==4 && receiver.received().size()==1,"ready nonbeats preserve history without joining as anchors");
+    const auto& candidate=receiver.received().front();
+    check(candidate.anchors.back().sample==72000 && candidate.anchors.back().window_end==76096 &&
+        candidate.target==90000 && candidate.lead_170ms,
+        "BTrack uses W start while the source must cover W end; the shared receiver commits the separate target");
 }
 class HeldWorker final:public ReadyTaskExecutor {
 public:
@@ -91,7 +177,13 @@ void fault_branch(full_comparison::Composition& composition,rhythm_frontend::Por
 }
 QJsonObject report(const QString& directory) {
     QFile file(QDir(directory).filePath("measurements.json"));check(file.open(QIODevice::ReadOnly),"read actual execution artifact");
-    const auto document=QJsonDocument::fromJson(file.readAll());check(document.isObject(),"actual JSON export");return document.object();
+    const auto document=QJsonDocument::fromJson(file.readAll());check(document.isObject(),"actual JSON export");
+    const auto actual=document.object();const auto resources=actual.value("process_resources").toObject();
+    check(resources.value("schema")=="rhythm-process-resources.v1","failed/partial execution retains process resource receipt");
+#ifdef _WIN32
+    check(resources.value("cpu").toObject().value("availability")=="available","valid process CPU readings remain available independently of failed processing");
+#endif
+    return actual;
 }
 void downstream_error_keeps_finite_ingress() {
     QTemporaryDir directory;check(directory.isValid(),"isolated regression directory");
@@ -249,12 +341,55 @@ QJsonObject short_packet_failure(bool serial) {
     check(run_comparison(args,std::move(composition))==3,"accepted short PCM exports failure without requiring an analysis marker");
     return verify_short_packet_failure(report(args.output));
 }
+void split_failure_cannot_certify_healthy_lane() {
+    QTemporaryDir directory;check(directory.isValid(),"isolated split comparison directory");
+    ComparisonArguments args;args.synthetic=true;args.synthetic_seconds=.5;args.serial_oracle=true;
+    std::array<ComparisonLane,2> lanes{{
+        {full_comparison::make(args.configuration),directory.filePath("primary"),{}},
+        {full_comparison::make(args.configuration),directory.filePath("secondary"),{}}}};
+    lanes[1].composition.configuration.packet_samples=2048;
+    bool refused=false;
+    try {run_split_comparison(args,lanes);}catch(const std::invalid_argument&){refused=true;}
+    check(refused && !QFile::exists(lanes[0].output) && !QFile::exists(lanes[1].output),
+        "Mismatched packet geometry is refused before either lane writes");
+    lanes[1].composition.configuration.packet_samples=args.configuration.packet_samples;
+    fault_branch(lanes[1].composition,lanes[1].composition.frontend.unwindowed_pcm,"right-only-failure");
+    const auto left_path=lanes[0].output,right_path=lanes[1].output;
+    check(run_split_comparison(args,std::move(lanes))==3,"A true second lane execution error fails the complete arm");
+    const auto left=report(left_path);
+    QFile file(QDir(right_path).filePath("measurements.json"));
+    check(file.open(QIODevice::ReadOnly),"Read rejected whole-arm secondary evidence");
+    const auto right=QJsonDocument::fromJson(file.readAll()).object();
+    check(!left.value("complete").toBool() && !right.value("complete").toBool() &&
+        left.value("input_feeder").toObject().value("session_complete").toBool() &&
+        !right.value("input_feeder").toObject().value("session_complete").toBool(),
+        "The healthy and failed lane keep individual status without certifying the pair");
+    check(left.value("processing_status").toInt(-1)==0 && right.value("processing_status").toInt()!=0,
+        "The execution error remains attributed to the actual right lane");
+    const auto packets=left.value("packet_timings").toArray(),right_packets=right.value("packet_timings").toArray();
+    check(packets.size()==6 && right_packets.size()==packets.size(),"Accepted downstream failure does not stop PCM for either lane");
+    for(qsizetype i=0;i<packets.size();++i){
+        const auto a=packets[i].toObject(),b=right_packets[i].toObject();
+        check(a.value("ingress_accepted").toBool() && b.value("ingress_accepted").toBool() &&
+            a.value("sample_begin")==b.value("sample_begin") && a.value("accepted_sample_count")==b.value("accepted_sample_count"),
+            "Error keeps the exact actual source packet association");
+    }
+    check(right.value("process_resources").isNull(),"Only the first lane owns the combined process resource receipt");
+}
 }
 int main(int argc,char** argv) {
-    QCoreApplication app(argc,argv);prepared_inventory_preserves_a_busy_stage();downstream_error_keeps_finite_ingress();packet_error_stays_outside_frames();
+    QCoreApplication app(argc,argv);
+    if(argc==2 && std::string_view(argv[1])=="--aubio-receiver"){
+        paced_source_rechecks_early_wake();aubio_receiver_uses_its_actual_acceptance();return 0;
+    }
+    if(argc==2 && std::string_view(argv[1])=="--btrack-receiver"){
+        btrack_receiver_keeps_paired_readiness();return 0;
+    }
+    prepared_inventory_preserves_a_busy_stage();downstream_error_keeps_finite_ingress();packet_error_stays_outside_frames();
     const auto serial=internal_failure_coverage(true);const auto worker=internal_failure_coverage(false);
     check(serial==worker,"inline and worker execution record exactly the same causal failure coverage");
     const auto serial_packet=short_packet_failure(true);const auto worker_packet=short_packet_failure(false);
     check(serial_packet==worker_packet,"inline and worker execution record exactly the same pre-window packet failure");
+    split_failure_cannot_certify_healthy_lane();
     std::puts("comparison execution error coverage tests passed");return 0;
 }

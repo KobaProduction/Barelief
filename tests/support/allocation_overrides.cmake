@@ -55,6 +55,8 @@ foreach(test IN ITEMS
     resampler_quality_benchmark
     resampling_modes_tests
     rhythm_kernel_tests
+    rhythm_output_projection_tests
+    streaming_rhythm_evidence_tests
     routing_points_tests
     scalar_reduce_tests
     single_stream_runtime_tests
@@ -93,6 +95,8 @@ foreach(test IN ITEMS
     reference_array_geometry_tests
     reference_beat_pipeline_tests
     rhythm_kernel_tests
+    rhythm_output_projection_tests
+    streaming_rhythm_evidence_tests
     window_coefficients_runtime_tests
 )
     if(TARGET ${test})

@@ -51,14 +51,6 @@ void append_analyzer(examples::Builder& builder) {
         {"sample_rate",literal(std::uint64_t{32768})}}));
     builder.connect(332,1102,sample_rate_output,target_sample_rate_input);
 }
-void append_rhythm_views(examples::Builder& builder) {
-    builder.chain(1103,"ScalarMetricsView",1102);
-    for(PortId port=1;port<rhythm_output_count;++port)
-        builder.connect(1102,1103,port,port);
-    // Candidate BPM is available while the accepted tempo is still undecided.
-    builder.chain(1105,"NumberAccumulator",1102,HistoryProcessingParameters{512});
-    builder.chain(1106,"VectorLineView",1105);
-}
 void append_correction_view(examples::Builder& builder) {
     builder.chain(1110,"AudioLineView",1005);
     builder.connect(1003,1110,0,frequency_step_input);
@@ -194,11 +186,7 @@ void append_node_names(NumericExampleGraph& result) {
     for(const auto& name:names)if(node_present(result.graph,name.node))result.node_names.push_back(name);
 }
 void append_scalar_names(NumericExampleGraph& result) {
-    if(node_present(result.graph,1103))result.scalar_names.push_back({1103,{"Candidate tempo, BPM","Accepted tempo, BPM",
-        "Decision score (not probability)","Tempo status: 0 unknown, 1 ambiguous, 2 determined",
-        "Beat phase, 0...1","Next beat, source seconds","Tempo change, BPM/s","Spectral activity",
-        "Periodicity support","ACF cost units (not time)","Accent strength",
-        "Grid status: 0 unknown, 1 ambiguous, 2 determined"}});
+    if(node_present(result.graph,1103))examples::describe_rhythm_metrics(result,1103);
     if(node_present(result.graph,1222))result.scalar_names.push_back({1222,{"Candidate count","Evidence maturity","Harmonic ambiguity"}});
 }
 NumericExampleGraph rhythm_example(const char* id,const char* title,NumericProcessingGraph graph,
@@ -233,11 +221,11 @@ void append_descriptor_examples(std::vector<NumericExampleGraph>& result) {
 }
 // Share the unquantized Float32 history with the existing baseline observer.
 void append_startup_rhythm(examples::Builder& builder) {
-    append_analyzer(builder);append_rhythm_views(builder);append_correction_view(builder);
+    append_analyzer(builder);examples::add_rhythm_output_views(builder,1102,1103,1105,1106);append_correction_view(builder);
 }
 domain::NumericProcessingGraph numeric_rhythm_graph() {
     auto builder=calibrated_builder();builder.chain(8,"AudioSurfaceView",7);
-    append_analyzer(builder);append_rhythm_views(builder);return builder.finish();
+    append_analyzer(builder);examples::add_rhythm_output_views(builder,1102,1103,1105,1106);return builder.finish();
 }
 domain::NumericProcessingGraph numeric_rhythm_replay_graph() {
     examples::Builder builder;builder.graph=numeric_startup_graph();
@@ -246,6 +234,20 @@ domain::NumericProcessingGraph numeric_rhythm_replay_graph() {
     append_tempo_evidence(builder);append_spectral_onsets(builder);return builder.finish();
 }
 namespace examples {
+void add_rhythm_output_views(Builder& builder,NodeId analyzer,NodeId metrics,NodeId tempo_history,NodeId tempo_view) {
+    builder.chain(metrics,"ScalarMetricsView",analyzer);
+    for(PortId port=1;port<domain::rhythm_scalar_output_count;++port)builder.connect(analyzer,metrics,port,port);
+    // Candidate BPM is available while the accepted tempo is still undecided.
+    builder.chain(tempo_history,"NumberAccumulator",analyzer,domain::HistoryProcessingParameters{512});
+    builder.chain(tempo_view,"VectorLineView",tempo_history);
+}
+void describe_rhythm_metrics(NumericExampleGraph& result,NodeId metrics) {
+    result.scalar_names.push_back({metrics,{"Candidate tempo, BPM","Accepted tempo, BPM",
+        "Decision score (not probability)","Tempo status: 0 unknown, 1 ambiguous, 2 determined",
+        "Beat phase, 0...1","Next beat, source seconds","Tempo change, BPM/s","Spectral activity",
+        "Periodicity support","ACF cost units (not time)","Accent strength",
+        "Grid status: 0 unknown, 1 ambiguous, 2 determined"}});
+}
 void describe_rhythm_example(NumericExampleGraph& result) {
     append_node_names(result);append_scalar_names(result);
 }

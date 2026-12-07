@@ -244,7 +244,7 @@ PCM, FrameBuffer и наблюдаемого узла проверяются п�
 
 Для `RhythmAnalyzer` выбирайте проверку по изменённой границе.
 `rhythm_kernel_tests` проверяет алгоритм с входными данными в памяти.
-`rhythm_runtime_tests` проверяет допуск входа, недоступность кадров и
+`rhythm_runtime_tests` проверяет допуск вектора/истории, явный N/H, Gap, недоступность кадров и
 счётчики clipping на малой схеме с историей. Он входит в `quick` и
 `release-node`. `rhythm_preset_integration_tests` проверяет соединения
 готовых схем, подготовку и явную передачу Fs. Он входит в `release-integration`.

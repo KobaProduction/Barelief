@@ -1,0 +1,2 @@
+# App-owned process measurements; no portable/graph ownership.
+include_rules = ['+rhythm_measurement/process_resources.h']

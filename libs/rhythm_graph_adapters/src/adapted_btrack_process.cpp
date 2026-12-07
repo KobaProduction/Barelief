@@ -2,6 +2,7 @@
 #include "adapted_btrack_operations.h"
 #include "frame_operation_io.h"
 #include "parameter_values.h"
+#include <algorithm>
 #include <cmath>
 
 namespace rhythm_graph_adapters::detail {
@@ -86,7 +87,7 @@ bool AdaptedBTrackOperation::decision(std::span<const NumericOperationInput> inp
     const auto* evidence=input_at(inputs,1);
     if(!prediction_result_.beat_due || !evidence || evidence->status!=Status::ok)return true;
     if(obsolete_evidence(*evidence,*input_at(inputs,0)))return true;
-    return update_period(evidence->contiguous_float32);
+    return update_period(*evidence);
 }
 void AdaptedBTrackOperation::prepare_session(std::span<const NumericOperationInput> inputs,bool restart) noexcept {
     if(restart)reset();
@@ -111,10 +112,22 @@ void AdaptedBTrackOperation::observe_onset(float onset) noexcept {
     if(silent_frames_<plan_.history)++silent_frames_;
     if(silent_frames_==plan_.history)observed_=false;
 }
-bool AdaptedBTrackOperation::update_period(std::span<const float> evidence) noexcept {
+bool AdaptedBTrackOperation::update_period(const NumericOperationInput& observation) noexcept {
+    const auto evidence=observation.contiguous_float32;
+    // An available zero comb supplies no likelihood for a tempo update.
+    if(evidence.size()==tempo_.state_probabilities().size() &&
+        std::ranges::all_of(evidence,[](float value){return value==0.f;}))return true;
     float period=0;
     if(!tempo_.advance_observations(evidence,period) || !prediction_.set_period(period))return false;
-    prediction_result_.period_frames=period;return true;
+    prediction_result_.period_frames=period;
+    remember_tempo_update(observation.origin);
+    return true;
+}
+void AdaptedBTrackOperation::remember_tempo_update(const NumericOperationOrigin& origin) noexcept {
+    if(!plan_.tempo_update_receipt || applied_fixed_.value_or(false) ||
+        (last_tempo_receipt_ && !numeric_operation_precedes(*last_tempo_receipt_,origin)))return;
+    last_tempo_receipt_=origin;
+    tempo_updated_=true;
 }
 bool AdaptedBTrackOperation::calculate_onset(std::span<const NumericOperationInput> inputs) noexcept {
     const auto& first=*input_at(inputs,0);
@@ -157,6 +170,7 @@ Status AdaptedBTrackOperation::process(std::span<const NumericOperationInput> in
 }
 Status AdaptedBTrackOperation::publish_disabled(std::span<NumericOperationOutput> outputs,const NumericOperationOrigin& stamp) const noexcept {
     for(auto& o:outputs){
+        if(plan_.tempo_update_receipt && o.port==9)continue;
         o.value.actual={std::size_t(o.value.contract->shape.extents[0].maximum),std::size_t(o.value.contract->shape.extents[1].maximum)};
         const auto status=fill_silence(o.value,limits_);if(status!=Status::ok){invalidate_outputs(outputs);return status;}
         o.origin=stamp;o.status=Status::ok;
@@ -166,6 +180,7 @@ Status AdaptedBTrackOperation::publish_disabled(std::span<NumericOperationOutput
 Status AdaptedBTrackOperation::process_validated(std::span<const NumericOperationInput> inputs,std::span<NumericOperationOutput> outputs,bool restart) noexcept {
     const auto status=validate(inputs,outputs,restart);if(status!=Status::ok)return status;
     prepare_session(inputs,restart);
+    tempo_updated_=false;
     if(!calculate(inputs)){reset();return Status::invalid_argument;}
     const auto result=publish(outputs,operation_frame_stamp(input_at(inputs,0),true));
     if(result!=Status::ok){invalidate_outputs(outputs);reset();}return result;

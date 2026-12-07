@@ -11,6 +11,7 @@
 #include <QApplication>
 #include <QSplitter>
 #include <QMenu>
+#include <QAction>
 #include <QShortcut>
 #include <QSet>
 #include <QTimer>
@@ -58,9 +59,7 @@ public:
         const auto buttons=findChildren<QToolButton *>();
         for(auto *button:buttons) button->setFixedSize(24,24);
         layout()->setContentsMargins(6,2,6,2); layout()->setSpacing(4);
-        if(auto *tabs=findChild<QToolButton *>("tabsMenuButton")) {
-            layout()->removeWidget(tabs); insertWidget(0,tabs);
-        }
+        setupTabMenu();
         _fps=new QLabel(this); _fps->setObjectName("graphRenderStatus");
         _fps->setMinimumWidth(48); _fps->setAlignment(Qt::AlignCenter);
         insertWidget(indexOf(tabBar())+1,_fps); _fps->hide();
@@ -70,6 +69,18 @@ public:
         ads::CDockAreaTitleBar::showEvent(event); refreshControls();
     }
 private:
+    void setupTabMenu() {
+        auto *tabs=findChild<QToolButton *>("tabsMenuButton");
+        if(!tabs)return;
+        layout()->removeWidget(tabs);insertWidget(0,tabs);
+        if(auto *menu=tabs->menu())connect(menu,&QMenu::aboutToShow,this,[menu]{completeTabToolTips(menu);});
+    }
+    static void completeTabToolTips(QMenu *menu) {
+        for(const auto actions=menu->actions();auto *action:actions) {
+            const auto title=action->text(),detail=action->toolTip();
+            action->setToolTip(detail.contains(title)?detail:title+QLatin1Char('\n')+detail);
+        }
+    }
     void parkControls() {
         if(_extra && _extra->parentWidget()==this) { _extra->hide(); _extra->setParent(_owner); }
         _extra=nullptr;

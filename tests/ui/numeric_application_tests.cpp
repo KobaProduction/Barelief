@@ -12,6 +12,9 @@
 #include "../support/performance_report.h"
 #include <QTimer>
 #include <QUndoStack>
+#include <QUndoCommand>
+#include <array>
+#include <cstdlib>
 #include <tuple>
 #include <QMessageBox>
 #include <QAbstractButton>
@@ -33,6 +36,7 @@
 #include <core_app/example_presentation.h>
 #include <barelief/ui_text.h>
 #include <barelief/numeric_piano_view.h>
+#include <barelief/numeric_metrics_view.h>
 #include <core_app/graph_panel.h>
 #include <barelief/abstract/abs.h>
 #include <desktop/editor_project_access.h>
@@ -1435,17 +1439,50 @@ static int builtin_manual_label_undo(CoreApplication& app,NumericEditorGraphMode
     return 0;
 }
 
+struct LabelBatchDiagnosticRow {
+    std::size_t ordinal=0;unsigned kind=0;
+    domain::NodeId node=0;int index=0,count=0;unsigned undo_changes=0,drafts=0;
+};
+struct LabelBatchDiagnostic {
+    bool enabled=std::getenv("BARELIEF_SYNC57_DIAGNOSTIC")!=nullptr;
+    std::array<LabelBatchDiagnosticRow,32> rows{};std::size_t total=0;
+    void note(unsigned kind,domain::NodeId node,const QUndoStack& history,unsigned undo_changes,unsigned drafts) {
+        if(!enabled)return;
+        const auto ordinal=total++;
+        if(ordinal<rows.size())rows[ordinal]={ordinal,kind,node,history.index(),history.count(),undo_changes,drafts};
+    }
+    void print(const QUndoStack& history,unsigned undo_changes,unsigned drafts) const {
+        if(!enabled)return;
+        std::fprintf(stderr,"SYNC57 labels undo_changes=%u index=%d count=%d drafts=%u events=%zu omitted=%zu kinds=1:before_apply,2:undo_index,3:draft,4:presentation,5:after_flush\n",
+            undo_changes,history.index(),history.count(),drafts,total,total>rows.size()?total-rows.size():0);
+        for(std::size_t i=0;i<std::min(total,rows.size());++i){
+            const auto& row=rows[i];
+            std::fprintf(stderr,"SYNC57 labels ordinal=%zu kind=%u node=%lld index=%d count=%d undo_changes=%u drafts=%u\n",
+                row.ordinal,row.kind,static_cast<long long>(row.node),row.index,row.count,row.undo_changes,row.drafts);
+        }
+        if(history.count()>0)if(const auto* command=history.command(history.count()-1))
+            std::fprintf(stderr,"SYNC57 labels last_undo_command=%s\n",qPrintable(command->text()));
+        std::fflush(stderr);
+    }
+};
 static int builtin_label_batch(CoreApplication& app,NumericEditorGraphModel* model,SchemeEditorWidget* editor,const QString& path) {
     auto example=numeric_startup_example();example.node_names.clear();
     const auto before=model->numeric_graph();
     for(const auto& node:before.nodes)example.node_names.push_back({node.id,"  Batch label  "});
     CHECK(example.node_names.size()==3&&example.node_names.size()==before.nodes.size()&&editor->history().index()==0&&editor->history().count()==0);
     const auto revision=app.presenter().client().snapshot().graph_revision;
-    QObject witness;CHECK(flush_gui_turns(witness));unsigned undo_changes=0,drafts=0;
-    QObject::connect(&editor->history(),&QUndoStack::indexChanged,&witness,[&](int){++undo_changes;});
-    QObject::connect(editor,&SchemeEditorWidget::numeric_draft_changed,&witness,[&]{++drafts;});
+    LabelBatchDiagnostic trace;QObject witness;CHECK(flush_gui_turns(witness));unsigned undo_changes=0,drafts=0;
+    QObject::connect(&editor->history(),&QUndoStack::indexChanged,&witness,[&](int){++undo_changes;trace.note(2,0,editor->history(),undo_changes,drafts);});
+    QObject::connect(editor,&SchemeEditorWidget::numeric_draft_changed,&witness,[&]{++drafts;trace.note(3,0,editor->history(),undo_changes,drafts);});
+    if(trace.enabled)for(const auto& name:example.node_names){
+        auto* presentation=model->delegateModel<AudioNodeModel>(name.node);
+        if(!presentation){trace.note(6,name.node,editor->history(),undo_changes,drafts);continue;}
+        QObject::connect(presentation,&AudioNodeModel::presentation_changed,&witness,[&,id=name.node]{trace.note(4,id,editor->history(),undo_changes,drafts);});
+    }
+    trace.note(1,0,editor->history(),undo_changes,drafts);
     apply_example_labels(model,example);
     CHECK(flush_gui_turns(witness));
+    trace.note(5,0,editor->history(),undo_changes,drafts);trace.print(editor->history(),undo_changes,drafts);
     CHECK(!undo_changes&&editor->history().index()==0&&editor->history().count()==0&&drafts==1);
     const auto batch_drafts=drafts;
     if(const int failure=builtin_label_payload(app,model,example,before,revision);failure)return failure;
@@ -1463,10 +1500,6 @@ static int scenario_builtin_labels(const QString& path) {
     MainWindow* window=nullptr;
     for(const auto widgets=QApplication::topLevelWidgets();auto* item:widgets)if(auto* found=qobject_cast<MainWindow*>(item))window=found;
     CHECK(window);auto* editor=window->findChild<SchemeEditorWidget*>();CHECK(editor);
-    window->setAttribute(Qt::WA_ShowWithoutActivating);
-    window->setWindowFlag(Qt::WindowDoesNotAcceptFocus);
-    window->show();
-    CHECK(wait_until([&]{return !editor->initial_layout_pending();}));
     auto* model=dynamic_cast<NumericEditorGraphModel*>(app._ctx.data_flow_graph.get());CHECK(model);
     return builtin_label_batch(app,model,editor,path);
 }
@@ -2521,6 +2554,204 @@ static int scenario_basic_signal(const QString& path) {
     if(const int failure=basic_live_window(app,model,window);failure)return failure;
     return basic_menu_reset(app,window);
 }
+static QString streaming_editor_setting(const application::editor_graph::NumericProcessingGraph& graph,const char* key) {
+    using namespace application::editor_graph;
+    const auto node=std::ranges::find(graph.nodes,12001,&ConfiguredProcessingNode::id);
+    if(node==graph.nodes.end())return {};
+    ResolvedProcessingNode resolved;
+    ProcessingParameterView value;
+    if(!resolve_processing_node(*node,numeric_editor::limits(),resolved) ||
+       resolve_processing_parameter(resolved,key,value)!=application::editor_numeric::Status::ok)return {};
+    const auto* text=std::get_if<std::string_view>(&value);
+    return text?QString::fromUtf8(text->data(),qsizetype(text->size())):QString{};
+}
+static NumericMetricsView* streaming_metrics_view(MainWindow* window,const GuiPresenter& presenter,int node) {
+    const auto& docks=window->workspaceDocks();
+    for(auto* dock:docks){
+        if(!dock->property("renderExposed").toBool() || !has_input_binding(dock,presenter.graph_id(),presenter.device_id(),node))continue;
+        if(const auto* panel=qobject_cast<GraphPanel*>(dock->widget()))return panel->metrics_view();
+    }
+    return nullptr;
+}
+static bool streaming_metric_ready(MainWindow* window,const GuiPresenter& presenter,int node,quint16 port) {
+    auto* metric=streaming_metrics_view(window,presenter,node);
+    if(!metric || !metric->value_available(port))return false;
+    bool numeric=false;
+    const auto value=metric->exact_value(port).toDouble(&numeric);
+    return numeric && std::isfinite(value);
+}
+static void report_streaming_metrics(MainWindow* window,GuiPresenter& presenter,int node,quint16 port) {
+    auto* dock=fixture_primary_dock(window,node);
+    auto* metric=streaming_metrics_view(window,presenter,node);
+    std::fprintf(stderr,"StreamingRhythm view node=%d dock=%d bound=%d available=%d exposed=%d apply=%s\n",node,
+        dock!=nullptr,metric!=nullptr,metric&&metric->value_available(port),dock&&dock->property("renderExposed").toBool(),
+        qPrintable(presenter.apply_status()));
+    const auto snapshot=presenter.client().snapshot();
+    for(auto at=snapshot.statuses.begin();at!=snapshot.statuses.end();++at)
+        std::fprintf(stderr,"StreamingRhythm component=%s state=%d error=%s\n",qPrintable(at.key()),int(at.value().state),qPrintable(at.value().error));
+}
+static int observe_native_view(MainWindow* window,GuiPresenter& presenter,int node,quint16 port) {
+    const bool ready=wait_until([&]{return streaming_metric_ready(window,presenter,node,port);},6000);
+    if(!ready)report_streaming_metrics(window,presenter,node,port);
+    CHECK(ready);
+    return 0;
+}
+static int observe_native_views(MainWindow* window,GuiPresenter& presenter,SchemeEditorWidget& editor) {
+    if(const int failure=observe_native_view(window,presenter,12100,7);failure)return failure;
+    emit editor.graph_open_requested(12103,1);
+    if(const int failure=observe_native_view(window,presenter,12103,0);failure)return failure;
+    return 0;
+}
+static int edit_native_mode(GuiPresenter& presenter,NodeParameterModel& fields) {
+    CHECK(fields.field("tempo_refinement")&&fields.field("budget_ops")&&fields.field("refinement_period_frames")&&fields.field("beat_phase_update"));
+    const auto first=presenter.client().snapshot().graph_revision;
+    CHECK(fields.edit("tempo_refinement",1));
+    CHECK(wait_until([&]{return presenter.client().snapshot().graph_revision>first && !presenter.graph_request_pending();},5000));
+    CHECK(presenter.applied_numeric_graph() && streaming_editor_setting(*presenter.applied_numeric_graph(),"tempo_refinement")=="preliminary-only");
+    return 0;
+}
+static int save_native_request(CoreApplication& app,const QString& saved) {
+    app.save_configuration_as(saved);
+    desktop::NumericProjectDocument document;application::editor_graph::NumericProcessingGraph draft;
+    CHECK(desktop::read_numeric_project(read(saved),document) && desktop::read_numeric_draft(document,draft));
+    CHECK(streaming_editor_setting(draft,"tempo_refinement")=="refine-when-needed" && streaming_editor_setting(draft,"beat_phase_update")=="hold-and-recalculate");
+    return 0;
+}
+static int apply_native_phase(GuiPresenter& presenter,NodeParameterModel& fields,int index,const char* policy) {
+    const auto revision=presenter.client().snapshot().graph_revision;
+    CHECK(fields.edit("beat_phase_update",index));
+    CHECK(wait_until([&]{return presenter.client().snapshot().graph_revision>revision && !presenter.graph_request_pending();},5000));
+    CHECK(presenter.applied_numeric_graph() && streaming_editor_setting(*presenter.applied_numeric_graph(),"beat_phase_update")==policy);
+    return 0;
+}
+static int edit_native_controls(CoreApplication& app,NumericEditorGraphModel& model) {
+    auto& presenter=app.presenter();
+    auto* analyzer=model.delegateModel<AudioNodeModel>(12001);CHECK(analyzer&&analyzer->parameter_model());
+    auto* fields=analyzer->parameter_model();
+    if(const int failure=edit_native_mode(presenter,*fields);failure)return failure;
+    const auto prior=presenter.client().snapshot().graph_revision;
+    CHECK(fields->edit("tempo_refinement",0));
+    CHECK(wait_until([&]{return presenter.client().snapshot().graph_revision>prior && !presenter.graph_request_pending();},5000));
+    if(const int failure=apply_native_phase(presenter,*fields,1,"per-block");failure)return failure;
+    return apply_native_phase(presenter,*fields,2,"hold-and-recalculate");
+}
+static int reject_native_route(CoreApplication& app,NumericEditorGraphModel& model,const QString& saved) {
+    auto& presenter=app.presenter();
+    auto* analyzer=model.delegateModel<AudioNodeModel>(12001);
+    auto* rms=model.delegateModel<AudioNodeModel>(12003);CHECK(analyzer&&rms);
+    const auto accepted=presenter.client().snapshot().graph_revision;
+    const auto phase=analyzer->port_index(QtNodes::PortType::In,application::editor_graph::rhythm_pcm_energy_input);
+    CHECK(model.deleteConnection({12003,rms->port_index(QtNodes::PortType::Out,0),12001,phase}));
+    CHECK(wait_until([&]{return !presenter.graph_request_pending() &&
+        presenter.apply_status().contains(ui::text("The selected beat phase update requires compatible system audio "
+            "or a source with verified PCM timing. Choose Automatic for this source."));},5000));
+    CHECK(presenter.client().snapshot().graph_revision==accepted);
+    CHECK(streaming_editor_setting(*presenter.applied_numeric_graph(),"beat_phase_update")=="hold-and-recalculate" &&
+        streaming_editor_setting(model.numeric_graph(),"beat_phase_update")=="hold-and-recalculate");
+    return save_native_request(app,saved);
+}
+static bool compact_initial_view_retains_rendering() {
+    const auto compact=numeric_compact_spectrogram_example();
+    const auto views=example_view_preferences(compact,"local","compact-check");
+    for(const auto& item:views){
+        const auto view=item.toObject();
+        if(view["node"].toInt()==compact.initial_graph_node)
+            return view["open"].toBool() && view["plot_modes"].toArray()==QJsonArray{"compact2d"};
+    }
+    return false;
+}
+static float streaming_editor_pulse(std::uint64_t sample) {
+    return sample%24000<4000?float(.5*std::sin(6.283185307179586*sample/120.)):0.f;
+}
+static pipeline::AudioSourceFactory streaming_editor_capture() {
+    return [](pipeline::AudioSourceKind kind){
+        const auto wave=kind==pipeline::AudioSourceKind::SystemOutput?streaming_editor_pulse:nullptr;
+        return std::make_unique<test_fixture::SyntheticCapture>(kind,true,false,1,wave);
+    };
+}
+struct StreamingLiveGridTrace {
+    pipeline::DeliveryStamp delivery;
+    std::array<std::atomic<unsigned>,20> reasons{};
+    std::atomic<unsigned> rms=0,positive_rms=0;
+    void observe(const pipeline::DeliveredNumericFrame& event) noexcept {
+        if(!event.context || !event.frame || event.delivery!=delivery || event.status!=signal_contracts::Status::ok)return;
+        const auto frame=pipeline::frame_view(event.frame);
+        const auto* view=std::get_if<signal_contracts::NumericView>(&frame.payload);
+        if(!view || !frame.stamp.available)return;
+        if(event.context->endpoint.node==12003){
+            float value=0;
+            if(signal_contracts::load_element(*view,{0,0,0},value)!=signal_contracts::Status::ok)return;
+            ++rms;if(value>0)++positive_rms;
+        }else{
+            double reason=0;
+            if(signal_contracts::load_element(*view,{0,2,2},reason)==signal_contracts::Status::ok &&
+                reason>=0 && reason<reasons.size())++reasons[std::size_t(reason)];
+        }
+    }
+    void report() const {
+        std::fprintf(stderr,"StreamingRhythm current source positive RMS=%u/%u, Grid reasons:",positive_rms.load(),rms.load());
+        for(unsigned reason=0;reason<reasons.size();++reason)if(const auto count=reasons[reason].load())
+            std::fprintf(stderr," %u=%u",reason,count);
+        std::fputc('\n',stderr);
+    }
+};
+static int observe_native_phase(CoreApplication& app,MainWindow* window,GuiPresenter& presenter) {
+    const auto snapshot=presenter.client().snapshot();
+    auto trace=std::make_shared<StreamingLiveGridTrace>();
+    trace->delivery={snapshot.graph_revision,snapshot.epoch};
+    const auto graph=presenter.graph_id().toStdString();
+    const auto tap=app.pipeline().subscribe_numeric_tap({{graph,12001,pipeline::PortDirection::Output,12},
+        {graph,12003,pipeline::PortDirection::Output,0}},[trace](const auto& event){trace->observe(event);},{});
+    CHECK(tap);
+    struct TapGuard {pipeline::NumericEngine& engine;std::uint64_t token;~TapGuard(){engine.unsubscribe_numeric_tap(token);}} guard{app.pipeline(),tap};
+    const bool ready=wait_until([&]{return (trace->reasons[17].load() || trace->reasons[18].load()) &&
+        streaming_metric_ready(window,presenter,12100,4) &&
+        streaming_metric_ready(window,presenter,12100,5);},12000);
+    trace->report();
+    if(!ready){
+        report_streaming_metrics(window,presenter,12100,4);
+        if(const auto* metric=streaming_metrics_view(window,presenter,12100))
+            std::fprintf(stderr,"StreamingRhythm actual current metrics tempo=%s, phase=%s, next=%s, activity=%s, grid=%s\n",
+                qPrintable(metric->exact_value(1)),qPrintable(metric->exact_value(4)),
+                qPrintable(metric->exact_value(5)),qPrintable(metric->exact_value(7)),
+                qPrintable(metric->exact_value(11)));
+    }
+    CHECK(ready);
+    return 0;
+}
+static int exercise_native_live_editor(CoreApplication& app,MainWindow* window,NumericEditorGraphModel& model,
+    SchemeEditorWidget& editor,const QString& saved) {
+    auto& presenter=app.presenter();
+    if(const int failure=observe_native_view(window,presenter,12100,7);failure)return failure;
+    if(const int failure=edit_native_controls(app,model);failure)return failure;
+    if(const int failure=observe_native_phase(app,window,presenter);failure)return failure;
+    if(const int failure=observe_native_views(window,presenter,editor);failure)return failure;
+    if(const int failure=reject_native_route(app,model,saved);failure)return failure;
+    std::puts("StreamingRhythm Apply, analyzer and RMS views, Fixed/Managed loopback, and persisted fail-closed route PASS");
+    return 0;
+}
+static int scenario_streaming_rhythm_editor(const QString& path,const QString& saved) {
+    CHECK(test_fixture::isolated_gui_platform());
+    CHECK(compact_initial_view_retains_rendering());
+    auto encoded=path.toLocal8Bit();char executable[]="numeric_application_tests",option[]="--config";
+    char* arguments[]{executable,option,encoded.data(),nullptr};int count=3;
+    CoreApplication app(count,arguments,streaming_editor_capture());
+    install_synthetic_capture_discovery(app);
+    app._ctx.file_configs.ui.autosave_enabled=false;
+    ui::Language::instance().set("en");
+    MainWindow* window=nullptr;
+    for(const auto widgets=QApplication::topLevelWidgets();auto* item:widgets)if(auto* found=qobject_cast<MainWindow*>(item))window=found;
+    auto* model=dynamic_cast<NumericEditorGraphModel*>(app._ctx.data_flow_graph.get());CHECK(window&&model);window->show();
+    auto* editor=window->findChild<SchemeEditorWidget*>();
+    auto* action=window->findChild<QAction*>("example-streaming-rhythm");CHECK(editor&&action&&action->isEnabled());
+    CHECK(action->text()==QStringLiteral("Streaming rhythm analysis"));
+    auto& presenter=app.presenter();
+    CHECK(wait_until([&]{return presenter.client().snapshot().graph_revision>0 && !presenter.graph_request_pending();},5000));
+    action->trigger();
+    CHECK(wait_until([&]{return presenter.applied_numeric_graph() &&
+        streaming_editor_setting(*presenter.applied_numeric_graph(),"tempo_refinement")=="refine-when-needed" && !presenter.graph_request_pending();},9000));
+    return exercise_native_live_editor(app,window,*model,*editor,saved);
+}
 
 static std::optional<int> temporal_scenario(int argc,char** argv,const QString& path,const QString& next) {
     if(scenario_mode(argc,argv,3,{"--export-temporal-project"}))return scenario_export_temporal(argv,path);
@@ -2536,6 +2767,7 @@ int main(int argc, char** argv) {
     const auto path=directory.filePath("project.json"), next=directory.filePath("saved.json");
     if(scenario_mode(argc,argv,3,{"--save-file-copy","--fft-file-copy","--resampler-file-copy","--music-file-copy"}))return scenario_file_copy(argv,path);
     if(scenario_mode(argc,argv,2,{"--basic-signal"}))return scenario_basic_signal(path);
+    if(scenario_mode(argc,argv,2,{"--streaming-rhythm-editor"}))return scenario_streaming_rhythm_editor(path,next);
     if(scenario_mode(argc,argv,2,{"--builtin-labels"}))return scenario_builtin_labels(path);
     if(scenario_mode(argc,argv,2,{"--workspace-persistence"}))return scenario_workspace_persistence(argc,argv,path,next);
     if(scenario_mode(argc,argv,4,{"--workspace-phase"}))return scenario_workspace_phase(argv);

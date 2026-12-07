@@ -1,4 +1,5 @@
 #include "beat_comparison.h"
+#include <rhythm_replay/window_timing.h>
 #include <core_app/numeric_default_graph.h>
 #include <QDir>
 #include <algorithm>
@@ -89,9 +90,9 @@ void BeatComparison::finish_packet(double elapsed_us) {
 }
 void BeatComparison::capture_window(const FrameStamp& stamp) {
     require(!window_ && stamp.has_sample_interval && stamp.sample_count==4096,"Invalid compact STFT sample interval");
-    const auto delay=double(stamp.latency_seconds.numerator)/stamp.latency_seconds.denominator;
-    const auto center=(stamp.sample_begin+2048.)/36000.-delay;
-    window_=OnsetRow{center,ready_,0,stamp.discontinuity,stamp.sample_begin,stamp.sample_count};
+    const auto timing=window_content_time(stamp,36000);
+    require(timing.available(),"Compact STFT corrected content timing unavailable");
+    window_=OnsetRow{timing.center_s,ready_,0,stamp.discontinuity,stamp.sample_begin,stamp.sample_count};
 }
 void BeatComparison::onset(const Event& event,const NumericView& view) {
     if(is_reference()){

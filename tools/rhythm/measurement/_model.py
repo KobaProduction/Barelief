@@ -29,20 +29,37 @@ def integer(value: Any, name: str) -> int:
     return value
 
 
+def exact_count(value, name):
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        raise MeasurementError(name + " must be an exact nonnegative integer")
+    if isinstance(value, str) and (not value or not value.isascii() or not value.isdecimal()):
+        raise MeasurementError(name + " must be an exact nonnegative integer")
+    result = int(value)
+    if result < 0:
+        raise MeasurementError(name + " must be nonnegative")
+    return result
+
+
 @dataclass(frozen=True)
 class MetricConfig:
     event_tolerance_s: float = .070
-    bpm_relative_tolerance: float = .02
+    bpm_relative_tolerance: float | None = None
     warmup_s: float = 0.0
     lock_hold_s: float = 1.0
     deadline_us: float = 15000.0
     lock_max_gap_s: float = .1
+    tempo_tolerance_bpm: float | None = None
 
     def __post_init__(self) -> None:
+        if self.bpm_relative_tolerance is None and self.tempo_tolerance_bpm is None:
+            object.__setattr__(self, "tempo_tolerance_bpm", 2.0)
+        if self.bpm_relative_tolerance is not None and self.tempo_tolerance_bpm is not None:
+            raise MeasurementError("Specify only one BPM tolerance mode")
         for name, value in vars(self).items():
-            number(value, name, 0)
-        if self.bpm_relative_tolerance >= .5:
-            raise MeasurementError("BPM tolerance must be below .5 to separate octaves")
+            if value is not None or name not in ("tempo_tolerance_bpm", "bpm_relative_tolerance"):
+                number(value, name, 0)
+        if self.bpm_relative_tolerance is not None and self.bpm_relative_tolerance >= .5:
+            raise MeasurementError("Relative BPM tolerance must be below .5 to separate octaves")
 
 
 @dataclass(frozen=True)

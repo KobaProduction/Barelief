@@ -60,6 +60,7 @@
 #include <QFontMetrics>
 #include <QLabel>
 #include <QScopedPointer>
+#include <algorithm>
 #include <utility>
 #include <optional>
 #include <vector>
@@ -734,6 +735,36 @@ void source_rate_undo(const std::shared_ptr<QtNodes::NodeDelegateModelRegistry>&
               std::get<application::editor_numeric::NumericContract>(accumulated->outputs[0].contract.view()).shape.extents[0].maximum==4096,
               "Incompatible source geometry remains a diagnosed draft while Window owns its output size");
     }
+
+void native_phase_clipboard(const std::shared_ptr<QtNodes::NodeDelegateModelRegistry>& registry) {
+    namespace graph_api=application::editor_graph;
+    const auto preset=pipeline::editor_graph(numeric_streaming_rhythm_example().graph);
+    const auto is_rms_route=[](const graph_api::Edge& edge) {
+        return edge.output_port==0 && edge.input_port==graph_api::rhythm_pcm_energy_input;
+    };
+    const auto expected=std::ranges::find_if(preset.edges,[&](const auto& edge){return edge.to==12001 && is_rms_route(edge);});
+    check(expected!=preset.edges.end() && expected->from==12003,"StreamingRhythm routes RMS through its optional analyzer port");
+    QByteArray encoded;graph_api::NumericProcessingGraph restored;
+    const bool saved=desktop::encode_numeric_graph(preset,encoded) && desktop::decode_numeric_graph(encoded,restored);
+    check(saved && expected!=preset.edges.end() && std::ranges::find(restored.edges,*expected)!=restored.edges.end(),
+        "The PCM phase edge survives graph serialization");
+    NumericEditorGraphModel model(registry);
+    check(model.set_numeric_graph(restored),"StreamingRhythm with persisted RMS edge loads in the editor");
+    QtNodes::DataFlowGraphicsScene scene(model);
+    const auto original_ids=model.allNodeIds();
+    for(const auto id:original_ids)scene.nodeGraphicsObject(id)->setSelected(true);
+    QtNodes::CopyCommand copy(&scene);copy.redo();
+    scene.undoStack().push(new QtNodes::PasteCommand(&scene,{1000,1000}));
+    const auto pasted=model.numeric_graph();
+    check(pasted.nodes.size()==2*preset.nodes.size(),"Clipboard inserts the complete preset with fresh IDs");
+    const auto is_copied_kind=[&](graph_api::NodeId id,std::string_view kind){
+        const auto node=std::ranges::find(pasted.nodes,id,&graph_api::ConfiguredProcessingNode::id);
+        return !original_ids.contains(QtNodes::NodeId(id)) && node!=pasted.nodes.end() && node->kind==kind;
+    };
+    check(std::ranges::any_of(pasted.edges,[&](const auto& edge){
+        return is_rms_route(edge) && is_copied_kind(edge.from,"ScalarReduce") && is_copied_kind(edge.to,"RhythmAnalyzer");
+    }),"Copied analyzer depends on copied RMS, with no reference to the original branch");
+}
 
 void clock_rate_dependency(const std::shared_ptr<QtNodes::NodeDelegateModelRegistry>& registry){
         NumericEditorGraphModel rates(registry);QUndoStack history;rates.set_undo_stack(&history);
@@ -1945,6 +1976,7 @@ int main(int argc,char** argv){
     preview_extraction(registry);
 
     native_clock_editor_cases(registry);
+    native_phase_clipboard(registry);
 
     EditorDocumentScenario document(registry);
     if(const auto result=document.run();result)return result;

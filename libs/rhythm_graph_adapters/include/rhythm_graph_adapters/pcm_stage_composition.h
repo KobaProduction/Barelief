@@ -11,6 +11,11 @@ namespace rhythm_graph_adapters {
 // ContextBeatSequence accepts previous ODF history0, UInt8 silence1,
 // reversed-weighted ODF2 and unbiased ACF3 from the same frame/session.
 // History, array arithmetic, reindexing and correlation are explicit graph nodes.
+// The optional due_only_autocorrelation setting requires W480/P12 and no input3.
+// The sequence uses its current raw history to compute private unbiased ACF
+// on due frames and on any off-due frame outside the proved safe bound.
+// The exclusive progressive_autocorrelation option slices that same calculation
+// under proved continuity; its fallback uses the due-only current RAW checks.
 // Tracker settings: frame_rate=44100/512, preferred_bpm=120,
 // context_variance=3.901, min_period_frames=25. A sequence tracker_window=0
 // uses its source resolver. Sequence hop_samples=512, delay_samples=0,

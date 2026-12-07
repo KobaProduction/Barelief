@@ -40,6 +40,7 @@ include(CTest)
 set(CMAKE_CXX_STANDARD 23)
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+include(cmake/deploy_desktop_runtime.cmake)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 
@@ -130,12 +131,11 @@ FetchContent_Declare(
         GIT_TAG bcb0b35f21a0cbec95dd1e5f7dc6a9a7a7530252
 )
 
-option(DEPLOY_BUILD_RUNTIME "Deploy Windows Qt runtime beside built applications" ON)
-include(cmake/deploy_desktop_runtime.cmake)
 set(CMAKE_AUTOMOC ON)
 add_subdirectory(adapters/desktop/platform)
 add_subdirectory(apps/registry)
 add_subdirectory(apps/desktop_core)
+add_subdirectory(apps/rhythm_measurement EXCLUDE_FROM_ALL)
 add_subdirectory(apps/rhythm_replay)
 if(barelief_rhythm_references_available)
     add_subdirectory(apps/rhythm_reference EXCLUDE_FROM_ALL)

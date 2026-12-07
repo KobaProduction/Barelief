@@ -242,15 +242,6 @@ struct ThreadObservations {
     }
 };
 }
-std::optional<std::uint64_t> comparison_process_cpu_ns() noexcept {
-#if defined(_WIN32)
-    return windows_cpu(true);
-#elif defined(__linux__)
-    return posix_cpu(CLOCK_PROCESS_CPUTIME_ID);
-#else
-    return {};
-#endif
-}
 void ComparisonThreadStack::begin() noexcept {
 #if defined(_WIN32)
     current_stack_reservation(*this);

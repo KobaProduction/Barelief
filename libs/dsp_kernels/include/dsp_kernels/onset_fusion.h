@@ -18,21 +18,29 @@ class PreparedOnsetFusion {
 public:
     bool prepare(unsigned channels,double window_s=.030) noexcept;
     void reset() noexcept;
-    bool process(std::span<const OnsetObservation>,double t_obs,double t_ready) noexcept;
+    bool process(std::span<const OnsetObservation>,double t_obs,std::optional<double> t_ready) noexcept;
     std::span<const ConsolidatedOnset> output() const noexcept {return std::span{output_}.first(output_count_);}
     unsigned dropped() const noexcept {return dropped_;}
     static std::size_t workspace_bytes() noexcept {return sizeof(PreparedOnsetFusion);}
 private:
-    bool valid(std::span<const OnsetObservation>,double,double) const noexcept;
-    bool valid_channel(const OnsetObservation&,unsigned,double,double) const noexcept;
+    friend struct rhythm::detail::TemporalState;
+    friend void rhythm::detail::bind_temporal(rhythm::detail::Engine&) noexcept;
+    bool valid(std::span<const OnsetObservation>,double,std::optional<double>) const noexcept;
+    bool valid_channel(const OnsetObservation&,unsigned,double,std::optional<double>) const noexcept;
     void append(std::span<const OnsetObservation>) noexcept;
+    void sort_pending() noexcept;
+    rhythm::Lineage group_lineage(std::size_t) const noexcept;
+    std::optional<double> group_support(std::size_t,double observed) const noexcept;
     std::size_t group(ConsolidatedOnset&) const noexcept;
-    void drain(double watermark,double ready) noexcept;
+    void drain(double watermark,double observed,std::optional<double> ready) noexcept;
+    void publish_watermark_lineage() noexcept;
     unsigned channels_=0,dropped_=0;
     double window_s_=0,watermark_=0;
     std::optional<double> last_time_;
     std::array<std::optional<double>,max_onset_channels> last_peaks_{};
     std::array<ConsolidatedOnset,max_pending_onsets> pending_{},output_{};
     std::size_t pending_count_=0,output_count_=0;
+    rhythm::detail::LineageContext* temporal_=nullptr;
+    std::span<rhythm::Lineage> lineage_;
 };
 }

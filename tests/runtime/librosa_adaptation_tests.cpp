@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cfenv>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -662,27 +663,43 @@ void pulse_reuses_stable_windows() {
     check(cached.last_reused_frames()==61,"a shifted origin reuses only complete matching windows");
 }
 
+void compare_ordered_overlap(dsp_kernels::PreparedOverlapAdd& ordered,
+                             dsp_kernels::PreparedOverlapAdd& generic,unsigned frames) {
+    std::array<float,13> actual{},expected{};
+    generic.reset();
+    check(ordered.reset_ordered(frames),"select complete ordered pulse geometry");
+    if(!frames)check(!ordered.add(0,std::array{1.f,2.f,3.f,4.f,5.f}),"empty ordered overlap rejects a row");
+    for(unsigned frame=0;frame<frames;++frame){
+        const auto v=float(frame+1)*.177f;
+        const std::array values{v,-v,-0.f,-v/3.f,v/7.f};
+        check(generic.add(frame,values) && ordered.add(frame,values),"add the same finite pulse row");
+    }
+    check(generic.finish(expected) && ordered.finish(actual),"finish both pulse overlap paths");
+    check(std::memcmp(actual.data(),expected.data(),sizeof(actual))==0,"reused squared weights preserve raw float bits");
+}
 void pulse_overlap_weight_reuse() {
     using namespace dsp_kernels;
+    std::fenv_t saved{};const auto original_rounding=std::fegetround();
+    check(std::fegetenv(&saved)==0,"save caller floating environment");
     const std::array window{-.17f,0.f,.37f,.82f,-.61f};
     PreparedOverlapAdd ordered,generic;
     check(ordered.prepare(6,window,2,true) && generic.prepare(6,window,2,true),"prepare both pulse overlap paths");
     const auto before=allocations;
-    std::array<float,13> actual{},expected{};
-    for(const auto frames:{6u,6u,3u,3u,6u,0u}){
-        generic.reset();
-        check(ordered.reset_ordered(frames),"select complete ordered pulse geometry");
-        if(!frames)check(!ordered.add(0,std::array{1.f,2.f,3.f,4.f,5.f}),"empty ordered overlap rejects a row");
-        for(unsigned frame=0;frame<frames;++frame){
-            const auto v=float(frame+1)*.177f;
-            const std::array values{v,-v,-0.f,-v/3.f,v/7.f};
-            check(generic.add(frame,values) && ordered.add(frame,values),"add the same finite pulse row");
-        }
-        check(generic.finish(expected) && ordered.finish(actual),"finish both pulse overlap paths");
-        check(std::memcmp(actual.data(),expected.data(),sizeof(actual))==0,"reused squared weights preserve raw float bits");
+    for(const auto mode:{FE_TONEAREST,FE_DOWNWARD,FE_UPWARD,FE_TOWARDZERO}){
+        check(std::fesetround(FE_TONEAREST)==0,"prime weights under nearest rounding");
+        compare_ordered_overlap(ordered,generic,6);
+        check(std::fesetround(mode)==0,"select overlap rounding mode");
+        for(const auto frames:{6u,6u,3u,3u,6u,0u})compare_ordered_overlap(ordered,generic,frames);
+        compare_ordered_overlap(ordered,generic,6);
+        check(std::fesetround(FE_TONEAREST)==0,"check cache admission before a nearest reuse");
+        compare_ordered_overlap(ordered,generic,6);
     }
-    check(ordered.reset_ordered(6) && !ordered.finish(actual),"incomplete ordered overlap may not publish");
+    std::array<float,13> actual{};actual.fill(91.f);const auto preserved=actual;
+    check(ordered.reset_ordered(6) && !ordered.finish(actual) && actual==preserved,"incomplete ordered overlap may not publish");
     check(allocations==before,"ordered overlap never allocates while processing");
+    check(std::feclearexcept(FE_ALL_EXCEPT)==0 && std::fesetenv(&saved)==0 &&
+          std::fesetround(original_rounding)==0 &&
+          std::fegetround()==original_rounding,"restore caller floating environment");
 }
 
 using PulseBandRow=std::array<float,18>;

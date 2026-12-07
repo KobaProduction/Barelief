@@ -70,6 +70,14 @@ bool inputs(const dataflow_runtime::NumericOperationNodeView& n,const AdaptedBTr
     }
     return unique_ports(n.inputs);
 }
+bool tempo_receipt_setting(const dataflow_runtime::NumericOperationNodeView& node,AdaptedBTrackPlan& plan) noexcept {
+    const auto* value=parameter(node,"tempo_update_receipt");
+    if(!value)return true;
+    const auto* enabled=std::get_if<bool>(value);
+    if(!enabled || plan.kind!=AdaptedBTrackKind::Decision)return false;
+    plan.tempo_update_receipt=*enabled;
+    return true;
+}
 }
 bool adapted_btrack_settings(const dataflow_runtime::NumericOperationNodeView& n,AdaptedBTrackPlan& p) noexcept {
     p={};if(!adapted_btrack_kind(n.kind) || !settings(n,p))return false;
@@ -79,11 +87,11 @@ bool adapted_btrack_settings(const dataflow_runtime::NumericOperationNodeView& n
     if(!p.refresh)p.refresh=std::size_t(std::max(1.,std::ceil(.2*double(p.sample_rate)/double(p.hop))));
     p.initial_period=std::round(60.f*p.tempo.frame_rate/p.tempo.preferred_bpm);
     std::size_t bytes=0;
-    return PreparedCombTempoTransition::storage_bytes(p.tempo,bytes) &&
+    return tempo_receipt_setting(n,p) && PreparedCombTempoTransition::storage_bytes(p.tempo,bytes) &&
         PreparedBeatPrediction::storage_bytes(p.history,std::round(60.f*p.tempo.frame_rate/p.tempo.minimum_bpm),p.tightness,p.alpha,bytes);
 }
 bool adapted_btrack_plan(const dataflow_runtime::NumericOperationNodeView& n,AdaptedBTrackPlan& p) noexcept {
-    if(!adapted_btrack_settings(n,p) || !inputs(n,p) || n.outputs.size()!=adapted_btrack_outputs(p.kind))return false;
+    if(!adapted_btrack_settings(n,p) || !inputs(n,p) || n.outputs.size()!=adapted_btrack_outputs(p))return false;
     const std::array<std::uint32_t,1> channels{0};
     for(std::size_t i=0;i<n.outputs.size();++i){
         NumericBufferContract output;

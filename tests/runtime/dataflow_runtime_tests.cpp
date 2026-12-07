@@ -3,6 +3,8 @@
 #include "numeric_fourier_fixture.h"
 #include <bit>
 #include <domain/signal/contracts.h>
+#include <domain/music/rhythm_projection.h>
+#include <desktop/numeric_graph_budget.h>
 #ifdef BARELIEF_TEST_DESKTOP_SPEEX
 #include <speex_backend.h>
 #endif
@@ -677,9 +679,10 @@ static void aligned_regressions(){AlignedRunner runner;
 }
 static NumericRuntimeProfile startup_profile(){
  // Match the desktop engine's actual admission/kernel/reservation profile.
+ static_assert(desktop::NumericGraphBudget::ports_per_node>=domain::rhythm_output_count);
  constexpr std::size_t fixed=256*(262144+16384)+(384+48)*1024*1024;
  constexpr FrameLimits desktopLimits{8,131072,524288,16384+4096*sizeof(double),256,4096*sizeof(double)};
- NumericRuntimeProfile p{{512,2048,16,32,1024*1024,4*1024*1024,desktopLimits},
+ NumericRuntimeProfile p{{512,2048,desktop::NumericGraphBudget::ports_per_node,32,1024*1024,4*1024*1024,desktopLimits},
   {{16*1024*1024,32*1024*1024,16*1024*1024,1024*1024},fixed,576*1024*1024},
   {32768,8,262144,262144,16*1024*1024},{true,true,true},true};
  p.music_enabled=true;p.experimental_resampling_enabled=true;
@@ -769,10 +772,18 @@ static void bounded_startup_frontend(NumericProcessingGraph& graph,const Numeric
         graph=startup_fragment(graph,200);
     }
 }
+static void startup_public_port_boundary(const NumericProcessingGraph& graph,const NumericRuntimeProfile& profile) {
+    auto admission=profile.admission;
+    admission.max_ports_per_node=domain::rhythm_output_count-1;
+    NumericProcessingGraph evaluated,executable;
+    const auto rejected=resolve_numeric_parameter_bindings(graph,admission,evaluated,executable);
+    check(rejected.error==ProcessingError::Limit && rejected.node==1102,
+        "a profile below the native rhythm output count refuses the complete public port set");
+}
 
 static void startup_preparation_oracle() {
     auto graph=numeric_startup_graph();const auto profile=startup_profile();
-    portable_startup_backend(graph,profile);bounded_startup_frontend(graph,profile);
+    portable_startup_backend(graph,profile);startup_public_port_boundary(graph,profile);bounded_startup_frontend(graph,profile);
     std::shared_ptr<const PreparedGraph> plan;std::unique_ptr<RuntimeContext> context;
     const auto status=PreparedGraph::prepare_numeric(graph,profile,plan,context);
     if(status!=Status::ok)diagnose_startup_failure(graph,profile,status);

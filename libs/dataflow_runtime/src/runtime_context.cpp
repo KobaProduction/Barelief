@@ -1,9 +1,11 @@
 #include "runtime_internal.h"
 #include "history_execution.h"
 #include "history_publication.h"
+#include "streaming_rhythm_publication.h"
 #include <algorithm>
 #include <exception>
 #include <new>
+#include <stdexcept>
 
 namespace dataflow_runtime {
 using namespace detail;
@@ -24,12 +26,28 @@ SchedulerDiagnostics RuntimeContext::scheduler_diagnostics() const noexcept {
 }
 std::uint64_t RuntimeContext::mutation_revision() const noexcept {return impl_?impl_->mutation_revision:0;}
 RuntimeContext::~RuntimeContext() = default;
-RuntimeContext::RuntimeContext(const RuntimeContext& c)
-    :impl_(c.impl_?std::make_unique<Impl>(*c.impl_):std::make_unique<Impl>()) {
-    for(auto& state:impl_->states){
+std::unique_ptr<RuntimeContext::Impl> RuntimeContext::copy_quiescent(const RuntimeContext& source) {
+    if(source.has_pending_tasks()){
+#if defined(__cpp_exceptions)
+        throw std::logic_error("RuntimeContext copy requires a quiescent source");
+#else
+        std::terminate();
+#endif
+    }
+    return source.impl_?std::make_unique<Impl>(*source.impl_):std::make_unique<Impl>();
+}
+namespace {
+void rebind_copied_states(std::span<State> states) noexcept {
+    for(auto& state:states){
         if(!state.numeric_stamp.stream_id.empty())state.numeric_stamp.stream_id={state.stream_storage.data(),state.numeric_stamp.stream_id.size()};
         if(state.extension)state.extension->rebind_outputs(state);
     }
+}
+}
+RuntimeContext::RuntimeContext(const RuntimeContext& c)
+    :impl_(copy_quiescent(c)) {
+    rebind_copied_states(impl_->states);
+    if(c.impl_ && c.impl_->tasks)invalidate_corrected_public(impl_->states);
     if(!c.impl_ || !c.impl_->tasks)return;
     impl_->tasks=c.impl_->tasks->clone_quiescent(impl_->state_storage);
     if(impl_->tasks)return;
@@ -67,11 +85,17 @@ void RuntimeContext::set_numeric_failure_observer(NumericNodeFailureCallback cal
 void RuntimeContext::set_ready_task_route_observer(ReadyTaskRouteTraceCallback callback,void* user) noexcept {
     if(impl_ && impl_->tasks)impl_->tasks->set_route_observer(callback,user);
 }
+void RuntimeContext::set_numeric_source_acceptance_observer(NumericSourceAcceptanceCallback callback,void* user) noexcept {
+    if(impl_ && impl_->tasks)impl_->tasks->set_source_acceptance_observer(callback,user);
+}
 std::uint64_t RuntimeContext::numeric_publication_ingress(const graph_core::frames::PublicationToken& token) const noexcept {
     return impl_ && impl_->tasks?impl_->tasks->publication_ingress(token):0;
 }
 std::uint64_t RuntimeContext::numeric_publication_invocation(const graph_core::frames::PublicationToken& token) const noexcept {
     return impl_ && impl_->tasks?impl_->tasks->publication_invocation(token):0;
+}
+std::optional<StreamingPublicationReceipt> RuntimeContext::streaming_publication_receipt(const graph_core::frames::PublicationToken& token) const noexcept {
+    return impl_ && impl_->tasks?impl_->tasks->streaming_publication_receipt(token):std::nullopt;
 }
 bool RuntimeContext::numeric_output_depends_on(PortIdentity output,NodeId source) const noexcept {
     return impl_ && impl_->tasks && impl_->tasks->output_depends_on(output,source);

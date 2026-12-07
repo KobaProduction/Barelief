@@ -1,9 +1,12 @@
 #pragma once
+#include "streaming_pcm_energy.h"
 #include "task_frame.h"
 #include "scheduler_index.h"
 #include <dataflow_runtime/task_scheduler.h>
 
 namespace dataflow_runtime::detail {
+class StreamingAlternateGrid;
+class StreamingSelectedTempo;
 enum class GraphTaskMode {Node,Mixer,ScalarSink,Disconnected,Clock,Missing,Reset};
 enum GraphRouteProgress : unsigned char {RoutePending,RouteDelivered,RouteWaiting,RouteWaitingResult};
 struct GraphTaskRoute {std::size_t node=0,lane=0;GraphTaskMode mode=GraphTaskMode::Node;std::uint64_t rank_offset=0;};
@@ -48,6 +51,9 @@ struct GraphTask {
     bool published=false;
     std::uint64_t event=0,rank=0;
     std::uint64_t execution_ticket=0;
+    std::unique_ptr<StreamingPublicationReceipt> streaming_receipt;
+    bool streaming_finalized=false,streaming_publications_committed=false,streaming_observed=false;
+    StreamingControlDisposition streaming_control=StreamingControlDisposition::None;
     std::uint64_t causal_ticket=0;
     FrameStamp causal_frame;
     PortId ingress_port=0;
@@ -101,6 +107,8 @@ struct GraphTask {
     NumericRuntimeCallbacks collectors() noexcept;
     static TaskResult compute(void*) noexcept;
     void reset_record() noexcept;
+    void reset_record_loans() noexcept;
+    void reset_record_publication() noexcept;
 };
 inline bool older_pending_workspace_needed(const GraphTask& candidate,const GraphTask& before) noexcept {
     return before.slot!=candidate.slot && before.node==candidate.node &&
@@ -109,6 +117,7 @@ inline bool older_pending_workspace_needed(const GraphTask& candidate,const Grap
 }
 struct GraphIngress {
     FrameStamp lineage;
+    AcceptedLoopbackPcm captured;
     DeliveryStamp delivery;
     std::uint64_t event=0,error_rank=UINT64_MAX;
     std::size_t refs=0;
@@ -143,6 +152,7 @@ struct GraphProjection {
 // exclusive strand; immutable publications carry bounded reader references.
 // This component only schedules the existing NodeRun operation implementation.
 class GraphTasks final {
+    friend struct StreamingRhythmTestAccess;
 public:
     GraphTasks(std::shared_ptr<const PreparedGraph>,std::shared_ptr<std::vector<State>>,
                std::span<const PlanNode>,const NumericProcessingGraph&,const NumericRuntimeProfile&,
@@ -165,8 +175,15 @@ public:
     Status last_error() const noexcept {return last_error_;}
     void set_failure_observer(NumericNodeFailureCallback,void*) noexcept;
     void set_route_observer(ReadyTaskRouteTraceCallback,void*) noexcept;
+    void set_source_acceptance_observer(NumericSourceAcceptanceCallback,void*) noexcept;
     std::uint64_t publication_ingress(const graph_core::frames::PublicationToken&) const noexcept;
     std::uint64_t publication_invocation(const graph_core::frames::PublicationToken&) const noexcept;
+    std::optional<StreamingPublicationReceipt> streaming_publication_receipt(const graph_core::frames::PublicationToken&) const noexcept;
+    Status bind_streaming_context(std::uint64_t) noexcept;
+    void retire_streaming_context() noexcept {if(profile_.streaming_rhythm_timing)streaming_retired_=true;}
+    bool streaming_refresh_eligible() const noexcept {return !streaming_retired_ && !streaming_started_ && !pending() && !servicing_;}
+    bool streaming_refresh_ready() const noexcept {return streaming_refresh_ready_;}
+    void streaming_refresh_ready(bool ready) noexcept {streaming_refresh_ready_=ready;}
     bool output_depends_on(PortIdentity,NodeId) const noexcept;
     SchedulerDiagnostics diagnostics() const noexcept;
     void synchronize_admission() noexcept;
@@ -195,6 +212,9 @@ private:
         void completed() noexcept override {}
     } inline_adapter_;
     struct Work {
+        std::unique_ptr<StreamingPcmEnergy> streaming_pcm_energy;
+        std::unique_ptr<StreamingAlternateGrid> streaming_alternate_grid;
+        std::unique_ptr<StreamingSelectedTempo> streaming_selected_tempo;
         std::shared_ptr<const PreparedGraph> plan;
         std::shared_ptr<std::vector<State>> states;
         std::vector<GraphTask> tasks;
@@ -260,6 +280,26 @@ private:
     std::size_t active_=0;
     std::size_t active_projections_=0;
     graph_core::frames::PublicationToken publication_;
+    enum class PublicationScope {None,Port,StreamingOutcome};
+    PublicationScope publication_scope_=PublicationScope::None;
+    std::optional<std::uint64_t> streaming_context_generation_;
+    bool streaming_started_=false,streaming_retired_=false,streaming_refresh_ready_=true;
+    bool streaming_output_observer_=false;
+    dsp_kernels::rhythm::StreamingReason streaming_clock_failure_=dsp_kernels::rhythm::StreamingReason::None;
+    // Owner-controlled causal lower bound for this context's pinned binding.
+    // Workers receive a dispatch snapshot, never this concurrently changing state.
+    dsp_kernels::rhythm::StageReceipt streaming_clock_fence_;
+    Status prepare_streaming_owner_bindings();
+    Status prepare_streaming_pcm_energy_binding();
+    Status allocate_streaming_pcm_energy(const StreamingPcmEnergyBinding&);
+    Status prepare_streaming_alternate_grid_binding();
+    Status prepare_streaming_selected_tempo_binding();
+    Status prepare_scheduler_admission();
+    std::size_t streaming_owner_bytes() const noexcept;
+    void observe_owner_rhythm(const GraphTask&,const NumericPortFrameView&) noexcept;
+    void observe_owner_btrack(const GraphTask&,const NumericPortFrameView&) noexcept;
+    void observe_owner_source(const GraphTask&,bool captured=false) noexcept;
+    void prepare_capture_phase(GraphTask&) noexcept;
     std::uint64_t event_=0,window_=0,invocation_=0;
     std::uint64_t failed_=0;
     Status last_error_=Status::ok;
@@ -267,6 +307,8 @@ private:
     void* failure_user_=nullptr;
     ReadyTaskRouteTraceCallback route_observer_=nullptr;
     void* route_user_=nullptr;
+    NumericSourceAcceptanceCallback source_acceptance_observer_=nullptr;
+    void* source_acceptance_user_=nullptr;
     std::uint64_t inline_ticket_=0;
     Status inline_status_=Status::exhausted;
     const DataFrameView* inline_ingress_=nullptr;
@@ -277,9 +319,14 @@ private:
     bool servicing_=false,deferred_cancel_=false;
     Status preparation_status_=Status::ok;
     Status accept_packet(std::size_t,PortId,const DataFrameView&,DeliveryStamp,const OwnedDataFrame*,
-        std::optional<std::uint64_t>,std::shared_ptr<const void>,std::optional<std::uint64_t>) noexcept;
+        std::optional<std::uint64_t>,std::shared_ptr<const void>,std::optional<std::uint64_t>,bool captured) noexcept;
     Status admit_ingress(std::size_t,PortId,bool) noexcept;
     SourceRetryState ingress_state(std::size_t,PortId,bool) const noexcept;
+    bool streaming_boundary_pending(std::size_t,PortId) const noexcept;
+    bool capture_provenance_changed(std::size_t,PortId,bool captured) const noexcept;
+    bool timed_boundary_pending(std::size_t,PortId) const noexcept;
+    bool capture_boundary_pending(std::size_t,PortId,const StreamingPcmEnergyBinding&) const noexcept;
+    bool port_reaches_streaming(std::size_t,PortId,std::size_t) const noexcept;
     bool packet_boundary(std::size_t,PortId,const FrameStamp&) const noexcept;
     void publish_terminals(NumericRuntimeCallbacks) noexcept;
     void finish_service() noexcept;
@@ -316,7 +363,7 @@ private:
     Status capture_packet(GraphTask&,PortId,const DataFrameView&,const OwnedDataFrame*,std::optional<std::uint64_t>,
         std::shared_ptr<const void>,std::optional<std::uint64_t>) noexcept;
     void initialize_packet(GraphTask&,std::size_t,PortId,const DataFrameView&,DeliveryStamp) noexcept;
-    void commit_packet(GraphTask&,std::size_t,PortId,const FrameStamp&,DeliveryStamp) noexcept;
+    void commit_packet(GraphTask&,std::size_t,PortId,const FrameStamp&,DeliveryStamp,bool captured) noexcept;
     void register_ingress(GraphTask&,const FrameStamp&,bool,bool) noexcept;
     void prepare_ingress_registry();
     std::size_t ingress_capacity_for(std::size_t) const noexcept;
@@ -402,6 +449,7 @@ private:
     Status prepare_storage(const NumericProcessingGraph&,std::span<const RoutingAlias>,std::size_t);
     Status prepare_geometry(const NumericProcessingGraph&,std::size_t);
     void prepare_admission_tables();
+    void prepare_clock_tables(std::size_t);
     Status prepare_scheduler();
     bool valid_scheduler_storage() const noexcept;
     Status allocate_scheduler();
@@ -484,8 +532,10 @@ private:
     std::size_t strand_key(std::size_t) const noexcept;
     std::size_t strand_count() const noexcept;
     void dispatch_task(GraphTask&) noexcept;
+    Status streaming_dispatch_admission(GraphTask&) noexcept;
+    void accept_dispatched_task(GraphTask&,const TaskSubmission&) noexcept;
     TaskInvocation task_invocation(GraphTask&) noexcept;
-    void reject_dispatch(GraphTask&) noexcept;
+    void reject_dispatch(GraphTask&,Status=Status::exhausted) noexcept;
     void route() noexcept;
     bool route_one(GraphTask&) noexcept;
     bool route_output(GraphTask&,GraphTaskOutput&) noexcept;
@@ -531,8 +581,11 @@ private:
     void begin_publication(GraphTask&,std::size_t,graph_core::frames::PublicationKind) noexcept;
     void end_publication() noexcept;
     void acknowledge_task(GraphTask&,const TaskAcknowledgement&) noexcept;
+    void retain_finished_outputs(GraphTask&) noexcept;
     void record_acknowledgement(GraphTask&,const TaskAcknowledgement&) noexcept;
     bool recover_aborted(GraphTask&,bool) noexcept;
+    void prepare_aborted_reset(GraphTask&) noexcept;
+    void suppress_task_results(GraphTask&) noexcept;
     void retain_outputs(GraphTask&) noexcept;
     void commit_publications(GraphTask&) noexcept;
     void commit_publication(GraphTask&,std::size_t,PortId,const DataFrameView&,HistoryPublication&) noexcept;
@@ -542,7 +595,10 @@ private:
     void retain_history_strand(GraphTask&,std::size_t) noexcept;
     void publish_pending(NumericRuntimeCallbacks) noexcept;
     void finish_publications(GraphTask&,bool) noexcept;
-    void publish_failure(const GraphTask&) const noexcept;
+    void publish_failure(GraphTask&) noexcept;
+    bool finish_streaming(GraphTask&,bool) noexcept;
+    void finish_streaming_statistics(GraphTask&,bool,Status) noexcept;
+    void record_streaming_outcome(GraphTask&) noexcept;
     bool publish_one(GraphTask&,NumericRuntimeCallbacks) noexcept;
     bool publication_remaining(const GraphTask&) const noexcept;
     std::size_t publication_blocker(const GraphTask&) const noexcept;

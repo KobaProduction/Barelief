@@ -17,6 +17,16 @@
 
 namespace {
 QString text(const std::string& value) {return QString::fromStdString(value);}
+const char* aubio_acf_name(full_comparison::AubioAcfArm arm) noexcept {
+    using Arm=full_comparison::AubioAcfArm;
+    switch(arm){
+    case Arm::EveryWindow:return "every-window";
+    case Arm::DueOnly:return "due-only";
+    case Arm::Progressive:return "progressive";
+    case Arm::Automatic:return "automatic";
+    }
+    return "unknown";
+}
 QJsonObject output_json(const full_comparison::Output& output) {
     return {{"key",text(output.key)},{"semantic",text(output.semantic)},
         {"node",output.port.node},{"port",output.port.port},{"policy",text(output.policy)},
@@ -157,12 +167,18 @@ QJsonObject comparison_catalog(const full_comparison::Composition& composition) 
 }
 QJsonObject comparison_configuration(const ComparisonArguments& args) {
     const auto& p=args.configuration.frontend;
-    return {{"sample_rate_hz",int(p.sample_rate)},{"fft_size",int(p.fft_size)},{"hop_samples",int(p.hop_samples)},
+    QJsonObject result{{"sample_rate_hz",int(p.sample_rate)},{"fft_size",int(p.fft_size)},{"hop_samples",int(p.hop_samples)},
         {"window",text(p.window_function)},{"periodic",p.periodic},{"grid_refresh_seconds",p.grid_refresh_seconds},
         {"source_rate_hz",int(args.configuration.source_rate)},{"packet_samples",int(args.configuration.packet_samples)},
         {"channel_policy",args.synthetic?"generated_mono":"mean"},
         {"observer",args.configuration.observer},{"selected_family",args.family},{"selected_variant",args.variant},
-        {"librosa",comparison_librosa_configuration(args.configuration.librosa)},{"measurement_mode",args.capacity?"capacity":"instrumented"}};
+        {"measurement_mode",args.capacity?"capacity":"instrumented"}};
+    if(args.configuration.aubio_btrack_pair){
+        result.insert("execution_scope","aubio-btrack-pair");
+        result.insert("aubio_acf_arm",aubio_acf_name(args.configuration.aubio_acf));
+    }
+    else result.insert("librosa",comparison_librosa_configuration(args.configuration.librosa));
+    return result;
 }
 QJsonValue binary_hash() {
     static const auto result=[]()->QJsonValue{

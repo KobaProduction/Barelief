@@ -29,7 +29,7 @@ public:
         if(!profile.monotonic_nanoseconds)return;
         const auto end=measurement_now(profile);const auto elapsed=end>=started?end-started:0;
         const auto self=(elapsed>=children?elapsed-children:0)+extra;record(self);
-        if(profile.execution_sample)profile.execution_sample(profile.execution_sample_user,{node,stamp,self,elapsed,false});
+        if(profile.execution_sample)profile.execution_sample(profile.execution_sample_user,{node,stamp,self,elapsed,false,0,{}});
     }
 };
 }

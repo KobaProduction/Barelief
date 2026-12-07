@@ -33,8 +33,9 @@ void read_accents(std::vector<r::Accent>& accents,int count) {
     for(int i=0;i<count;++i){r::Accent a;unsigned kind=0;std::cin>>a.t_obs>>a.strength>>kind>>a.provenance>>a.group;a.kind=r::Kind(kind);accents.push_back(a);}
 }
 bool read_frame(r::Frame& frame,std::vector<std::uint8_t>& features,std::vector<r::Accent>& accents) {
-    int count=0;
-    if(!(std::cin>>frame.epoch>>frame.sequence>>frame.sample_index>>frame.sample_rate_hz>>frame.t_obs>>frame.t_ready>>frame.t_pub>>frame.profile>>frame.saturated))return false;
+    int count=0;double ready=0,published=0;
+    if(!(std::cin>>frame.epoch>>frame.sequence>>frame.sample_index>>frame.sample_rate_hz>>frame.t_obs>>ready>>published>>frame.profile>>frame.saturated))return false;
+    frame.t_ready=ready;frame.t_pub=published;
     for(auto& value:features){unsigned input=0;std::cin>>input;value=std::uint8_t(input);}
     std::cin>>count;read_accents(accents,count);
     frame.features=features;frame.accents=count<0?std::nullopt:std::optional{std::span<const r::Accent>{accents}};
@@ -51,7 +52,7 @@ void process_stream(r::Analyzer& analyzer,unsigned width) {
 int run() {
     unsigned mode=0,fps=0,width=0;std::cin>>mode>>fps>>width;
     r::Analyzer analyzer;r::Config config;config.feature_rate_fps=fps;config.feature_count=width;
-    if(!analyzer.prepare(config,r::Mode(mode)))return 2;
+    if(!analyzer.prepare(config,r::TempoRefinementMode(mode)))return 2;
     process_stream(analyzer,width);
     return 0;
 }

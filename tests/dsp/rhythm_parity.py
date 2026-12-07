@@ -25,6 +25,18 @@ def event(time, kind, group):
                 provenance=group, provenance_group=group)
 
 
+def check_hierarchy_phase_endpoints():
+    def hierarchy(strong, weak, period):
+        events = [oracle.AccentCandidate.parse(event(t, "bass-like", "bass")) for t in strong]
+        events.extend(oracle.AccentCandidate.parse(event(t, "hat-like", "hat")) for t in weak)
+        return oracle.hierarchy_evidence(events, period, oracle.MethodConfig(), max((*strong, *weak)))
+
+    aligned = hierarchy([0, .5, 1], [.25, .75], .5)
+    assert aligned["available"] and aligned["strong_phase_s"] == 0 and aligned["strong_coverage"] == 1, aligned
+    cancelled = hierarchy([0, .5, 1, 1.5, 2, 2.5], [.25, .75, 1.25, 1.75, 2.25], 1)
+    assert not cancelled["available"] and cancelled["strong_phase_s"] is None, cancelled
+
+
 def frames(fps, scenario, seconds=8):
     width = 96 if fps == 45 else 64
     previous = -1
@@ -112,7 +124,7 @@ def compare(executable, fps, scenario, mode):
     inputs = list(changing_frames(fps) if scenario == "change" else frames(fps, scenario))
     engine = oracle.RhythmReference(mode, oracle.MethodConfig(feature_rate_fps=fps))
     expected = [selected(engine.step(f)) for f in inputs]
-    mode_id = ("fixed-light", "fixed-full", "gated").index(mode)
+    mode_id = ("preliminary-only", "refine-when-ready", "refine-when-needed").index(mode)
     data = f"{mode_id} {fps} {len(inputs[0]['features'])}\n" + "\n".join(map(encode, inputs)) + "\n"
     process = subprocess.run([executable], input=data, text=True, capture_output=True, check=True, timeout=90)
     actual = [list(map(float, row.split())) for row in process.stdout.splitlines()]
@@ -130,8 +142,9 @@ def compare(executable, fps, scenario, mode):
 
 
 if __name__ == "__main__":
+    check_hierarchy_phase_endpoints()
     total = 0
     for fps, scenario in ((30, "silence"), (45, "typed"), (60, "typed"), (60, "faults"), (60, "change")):
-        for mode in ("fixed-light", "fixed-full", "gated"):
+        for mode in ("preliminary-only", "refine-when-ready", "refine-when-needed"):
             total += compare(sys.argv[1], fps, scenario, mode)
     print(f"PASS {total} frames x 33 output fields")

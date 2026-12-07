@@ -5,9 +5,13 @@
 #include <core_app/graph_panel.h>
 #include <barelief/charts/line.h>
 #include <barelief/numeric_metrics_view.h>
+#include <signal_contracts/data_contract.h>
+#include <QDebug>
+#include <QJsonArray>
 #include <QPointer>
 #include <QTimer>
 #include <cstdio>
+#include <source_location>
 static QJsonObject current_node_positions(gui_fixture::App& app) {
     auto& model=*app.application->_ctx.data_flow_graph;
     QJsonObject positions;
@@ -22,10 +26,21 @@ static void load_view_draft(gui_fixture::App& app,const domain::NumericProcessin
     gui_fixture::check(app.editor->load_numeric_draft(pipeline::editor_graph(graph)),message);
     app.editor->restore_node_positions(positions);
 }
-static AbstractChartView* chart(WorkspaceDock* dock) {
+static void diagnose_chart(WorkspaceDock* dock, GraphPanel* panel, const std::source_location& where) {
+    qWarning().noquote()<<"Chart renderer diagnostic"<<where.file_name()<<where.line()<<where.function_name();
+    qWarning()<<"dock"<<dock->objectName()<<"kind"<<dock->property("graphKind")
+        <<"endpoint"<<dock->property("numericEndpoint")<<"exposed"<<dock->property("renderExposed")
+        <<"closed"<<dock->isClosed()<<"visible"<<dock->isVisible()<<"floating"<<dock->isFloating()
+        <<"widgetClass"<<(dock->widget()?dock->widget()->metaObject()->className():"none")<<"panel"<<bool(panel);
+    if(panel)qWarning()<<"panelMode"<<panel->display_mode()<<"allowedModes"<<panel->modes()
+        <<"preferences"<<panel->preferences()<<"panelVisible"<<panel->isVisible();
+}
+static AbstractChartView* chart(WorkspaceDock* dock,
+                              const std::source_location& where=std::source_location::current()) {
     using namespace gui_fixture;
     auto* panel=qobject_cast<GraphPanel*>(dock->widget());
     auto* result=panel?panel->active_chart():nullptr;
+    if(!result)diagnose_chart(dock,panel,where);
     gui_fixture::check(result,"explicit active chart renderer");return result;
 }
 static auto explicit_frequency_step(const std::shared_ptr<pipeline::NumericDeliveryContext>& context,
@@ -92,13 +107,130 @@ static void live_demand_lifecycle(gui_fixture::App& app) {
         QObject::disconnect(liveConnection);QObject::disconnect(rejectedConnection);
 }
 
+static pipeline::DeliveryStamp cached_delivery(gui_fixture::App& app) {
+    // The worker cache is already NEW when App::apply returns; the presenter
+    // can still announce the previous delivery until its queued callback runs.
+    const auto snapshot=app.presenter().client().snapshot();
+    return {snapshot.graph_revision,snapshot.epoch};
+}
+struct ViewRevisionState {
+    pipeline::DeliveryStamp cached{};
+    std::optional<pipeline::DeliveryStamp> accepted;
+    bool pending=false,applied=false;
+};
+static bool current_view_revision(gui_fixture::App& app,pipeline::DeliveryStamp expected,
+                                  ViewRevisionState* observed=nullptr) {
+    const auto& presenter=app.presenter();
+    const ViewRevisionState state{cached_delivery(app),presenter.accepted_delivery(),
+        presenter.graph_request_pending(),presenter.applied_numeric_graph().has_value()};
+    if(observed)*observed=state;
+    return !state.pending && state.accepted==expected && state.applied && state.cached==expected;
+}
+static bool actual_view_binding(const WorkspaceDock* dock,const QString& kind,const QString& mode) {
+    const auto* panel=qobject_cast<const GraphPanel*>(dock->widget());
+    const auto endpoint=dock->property("numericEndpoint").toMap();
+    bool portValid=false;
+    const auto port=endpoint.value("port").toUInt(&portValid);
+    return dock->property("graphKind").toString()==kind && endpoint.value("node").toInt()==10 &&
+        endpoint.value("direction")=="input" && endpoint.contains("port") && portValid && port==0 &&
+        panel && panel->modes().contains(mode);
+}
+static bool applied_view_contract(gui_fixture::App& app,const QString& kind,
+                                  const signal_contracts::DataContract& expected) {
+    const auto current=pipeline::core_editor_graph(*app.presenter().applied_numeric_graph());
+    const auto node=std::find_if(current.nodes.begin(),current.nodes.end(),[](const auto& value){return value.id==10;});
+    if(node==current.nodes.end() || QString::fromStdString(node->kind)!=kind)return false;
+    const auto port=std::find_if(node->inputs.begin(),node->inputs.end(),[](const auto& value){return value.id==0;});
+    return port!=node->inputs.end() && signal_contracts::same_contract(port->contract.view(),expected);
+}
+struct VectorBindingState {
+    ViewRevisionState revision;
+    bool revision_matches=false,contract_matches=false,internal_matches=false,external_matches=false;
+};
+static bool observe_vector_binding(gui_fixture::App& app,WorkspaceDock* internal,WorkspaceDock* external,
+                                   pipeline::DeliveryStamp expected,const QString& kind,
+                                   const signal_contracts::DataContract& contract,VectorBindingState& state) {
+    state.revision_matches=current_view_revision(app,expected,&state.revision);
+    state.contract_matches=state.revision.applied && applied_view_contract(app,kind,contract);
+    state.internal_matches=actual_view_binding(internal,kind,"line");
+    state.external_matches=actual_view_binding(external,kind,"line");
+    return state.revision_matches && state.contract_matches && state.internal_matches && state.external_matches;
+}
+static QJsonObject view_input_evidence(const domain::NumericProcessingGraph& graph) {
+    QByteArray bytes;
+    if(!desktop::encode_numeric_graph(graph,bytes))return {{"encodingFailed",true}};
+    const auto document=QJsonDocument::fromJson(bytes).object();
+    for(const auto entries=document.value("nodes").toArray();const auto& entry:entries){
+        const auto node=entry.toObject();
+        if(node.value("id").toInt()==10)return {{"kind",node.value("kind")},{"inputs",node.value("inputs")}};
+    }
+    return {{"nodeMissing",true}};
+}
+static void diagnose_vector_binding(gui_fixture::App& app,WorkspaceDock* internal,WorkspaceDock* external,
+                                    const domain::NumericProcessingGraph& requested,pipeline::DeliveryStamp expected,
+                                    const VectorBindingState& state) {
+    qWarning()<<"vector binding"<<"expectedRevision"<<expected.graph_revision<<"expectedEpoch"<<expected.epoch
+        <<"cachedRevision"<<state.revision.cached.graph_revision<<"cachedEpoch"<<state.revision.cached.epoch
+        <<"acceptedKnown"<<state.revision.accepted.has_value()<<"pending"<<state.revision.pending
+        <<"hasApplied"<<state.revision.applied<<"revisionMatches"<<state.revision_matches
+        <<"contractMatches"<<state.contract_matches<<"internalBindingMatches"<<state.internal_matches
+        <<"externalBindingMatches"<<state.external_matches<<"declaredMode"<<"line";
+    if(state.revision.accepted)qWarning()<<"acceptedRevision"<<state.revision.accepted->graph_revision
+        <<"acceptedEpoch"<<state.revision.accepted->epoch;
+    // These owning metadata copies are post-predicate observations, not an
+    // atomic snapshot with the last predicate's captured worker-cache stamps.
+    qWarning()<<"postPredicateRequestedViewInput"<<view_input_evidence(requested);
+    if(state.revision.applied)qWarning()<<"postPredicateAppliedViewInput"
+        <<view_input_evidence(pipeline::core_editor_graph(*app.presenter().applied_numeric_graph()));
+    for(auto* dock:{internal,external}){
+        const auto* panel=qobject_cast<const GraphPanel*>(dock->widget());
+        qWarning()<<"dock"<<dock->objectName()<<"kind"<<dock->property("graphKind")
+            <<"endpoint"<<dock->property("numericEndpoint")<<"panel"<<bool(panel);
+        if(panel)qWarning()<<"actualMode"<<panel->display_mode()<<"allowedModes"<<panel->modes();
+    }
+}
+static bool await_vector_bindings(gui_fixture::App& app,WorkspaceDock* internal,WorkspaceDock* external,
+                                  const domain::NumericProcessingGraph& requested,pipeline::DeliveryStamp expected) {
+    const auto node=std::find_if(requested.nodes.begin(),requested.nodes.end(),[](const auto& value){return value.id==10;});
+    gui_fixture::check(node!=requested.nodes.end(),"restored vector request has no node10");
+    const auto port=std::find_if(node->inputs.begin(),node->inputs.end(),[](const auto& value){return value.id==0;});
+    gui_fixture::check(port!=node->inputs.end(),"restored vector request has no input0");
+    // The caller-owned requested graph stays immutable/alive throughout this
+    // synchronous wait. Only primitive readiness state survives each predicate.
+    const auto contract=port->contract.view();
+    const auto* numeric=std::get_if<signal_contracts::NumericContract>(&contract);
+    gui_fixture::check(numeric && numeric->dtype==signal_contracts::DType::Float32 &&
+        numeric->shape.rank==signal_contracts::Rank::Vector,"restoration requests the actual Float32 vector contract");
+    const auto kind=QString::fromStdString(node->kind);
+    VectorBindingState observed;
+    const bool ready=gui_fixture::wait([&]{return observe_vector_binding(app,internal,external,expected,kind,contract,observed);});
+    if(!ready)diagnose_vector_binding(app,internal,external,requested,expected,observed);
+    return ready;
+}
+static bool await_deleted_bindings(gui_fixture::App& app,WorkspaceDock* internal,WorkspaceDock* external,
+                                   pipeline::DeliveryStamp expected) {
+    return gui_fixture::wait([&]{
+        if(!current_view_revision(app,expected))return false;
+        const auto& current=*app.presenter().applied_numeric_graph();
+        return std::none_of(current.nodes.begin(),current.nodes.end(),[](const auto& node){return node.id==10;}) &&
+            internal->property("numericEndpoint").toMap().isEmpty() && external->property("numericEndpoint").toMap().isEmpty();
+    });
+}
+
 static void restore_and_delete_endpoint(gui_fixture::App& app, WorkspaceDock* internal, WorkspaceDock* external) {
     using namespace gui_fixture;
         internal->toggleView(false);auto changed=app.graph;
         load_view_draft(app,changed,"restore chart contract draft");app.apply();
+        const auto restoredDelivery=cached_delivery(app);
+        check(await_vector_bindings(app,internal,external,changed,restoredDelivery),
+            "both actual vector bindings acknowledge this restored graph delivery before declared line selection");
         auto* internalPanel=qobject_cast<GraphPanel*>(internal->widget());auto* externalPanel=qobject_cast<GraphPanel*>(external->widget());
         check(internalPanel && externalPanel,"universal panel after vector contract restoration");
-        internalPanel->set_display_mode("bars");externalPanel->set_display_mode("bars");
+        // AudioLineView declares only line; an unsupported bars request would
+        // silently fall back and would not test the requested renderer mode.
+        internalPanel->set_display_mode("line");externalPanel->set_display_mode("line");
+        check(internalPanel->display_mode()=="line" && externalPanel->display_mode()=="line" &&
+            internalPanel->active_chart() && externalPanel->active_chart(),"restored AudioLineView selects its declared active line renderer");
         const auto timers=[&](WorkspaceDock* dock){return dock->widget()->findChildren<QTimer*>(QString{},Qt::FindDirectChildrenOnly);};
         check(!chart(internal)->updatesEnabled() && chart(external)->updatesEnabled(),"chart replacement exposure state");
         check(timers(internal).size()==1 && !timers(internal).constFirst()->isActive() && timers(external).size()==1 && timers(external).constFirst()->isActive(),"GraphPanel replacement information timer exposure");
@@ -108,17 +240,15 @@ static void restore_and_delete_endpoint(gui_fixture::App& app, WorkspaceDock* in
         changed.edges.erase(std::remove_if(changed.edges.begin(),changed.edges.end(),[](const auto& e){return e.to==10 || e.from==10;}),changed.edges.end());
         changed.configuration_bindings.erase(std::remove_if(changed.configuration_bindings.begin(),changed.configuration_bindings.end(),[](const auto& binding){return binding.to==10 || binding.from==10;}),changed.configuration_bindings.end());
         load_view_draft(app,changed,"delete draft");app.apply();
+        const auto deletedDelivery=cached_delivery(app);
+        check(await_deleted_bindings(app,internal,external,deletedDelivery),
+            "this applied graph deletion removes the actual node and both GUI endpoint bindings");
         check(internal->property("numericEndpoint").toMap().isEmpty() && external->property("numericEndpoint").toMap().isEmpty(),"deleted endpoint remains bound");
         check(chart(external)->value_count()==0,"secondary deleted view retained stale values");
 }
 static bool await_matrix_bindings(gui_fixture::App& app,WorkspaceDock* internal,WorkspaceDock* external,const QString& kind) {
-    const auto bound=[&](const WorkspaceDock* dock){
-        const auto* panel=qobject_cast<const GraphPanel*>(dock->widget());
-        const auto endpoint=dock->property("numericEndpoint").toMap();
-        return dock->property("graphKind").toString()==kind && endpoint.value("node").toInt()==10 &&
-            endpoint.value("direction")=="input" && panel && panel->modes().contains("surface3d");
-    };
-    const bool ready=gui_fixture::wait([&]{return !app.presenter().graph_request_pending() && bound(internal) && bound(external);});
+    const bool ready=gui_fixture::wait([&]{return !app.presenter().graph_request_pending() &&
+        actual_view_binding(internal,kind,"surface3d") && actual_view_binding(external,kind,"surface3d");});
     if(!ready)qWarning()<<"matrix binding"<<"pending"<<app.presenter().graph_request_pending()<<"internal"<<internal->property("graphKind")
         <<internal->property("numericEndpoint")<<"external"<<external->property("graphKind")<<external->property("numericEndpoint");
     return ready;

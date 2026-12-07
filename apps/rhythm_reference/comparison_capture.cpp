@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <span>
 #include <stdexcept>
 #include <chrono>
 #include <utility>
@@ -185,6 +186,13 @@ bool packet_failed(const MethodState& method,std::uint64_t ticket) noexcept {
     const auto bit=ticket-1;
     return bit/64<method.packet_errors.size() && (method.packet_errors[bit/64] & (UINT64_C(1)<<(bit%64)));
 }
+std::span<const full_comparison::Method> recording_methods(const full_comparison::Composition& composition,
+                                                           std::optional<std::size_t> index) {
+    const std::span<const full_comparison::Method> methods=composition.methods;
+    if(!index)return methods;
+    if(*index>=methods.size())throw std::invalid_argument("Comparison selected capture index is outside the catalog");
+    return methods.subspan(*index,1);
+}
 }
 
 struct ComparisonCapture::Impl {
@@ -204,23 +212,24 @@ struct ComparisonCapture::Impl {
     bool overflow=false,marker_error=false,active=false,frame_open=false;
     bool asynchronous=false;
     Impl(const full_comparison::Composition& composition,const PreparedGraph& plan,const rhythm_frontend::Profile& p,
-        std::size_t maximum,bool delayed_tempogram,std::size_t maximum_source_events):profile(p),asynchronous(delayed_tempogram) {
+        std::size_t maximum,bool delayed_tempogram,std::size_t maximum_source_events,std::optional<std::size_t> method_index)
+        :profile(p),asynchronous(delayed_tempogram) {
         const auto contract=plan.port_contract(composition.frontend.unwindowed_pcm.node,domain::PortDirection::Output,composition.frontend.unwindowed_pcm.port);
         if(!contract || !std::holds_alternative<NumericContract>(*contract))throw std::invalid_argument("Missing comparison analysis marker");
         packet_error_words=maximum_source_events/64+(maximum_source_events%64!=0);
         if(maximum_source_events>maximum_capture_bytes/sizeof(PacketFailure))throw std::invalid_argument("Source error reservation overflow");
         reserve_capture(maximum_source_events*sizeof(PacketFailure));
-        marker_contract=std::get<NumericContract>(*contract);allocate(composition,plan,maximum);
+        marker_contract=std::get<NumericContract>(*contract);allocate(recording_methods(composition,method_index),plan,maximum);
         packet_receipts.resize(maximum_source_events);
     }
-    void allocate(const full_comparison::Composition& composition,const PreparedGraph& plan,std::size_t maximum) {
-        const auto method_count=composition.methods.size();
+    void allocate(std::span<const full_comparison::Method> recorded,const PreparedGraph& plan,std::size_t maximum) {
+        const auto method_count=recorded.size();
         if(!maximum || !method_count || maximum>maximum_capture_bytes/method_count/sizeof(Record)/2)
             throw std::invalid_argument("Comparison frame capture exceeds bounded budget");
         reserve_capture(maximum*sizeof(double));methods.reserve(method_count);costs.resize(maximum);
         const auto event_count=std::min(maximum*method_count*32,maximum_capture_bytes/sizeof(double)/2);
         reserve_capture(event_count*sizeof(double));events.resize(event_count);
-        for(const auto& method:composition.methods)prepare_method(method,plan,maximum);
+        for(const auto& method:recorded)prepare_method(method,plan,maximum);
     }
     void reserve_capture(std::size_t bytes) {
         if(bytes>maximum_capture_bytes-capture_reserved)throw std::invalid_argument("Comparison capture exceeds bounded prepared storage");
@@ -848,8 +857,9 @@ struct ComparisonCapture::Impl {
 };
 
 ComparisonCapture::ComparisonCapture(const full_comparison::Composition& composition,const PreparedGraph& plan,
-    const rhythm_frontend::Profile& profile,std::size_t maximum,bool delayed_tempogram,std::size_t maximum_source_events)
-    :impl_(std::make_unique<Impl>(composition,plan,profile,maximum,delayed_tempogram,maximum_source_events)) {}
+    const rhythm_frontend::Profile& profile,std::size_t maximum,bool delayed_tempogram,std::size_t maximum_source_events,
+    std::optional<std::size_t> method_index)
+    :impl_(std::make_unique<Impl>(composition,plan,profile,maximum,delayed_tempogram,maximum_source_events,method_index)) {}
 ComparisonCapture::~ComparisonCapture()=default;
 void ComparisonCapture::set_frontier(double seconds) noexcept {impl_->frontier=seconds;}
 void ComparisonCapture::begin_frame(const FrameStamp& stamp,std::uint64_t ingress,std::uint64_t causal) noexcept {impl_->begin(stamp,ingress,causal);}

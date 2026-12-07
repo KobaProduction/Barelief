@@ -41,19 +41,21 @@ Status PcmStageOperation::validate_source_input(const NumericOperationInput& inp
         validate_frame_vector(input,node,plan_.input_rows,limits_,false);
 }
 namespace {
-bool skipped_source(const NumericOperationInput& input,PcmStageKind kind,NumericOperationEvent event) noexcept {
-    const bool source=input.port<(kind==PcmStageKind::Sequence?4:2);
+bool skipped_source(const NumericOperationInput& input,const PcmStagePlan& plan,NumericOperationEvent event) noexcept {
+    const bool source=input.port<plan.source_ports();
     return !source || (event==NumericOperationEvent::EndOfStream && input.status==Status::unavailable);
 }
 }
 Status PcmStageOperation::validate_source_inputs(std::span<const NumericOperationInput> inputs,bool& has_frame,NumericOperationEvent event) const noexcept {
     has_frame=false;const auto bound=bound_inputs(inputs,definition_view(descriptor_->node));if(bound!=Status::ok)return bound;
     for(const auto& input:inputs){
-        if(skipped_source(input,plan_.kind,event))continue;
+        if(skipped_source(input,plan_,event))continue;
         const auto status=validate_source_input(input);if(status!=Status::ok)return status;
         has_frame|=input.port==0;
     }
     if(!has_frame)return event==NumericOperationEvent::EndOfStream?Status::ok:Status::unavailable;
+    if(plan_.private_autocorrelation() && (!input_at(inputs,context_sequence_ports::silence) ||
+       !input_at(inputs,context_sequence_ports::reversed_weighted_history)))return Status::unavailable;
     return source_pair(inputs,plan_.preserve_source_extent);
 }
 Status PcmStageOperation::validate_call(std::span<const NumericOperationInput> inputs,std::span<NumericOperationOutput> outputs,

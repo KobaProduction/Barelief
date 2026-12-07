@@ -1,0 +1,8 @@
+add_library(rhythm_process_resources STATIC src/process_resources.cpp)
+set_target_properties(rhythm_process_resources PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+target_include_directories(rhythm_process_resources PUBLIC include)
+target_compile_features(rhythm_process_resources PUBLIC cxx_std_20)
+target_link_libraries(rhythm_process_resources PUBLIC Qt6::Core)
+if(WIN32)
+    target_link_libraries(rhythm_process_resources PRIVATE psapi)
+endif()

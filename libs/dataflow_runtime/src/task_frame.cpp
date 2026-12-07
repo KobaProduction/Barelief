@@ -160,4 +160,75 @@ Status TaskFrame::structured(std::span<const std::byte> bytes) noexcept {
     frame_.payload=StructuredView{contract,std::span<const std::byte>(storage).first(bytes.size())};
     return Status::ok;
 }
+namespace {
+std::size_t native_capture_width(DType dtype) noexcept {
+    if(dtype==DType::Float32)return 4;
+    return dtype==DType::Float64 || dtype==DType::UInt64?8:0;
+}
+std::array<std::size_t,2> maximum_capture_shape(const NumericContract& contract) noexcept {
+    if(contract.shape.rank==Rank::Scalar)return {1,1};
+    return {std::size_t(contract.shape.extents[0].maximum),
+        contract.shape.rank==Rank::Matrix?std::size_t(contract.shape.extents[1].maximum):1};
+}
+Status capture_coordinates(const NumericView& input,const NumericBuffer& storage,TaskFrameCapturePlan& plan) noexcept {
+    for(unsigned axis=0;axis<2;++axis){
+        if(input.coordinates.axes[axis].size()>storage.coordinates[axis].size())return Status::exhausted;
+        plan.coordinate_bytes[axis]=input.coordinates.axes[axis].size();
+    }
+    return Status::ok;
+}
+void copy_native_capture(const NumericView& source,const MutableNumericView& target,std::size_t width) noexcept {
+    for(std::size_t row=0;row<source.actual[0];++row)for(std::size_t column=0;column<source.actual[1];++column){
+        const auto input=source.planes[0].offset+row*source.planes[0].stride_bytes[0]+column*source.planes[0].stride_bytes[1];
+        const auto output=target.planes[0].offset+row*target.planes[0].stride_bytes[0]+column*target.planes[0].stride_bytes[1];
+        std::memmove(target.storage.data()+output,source.storage.data()+input,width);
+    }
+}
+}
+Status TaskFrame::preflight_dense_capture(const DataFrameView& source,const FrameLimits& limits,TaskFrameCapturePlan& plan) noexcept {
+    plan={};const auto* input=std::get_if<NumericView>(&source.payload);const auto* contract=std::get_if<NumericContract>(&contract_);
+    if(!input || !input->contract || !contract || ring_only_ || pinned_history_)return Status::incompatible_contract;
+    if(!same_contract(*input->contract,*contract) || input->ring.capacity || input->semantic_silence || input->planes.size()!=1 || storage_.planes.size()!=1)
+        return Status::incompatible_contract;
+    if(contract->representation.encoding!=StorageEncoding::Native || contract->representation.valid_bits)return Status::incompatible_contract;
+    const auto width=native_capture_width(contract->dtype);if(!width)return Status::incompatible_contract;
+    if(source.stamp.stream_id.size()>stream_.size())return Status::exhausted;
+    return preflight_dense_payload(source,*input,*contract,limits,plan,width);
+}
+namespace {
+Status validate_capture_frames(const DataFrameView& source,const NumericView& input,const NumericContract& contract,
+    const FrameLimits& limits,NumericView& capacity) noexcept {
+    auto actual=source;actual.stamp.available=true;
+    const auto readable=validate_view(actual,limits);if(readable!=Status::ok)return readable;
+    auto frame=source;capacity=input;capacity.actual=maximum_capture_shape(contract);frame.payload=capacity;frame.stamp.available=true;
+    return validate_view(frame,limits);
+}
+}
+Status TaskFrame::preflight_dense_payload(const DataFrameView& source,const NumericView& input,const NumericContract& contract,
+    const FrameLimits& limits,TaskFrameCapturePlan& plan,std::size_t width) noexcept {
+    NumericView capacity;
+    const auto valid=validate_capture_frames(source,input,contract,limits,capacity);if(valid!=Status::ok)return valid;
+    MutableNumericView target{&contract,storage_.storage(),storage_.planes,capacity.actual,{},{}};
+    return preflight_capture_target(source,input,target,limits,plan,width);
+}
+Status TaskFrame::preflight_capture_target(const DataFrameView& source,const NumericView& input,MutableNumericView target,
+    const FrameLimits& limits,TaskFrameCapturePlan& plan,std::size_t width) noexcept {
+    for(unsigned axis=0;axis<2;++axis)target.coordinates.axes[axis]=storage_.coordinates[axis];
+    const auto writable=validate_mutable(target,limits);if(writable!=Status::ok)return writable;
+    const auto coordinates_valid=capture_coordinates(input,storage_,plan);if(coordinates_valid!=Status::ok)return coordinates_valid;
+    target.actual=input.actual;plan.source=source;plan.target=target;plan.width=width;plan.ready=true;return Status::ok;
+}
+void TaskFrame::apply_dense_capture(const TaskFrameCapturePlan& plan) noexcept {
+    frame_.stamp=plan.source.stamp;pinned_history_=false;
+    std::copy(plan.source.stamp.stream_id.begin(),plan.source.stamp.stream_id.end(),stream_.begin());
+    frame_.stamp.stream_id={stream_.data(),plan.source.stamp.stream_id.size()};
+    auto target=plan.target;const auto& source=std::get<NumericView>(plan.source.payload);
+    if(frame_.stamp.available){
+        for(unsigned axis=0;axis<2;++axis){
+            std::copy_n(source.coordinates.axes[axis].begin(),plan.coordinate_bytes[axis],storage_.coordinates[axis].begin());
+            target.coordinates.axes[axis]=std::span<const std::byte>(storage_.coordinates[axis]).first(plan.coordinate_bytes[axis]);
+        }
+        copy_native_capture(source,target,plan.width);frame_.payload=target.view();
+    }else frame_.payload=without_numeric_payload(target.view());
+}
 } // namespace dataflow_runtime::detail

@@ -16,14 +16,14 @@ struct AdaptedBTrackPlan {
     std::size_t sample_rate=36000,hop=600,frame=4096,history=360,method=6,bytes=0,refresh=0;
     float alpha=.9f,tightness=5,initial_period=30;
     rhythm_reference_ports::PredictiveTempoConfig tempo{60,512.f/6.f,80,160,120};
-    bool energy=false;
+    bool energy=false,tempo_update_receipt=false;
 };
 inline float adjusted_btrack_onset(float value) noexcept {return std::abs(value)+.0001f;}
 
 bool adapted_btrack_kind(std::string_view) noexcept;
 bool adapted_btrack_settings(const dataflow_runtime::NumericOperationNodeView&,AdaptedBTrackPlan&) noexcept;
 bool adapted_btrack_plan(const dataflow_runtime::NumericOperationNodeView&,AdaptedBTrackPlan&) noexcept;
-std::size_t adapted_btrack_outputs(AdaptedBTrackKind) noexcept;
+std::size_t adapted_btrack_outputs(const AdaptedBTrackPlan&) noexcept;
 signal_contracts::NumericContract adapted_btrack_output(const AdaptedBTrackPlan&,domain::PortId,
     const signal_contracts::ClockContract&,std::span<const std::uint32_t>);
 dsp_kernels::ResamplingWindowConfig adapted_btrack_sinc(const AdaptedBTrackPlan&) noexcept;
@@ -54,7 +54,8 @@ private:
     bool calculate_onset(std::span<const dataflow_runtime::NumericOperationInput>) noexcept;
     bool push_history(const dataflow_runtime::NumericOperationInput&) noexcept;
     bool analyze_observations(std::span<const float>) noexcept;
-    bool update_period(std::span<const float>) noexcept;
+    bool update_period(const dataflow_runtime::NumericOperationInput&) noexcept;
+    void remember_tempo_update(const dataflow_runtime::NumericOperationOrigin&) noexcept;
     void observe_onset(float) noexcept;
     void prepare_session(std::span<const dataflow_runtime::NumericOperationInput>,bool) noexcept;
     bool obsolete_evidence(const dataflow_runtime::NumericOperationInput&,const dataflow_runtime::NumericOperationInput&) const noexcept;
@@ -63,6 +64,7 @@ private:
     signal_contracts::Status publish_disabled(std::span<dataflow_runtime::NumericOperationOutput>,const dataflow_runtime::NumericOperationOrigin&) const noexcept;
     signal_contracts::Status publish_comb(dataflow_runtime::NumericOperationOutput&,const dataflow_runtime::NumericOperationOrigin&) noexcept;
     signal_contracts::Status publish_decision(dataflow_runtime::NumericOperationOutput&,const dataflow_runtime::NumericOperationOrigin&) noexcept;
+    signal_contracts::Status publish_tempo_update(dataflow_runtime::NumericOperationOutput&) noexcept;
     bool calculate(std::span<const dataflow_runtime::NumericOperationInput>) noexcept;
     bool decision(std::span<const dataflow_runtime::NumericOperationInput>) noexcept;
     bool controls(std::span<const dataflow_runtime::NumericOperationInput>) noexcept;
@@ -87,13 +89,14 @@ private:
     std::optional<float> applied_tempo_;
     std::optional<bool> applied_fixed_;
     std::optional<dataflow_runtime::NumericOperationOrigin> session_begin_,discarded_observation_;
+    std::optional<dataflow_runtime::NumericOperationOrigin> last_tempo_receipt_;
     dsp_kernels::PreparedSpectralAutocorrelation autocorrelation_;
     rhythm_reference_ports::PreparedBTrackCombResponse response_kernel_;
     std::array<float,512> threshold_{},balanced_{};
     std::array<float,128> response_{},filtered_response_{};
     std::array<float,41> observations_{};
     float scalar_=0,adjusted_=0;
-    bool observed_=false;
+    bool observed_=false,tempo_updated_=false;
     std::size_t frames_=0,silent_frames_=0,snapshot_phase_=0;
 };
 }

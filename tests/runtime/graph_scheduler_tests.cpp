@@ -60,8 +60,23 @@ void actual_two_branch_dispatch() {
     require(ids.size()==2 && !ids.contains(std::this_thread::get_id()),"both heavy bindings compute on separate workers, owner excluded");
     independent_impulse_oracle(run.capture);
 }
+struct SourceAcceptanceWitness {
+    Capture& capture;
+    std::array<NumericSourceAcceptance,4> events{};
+    std::array<std::size_t,4> outputs_before{};
+    std::size_t count=0;
+    static void record(void* user,const NumericSourceAcceptance& receipt) noexcept {
+        auto& self=*static_cast<SourceAcceptanceWitness*>(user);
+        require(std::this_thread::get_id()==self.capture.owner && self.count<self.events.size() &&
+            receipt.stamp.stream_id.empty(),"bounded source receipt belongs to the owner, without a borrowed stream");
+        self.outputs_before[self.count]=self.capture.records.size();
+        self.events[self.count++]=receipt;
+    }
+};
 void credit_refusal_is_not_replayed() {
     Running run(1,1);
+    SourceAcceptanceWitness acceptance{run.capture};
+    run.executor.context()->set_numeric_source_acceptance_observer(SourceAcceptanceWitness::record,&acceptance);
     const auto first=run.submit(1,impulse);
     const auto second=run.submit(2,impulse);
     const auto refused=second.admission==NumericAdmission::NotAccepted?second:run.submit(3,impulse);
@@ -69,12 +84,29 @@ void credit_refusal_is_not_replayed() {
     const auto retry_sequence=std::uint64_t(accepted_count+1);
     require(first.admission==NumericAdmission::Accepted && first.ticket,"accepted packet has ticket");
     require(refused.admission==NumericAdmission::NotAccepted && !refused.ticket && refused.status==Status::would_block,"whole packet refused without ticket at exhausted credit");
+    const auto& original=acceptance.events.front();
+    require(acceptance.count==accepted_count && acceptance.outputs_before.front()==0 &&
+        original.ingress_ticket==first.ticket && original.source==PortIdentity{1,0} &&
+        original.delivery.epoch==1 && original.delivery.graph_revision==1 && original.stamp.producer_epoch==7 &&
+        original.stamp.source_sequence==1 && original.stamp.sample_begin==0 && original.stamp.sample_count==8,
+        "only owned accepted PCM is observed before output, with original ticket and extent");
     run.drain(true);
     require(run.capture.terminals.size()==accepted_count && run.capture.terminals[0].ticket==first.ticket,"refused packet has no terminal or replay");
-    require(run.submit(retry_sequence,impulse).admission==NumericAdmission::Accepted,"same unaccepted sequence may be explicitly retried");
+    const auto duplicate=run.submit(1,impulse);
+    require(duplicate.admission==NumericAdmission::Rejected && !duplicate.ticket && acceptance.count==accepted_count,
+        "rejected repeated source sequence emits no accepted receipt");
+    const auto retry=run.submit(retry_sequence,impulse);
+    require(retry.admission==NumericAdmission::Accepted && acceptance.count==accepted_count+1 &&
+        acceptance.events[accepted_count].ingress_ticket==retry.ticket,"explicit retry emits exactly one successful owner receipt");
     run.drain(true);
     require(run.capture.terminals.size()==accepted_count+1,"minimum credits make progress through complete DAG");
     independent_impulse_oracle(run.capture);
+    const auto gap=run.submit_at(1,0,retry_sequence+1,impulse,std::int64_t(8*(retry_sequence+1)));
+    require(gap.admission==NumericAdmission::Accepted && acceptance.count==accepted_count+2 &&
+        acceptance.events[accepted_count+1].ingress_ticket==gap.ticket &&
+        acceptance.events[accepted_count+1].stamp.discontinuity,"acceptance carries the effective inferred RAW discontinuity");
+    run.drain(true);
+    run.executor.context()->set_numeric_source_acceptance_observer(nullptr);
 }
 void apply_cancel_and_quiescent_queries() {
     Running run(1,16,8,3,history_graph());
@@ -711,6 +743,61 @@ NumericProcessingGraph terminal_credit_graph() {
     definition.edges={{1,2,0,0},{2,3,0,0}};
     return definition;
 }
+FrameStamp retry_marker(std::uint64_t sequence,std::size_t count) {
+    FrameStamp result;result.sequence=result.source_sequence=sequence;result.producer_epoch=7;result.generation=1;
+    result.has_sample_interval=true;result.sample_count=count;
+    result.timestamp_ticks=result.sample_begin=std::int64_t((sequence-1)*count);
+    return result;
+}
+void retry_facade_rejects_unbound_context_without_mutation() {
+    Running run,other;
+    dataflow_runtime::RuntimeContext unbound;
+    const auto* plan=run.executor.plan();const auto* context=run.executor.context();
+    const auto stamp=retry_marker(1,impulse.size());
+    dataflow_runtime::SourceResultWitness witness;witness.occupied=777;
+    const auto sentinel=witness;
+    const auto revision=context->mutation_revision();const auto before=run.executor.scheduler_diagnostics();
+    require(plan->source_retry_state(1,0,stamp,unbound,&witness)==dataflow_runtime::SourceRetryState::Inactive &&
+        plan->source_retry_state(1,0,stamp,*other.executor.context(),&witness)==dataflow_runtime::SourceRetryState::Inactive,
+        "unbound and foreign prepared contexts cannot observe this plan");
+    require(plan->source_retry_state(999999,0,stamp,*context,&witness)==dataflow_runtime::SourceRetryState::InvalidSource &&
+        plan->source_retry_state(1,1,stamp,*context,&witness)==dataflow_runtime::SourceRetryState::InvalidSource,
+        "facade validates the actual numeric source and output port");
+    require(plan->source_retry_state(1,0,stamp,*context,&witness)==dataflow_runtime::SourceRetryState::Ready && witness==sentinel,
+        "unsupported witness output remains untouched, including a Ready observation");
+    const auto after=run.executor.scheduler_diagnostics();
+    require(context->mutation_revision()==revision && before.accepted==after.accepted && before.not_accepted==after.not_accepted &&
+        before.terminal==after.terminal && before.dispatcher_passes==after.dispatcher_passes &&
+        before.dispatcher_candidates==after.dispatcher_candidates,"query never admits, services, commits or advances owner counters");
+}
+void retry_facade_describes_held_source_results() {
+    auto settings=stateless_profile();settings.result_slots_per_node=2;settings.source_terminal_slots=8;
+    Running run(2,16,8,3,terminal_credit_graph(),2,settings);
+    const std::array<float,4> input{1,2,3,4};
+    require(run.submit(1,input).admission==NumericAdmission::Accepted && run.submit(2,input).admission==NumericAdmission::Accepted,
+        "two source result records are admitted before worker execution");
+    require(run.submit(3,input).admission==NumericAdmission::NotAccepted,"physical source records fill before the separate terminal budget");
+    const auto marker=retry_marker(3,input.size());
+    graph_core::frames::Stamp core_marker;core_marker.sequence=core_marker.source_sequence=3;
+    core_marker.producer_epoch=7;core_marker.generation=1;core_marker.has_sample_interval=true;
+    core_marker.timestamp_ticks=core_marker.sample_begin=8;core_marker.sample_count=4;
+    const auto revision=run.executor.context()->mutation_revision();const auto before=run.executor.scheduler_diagnostics();
+    dataflow_runtime::SourceResultWitness facade,executor;
+    require(run.executor.plan()->source_retry_state(1,0,marker,*run.executor.context(),&facade)==dataflow_runtime::SourceRetryState::TaskCredit &&
+        run.executor.source_retry_state(1,0,core_marker,&executor)==dataflow_runtime::SourceRetryState::TaskCredit && facade==executor,
+        "prepared facade and running executor share the same TaskCredit observation and owning witness");
+    require(facade.occupied==2 && facade.records[0].sequence==1 && facade.records[1].sequence==2 &&
+        !facade.links_truncated,"witness retains exact held source occupancies without consuming them");
+    const auto after=run.executor.scheduler_diagnostics();
+    require(run.executor.context()->mutation_revision()==revision && before.accepted==after.accepted && before.not_accepted==after.not_accepted &&
+        before.terminal==after.terminal && before.dispatcher_passes==after.dispatcher_passes,"TaskCredit witness query has no owner execution side effects");
+    run.workers.start(2);run.drain();
+    const auto retained=facade;
+    require(run.executor.plan()->source_retry_state(1,0,marker,*run.executor.context(),&facade)==dataflow_runtime::SourceRetryState::Ready &&
+        facade==retained,"drained readiness returns without rewriting an unsupported witness");
+    require(run.submit(3,input).admission==NumericAdmission::Accepted,"observing pressure never consumes the retried sequence");
+    run.drain();reclaimed(run.executor.scheduler_diagnostics());
+}
 void source_receipts_have_their_own_budget(std::size_t credits) {
     auto settings=stateless_profile();
     settings.source_terminal_slots=credits;
@@ -737,6 +824,11 @@ void source_receipts_have_their_own_budget(std::size_t credits) {
     retry.timestamp_ticks=retry.sample_begin=std::int64_t(credits*input.size());
     require(run.executor.source_retry_state(1,0,retry)==dataflow_runtime::SourceRetryState::TerminalCredit &&
         !run.executor.source_retry_ready(1,0,retry),"retry observation identifies the exhausted receipt budget");
+    dataflow_runtime::SourceResultWitness untouched;untouched.occupied=777;
+    const auto sentinel=untouched;
+    require(run.executor.plan()->source_retry_state(1,0,retry_marker(credits+1,input.size()),*run.executor.context(),&untouched)==
+        dataflow_runtime::SourceRetryState::TerminalCredit && untouched==sentinel,
+        "facade preserves terminal priority and does not fabricate a TaskCredit witness");
     resume(run.workers);run.drain();
     require(run.executor.source_retry_state(1,0,retry)==dataflow_runtime::SourceRetryState::Ready &&
         run.executor.source_retry_ready(1,0,retry),"retry readiness returns with terminal credit");
@@ -1304,6 +1396,19 @@ void forwarded_history_pins_original_writer_only_until_capture() {
         unsigned(run.capture.alias_identity_seen),run.capture.terminals.size(),diagnostics.peak_pinned_history,diagnostics.pinned_history_capacity);
 }
 }
+namespace {
+void scheduler_credit_scenarios() {
+    credit_refusal_is_not_replayed();completion_credit_pressure_progresses_without_a_new_packet();
+    independent_fft_recipient_progresses_while_first_waits();
+    final_workspace_reservation_policy();staged_workspace_waiters_replay_once();
+    retry_facade_rejects_unbound_context_without_mutation();retry_facade_describes_held_source_results();
+    source_receipts_have_their_own_budget(2);source_receipts_have_their_own_budget(3);
+    ready_result_records_saturate_then_reclaim();
+    owned_switch_output_does_not_pin_upstream_fft_results();
+    held_publication_pressure_is_bounded_and_recovers();resource_admission_failure_preserves_live_graph();
+    forwarded_history_pins_original_writer_only_until_capture();
+}
+}
 int main(int argc,char** argv) {
     const std::string_view selected=argc==3 && std::string_view(argv[1])=="--case"?argv[2]:"all";
     if(selected=="all" || selected=="g1"){
@@ -1326,14 +1431,7 @@ int main(int argc,char** argv) {
         equal_clock_names_do_not_merge_distinct_network_ports();
     }
     if(selected=="all" || selected=="g5"){
-        credit_refusal_is_not_replayed();completion_credit_pressure_progresses_without_a_new_packet();
-        independent_fft_recipient_progresses_while_first_waits();
-        final_workspace_reservation_policy();staged_workspace_waiters_replay_once();
-        source_receipts_have_their_own_budget(2);source_receipts_have_their_own_budget(3);
-        ready_result_records_saturate_then_reclaim();
-        owned_switch_output_does_not_pin_upstream_fft_results();
-        held_publication_pressure_is_bounded_and_recovers();resource_admission_failure_preserves_live_graph();
-        forwarded_history_pins_original_writer_only_until_capture();
+        scheduler_credit_scenarios();
     }
     if(selected=="all" || selected=="g6"){
         apply_cancel_and_quiescent_queries();running_writer_read_barrier();compatible_apply_requires_current_state_refresh();

@@ -17,7 +17,7 @@ using namespace signal_contracts;
 using namespace dataflow_runtime;
 
 constexpr FrameLimits frames{1, 65536, 1048576, 65536, 1024, 65536};
-constexpr ProcessingAdmissionLimits limits{128, 256, 16, 32, 1048576, 4194304, frames};
+constexpr ProcessingAdmissionLimits limits{128, 256, 20, 32, 1048576, 4194304, frames};
 
 bool has_measured_profile(const domain::ConfiguredProcessingNode &node) {
     const auto &parameters = std::get<TransformProcessingParameters>(node.parameters).values;

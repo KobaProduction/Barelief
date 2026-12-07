@@ -48,12 +48,14 @@ SCENARIOS = {
 }
 
 
-def synthesize(path, seconds, tempi):
+def synthesize(path, seconds, tempi, *, initial_phase_s=.25):
+    if not math.isfinite(initial_phase_s) or initial_phase_s < 0:
+        raise ValueError("Initial beat phase must be finite and nonnegative")
     pcm = array("h", [0]) * (seconds * RATE)
     labels = []
     for index, (begin, bpm) in enumerate(tempi):
         end = tempi[index + 1][0] if index + 1 < len(tempi) else seconds
-        beat = begin + .25
+        beat = begin + initial_phase_s
         while beat < end:
             sample = round(beat * RATE)
             labels.append(sample / RATE)

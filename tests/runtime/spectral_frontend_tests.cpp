@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cfenv>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -76,16 +77,13 @@ void numerical_contracts() {
     check(!transform(db,invalid,3,3,out) && old==out,"entire input validated before writer gets a row");
     c.amin=0;check(!db.prepare(3,3,c) && transform(db,input,3,3,out),"invalid dB preparation preserves old plan");
 }
-void sparse_mel_matches_dense() {
-    MelFixture config;config.n_fft=4096;config.bands=128;
+void compare_mel_projection(MelFilterBank& mel,MelFilterBank& dense,unsigned frames) {
     constexpr std::size_t bins=2049;
-    MelFilterBank mel,dense;
-    check(mel.prepare(bins,kernel_config(config)) &&
-          dense.prepare_matrix(bins,config.bands,mel.weights()),"Mel dense evaluation oracle");
+    const auto before=allocations;
     std::array<float,bins> spectrum{};
     std::array<float,128> actual{},expected{};
     std::uint32_t bits=0x42c63985u;
-    for(unsigned frame=0;frame<32;++frame){
+    for(unsigned frame=0;frame<frames;++frame){
         for(auto& sample:spectrum){
             bits=1664525u*bits+1013904223u;
             sample=std::ldexp(float(std::int32_t(bits&65535u)-32768),int(bits>>25)-110);
@@ -99,6 +97,29 @@ void sparse_mel_matches_dense() {
     check(mel.process(spectrum,actual) && dense.process(spectrum,expected),"signed-zero Mel spectrum");
     check(std::bit_cast<std::array<std::uint32_t,128>>(actual)==
           std::bit_cast<std::array<std::uint32_t,128>>(expected),"sparse Mel changes the zero sign");
+    const auto preserved=std::bit_cast<std::array<std::uint32_t,128>>(actual);
+    spectrum[bins/2]=std::numeric_limits<float>::quiet_NaN();
+    check(!mel.process(spectrum,actual) && !dense.process(spectrum,expected),"nonfinite Mel input rejected in each rounding mode");
+    check(std::bit_cast<std::array<std::uint32_t,128>>(actual)==preserved &&
+          std::bit_cast<std::array<std::uint32_t,128>>(expected)==preserved,"Mel rejection preserves every output bit");
+    check(allocations==before,"Mel projection never allocates in any rounding mode");
+}
+void sparse_mel_matches_dense() {
+    std::fenv_t saved{};const auto original_rounding=std::fegetround();
+    check(std::fegetenv(&saved)==0 && std::fesetround(FE_TONEAREST)==0,"save caller environment and build fixed nearest weights");
+    MelFixture config;config.n_fft=4096;config.bands=128;
+    constexpr std::size_t bins=2049;
+    std::array<dsp_kernels::FilterBandSupport,128> full_support{};full_support.fill({0,bins});
+    MelFilterBank mel,dense;
+    check(mel.prepare(bins,kernel_config(config)) &&
+          dense.prepare_matrix(bins,config.bands,mel.weights(),mel.centers_hz(),{},full_support),"Mel dense full-support evaluation oracle");
+    for(const auto mode:{FE_TONEAREST,FE_DOWNWARD,FE_UPWARD,FE_TOWARDZERO}){
+        check(std::fesetround(mode)==0,"select Mel projection rounding mode");
+        compare_mel_projection(mel,dense,mode==FE_TONEAREST?32u:4u);
+    }
+    check(std::feclearexcept(FE_ALL_EXCEPT)==0 && std::fesetenv(&saved)==0 &&
+          std::fesetround(original_rounding)==0 &&
+          std::fegetround()==original_rounding,"restore caller floating environment after Mel projection");
 }
 void set(ConfiguredProcessingNode& node,std::string_view key,ProcessingParameterValue value) {
     auto& fields=std::get<TransformProcessingParameters>(node.parameters).values;
@@ -216,9 +237,14 @@ void scalar_db() {
     check_status(PreparedGraph::prepare_numeric(g,p,plan,state),"prepare general scalar transform without music opt-in");
     const auto contract=std::get<NumericContract>(g.nodes[0].outputs[0].contract.view());
     const std::array<float,1> value{100};const std::array<PlaneLayout,1> planes{{{0,{0,0}}}};
-    const DataFrameView frame{FrameStamp{},NumericView{&contract,std::as_bytes(std::span(value)),planes,{1,1}}};ScalarCapture capture;const auto before=allocations;
+    const DataFrameView frame{FrameStamp{},NumericView{&contract,std::as_bytes(std::span(value)),planes,{1,1}}};ScalarCapture capture;
+    const auto rounding_before=std::fegetround();const auto before=allocations;
     check_status(plan->process_numeric_ports(1,frame,*state,{}, {ScalarCapture::receive,nullptr,nullptr,&capture}),"execute scalar dB transform");
-    check(allocations==before && capture.available && capture.value==20,"scalar dB is correct and allocates nothing");
+    const auto after=allocations;const auto available=capture.available;const auto actual=capture.value;const auto rounding_after=std::fegetround();
+    if(after!=before || !available || actual!=20)
+        std::fprintf(stderr,"scalar_db allocations_before=%zu allocations_after=%zu available=%u value=%.9g bits=%08x rounding_before=%d rounding_after=%d\n",
+                     before,after,unsigned(available),double(actual),unsigned(std::bit_cast<std::uint32_t>(actual)),rounding_before,rounding_after);
+    check(after==before && available && actual==20,"scalar dB is correct and allocates nothing");
 }
 template<class T> void write(std::ofstream& file,std::span<const T> values) {
     file.write(reinterpret_cast<const char*>(values.data()),std::streamsize(values.size_bytes()));check(bool(file),"write native fixture result");

@@ -146,8 +146,12 @@ Status GraphExecutor::register_prepared(const graph_core::PreparedExecution& res
     if(plan_.get()!=base.plan.get())return Status::would_block;
     if(prepared_generation_==UINT64_MAX)return Status::exhausted;
     const auto candidate_context=std::static_pointer_cast<RuntimeContext>(result.context);
-    const auto retained=retain_prepared_context(candidate_context,candidate->memory_requirements());if(retained!=Status::ok)return retained;
+    const auto bound=bind_prepared_streaming(candidate_context,candidate->memory_requirements());if(bound!=Status::ok)return bound;
     record_prepared(candidate,base,result.context.get());return Status::ok;
+}
+Status GraphExecutor::bind_prepared_streaming(const std::shared_ptr<RuntimeContext>& context,graph_core::MemoryRequirements memory) noexcept {
+    const auto retained=retain_prepared_context(context,memory);if(retained!=Status::ok)return retained;
+    return context->impl_->tasks?context->impl_->tasks->bind_streaming_context(prepared_generation_+1):Status::ok;
 }
 void GraphExecutor::record_prepared(const std::shared_ptr<const PreparedGraph>& candidate,const PreparationBase& base,
     const graph_core::RuntimeContext* context) noexcept {
@@ -255,6 +259,8 @@ void GraphExecutor::install_execution(graph_core::PreparedExecution&& execution)
     running_ = true;
 }
 bool GraphExecutor::refresh_before_apply(const graph_core::PreparedExecution& execution) noexcept {
+    const auto candidate=std::static_pointer_cast<const RuntimeContext>(execution.context);
+    if(candidate && candidate->impl_->tasks && !candidate->impl_->tasks->streaming_refresh_ready())return false;
     if(!context_ || context_->mutation_revision()==prepared_state_revision_)return true;
     if(numeric_profile_.ready_task_executor)return false;
     auto lease=pin_prepared_refresh(execution);

@@ -512,8 +512,14 @@ const char* tempo_port_title(QtNodes::PortType type,application::editor_graph::P
         return type==QtNodes::PortType::In?inputs.at(id):outputs.at(id);
 }
 const char* rhythm_port_title(QtNodes::PortType type,application::editor_graph::PortId id) {
-    static constexpr std::array captions{"Candidate tempo, BPM","Accepted tempo, BPM","Decision score (not probability)","Tempo status: 0 unknown, 1 ambiguous, 2 determined","Beat phase, 0...1","Next beat, source seconds","Tempo change, BPM/s","Spectral activity","Periodicity support","ACF cost units (not time)","Accent strength","Grid status: 0 unknown, 1 ambiguous, 2 determined"};
-    return type==QtNodes::PortType::In?"R4 spectrogram: 512 x 64/96 UInt8":captions.at(id);
+    static constexpr std::array captions{"Candidate tempo, BPM","Accepted tempo, BPM","Decision score (not probability)","Tempo status: 0 unknown, 1 ambiguous, 2 determined","Beat phase, 0...1","Next beat, source seconds","Tempo change, BPM/s","Spectral activity","Periodicity support","ACF cost units (not time)","Accent strength","Grid status: 0 unknown, 1 ambiguous, 2 determined",
+        "Rhythm estimates","Tempo alternatives","Accent events","Event sequence numbers","Rhythm state","Tempo changes","Rhythm diagnostics","Octave decision"};
+    if(type==QtNodes::PortType::In){
+        if(id==application::editor_graph::rhythm_pcm_energy_input)return "PCM RMS for phase (optional)";
+        if(id==0)return "Rhythm features";
+        return "Sample rate";
+    }
+    return captions.at(id);
 }
 }
 QString AudioNodeModel::music_port_caption(QtNodes::PortType type,QtNodes::PortIndex port) const {

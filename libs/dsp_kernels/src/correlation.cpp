@@ -1,4 +1,5 @@
 #include <dsp_kernels/correlation.h>
+#include "correlation_internal.h"
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -49,14 +50,44 @@ bool valid(OverlapEnergyPolicy policy) noexcept {
 float overlap_coefficient(std::span<const float> input,std::size_t lag,OverlapEnergyPolicy policy) noexcept {
     return overlap_energy(products(input.subspan(lag),input.first(input.size()-lag)),policy);
 }
+bool valid_overlap(std::span<const float> input,std::size_t first,std::span<float> output,OverlapEnergyPolicy policy) noexcept {
+    return first<input.size() && output.size()<=input.size()-first && valid(policy) && !overlapping(input,output) && finite(input);
+}
+Products products_with_prefix(std::span<const float> left,std::span<const float> right,float energy) noexcept {
+    Products result;result.right=energy;
+    for(std::size_t i=0;i<left.size();++i){
+        const float a=left[i],b=right[i];
+        result.dot+=a*b;result.left+=a*a;
+    }
+    return result;
+}
+bool store_overlap(float& slot,Products products,OverlapEnergyPolicy policy) noexcept {
+    const auto value=overlap_energy(products,policy);
+    if(!std::isfinite(value))return false;
+    slot=value;return true;
+}
 }
 bool overlap_energy_autocorrelation(std::span<const float> input,std::size_t first,std::span<float> output,OverlapEnergyPolicy policy) noexcept {
-    if(input.empty() || first>=input.size() || output.size()>input.size()-first)return false;
-    if(!valid(policy) || overlapping(input,output) || !finite(input))return false;
+    if(!valid_overlap(input,first,output,policy))return false;
     for(std::size_t i=0;i<output.size();++i){
         const float value=overlap_coefficient(input,first+i,policy);
         if(!std::isfinite(value))return false;
         output[i]=value;
+    }
+    return true;
+}
+bool detail::overlap_energy_autocorrelation_prefix(std::span<const float> input,std::size_t first,
+    std::span<float> output,OverlapEnergyPolicy policy) noexcept {
+    if(!exact_overlap_energy_prefix || output.size()<2)return overlap_energy_autocorrelation(input,first,output,policy);
+    if(!valid_overlap(input,first,output,policy))return false;
+    auto index=output.size()-1;
+    auto count=input.size()-(first+index);
+    const auto initial=products(input.last(count),input.first(count));
+    if(!store_overlap(output[index],initial,policy))return false;
+    auto energy=initial.right;
+    while(index>0){
+        const auto next=input[count++];energy+=next*next;
+        if(!store_overlap(output[--index],products_with_prefix(input.last(count),input.first(count),energy),policy))return false;
     }
     return true;
 }

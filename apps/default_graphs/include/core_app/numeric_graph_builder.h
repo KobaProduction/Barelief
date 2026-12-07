@@ -50,6 +50,8 @@ domain::NumericArray compact_band_boundaries();
 void describe_compact_spectrogram(NumericExampleGraph&);
 void add_startup_input(Builder&);
 void add_calibrated_features(Builder&);
+void add_rhythm_output_views(Builder&,NodeId analyzer,NodeId metrics,NodeId tempo_history,NodeId tempo_view);
+void describe_rhythm_metrics(NumericExampleGraph&,NodeId metrics);
 void describe_rhythm_example(NumericExampleGraph&);
 std::vector<NumericExampleGraph> rhythm_examples();
 }

@@ -5,6 +5,41 @@
 #include <stdexcept>
 #include <iostream>
 static void require(bool value, const char *message) { if (!value) throw std::runtime_error(message); }
+static void observed_wasapi_gap_survives_contiguous_delivery() {
+    using pipeline::AudioFrameOrigin;
+    pipeline::LoopbackPacketClock clock;
+    pipeline::CaptureBuffer buffer;
+    buffer.reset(48000,1);
+    const std::array<float,8> pcm{};
+    pipeline::AudioFrame frame;
+    clock.begin_read();clock.observe(15,8,false,true);
+    require(clock.has_contiguous_pcm() && !clock.take_discontinuity(),"First known device packet has valid relative continuity");
+    require(buffer.push(pcm.data(),8,10,0) && buffer.pop(frame),"Enqueue captured silence");
+    require(frame.origin==AudioFrameOrigin::CapturedSamples,"Device silence is captured PCM");
+    clock.begin_read();clock.observe(23,8,true,true);clock.observe(31,8,false,true);
+    require(!clock.has_contiguous_pcm() && clock.take_discontinuity() && !clock.take_discontinuity(),
+            "One flagged packet taints the whole backend read, even when positions are contiguous");
+    buffer.mark_gap();
+    require(buffer.push(pcm.data(),8,20,8,AudioFrameOrigin::UnverifiedCapture) && buffer.pop(frame),"Enqueue the affected packet");
+    require(frame.discontinuity && frame.sample_position==8 && frame.origin==AudioFrameOrigin::UnverifiedCapture,
+            "The ring preserves provider discontinuity and provenance on a contiguous local timeline");
+    clock.begin_read();clock.observe(39,8,false,true);
+    require(clock.has_contiguous_pcm() && !clock.take_discontinuity(),"A healthy read reestablishes contiguous capture");
+}
+static void unknown_wasapi_position_withdraws_capture_authority() {
+    pipeline::LoopbackPacketClock clock;
+    clock.begin_read();clock.observe(20,8,false,true);
+    clock.begin_read();clock.observe(31,8,false,true);
+    require(!clock.has_contiguous_pcm() && clock.take_discontinuity(),"Position skip reveals a gap even without a flag");
+    clock.begin_read();clock.observe(39,8,false,false);
+    require(!clock.has_contiguous_pcm(),"A timestamp-error packet has no trusted position");
+    clock.begin_read();
+    require(!clock.has_contiguous_pcm(),"Cached pieces without a new position stay unverified");
+    clock.observe(47,8,false,true);
+    require(!clock.has_contiguous_pcm(),"Read mixing unknown and recovered positions stays unverified");
+    clock.begin_read();clock.observe(55,8,false,true);
+    require(clock.has_contiguous_pcm(),"A new continuously positioned read restores eligibility");
+}
 static void wake_cases() {
 
             pipeline::CaptureWake wake;
@@ -74,6 +109,8 @@ static void capacity_case(unsigned rate,unsigned channels) {
 }
 int main() {
     try {
+        observed_wasapi_gap_survives_contiguous_delivery();
+        unknown_wasapi_position_withdraws_capture_authority();
         wake_cases();
         for(auto rate:{44100u,48000u})for(auto channels:{1u,2u,6u,8u})capacity_case(rate,channels);
         std::cout << "Capture buffer checks passed\n";

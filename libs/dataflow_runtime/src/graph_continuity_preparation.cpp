@@ -1,6 +1,7 @@
 #include "numeric_preparation.h"
 #include "preparation_support.h"
 #include "mixer_execution.h"
+#include <domain/music/contracts.h>
 #include <algorithm>
 namespace dataflow_runtime {
 namespace {
@@ -131,6 +132,7 @@ class ContentPreparation {
     const NumericProcessingGraph& graph;
     const NumericProcessingGraph* prior_graph;
     const ProcessingAdmissionLimits& limits;
+    const std::optional<StreamingPcmEnergyBinding>& energy;
     PlanNode* node=nullptr;
     const PlanNode* prior=nullptr;
     ResolvedProcessingNode current,old;
@@ -168,11 +170,19 @@ class ContentPreparation {
         }
         for(const auto& input:bindings)result.push_back(contribution(input.port,input.parent,input.parent_port,output));
     }
+    void append_rhythm_energy(std::vector<ContentContribution>& result) const {
+        if(!energy || energy->analyzer_node!=current.id)return;
+        const auto rms=index(nodes,energy->rms_node);
+        if(rms==absent)return;
+        result.push_back({rhythm_pcm_energy_input,output_token(&nodes[rms],energy->rms_port)});
+    }
     std::vector<ContentContribution> inputs(PortId output) const {
         std::vector<ContentContribution> result;
         if(current.inputs.empty())return result;
         if(!node->endpoint_plan || node->endpoint_plan->inputs.empty()){
-            result.reserve(1);result.push_back(contribution(current.inputs.front().id,node->parent,node->parent_port,output));return result;
+            result.push_back(contribution(current.inputs.front().id,node->parent,node->parent_port,output));
+            append_rhythm_energy(result);
+            return result;
         }
         append_bound_inputs(output,result);
         return result;
@@ -199,8 +209,9 @@ class ContentPreparation {
     }
 public:
     ContentPreparation(std::vector<PlanNode>& current_nodes,std::span<const PlanNode> previous_nodes,
-        const NumericProcessingGraph& configured,const NumericProcessingGraph* previous_configured,const ProcessingAdmissionLimits& admission,std::size_t output_count)
-        :nodes(current_nodes),before(previous_nodes),graph(configured),prior_graph(previous_configured),limits(admission){allocated.reserve(output_count);}
+        const NumericProcessingGraph& configured,const NumericProcessingGraph* previous_configured,const NumericRuntimeProfile& profile,std::size_t output_count)
+        :nodes(current_nodes),before(previous_nodes),graph(configured),prior_graph(previous_configured),limits(profile.admission),
+         energy(profile.streaming_sample_pcm_energy?profile.streaming_sample_pcm_energy:profile.streaming_pcm_energy){allocated.reserve(output_count);}
     Status prepare() {
         for(auto& value:nodes){const auto status=prepare_node(value);if(status!=Status::ok)return status;}
         return Status::ok;
@@ -213,7 +224,7 @@ public:
 Status NumericPreparation::reconcile_history(){
     const auto before=previous?std::span<const PlanNode>(previous->impl_->nodes):std::span<const PlanNode>{};
     ContentPreparation contents(plan->impl_->nodes,before,*plan->impl_->numeric_graph,
-        previous?previous->impl_->numeric_graph.get():nullptr,profile.admission,content_outputs);
+        previous?previous->impl_->numeric_graph.get():nullptr,profile,content_outputs);
     {const auto status=contents.prepare();if(status!=Status::ok)return status;}
     std::size_t retired=0;
     const auto status=contents.measure(content_capacity,plan->impl_->content_owned_bytes,retired,plan->impl_->content_token_count);

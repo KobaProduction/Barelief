@@ -1,6 +1,9 @@
 #include "../support/numeric_transport_fixture.h"
 #include <control/numeric_desktop_host.h>
 #include <algorithm>
+#include <array>
+#include <cstdio>
+#include <cstdlib>
 #include <iterator>
 #include <set>
 #include "cold_preparation_fixture.h"
@@ -88,18 +91,88 @@ static void compute_worker_start_failure_recovers() {
     require(desktop_frame_fixture::feed(engine,0,pending)==Status::ok && wait([&]{return probe.equals(33);}),
         "future configuration reopens admission and the same pending caller packet commits");
 }
+struct BudgetFrameDiagnostic {
+    unsigned status=0;
+    bool has_frame=false,available=false,value_known=false;
+    std::uint64_t value=0,source_sequence=0,revision=0;
+};
+static BudgetFrameDiagnostic budget_frame_diagnostic(const DeliveredNumericFrame& frame) {
+    BudgetFrameDiagnostic result;result.status=unsigned(frame.status);result.has_frame=bool(frame.frame);
+    if(!result.has_frame)return result;
+    const auto& stamp=frame.frame.stamp();result.available=stamp.available;
+    result.source_sequence=stamp.source_sequence;result.revision=stamp.graph_revision;
+    if(frame.status!=Status::ok || !result.available)return result;
+    const auto borrowed=pipeline::frame_view(frame.frame);
+    const auto* numeric=std::get_if<NumericView>(&borrowed.payload);
+    if(!numeric || !numeric->contract || numeric->contract->dtype!=DType::UInt64 || validate_view(borrowed,sdk_frame_limits())!=Status::ok)return result;
+    result.value_known=load_element(*numeric,{0,0,0},result.value)==Status::ok;
+    return result;
+}
+struct BudgetCallbackDiagnostic {
+    BudgetFrameDiagnostic frame;
+    quint64 request_before=0,request_after=0;
+};
+struct BudgetTraceDiagnostic {
+    bool enabled=std::getenv("BARELIEF_SYNC57_DIAGNOSTIC")!=nullptr;
+    std::array<BudgetCallbackDiagnostic,4> events{};
+    std::size_t total=0;
+    std::size_t begin(const DeliveredNumericFrame& frame,quint64 request) {
+        if(!enabled)return events.size();
+        const auto index=total++;
+        if(index<events.size()){events[index].frame=budget_frame_diagnostic(frame);events[index].request_before=request;}
+        return index;
+    }
+    void end(std::size_t index,quint64 request) {
+        if(enabled && index<events.size())events[index].request_after=request;
+    }
+};
+struct BudgetProbeDiagnostic {BudgetFrameDiagnostic frame;std::size_t count=0;};
+static BudgetProbeDiagnostic budget_probe_diagnostic(const FrameProbe& probe) {
+    const auto frame=probe.latest();return {budget_frame_diagnostic(frame),probe.count()};
+}
+static void print_budget_frame(const char* label,const BudgetFrameDiagnostic& frame,std::size_t count) {
+    std::fprintf(stderr,"SYNC57 worker %s count=%zu status=%u has_frame=%u available=%u value_known=%u value=%llu source_sequence=%llu revision=%llu\n",
+        label,count,frame.status,unsigned(frame.has_frame),unsigned(frame.available),unsigned(frame.value_known),
+        static_cast<unsigned long long>(frame.value),static_cast<unsigned long long>(frame.source_sequence),static_cast<unsigned long long>(frame.revision));
+}
+static void print_budget_diagnostic(const BudgetTraceDiagnostic& trace,const std::array<BudgetProbeDiagnostic,3>& probes,const EngineReply& reply,bool oracle) {
+    if(!trace.enabled)return;
+    const auto analyzer=reply.snapshot.statuses.value(QStringLiteral("analyzer"));
+    std::fprintf(stderr,"SYNC57 worker reply accepted=%u error=%s state=%u budget=%u revision=%llu original_oracle=%u callbacks=%zu overflow=%u\n",
+        unsigned(reply.accepted),qPrintable(reply.error),unsigned(analyzer.state),reply.snapshot.compute_workers,
+        static_cast<unsigned long long>(reply.snapshot.graph_revision),unsigned(oracle),trace.total,unsigned(trace.total>trace.events.size()));
+    constexpr std::array labels{"before_feed","after_feed","after_reply"};
+    for(std::size_t i=0;i<probes.size();++i)print_budget_frame(labels[i],probes[i].frame,probes[i].count);
+    for(std::size_t i=0;i<std::min(trace.total,trace.events.size());++i){
+        print_budget_frame("callback",trace.events[i].frame,i);
+        std::fprintf(stderr,"SYNC57 worker callback_order=%zu request_before=%llu request_after=%llu\n",i,
+            static_cast<unsigned long long>(trace.events[i].request_before),static_cast<unsigned long long>(trace.events[i].request_after));
+    }
+    std::fflush(stderr);
+}
 static void reentrant_command_and_delivery() {
     NumericDesktopHost host;Replies replies(host);const auto graph=transport_fixture::graph("reentrant-budget");
     replies.accepted(apply(graph));
     FrameProbe probe(*host.local_engine(),sink(graph));
     require(host.subscribe_numeric_frames({sink(graph)}),"reentrant preview subscription");
+    BudgetTraceDiagnostic trace;std::array<BudgetProbeDiagnostic,3> probes{};
     quint64 reentrant=0;
     host.set_numeric_frame_handler([&](auto frame){
-        if(!reentrant && frame.frame && frame.status==Status::ok)reentrant=host.submit(workers(2));
+        const auto index=trace.begin(frame,reentrant);
+        if(!reentrant && frame.frame && frame.status==Status::ok && frame.frame.stamp().available)reentrant=host.submit(workers(2));
+        trace.end(index,reentrant);
     });
+    if(trace.enabled)probes[0]=budget_probe_diagnostic(probe);
     feed(host,1,1,42);
-    require(wait([&]{return reentrant && replies.values.contains(reentrant);}),"delivery callback command completed without recursion or deadlock");
-    require(replies.values.at(reentrant).accepted && probe.equals(42),"reentrant budget preserved committed output");
+    if(trace.enabled)probes[1]=budget_probe_diagnostic(probe);
+    require(wait([&]{
+        if(!reentrant || !replies.values.contains(reentrant))return false;
+        return !replies.values.at(reentrant).accepted || probe.available();
+    }),"delivery callback command and owning tap completed without recursion or deadlock");
+    const bool original_oracle=replies.values.at(reentrant).accepted && probe.equals(42);
+    if(trace.enabled)probes[2]=budget_probe_diagnostic(probe);
+    print_budget_diagnostic(trace,probes,replies.values.at(reentrant),original_oracle);
+    require(original_oracle,"reentrant budget preserved committed output");
     host.set_numeric_frame_handler({});
 }
 static domain::NumericProcessingGraph cold_graph() {

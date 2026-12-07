@@ -94,6 +94,12 @@ def _within(bpm: float, reference: float, tolerance: float) -> bool:
     return abs(bpm-reference) <= tolerance*reference + 1e-12
 
 
+def _tempo_within(bpm: float, reference: float, config: MetricConfig) -> bool:
+    if config.tempo_tolerance_bpm is not None:
+        return abs(bpm-reference) <= config.tempo_tolerance_bpm
+    return _within(bpm, reference, config.bpm_relative_tolerance)
+
+
 def _lock(stream: Stream, extent: Extent, segment: TempoSegment, config: MetricConfig) -> dict:
     frames = [f for f in stream.observations if f.epoch == extent.epoch
               and segment.start_s <= f.t_obs_s < min(segment.end_s, extent.end_s + 1e-12)]
@@ -103,7 +109,7 @@ def _lock(stream: Stream, extent: Extent, segment: TempoSegment, config: MetricC
                                      or f.t_obs_s-previous.t_obs_s > config.lock_max_gap_s+1e-12):
             first = None
         previous = f
-        correct = f.bpm is not None and _within(f.bpm, segment.bpm, config.bpm_relative_tolerance)
+        correct = f.bpm is not None and _tempo_within(f.bpm, segment.bpm, config)
         if not correct:
             first = None
             continue
@@ -142,11 +148,13 @@ def _tempo_metrics(stream: Stream, extents: tuple, references: dict, config: Met
             if f.bpm is None:
                 continue
             answered += 1
-            correct = _within(f.bpm, target, config.bpm_relative_tolerance)
+            correct = _tempo_within(f.bpm, target, config)
+            half_correct = not correct and _tempo_within(f.bpm, target*.5, config)
+            double_correct = not correct and _tempo_within(f.bpm, target*2, config)
             strict += correct
-            half += not correct and _within(f.bpm, target*.5, config.bpm_relative_tolerance)
-            double += not correct and _within(f.bpm, target*2, config.bpm_relative_tolerance)
-            octave += any(_within(f.bpm, target*k, config.bpm_relative_tolerance) for k in (.5, 1, 2))
+            half += half_correct
+            double += double_correct
+            octave += correct or half_correct or double_correct
             errors.append(abs(f.bpm-target))
             availability.append(f.t_available_s-f.t_obs_s)
     return {"status": "available" if eligible else "unavailable", "eligible_frames": eligible,
@@ -208,7 +216,8 @@ def evaluate_measurement(measurement: Measurement, reference: Reference, config:
             "reference_identity": _identity(asdict(reference)), "reference_semantics": semantics,
             "reference_partition": {name: reference.provenance[name] for name in ("dataset_split", "use")
                                     if name in reference.provenance},
-            "protocol": asdict(config), "reference_provenance": reference.provenance,
+            "protocol": {key: value for key, value in asdict(config).items() if value is not None},
+            "reference_provenance": reference.provenance,
             "processed_extents": [{**asdict(e), "complete": e.end_s == e.intended_end_s,
                                    "coverage": (e.end_s-e.start_s)/(e.intended_end_s-e.start_s)
                                    if e.intended_end_s > e.start_s else None} for e in measurement.extents],

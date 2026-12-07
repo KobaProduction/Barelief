@@ -5,13 +5,16 @@
 #include <QAction>
 #include <QContextMenuEvent>
 #include <QDir>
+#include <QHelpEvent>
 #include <QJsonArray>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLayout>
 #include <QMenuBar>
+#include <QScreen>
 #include <QTimer>
 #include <QToolButton>
+#include <QToolTip>
 #include <QStringList>
 
 namespace ui_audit {
@@ -66,6 +69,95 @@ QStringList menuGeometry(QMenu* menu) {
     return errors;
 }
 
+QRect visibleActionRect(QMenu* menu, QAction* action) {
+    return menu->actionGeometry(action).intersected(menu->rect())
+        .intersected(menu->visibleRegion().boundingRect());
+}
+
+QStringList selectorActionGeometry(QMenu* menu, QAction* action, const QRect& visible,
+                                   QList<QRect>& rectangles) {
+    QStringList errors;
+    const auto natural = menu->actionGeometry(action);
+    if (visible.isEmpty() || visible.height() != natural.height())
+        errors.append("Menu action is clipped vertically or has no visible hit area: " + action->text());
+    if (!action->isEnabled()) errors.append("Tab selector action is disabled: " + action->text());
+    if (!menu->visibleRegion().contains(visible.center()) || menu->actionAt(visible.center()) != action)
+        errors.append("Menu action hit target differs: " + action->text());
+    for (const auto& previous : rectangles)
+        if (visible.intersects(previous)) errors.append("Menu action rectangles overlap: " + action->text());
+    rectangles.append(visible);
+    return errors;
+}
+
+void dismissFixtureToolTip() {
+    // hideText schedules a delayed hide. Close only tooltip widgets owned by
+    // this isolated test process so a preceding title cannot satisfy the next
+    // help assertion or remain above the subsequent real menu input.
+    QToolTip::hideText();
+    for (const auto widgets = QApplication::topLevelWidgets(); auto* widget : widgets)
+        if (widget->windowType() == Qt::ToolTip) widget->close();
+}
+
+QJsonObject titleHelpState(QMenu* menu) {
+    return {{"menuVisible", menu->isVisible()}, {"menuHasFocus", menu->hasFocus()},
+        {"menuActive", menu->isActiveWindow()}, {"tooltipVisible", QToolTip::isVisible()},
+        {"tooltipText", QToolTip::text()}};
+}
+
+QStringList selectorTitleHelp(Recorder& recorder, const QString& id, QMenu* menu,
+                             QAction* action, const QPoint& position) {
+    dismissFixtureToolTip();
+    // Finish popup activation and prior tooltip close/deferred events BEFORE
+    // requesting help. Qt dismisses an active tooltip on focus/window events;
+    // flushing those events only after help can dismiss the newly created tip.
+    workspace_drag::settle();
+    const auto before = titleHelpState(menu);
+    QHelpEvent help(QEvent::ToolTip, position, menu->mapToGlobal(position));
+    const bool delivered = QApplication::sendEvent(menu, &help);
+    const auto immediate = titleHelpState(menu);
+    workspace_drag::settle();
+    const auto settled = titleHelpState(menu);
+    recorder.evidence(id, {{"expectedFullTitle", action->text()}, {"actionTooltip", action->toolTip()},
+        {"toolTipsVisible", menu->toolTipsVisible()}, {"helpEventDelivered", delivered},
+        {"initiallyHidden", !before.value("tooltipVisible").toBool()}, {"menuBeforeHelp", before},
+        {"immediatelyAfterHelp", immediate}, {"settledAfterHelp", settled},
+        {"tooltipVisible", settled.value("tooltipVisible")}, {"tooltipText", settled.value("tooltipText")},
+        {"dispatch", "QHelpEvent at this fixture-owned QMenu action's visible center"}});
+    dismissFixtureToolTip();
+    if (!before.value("menuVisible").toBool() || before.value("tooltipVisible").toBool() ||
+        !delivered || !menu->toolTipsVisible() || !settled.value("tooltipVisible").toBool() ||
+        settled.value("tooltipText").toString() != action->text())
+        return {"Tab selector cannot recover the full title through its tooltip: " + action->text()};
+    return {};
+}
+
+// Qt can clamp a popup to its screen while retaining wider natural action
+// rectangles. Check the visible hit area and actual full-title recovery rather
+// than requiring an arbitrarily long title to fit a finite screen.
+QStringList selectorGeometry(Recorder& recorder, const QString& id, QMenu* menu) {
+    QStringList errors;
+    QList<QRect> rectangles;
+    QJsonArray actions;
+    for (const auto entries = menu->actions(); auto* action : entries) {
+        if (!action->isVisible() || action->isSeparator()) continue;
+        const auto natural = menu->actionGeometry(action);
+        const auto visible = visibleActionRect(menu, action);
+        const bool overhang = natural.width() > visible.width();
+        errors.append(selectorActionGeometry(menu, action, visible, rectangles));
+        actions.append(QJsonObject{{"text", action->text()}, {"naturalRect", rectOf(natural)},
+            {"visibleRect", rectOf(visible)}, {"horizontalOverhang", overhang},
+            {"visibleCenterHit", menu->visibleRegion().contains(visible.center()) &&
+                menu->actionAt(visible.center()) == action}});
+        if (overhang && !visible.isEmpty())
+            errors.append(selectorTitleHelp(recorder, id + ".titleHelp." + QString::number(actions.size() - 1),
+                menu, action, visible.center()));
+    }
+    recorder.evidence(id + ".selectorGeometry", {{"popupRect", rectOf(menu->rect())},
+        {"screenRect", rectOf(menu->screen()->geometry())}, {"actions", actions},
+        {"policy", "Full-height visible hits, exact identities, and actual full-title tooltip recovery for horizontal overhang; no claim that the full title is painted in one row."}});
+    return errors;
+}
+
 QStringList headerGeometry(Recorder& recorder, const QString& id, WorkspaceDock* dock) {
     QStringList errors;
     auto* header = dock->dockAreaWidget()->titleBar();
@@ -106,7 +198,7 @@ void observe_tabs_popup(auto& observed,QMenu*& menu,auto& errors,Recorder& recor
         if (!observed) { errors.append("Mouse press did not open the tabs menu"); return; }
         recorder.evidence(id + ".livePopup", recorder.snapshot(menu));
         if (id == "workspace.tab-list") capturePopup(recorder, id, menu);
-        errors.append(menuGeometry(menu));
+        errors.append(selectorGeometry(recorder, id, menu));
         const auto peers = dock->dockAreaWidget()->dockWidgets();
         int open = 0;
         QAction* selected = nullptr;
@@ -128,9 +220,11 @@ void observe_tabs_popup(auto& observed,QMenu*& menu,auto& errors,Recorder& recor
             if (menu->activeAction() != selected) errors.append("Down navigation reached the wrong selector action");
             QTest::keyClick(menu, Qt::Key_Return);
         } else {
-            const auto rect = menu->actionGeometry(selected);
-            recorder.evidence(id + ".actionHit", {{"rect", rectOf(rect)}, {"text", selected->text()},
-                {"actionAtCenterMatches", menu->actionAt(rect.center()) == selected}, {"dispatch", "QTest::mouseClick(QMenu, action center)"}});
+            const auto rect = visibleActionRect(menu, selected);
+            recorder.evidence(id + ".actionHit", {{"rect", rectOf(rect)},
+                {"naturalRect", rectOf(menu->actionGeometry(selected))}, {"text", selected->text()},
+                {"visibleCenter", menu->visibleRegion().contains(rect.center())},
+                {"actionAtCenterMatches", menu->actionAt(rect.center()) == selected}, {"dispatch", "QTest::mouseClick(QMenu, visible action center)"}});
             QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier, rect.center());
         }
     }

@@ -69,6 +69,34 @@ metadata. Every method continues executing and every catalog row remains in the
 measurement. These selectors never turn off analysis or manufacture a
 `config_disabled` capability.
 
+For an instrumented `--full-comparison` run, `--comparison-capture-selected`
+uses the existing family and variant as an exact catalog identity and reserves
+history for that method only. The full graph, catalog, and graph-wide source,
+error, and invocation measurements remain. Per-method payloads and failure
+attribution cover the recorded method, identified by `profile.stream_capture`.
+The resulting process measurements still include all graph methods.
+
+For a bounded run of just Aubio frequency content and BTrack positive complex
+difference, add `--comparison-aubio-btrack-pair` to `--full-comparison`.
+The runner prepares their shared PCM frontend and compact observer. Both method
+streams appear in the report. WAV input still uses the original sample rate and
+the same `--comparison-max-seconds` prefix limit.
+
+```powershell
+rhythm_reference_runner.exe --full-comparison --comparison-aubio-btrack-pair --input recording.wav --comparison-max-seconds 52 --output fresh-pair
+```
+
+The report records `execution_scope: aubio-btrack-pair` and the effective
+`aubio_acf_arm`. The pair defaults to due-only Aubio autocorrelation for a
+480-frame context updated every 12 frames. It uses the same full calculation
+at an update and when it cannot prove that skipping a calculation is safe.
+Other supported context geometries keep the external per-window calculation.
+Use `--comparison-aubio-acf-every-window` to select that calculation explicitly
+in the pair. Both choices keep all fourteen Context outputs.
+
+Capacity runs, catalog requests, single-stream capture and the Librosa
+configuration option require their own invocation.
+
 Each fresh instrumented output directory contains a loadable canonical `graph.json`,
 `measurements.json` (`rhythm-measurements.v1`) and `manifest.json`. The export
 keeps input SHA256, actual profile/configuration, every analysis frame, statuses,
@@ -104,17 +132,80 @@ attempt, including offline backpressure before acceptance. The accepted ticket
 joins that timestamp to committed output callbacks for the frontend frame,
 shared RFFT real output and declared method result ports. These elapsed times
 use the monotonic clock. Signal availability still uses accepted PCM samples.
+The source acceptance ledger records the owner clock after it retains the RAW
+packet and registers its ticket, before dispatch. A selected output's
+`trigger_pcm_acceptance_monotonic_nanoseconds` is present when its delivery and
+source identity match that accepted ticket. This gives the elapsed time from
+the triggering packet's admission to that output callback. The report leaves
+the field null for an unavailable output or a missing or ambiguous match.
+The timestamp applies to the triggering packet and the named endpoint. A
+minimum required source prefix and a complete method's availability need
+separate evidence.
+With `--comparison-aubio-context-timing`, the same recorder retains all 14
+outputs of the active frequency-content Aubio context. The analysis-window
+marker, the accepted RAW ticket and the context producer invocation establish
+which callbacks belong together. The complete callback time is the last time
+in that exact set. Unavailable outputs retain their status. Missing,
+duplicate, incompatible or truncated evidence leaves the interval unknown.
 The report counts excluded callbacks, missing identities and storage truncation.
 Routed trigger records identify the actual producer and consumer invocations.
 A longest chain over these records is a lower bound that covers routed inputs.
 Held values, state and resource ordering, and sink dependencies are outside
 this trace.
 
+`--comparison-paced-aubio-receiver` adds an in-process next-beat receiver to
+that causal capture for a 48 kHz WAV file. The feeder rechecks the steady clock
+after each wake and releases RAW only after reaching the integer ceiling of the
+packet's end time from the recorded origin.
+The receiver joins available p0, p1 and p6 from the same Aubio invocation.
+Four distinct, received, non-silent beat samples produce a separate target
+by adding the median of the last three intervals to the latest beat sample.
+A source discontinuity invalidates the run's initial time mapping.
+
+The report records result readiness, owner handoff and consumer acceptance
+separately. The 170 ms check uses the lower time bound of that target on the
+same clock. The report describes this in-process consumer and its declared
+file source. streaming forecasts and external consumers retain their own contracts.
+
+`--comparison-paced-btrack-receiver` selects the same paced receiver for the
+positive-complex-difference BTrack decision. The beat flag p0 and readiness p8
+must come from the same invocation, and the accepted RAW prefix must cover its
+whole analysis window. The beat anchor is the exact start of that window.
+The same four-anchor rule produces the next target. The two paced receiver
+options select separate diagnostics.
+
+For the streaming grid, `rhythm_reference_runner --streaming-btrack-grid off|on`
+uses the finite 48 kHz corrected-paced file path with explicit
+`--streaming-owner-timing`. Both selections prepare the same streaming and BTrack
+graph, including the continuous PCM RMS lane. In the on selection, a fresh
+streaming grid with reason `NoAnchor` can accept four BTrack anchors from the same
+source and owner clock. The latest accepted PCM must still support the phase.
+The streaming tempo, candidate, octave, dynamics and accent evidence keep their
+existing producers. Any resulting forecast goes through the normal streaming
+cohort publication and receiver lead checks.
+
+`--streaming-btrack-grid absent` uses the same paced streaming file profile, provider
+registry and analysis marker without composing the BTrack branch. The runtime report contains prepared graph state,
+buffer and scratch requirements that can be compared with the warm modes.
+These figures have a different scope from measured process CPU, peak working
+set and peak commit.
+
+For the same paced owner route, `--streaming-beat-phase-update`
+accepts `auto`, `per-block`, and `hold-and-recalculate`. The default is `per-block`.
+
+On the same paced route, `--streaming-btrack-tempo` adds a separate selected
+tempo receipt. It prefers the certified streaming tempo. BTrack can supply the
+tempo after its estimator successfully processes a distinct nonzero comb
+observation while the admitted PCM still supports it. Each receipt carries
+the original readiness and expiry and is qualified again when the receiver
+owns the complete streaming cohort. Existing streaming numeric ports and the
+BTrack grid selection retain their respective meanings.
+
 Each measured thread reports its OS thread ID and CPU counter delta. The
 coordinator spans processing entry through EOF drain. A worker spans its first
 task start through its last task finish. Serial compute is part of the
-coordinator's interval. Process CPU is sampled separately over the instrumented
-run. The thread report samples affinity at the first boundary and rounding and
+coordinator's interval. Process CPU uses the same two Session snapshots in
+capacity, measurement and causal reports. The thread report samples affinity at the first boundary and rounding and
 applicable MXCSR controls at both boundaries. On Windows it reports the observed
 primary group mask and selected or inherited CPU sets separately. Optional OS
 queries return null when unavailable. Recorder bytes distinguish occupied
@@ -206,6 +297,51 @@ capacity quantiles remain null with a reason; packet cost is never divided by
 frame count to invent a distribution. This artifact contains no quality
 observations and must not enter the corpus evaluator. Both modes export raw
 packet-domain timing rows separately from analysis frames.
+
+Both `capacity.json` and `measurements.json` contain `process_resources` with
+schema `rhythm-process-resources.v1`, the measured process ID and platform
+providers. CPU uses the existing process kernel-plus-user counter, in exact
+decimal nanosecond strings. Missing/decreasing counters have a null delta and
+an explicit reason; valid coarse-counter zero remains the string `"0"`.
+CPU can exceed wall time when workers run in parallel.
+
+After cold Session/graph/worker/capture preparation, the boundary order is:
+memory-before snapshot; steady started; optional causal begin; CPU first;
+existing input read/generation, packet allocation, feed/backpressure, graph
+work/output delivery and EOF drain; CPU last; steady finished; optional causal
+end and stack queries; memory-after snapshot; report encoding and writes.
+CPU includes process-wide worker/coordinator work and can include unrelated
+threads in this runner. Cold preparation and report encoding/writes are outside
+its interval. The fixed boundary-query overhead follows this order and is not
+subtracted. Capacity retains disabled operation clocks, output recorders and
+task trace arrays. Causal reports reuse these CPU samples instead of resampling.
+Run validity still comes from root complete/processing_status/processed_extents
+and telemetry scheduler/error/drop/drain receipts; a failed run can have valid
+CPU readings without being admissible performance evidence.
+
+Windows memory snapshots use
+[GetProcessMemoryInfo](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-getprocessmemoryinfo)
+and [PROCESS_MEMORY_COUNTERS_EX](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex).
+`working_set_bytes` is current resident memory, `private_commit_bytes` is current
+private commitment. `lifetime_peak_working_set_bytes` and
+`lifetime_peak_private_commit_bytes` are the corresponding OS process-lifetime
+peaks through each snapshot. Lifetime peaks include startup/cold preparation,
+and the final snapshot precedes report serialization. They are not peaks
+attributable only to processing; do not subtract them or add them to the buffer
+ledger. Private commit differs from resident RAM. Unsupported platforms and
+failed queries return null fields with explicit reasons.
+
+`graph_peak_ram_complete=false` and `mcu_ram_admissible=null` remain explicit.
+These process metrics do not reconstruct graph allocation lifetimes, opaque
+backend/allocator overhead, stack high-water, pinned consumer or serialization
+temporary peaks, and do not establish an ESP32 SRAM bound. The existing unknown
+components in the resource ledger retain their meaning.
+
+`comparison_process_resources_tests` checks literal UInt64 counters above2^53,
+zero/missing/decreasing CPU, memory query failures and serialization. The focused
+`rhythm_process_resources_cli_tests` runs a matched short measurement/capacity/
+causal triplet; each artifact retains actual graph/input/binary identities and
+sample extents. It makes no numerical speed, full-J quality or MCU-fit claim.
 
 `--comparison-dispatch-timing` adds a bounded observer to worker-mode capacity
 runs. It records elapsed time in coordinator submit and commit calls separately,

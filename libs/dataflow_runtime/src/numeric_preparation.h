@@ -37,6 +37,8 @@ class NumericPreparation {
     Status prepare_source_ownership();
     Status retain_previous_resources();
     Status prepare_resource_profile();
+    bool prepare_alias_resources() noexcept;
+    Status validate_previous_context() const noexcept;
     Status prepare_content_resources();
     Status count_content_outputs();
     Status admit_definition();

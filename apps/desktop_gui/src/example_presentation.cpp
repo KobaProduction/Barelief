@@ -95,6 +95,17 @@ QJsonObject matrix_view_preferences(const NumericExampleGraph& example,const QSt
         configure_compact_layout(view,example,id);configure_research_surface(view,example);
         configure_research_modes(view,node.kind);return view;
 }
+void open_initial_view(QJsonObject& preferences,const NumericExampleGraph& example,const QString& device,const QString& graph,
+    const application::editor_graph::NumericProcessingGraph& editor) {
+    if(!example.initial_graph_node)return;
+    const auto id=*example.initial_graph_node;
+    const auto key=view_key(device,graph,id);
+    if(preferences.contains(key))return;
+    const auto node=std::find_if(editor.nodes.begin(),editor.nodes.end(),[&](const auto& value){return value.id==id;});
+    if(node!=editor.nodes.end())
+        preferences[key]=QJsonObject{{"node",id},{"device",device},{"graph",graph},
+            {"kind",QString::fromStdString(node->kind)},{"instance",0},{"open",true}};
+}
 }
 
 QJsonObject example_view_preferences(const NumericExampleGraph& example,const QString& device,const QString& graph) {
@@ -106,6 +117,7 @@ QJsonObject example_view_preferences(const NumericExampleGraph& example,const QS
         const auto key=view_key(device,graph,id);
         preferences[key]=matrix_view_preferences(example,device,graph,*node);
     }
+    open_initial_view(preferences,example,device,graph,editor);
     return preferences;
 }
 QJsonObject example_presentation(const NumericExampleGraph& example,const QString& device,const QString& graph) {

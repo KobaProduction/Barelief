@@ -579,9 +579,18 @@ ProcessingDiagnostic validate_musical_rows(const OperationValidation& context) n
     return expected_outputs(context,expected);
 }
 ProcessingDiagnostic validate_rhythm(const OperationValidation& context) noexcept {
+    if(const auto* phase=find_port(context.node.inputs,rhythm_pcm_energy_input)){
+        const auto contract=phase->contract.view();
+        const auto* energy=std::get_if<NumericContract>(&contract);
+        if(!energy || !rhythm_pcm_energy_contract(*energy))
+            return context.error(ProcessingError::InvalidContract,rhythm_pcm_energy_input);
+    }
+    const auto count=context.node.outputs.size();
+    if(!valid_rhythm_output_count(count))return context.error(ProcessingError::InvalidContract);
     std::array<OwnedProcessingContract,rhythm_output_count> expected;
-    if(context.node.outputs.size()!=rhythm_output_count || rhythm_output_contracts(context.configured,*context.input,expected)!=Status::ok)return context.error(ProcessingError::InvalidContract);
-    return expected_outputs(context,expected);
+    const auto contracts=std::span(expected).first(count);
+    if(rhythm_output_contracts(context.configured,*context.input,contracts)!=Status::ok)return context.error(ProcessingError::InvalidContract);
+    return expected_outputs(context,contracts);
 }
 ProcessingDiagnostic music_calibration_diagnostic(const OperationValidation& context) noexcept {
     if(context.kind==NodeKind::FrequencyNormalizer)

@@ -12,6 +12,7 @@
 #include <QTabWidget>
 #include <QMenuBar>
 #include <QSet>
+#include <variant>
 
 namespace ui_audit {
 namespace {
@@ -80,7 +81,79 @@ void audit_delete_commands(Recorder& recorder,SchemeEditorWidget*& editor,presen
 audit_text_history(recorder,editor,registry,scene,model,focus_editor);
 }
 
-void audit_connection_keys(Recorder& recorder,SchemeEditorWidget*& editor,presentation::UiCommandRegistry*& registry,QtNodes::DataFlowGraphicsScene*& scene,NumericEditorGraphModel*& model,QtNodes::GraphicsView*& view,auto& focus_editor,auto& target,auto& edge,auto& replacement,auto& bad,auto& baseline,auto& connected,auto& executed) {
+bool operation_rank_mismatch(NumericEditorGraphModel* model,const QtNodes::ConnectionId& edge) {
+    const auto* source=model->delegateModel<AudioNodeModel>(edge.outNodeId);
+    const auto* target=model->delegateModel<AudioNodeModel>(edge.inNodeId);
+    if(!source || !target || !source->numeric_node() || !target->numeric_node())return false;
+    const auto& from=source->numeric_node()->outputs;
+    const auto& to=target->numeric_node()->inputs;
+    if(edge.outPortIndex>=from.size() || edge.inPortIndex>=to.size())return false;
+    const auto output=from[edge.outPortIndex].contract.view(),input=to[edge.inPortIndex].contract.view();
+    const auto* a=std::get_if<application::editor_numeric::NumericContract>(&output);
+    const auto* b=std::get_if<application::editor_numeric::NumericContract>(&input);
+    return a && b && a->shape.rank==application::editor_numeric::Rank::Matrix && b->shape.rank==application::editor_numeric::Rank::Vector;
+}
+
+bool record_candidate_rejection(Recorder& recorder,const GuiPresenter& presenter,const QtNodes::ConnectionId& bad) {
+    const auto& rejection=presenter.rejected_connection();
+    QJsonObject data{{"present",bool(rejection)}};
+    if(rejection) {
+        const auto& edge=rejection->edge;const auto& error=rejection->error;
+        data.insert("error",int(error.error));data.insert("reason",int(error.reason));
+        data.insert("node",int(error.node));data.insert("port",int(error.port));
+        data.insert("edgeIndex",error.edge?QString::number(*error.edge):QString{});
+        data.insert("from",int(edge.from));data.insert("to",int(edge.to));
+        data.insert("outputPort",int(edge.output_port));data.insert("inputPort",int(edge.input_port));
+    }
+    recorder.evidence("pipeline.incompatible_connect.numericDiagnostic",data);
+    return rejection && rejection->error.error!=pipeline::GraphError::None && rejection->error.edge
+        && rejection->edge.from==application::editor_graph::NodeId(bad.outNodeId)
+        && rejection->edge.to==application::editor_graph::NodeId(bad.inNodeId)
+        && rejection->edge.output_port==bad.outPortIndex && rejection->edge.input_port==bad.inPortIndex;
+}
+
+void audit_incompatible_connection(Recorder& recorder,gui_fixture::App& app,SchemeEditorWidget* editor,
+    QtNodes::DataFlowGraphicsScene* scene,NumericEditorGraphModel* model,const QtNodes::ConnectionId& bad,
+    const QJsonObject& disconnected) {
+    const auto working=app.presenter().active_graph_document();
+    const auto revision=app.presenter().client().snapshot().graph_revision;
+    const auto& applied=app.presenter().applied_numeric_graph();
+    const bool installed=revision && applied && !applied->nodes.empty();
+    const bool rank_mismatch=operation_rank_mismatch(model,bad);
+    const bool fresh=!app.presenter().graph_request_pending() && !app.presenter().rejected_connection();
+    quint64 request=0,reply_request=0;
+    bool replied=false,accepted=true,settled=false,possible=false,numeric_rejection=false;
+    QString reason;QJsonObject draft;QObject witness;
+    QObject::connect(&app.presenter(),&GuiPresenter::graph_apply_finished,&witness,
+        [&](quint64 id,bool allowed,const QString& error){reply_request=id;accepted=allowed;reason=error;replied=true;});
+    recorder.transition("pipeline.incompatible_connect","Retain a rank-incompatible draft and reject executable preparation atomically",editor,
+        [&]{
+            possible=model->connectionPossible(bad);
+            if(possible)editor->history().push(new QtNodes::ConnectCommand(scene,bad));
+            draft=model->save();
+            request=app.presenter().apply_pipeline_graph(editor->document());
+            settled=gui_fixture::wait([&]{return replied && reply_request==request;});
+            numeric_rejection=record_candidate_rejection(recorder,app.presenter(),bad);
+        },
+        [&]{return require(installed && fresh && numeric_rejection && possible && rank_mismatch && model->connectionExists(bad)
+            && model->connection_visual_state(bad)==3 && !model->connection_failure(bad).isEmpty()
+            && settled && request && !accepted && !reason.isEmpty() && !app.presenter().graph_request_pending()
+            && app.presenter().client().snapshot().graph_revision==revision
+            && app.presenter().active_graph_document()==working && model->save()==draft,
+            "Incompatible draft lost its diagnostic, prepared successfully or changed the working graph");});
+    recorder.evidence("pipeline.incompatible_connect.preparation",{
+        {"request",QString::number(request)},{"replyRequest",QString::number(reply_request)},
+        {"fresh",fresh},{"replied",replied},{"settled",settled},{"accepted",accepted},{"reason",reason},
+        {"rankMismatch",rank_mismatch},{"numericRejectionMatches",numeric_rejection},
+        {"revisionBefore",QString::number(revision)},
+        {"revisionAfter",QString::number(app.presenter().client().snapshot().graph_revision)},
+        {"workingUnchanged",app.presenter().active_graph_document()==working},{"draftUnchanged",model->save()==draft}});
+    if(possible)editor->history().undo();
+    if(model->save()!=disconnected)recorder.finding("pipeline.incompatible_undo","error","runtime_contract",
+        "Incompatible draft Undo changed the prior document","Undo restores the exact disconnected draft");
+}
+
+void audit_connection_keys(Recorder& recorder,gui_fixture::App& app,SchemeEditorWidget*& editor,presentation::UiCommandRegistry*& registry,QtNodes::DataFlowGraphicsScene*& scene,NumericEditorGraphModel*& model,QtNodes::GraphicsView*& view,auto& focus_editor,auto& target,auto& edge,auto& replacement,auto& bad,auto& baseline,auto& connected,auto& executed) {
     const auto connectedIndex=editor->history().index();
     recorder.transition("command.graph_undo_key","Deliver Ctrl+Z to the real canvas and restore the graph document",editor,
         [&]{QTest::keyClick(view,Qt::Key_Z,Qt::ControlModifier);},
@@ -92,9 +165,7 @@ void audit_connection_keys(Recorder& recorder,SchemeEditorWidget*& editor,presen
         [&]{editor->history().push(new QtNodes::DisconnectCommand(scene,edge));},
         [&]{return require(!model->connectionExists(edge),"Disconnect left original connection present");});
     const auto disconnected=model->save();
-    recorder.transition("pipeline.incompatible_connect","Check rank-incompatible connection to an unoccupied input at real model boundary",editor,
-        [&]{executed=model->connectionPossible(bad);},
-        [&]{return require(!executed && model->save()==disconnected,"Incompatible candidate was accepted or mutated the document");});
+    audit_incompatible_connection(recorder,app,editor,scene,model,bad,disconnected);
     recorder.transition("pipeline.reconnect","Reconnect view to another compatible source",editor,
         [&]{if(model->connectionPossible(replacement))editor->history().push(new QtNodes::ConnectCommand(scene,replacement));},
         [&]{return require(model->connectionExists(replacement) && !model->connectionExists(edge),"Replacement route is not exclusive");});
@@ -107,7 +178,7 @@ void audit_connection_keys(Recorder& recorder,SchemeEditorWidget*& editor,presen
 audit_delete_commands(recorder,editor,registry,scene,model,focus_editor,target,replacement,reconnected);
 }
 
-void audit_connection_commands(Recorder& recorder,SchemeEditorWidget*& editor,presentation::UiCommandRegistry*& registry,QtNodes::DataFlowGraphicsScene*& scene,NumericEditorGraphModel*& model,QtNodes::GraphicsView*& view,auto& focus_editor) {
+void audit_connection_commands(Recorder& recorder,gui_fixture::App& app,SchemeEditorWidget*& editor,presentation::UiCommandRegistry*& registry,QtNodes::DataFlowGraphicsScene*& scene,NumericEditorGraphModel*& model,QtNodes::GraphicsView*& view,auto& focus_editor) {
     // Use the production scene's public Undo commands. This verifies graph state
     // transitions without pretending to exercise port hit testing or wire dragging.
     focus_editor();
@@ -115,7 +186,7 @@ void audit_connection_commands(Recorder& recorder,SchemeEditorWidget*& editor,pr
     const auto other=model->addNode("Window");
     const auto target=model->addNode("AudioView");
     const auto incompatible=model->addNode("Spectrogram");
-    const QtNodes::ConnectionId edge{source,0,target,0},replacement{other,0,target,0},bad{incompatible,0,target,0};
+    const QtNodes::ConnectionId edge{source,0,target,0},replacement{other,0,target,0},bad{incompatible,0,source,0};
     editor->history().clear();
     const auto baseline=model->save();
     recorder.transition("pipeline.compatible_connect","Connect compatible vector source to view using the real scene command",editor,
@@ -131,7 +202,7 @@ void audit_connection_commands(Recorder& recorder,SchemeEditorWidget*& editor,pr
     recorder.transition("pipeline.redo_registered","Redo connection through real UiCommandRegistry",editor,
         [&]{executed=registry->execute("redoDataFlow");},
         [&]{return require(executed && model->save()==connected,"Registered editor Redo did not restore the connected document");});
-audit_connection_keys(recorder,editor,registry,scene,model,view,focus_editor,target,edge,replacement,bad,baseline,connected,executed);
+audit_connection_keys(recorder,app,editor,registry,scene,model,view,focus_editor,target,edge,replacement,bad,baseline,connected,executed);
 }
 
 void audit_navigation_routes(Recorder& recorder,gui_fixture::App& app,MainWindow*& window,SchemeEditorWidget*& editor,presentation::UiCommandRegistry*& registry,QtNodes::DataFlowGraphicsScene*& scene,NumericEditorGraphModel*& model,QtNodes::GraphicsView*& view,auto& focus_editor) {
@@ -159,7 +230,7 @@ void audit_navigation_routes(Recorder& recorder,gui_fixture::App& app,MainWindow
     }
     recorder.coverage("application.navigation_routes","partial","Real registered focus, adjacent-tab and Data Flow toggle routes dispatched with document isolation checks; multi-panel ordering, detach and switcher popup remain separate scenarios.");
 
-audit_connection_commands(recorder,editor,registry,scene,model,view,focus_editor);
+audit_connection_commands(recorder,app,editor,registry,scene,model,view,focus_editor);
 }
 
 void audit_settings_routes(Recorder& recorder,gui_fixture::App& app,MainWindow*& window,SchemeEditorWidget*& editor,presentation::UiCommandRegistry*& registry,QtNodes::DataFlowGraphicsScene*& scene,NumericEditorGraphModel*& model,QtNodes::GraphicsView*& view,auto& focus_editor) {

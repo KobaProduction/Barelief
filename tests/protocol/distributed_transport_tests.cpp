@@ -6,6 +6,11 @@
 #include <aggregator/aggregator_client.h>
 #include <aggregator/aggregator_server.h>
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <array>
+#include <mutex>
+#include <utility>
+#include <variant>
 #include <cstdio>
 using namespace transport_fixture;
 static QJsonObject advertised(NumericEngine& e,quint16 port,const char* graphId){
@@ -26,6 +31,48 @@ public:
     ~WorkerDirectory(){QMetaObject::invokeMethod(worker,[this]{server.reset();},Qt::BlockingQueuedConnection);thread.quit();thread.wait();}
     void stop(){QMetaObject::invokeMethod(worker,[this]{server->stop();},Qt::BlockingQueuedConnection);}
 };
+static QJsonObject frame_diagnostic(const DeliveredNumericFrame& frame) {
+    QJsonObject result{{"status",int(frame.status)},{"frame",bool(frame.frame)},{"value_known",false},{"value",QJsonValue{}}};
+    if(!frame.frame)return result;
+    const auto view=pipeline::frame_view(frame.frame);
+    const auto& stamp=view.stamp;
+    result.insert("available",stamp.available);
+    result.insert("stamp",QJsonObject{{"epoch",QString::number(stamp.epoch)},{"graph_revision",QString::number(stamp.graph_revision)},
+        {"producer_epoch",QString::number(stamp.producer_epoch)},{"generation",QString::number(stamp.generation)},
+        {"sequence",QString::number(stamp.sequence)},{"source_sequence",QString::number(stamp.source_sequence)}});
+    const auto* numeric=std::get_if<NumericView>(&view.payload);
+    if(!numeric || !numeric->contract)return result;
+    result.insert("dtype",int(numeric->contract->dtype));
+    result.insert("actual",QJsonArray{QString::number(numeric->actual[0]),QString::number(numeric->actual[1])});
+    if(frame.status==Status::ok && stamp.available && numeric->contract->dtype==DType::UInt64
+        && numeric->actual[0] && numeric->actual[1]) {
+        const auto value=frame.frame.number(0,0);
+        if(value && std::holds_alternative<std::uint64_t>(*value)) {
+            result.insert("value_known",true);result.insert("value",QString::number(std::get<std::uint64_t>(*value)));
+        }
+    }
+    return result;
+}
+static QJsonObject probe_diagnostic(FrameProbe& probe) {
+    DeliveredNumericFrame frame;std::size_t observations=0;
+    {std::lock_guard lock(probe.shared->mutex);frame=probe.shared->frame;observations=probe.shared->count;}
+    auto result=frame_diagnostic(frame);
+    result.insert("observations",QString::number(observations));return result;
+}
+static void blocked_gui_diagnostic(std::size_t iteration,std::uint64_t sequence,std::uint64_t expected,
+    NumericDesktopHost& a,NumericDesktopHost& b,NumericDesktopHost& c,FrameProbe& probe) {
+    const QJsonObject data{{"phase","after_original_wait_false_before_original_require"},
+        {"iteration",QString::number(iteration)},{"source_sequence",QString::number(sequence)},
+        {"expected",QString::number(expected)},{"observation",probe_diagnostic(probe)}};
+    std::fprintf(stderr,"blocked_gui_diagnostic %s\n",QJsonDocument(data).toJson(QJsonDocument::Compact).constData());std::fflush(stderr);
+    for(const auto& entry:std::array{std::pair{"a",&a},std::pair{"b",&b},std::pair{"c",&c}}) {
+        const auto snapshot=entry.second->snapshot();
+        const QJsonObject cached{{"host",entry.first},{"phase","postwait_cached_snapshot_not_simultaneous"},
+            {"epoch",QString::number(snapshot.epoch)},{"graph_revision",QString::number(snapshot.graph_revision)},
+            {"diagnostics",snapshot.diagnostics}};
+        std::fprintf(stderr,"blocked_gui_cached %s\n",QJsonDocument(cached).toJson(QJsonDocument::Compact).constData());std::fflush(stderr);
+    }
+}
 static void worker_routing(){
     WorkerDirectory directory;NumericDesktopHost a,b,c;Replies ar(a),br(b),cr(c);
     auto ga=graph("worker-a"),gb=graph("worker-b"),gc=graph("worker-c");
@@ -46,7 +93,9 @@ static void worker_routing(){
     for(std::size_t i=0;i<160;++i){
         const auto expected=9007199254740993ULL+i;
         feed(a,1,++sequence,expected,0,nullptr,false);
-        require(wait([&]{return workerObservation.equals(expected);},3000,nullptr,false),"TCP DATA4/registry routing stalls or loses pool slots with blocked GUI");
+        const bool arrived=wait([&]{return workerObservation.equals(expected);},3000,nullptr,false);
+        if(!arrived)blocked_gui_diagnostic(i,sequence,expected,a,b,c,workerObservation);
+        require(arrived,"TCP DATA4/registry routing stalls or loses pool slots with blocked GUI");
     }
     const auto final=pipeline::frame_view(workerObservation.latest().frame).stamp;
     require(final.producer_epoch==baseline.producer_epoch&&final.generation==baseline.generation,"blocked GUI burst changed producer provenance");

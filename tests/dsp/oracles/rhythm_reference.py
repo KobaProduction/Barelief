@@ -2,7 +2,7 @@
 """R4.3 minimal executable reference of the *joint* rhythm method.
 
 This module implements a causal, deterministic PC algorithm for comparing
-fixed-light / fixed-full / gated on IDENTICAL feature frames. It is not an
+preliminary-only / refine-when-ready / gated on IDENTICAL feature frames. It is not an
 ESP32 benchmark, a calibrated probability model, or proof of musical beat.
 Only Python standard-library modules are needed.
 
@@ -22,9 +22,9 @@ import sys
 from typing import Any, Literal, Optional
 
 Status = Literal["determined", "ambiguous", "unknown"]
-Mode = Literal["fixed-light", "fixed-full", "gated"]
+Mode = Literal["preliminary-only", "refine-when-ready", "refine-when-needed"]
 KIND = {"bass-like", "snare-like", "clap-like", "hat-like", "unknown"}
-MODES = ("fixed-light", "fixed-full", "gated")
+MODES = ("preliminary-only", "refine-when-ready", "refine-when-needed")
 
 
 def f32(value: float) -> float:
@@ -256,6 +256,28 @@ def phase_fit(times: list[float], period: float) -> tuple[Optional[float], float
     return phase, min(1.0,r)
 
 
+def hierarchy_phase_fit(times: list[float], period: float) -> tuple[Optional[float], float]:
+    """Fold a full period first so axial phasors and endpoint ticks stay exact."""
+    if len(times) < 2 or not (math.isfinite(period) and period > 0):
+        return None, 0.0
+    origin = times[0]
+    real = imaginary = 0.0
+    for time in times:
+        offset = math.remainder(time - origin, period)
+        sign = 1.0
+        if abs(offset) > period / 4:
+            offset -= math.copysign(period / 2, offset)
+            sign = -1.0
+        angle = f32(2 * math.pi * (offset / period))
+        real = f32(real + sign * f32(math.cos(angle)))
+        imaginary = f32(imaginary + sign * f32(math.sin(angle)))
+    coherence = f32(f32(math.hypot(real, imaginary)) / f32(len(times)))
+    if not math.isfinite(coherence) or coherence < f32(1e-12):
+        return None, 0.0
+    phase = (origin + f32(math.atan2(imaginary, real)) * period / (2 * math.pi)) % period
+    return phase, min(1.0, coherence)
+
+
 def ioi_support(times: list[float], period: float) -> float:
     if len(times) < 3 or period<=0:
         return 0.0
@@ -335,16 +357,8 @@ def hierarchy_evidence(events: list[AccentCandidate], period: float,
         return result
     if st[-1]-st[0]<2*period:
         return result
-    phase,fit=phase_fit(st,period)
+    phase,fit=hierarchy_phase_fit(st,period)
     if phase is None:
-        # When contrasting, independently observed type streams exist and
-        # salient attacks cancel at period T, this is NEGATIVE evidence for
-        # that particular phase grid, not absence of evidence.
-        result.update({"available":True,"score":0.0,"strong_fit":0.0,
-                       "strong_coverage":0.0,"weak_offbeat":0.0,
-                       "strong_count":len(st),"subdivision_count":len(wt),
-                       "provenance_groups":sorted(sg|wg),
-                       "reason":"strong-phase-cancellation"})
         return result
     # Each predicted beat grid position in the *observed* strong span must
     # be supported by a typed salient accent. Counting only observed accents
@@ -375,7 +389,7 @@ def hierarchy_evidence(events: list[AccentCandidate], period: float,
 class RhythmReference:
     """Single causal state machine; modes differ ONLY in heavy scheduling policy."""
 
-    def __init__(self, mode: Mode = "gated", config: Optional[MethodConfig] = None):
+    def __init__(self, mode: Mode = "refine-when-needed", config: Optional[MethodConfig] = None):
         require(mode in MODES, "unknown mode")
         self.mode = mode
         self.cfg = config or MethodConfig()
@@ -844,7 +858,7 @@ class RhythmReference:
             s_times=sorted({round(e.t_obs,6) for e in salient})
             w_times=sorted({round(e.t_obs,6) for e in hat})
             anchor=accent["strong_phase_s"] if accent["available"] else None
-            sf=phase_fit(s_times,period)[1] if len(s_times)>=2 else 0.
+            sf=hierarchy_phase_fit(s_times,period)[1]
             subphase,subfit=phase_fit(w_times,period)
             phase_candidates={
                 "tactus_phase_s":anchor,
@@ -1043,10 +1057,10 @@ class RhythmReference:
             acf_current=self.acf
 
         # A pre-refinement candidate ranking only controls the *gated*
-        # scheduler. Fixed-light never refines and fixed-full always does
+        # scheduler. The preliminary-only setting skips refinement, and refine-when-ready does it whenever possible
         # when eligible; for them the speculative _rank/_octave_decision is
         # dead computation. Avoid its repeated phase/IOI O(group*periods).
-        if self.mode=="gated":
+        if self.mode=="refine-when-needed":
             before=self._rank(times,acf_current,f.t_obs)
             preliminary_octave=self._octave_decision(before,f.t_obs)
             ambiguous=(not before or before[0]["score"]<self.cfg.score_threshold
@@ -1058,10 +1072,10 @@ class RhythmReference:
         eligible=possible_ops>0 and not f.saturated
         gap_ok=(self.last_heavy_seq is None
                 or f.seq-self.last_heavy_seq>=self.cfg.refinement_gap_frames)
-        if self.mode=="fixed-light":
-            run=False; reason="fixed-light-policy"
-        elif self.mode=="fixed-full":
-            run=eligible; reason="fixed-full-policy" if eligible else "insufficient-history"
+        if self.mode=="preliminary-only":
+            run=False; reason="preliminary-only-policy"
+        elif self.mode=="refine-when-ready":
+            run=eligible; reason="refine-when-ready-policy" if eligible else "insufficient-history"
         else:
             budget=self.cfg.default_budget_ops if f.budget_ops is None else f.budget_ops
             run=eligible and gap_ok and ambiguous and possible_ops<=budget
@@ -1305,7 +1319,7 @@ class RhythmReference:
 
 def main(argv: Optional[list[str]] = None) -> int:
     p=argparse.ArgumentParser(description="R4.3 PC rhythm reference, NDJSON frame input/output")
-    p.add_argument("--mode",choices=MODES,default="gated")
+    p.add_argument("--mode",choices=MODES,default="refine-when-needed")
     p.add_argument("--fps",type=int,choices=(30,45,60),default=60)
     p.add_argument("--budget-ops",type=int,default=None)
     args=p.parse_args(argv)

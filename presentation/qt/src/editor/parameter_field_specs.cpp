@@ -90,7 +90,8 @@ const QMap<QString,QStringList>& primary_parameters() {
         {"MusicalSpectrogram",{"first_midi","last_midi","input_representation","peak_weight","rowLayoutReadout"}},
         {"NoteSpectrum",{"first_midi","last_midi","input_representation","peak_weight","rowLayoutReadout"}},
         {"SpectralQuantize",{"bits"}},{"Number",{"value"}},{"Fs",{"value"}},{"UInt32Constant",{"value"}},
-        {"RhythmAnalyzer",{"feature_rate_fps","feature_bins","mode"}},{"RhythmFeatures",{"feature_bins"}}
+        {"RhythmAnalyzer",{"feature_rate_fps","feature_bins","tempo_refinement","budget_ops","refinement_period_frames","beat_phase_update"}},
+        {"RhythmFeatures",{"feature_bins"}}
     };
     return fields;
 }
@@ -111,6 +112,7 @@ QString numeric_array_text(const application::editor_graph::NumericArray& array)
 namespace {
 const char* contextual_parameter_title(const QString& kind,const QString& key) {
     static const QMap<QString,const char*> titles{
+        {"RhythmAnalyzer/tempo_refinement","Tempo refinement"},
         {"WindowFunction/evaluation","Window evaluation"},
         {"WindowFunction/pi","Pi for direct window evaluation"},
         {"Window/size","Window size, values"},
@@ -158,6 +160,7 @@ QString parameter_help(const QString& kind,const QString& key) {
         {"TempoEstimate/start_bpm","Center of the tempo preference. The detected tempo may differ."},
         {"TempoEstimate/std_bpm","Width of the tempo preference in octaves."},
         {"Window/size","Number of retained elements. New values replace the oldest values."},
+        {"RhythmAnalyzer/beat_phase_update","With compatible 48 kHz system audio, Automatic reuses confirmed phase and recalculates it when needed. Otherwise it estimates phase from feature frames."},
         {"PowerToDb/reference","Reference power used by 10 log10(P/reference)."},
         {"ArrayMultiply/frame_input","Input that defines the output size, coordinates and time."},
         {"ArrayMultiply/trigger_input","Input whose update publishes a result. Automatic follows the main data input."}};
@@ -198,7 +201,8 @@ static const QMap<QString, const char *> titles{{"start_bpm","Preferred tempo, B
 {"profile","Frequency profile"},{"window_function","Window function"},
 {"half_wave","Only increasing magnitudes"},{"weighted","Weight phase deviation by magnitude"},
 {"squared","Use squared magnitudes"},{"magnitude_threshold","Minimum phase magnitude"},
-{"feature_rate_fps","Feature cadence, frames/s"},{"feature_bins","R4 feature bands"},{"budget_ops","ACF budget, cost units"},
+{"feature_rate_fps","Feature cadence, frames/s"},{"feature_bins","Number of feature bands"},{"budget_ops","Tempo refinement budget, cost units"},
+{"refinement_period_frames","Tempo refinement interval, frames"},{"beat_phase_update","Beat phase update"},
 {"max_lag","Maximum lag, frames"},{"frame_rate_fps","Input cadence, frames/s"},
 {"short_fft","Short Fourier size"},{"long_fft","Long Fourier size"},
 {"lag","Onset lag, frames"},{"max_size","Frequency max-filter width"},
@@ -331,7 +335,8 @@ ParameterChoices parameter_choices(const QString& kind,const QString& key) {
       {"RhythmAnalyzer/feature_bins",{{"64","96"},{"64 bands","96 bands"}}},
       {"RhythmFeatures/feature_bins",{{"64","96"},{"64 bands","96 bands"}}},
       {"RhythmAnalyzer/feature_rate_fps",{{"30","45","60"},{"30 fps","45 fps","60 fps"}}},
-      {"RhythmAnalyzer/mode",{{"gated","fixed-light","fixed-full"},{"Gated refinement","Light only","Full refinement"}}},
+      {"RhythmAnalyzer/tempo_refinement",{{"refine-when-needed","preliminary-only","refine-when-ready"},{"Refine when needed","Preliminary estimate only","Refine when data is available"}}},
+      {"RhythmAnalyzer/beat_phase_update",{{"auto","per-block","hold-and-recalculate"},{"Automatic","Recalculate on each eligible block","Hold and recalculate"}}},
       {"CrfBeatSequence/precision",{{"0","1"},{"Portable Float32","Desktop reference"}}},
       {"TempoEstimate/aggregation",{{"0","1","2"},{"Per-frame tempo","Mean","Median"}}},
       {"FrequencyNormalizer/mode",{{"off","manual","profile"},{"Off","Manual","Loaded profile"}}},

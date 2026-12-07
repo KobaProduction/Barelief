@@ -1,4 +1,6 @@
 #include "graph_tasks.h"
+#include "streaming_alternate_grid.h"
+#include "streaming_selected_tempo.h"
 #include "preparation_support.h"
 #include "frame_access.h"
 #include "port_delivery.h"
@@ -6,6 +8,7 @@
 #include "history_publication.h"
 #include "mixer_execution.h"
 #include "signal_time.h"
+#include "streaming_rhythm_publication.h"
 #include <dataflow_runtime/execution_capability.h>
 #include <algorithm>
 #include <cassert>
@@ -255,6 +258,8 @@ void GraphTasks::remember_retired_epoch(std::size_t node,PortId port,std::uint64
 
 bool GraphTasks::lineage_current(const GraphTask& invocation) const noexcept {
     const auto& root=ingress_roots_[invocation.root];
+    if(profile_.streaming_sample_pcm_energy && nodes_[invocation.node].node.id==profile_.streaming_sample_pcm_energy->analyzer_node &&
+        !work_->streaming_pcm_energy->capture_current(root.captured))return false;
     const auto node=root.node;
     const bool known=root.clock_lineage?clock_valid_[node]!=0:accepted_valid_[node][root.ingress_port]!=0;
     if(root.lineage_known!=known)return false;
@@ -296,12 +301,16 @@ void GraphTasks::synchronize_source_port(std::size_t node,PortId port) noexcept 
 GraphTasks::GraphTasks(std::shared_ptr<const PreparedGraph> plan,std::shared_ptr<std::vector<State>> states,
     std::span<const PlanNode> nodes,const NumericProcessingGraph& graph,const NumericRuntimeProfile& profile,
     std::span<const RoutingAlias> aliases,std::size_t budget)
-    :work_(std::make_shared<Work>()),nodes_(nodes),profile_(profile),graph_(graph),aliases_(aliases),budget_(budget),records_(profile.result_slots_per_node),
-     retired_epochs_(nodes.size()),
-     retired_counts_(nodes.size()),retired_next_(nodes.size()),clocks_(nodes.size()),clock_gaps_(nodes.size(),0),clock_valid_(nodes.size(),0),gaps_(nodes.size()) {
+    :work_(std::make_shared<Work>()),nodes_(nodes),profile_(profile),graph_(graph),aliases_(aliases),budget_(budget),records_(profile.result_slots_per_node) {
+    prepare_clock_tables(nodes.size());
     work_->plan=std::move(plan);work_->states=std::move(states);
+    if(profile_.streaming_rhythm_timing)streaming_context_generation_=profile_.streaming_rhythm_timing->prepared_context_generation;
     prepare_admission_tables();
     preparation_status_=prepare_scheduler();
+}
+void GraphTasks::prepare_clock_tables(std::size_t nodes) {
+    retired_epochs_.resize(nodes);retired_counts_.resize(nodes);retired_next_.resize(nodes);clocks_.resize(nodes);
+    clock_gaps_.resize(nodes,0);clock_valid_.resize(nodes,0);gaps_.resize(nodes);
 }
 void GraphTasks::prepare_admission_tables() {
     weights_.resize(nodes_.size(),1);accepted_.resize(nodes_.size());sample_ends_.resize(nodes_.size());
@@ -309,14 +318,70 @@ void GraphTasks::prepare_admission_tables() {
 }
 Status GraphTasks::prepare_scheduler() {
     if(!valid_scheduler_storage())return Status::incompatible_contract;
+    const auto rhythm=prepare_streaming_owner_bindings();
+    if(rhythm!=Status::ok)return rhythm;
+    const auto admitted=prepare_scheduler_admission();
+    if(admitted!=Status::ok)return admitted;
+    const auto status=prepare_storage(graph_,aliases_,budget_);
+    record_storage_capacity();
+    return status;
+}
+Status GraphTasks::prepare_scheduler_admission() {
     if(profile_.ready_task_executor && profile_.ready_task_slots<std::min(profile_.ready_task_workers,nodes_.size()))return Status::exhausted;
     adapter_=profile_.ready_task_executor?profile_.ready_task_executor:&inline_adapter_;
     prepare_writer_strands();
     prepare_ingress_registry();
-    const auto allocated=allocate_scheduler();if(allocated!=Status::ok)return allocated;
-    const auto status=prepare_storage(graph_,aliases_,budget_);
-    record_storage_capacity();
-    return status;
+    return allocate_scheduler();
+}
+Status GraphTasks::prepare_streaming_owner_bindings() {
+    const auto& binding=profile_.streaming_pcm_energy;
+    if(binding && binding->policy!=dsp_kernels::rhythm::BeatPhaseUpdate::OneShot &&
+       !compatible_continuous_pcm_energy_binding(graph_,*binding,profile_.streaming_rhythm_timing.get()))
+        return Status::incompatible_contract;
+    const auto energy=prepare_streaming_pcm_energy_binding();
+    if(energy!=Status::ok)return energy;
+    const auto grid=prepare_streaming_alternate_grid_binding();
+    return grid==Status::ok?prepare_streaming_selected_tempo_binding():grid;
+}
+Status GraphTasks::prepare_streaming_pcm_energy_binding() {
+    if(const auto& live=profile_.streaming_sample_pcm_energy;live)
+        return profile_.captured_loopback_phase && !profile_.streaming_rhythm_timing?
+            allocate_streaming_pcm_energy(*live):Status::incompatible_contract;
+    if(!profile_.streaming_pcm_energy)return Status::ok;
+    const auto& binding=*profile_.streaming_pcm_energy;
+    const auto rms=index(nodes_,binding.rms_node),analyzer=index(nodes_,binding.analyzer_node),raw=index(nodes_,binding.raw_node);
+    if(!binding.requested_raw_end || rms>=nodes_.size() || analyzer>=nodes_.size() || raw>=nodes_.size() ||
+        binding.raw_port>=nodes_[raw].numeric_outputs.size() ||
+        binding.rms_port>=nodes_[rms].numeric_outputs.size() || !corrected_streaming((*work_->states)[analyzer]) ||
+        !profile_.streaming_rhythm_timing || !StreamingPcmEnergy::valid_clock(*profile_.streaming_rhythm_timing))
+        return Status::incompatible_contract;
+    const auto* output=std::get_if<signal_contracts::NumericContract>(&nodes_[rms].numeric_outputs[binding.rms_port]);
+    const auto* source=std::get_if<signal_contracts::NumericContract>(&nodes_[raw].numeric_outputs[binding.raw_port]);
+    if(!output || !source || !StreamingPcmEnergy::valid_contract(*output) ||
+        !StreamingPcmEnergy::matches_clock(source->clock,output->clock))return Status::incompatible_contract;
+    return allocate_streaming_pcm_energy(binding);
+}
+Status GraphTasks::allocate_streaming_pcm_energy(const StreamingPcmEnergyBinding& binding) {
+    const auto storage=profile_.streaming_sample_pcm_energy?StreamingPcmEnergy::Storage::SampleRelative:StreamingPcmEnergy::Storage::Timed;
+    if(StreamingPcmEnergy::storage_bytes(storage)>budget_)return Status::exhausted;
+    work_->streaming_pcm_energy=std::make_unique<StreamingPcmEnergy>(binding,storage);
+    return Status::ok;
+}
+Status GraphTasks::prepare_streaming_alternate_grid_binding() {
+    if(!profile_.streaming_alternate_grid)return Status::ok;
+    if(!compatible_alternate_grid_route(graph_,profile_))return Status::incompatible_contract;
+    if(sizeof(StreamingAlternateGrid)>budget_)return Status::exhausted;
+    work_->streaming_alternate_grid=std::make_unique<StreamingAlternateGrid>(*profile_.streaming_alternate_grid,
+        profile_.streaming_pcm_energy->analyzer_node);
+    return Status::ok;
+}
+Status GraphTasks::prepare_streaming_selected_tempo_binding() {
+    if(!profile_.streaming_selected_tempo)return Status::ok;
+    if(!compatible_selected_tempo_route(graph_,profile_))return Status::incompatible_contract;
+    if(sizeof(StreamingSelectedTempo)>budget_)return Status::exhausted;
+    work_->streaming_selected_tempo=std::make_unique<StreamingSelectedTempo>(*profile_.streaming_selected_tempo,
+        profile_.streaming_pcm_energy->analyzer_node);
+    return Status::ok;
 }
 bool GraphTasks::valid_scheduler_storage() const noexcept {
     constexpr auto maximum=ReadyTaskQueue::maximum_slots;
@@ -356,9 +421,11 @@ void GraphTasks::record_storage_capacity() noexcept {
     stats_.ingress_capacity=ingress_slots_;
 }
 std::unique_ptr<GraphTasks> GraphTasks::clone_quiescent(std::shared_ptr<std::vector<State>> states) const {
+    if(pending() || detached_history_read())return {};
     auto copy=std::make_unique<GraphTasks>(work_->plan,std::move(states),nodes_,graph_,profile_,aliases_,budget_);
     if(copy->preparation_status()!=Status::ok)return {};
     copy->continue_tickets_from(*this);
+    copy->streaming_context_generation_.reset();
     copy->synchronize_admission();
     return copy;
 }
@@ -471,6 +538,7 @@ Status GraphTasks::prepare_reachability(std::size_t budget) {
 
 bool GraphTasks::estimate_task(std::size_t at,const NumericProcessingGraph& graph,std::size_t& bytes) const noexcept {
     bytes=sizeof(GraphTask)+profile_.admission.frame.max_string_bytes;
+    if(corrected_streaming((*work_->states)[at]) && !numeric_add(bytes,sizeof(StreamingPublicationReceipt)))return false;
     if(!numeric_add(bytes,source_retention_bytes(at)))return false;
     std::size_t output_count=0;
     if(!estimate_outputs(at,bytes,output_count) || !estimate_clock_outputs(at,graph,bytes,output_count))return false;
@@ -655,16 +723,26 @@ void GraphTasks::prepare_disconnected_routes(std::size_t at,RouteBuilder& routes
 bool GraphTasks::reaches(std::size_t from,std::size_t to) const noexcept {
     return reachable_[from*nodes_.size()+to]!=0;
 }
+namespace {
+PortIdentity resolve_output_alias(PortIdentity output,std::span<const RoutingAlias> aliases) noexcept {
+    for(const auto& alias:aliases)
+        if(alias.direction==PortDirection::Output && alias.node==output.node && alias.port==output.port)
+            return {alias.source,alias.source_port};
+    return output;
+}
+}
 bool GraphTasks::output_depends_on(PortIdentity output,NodeId source) const noexcept {
     const auto from=index(nodes_,source);
     if(from==absent)return false;
-    for(const auto& alias:aliases_) {
-        if(alias.direction==PortDirection::Output && alias.node==output.node && alias.port==output.port) {
-            output={alias.source,alias.source_port};break;
-        }
-    }
+    output=resolve_output_alias(output,aliases_);
     const auto to=index(nodes_,output.node);
-    return to!=absent && output.port<nodes_[to].numeric_outputs.size() && (to==from || reaches(from,to));
+    if(to==absent || output.port>=nodes_[to].numeric_outputs.size())return false;
+    if(to==from || reaches(from,to))return true;
+    const auto& energy=profile_.streaming_sample_pcm_energy?profile_.streaming_sample_pcm_energy:profile_.streaming_pcm_energy;
+    if(!energy)return false;
+    const auto rms=index(nodes_,energy->rms_node),analyzer=index(nodes_,energy->analyzer_node);
+    return rms!=absent && analyzer!=absent && (from==rms || reaches(from,rms)) &&
+        (to==analyzer || reaches(analyzer,to));
 }
 
 Status GraphTasks::prepare_order() {
@@ -738,6 +816,7 @@ Status GraphTasks::prepare_task(GraphTask& task,std::size_t at,const NumericProc
     task.profile=profile_;
     task.profile.execution_sample=profile_.execution_sample?collect_sample:nullptr;task.profile.execution_sample_user=&task;
     prepare_task_frames(task);prepare_clock_outputs(task,graph);prepare_task_callbacks(task);
+    const auto native=prepare_streaming_task(task);if(native!=Status::ok)return native;
     return prepare_route_deliveries(task);
 }
 Status GraphTasks::prepare_route_deliveries(GraphTask& task) {
@@ -969,13 +1048,20 @@ void GraphTask::reset_record() noexcept {
     output_count=history_count=sample_count=sink_count=0;
     resetting=false;failure_recovered=false;terminal=TaskTerminal::NoResult;boundary=false;
     recovered_status=Status::ok;
+    reset_record_loans();reset_record_publication();
+}
+void GraphTask::reset_record_loans() noexcept {
     readers=0;parent=absent;root=absent;ticket.reset();pinned=false;
     pending_inputs=deferred_input_readers=aliased_outputs=0;parent_output=absent;
     callbacks_borrow_input=parent_reads_ring=false;
     input_history={};
     history_strands.clear();
+}
+void GraphTask::reset_record_publication() noexcept {
     publication_output=publication_sink=publication_history=publication_sample=0;published=false;
     std::fill(used_outputs.begin(),used_outputs.end(),0);phase=Phase::Pending;
+    if(streaming_receipt)*streaming_receipt={};
+    streaming_finalized=streaming_publications_committed=streaming_observed=false;streaming_control=StreamingControlDisposition::None;
 }
 
 Status GraphTasks::accept(std::size_t source,PortId port,const DataFrameView& input,DeliveryStamp delivery,
@@ -983,23 +1069,47 @@ Status GraphTasks::accept(std::size_t source,PortId port,const DataFrameView& in
     std::optional<std::uint64_t> filled,IngressDelivery ingress_delivery) noexcept {
     if(ingress_delivery==IngressDelivery::RealtimeDropNew && (owned || !realtime_pcm(source,port,input)))
         return admission(Status::invalid_argument);
-    return admission(accept_packet(source,port,input,delivery,owned,ordinal,std::move(retention),filled),&input,source,port,ingress_delivery);
+    const bool captured=ingress_delivery==IngressDelivery::CapturedLoopback && !owned &&
+        StreamingPcmEnergy::capture_end(input.stamp).has_value();
+    return admission(accept_packet(source,port,input,delivery,owned,ordinal,std::move(retention),filled,captured),&input,source,port,ingress_delivery);
 }
 Status GraphTasks::accept_packet(std::size_t source,PortId port,const DataFrameView& input,DeliveryStamp delivery,
     const OwnedDataFrame* owned,std::optional<std::uint64_t> ordinal,std::shared_ptr<const void> retention,
-    std::optional<std::uint64_t> filled) noexcept {
+    std::optional<std::uint64_t> filled,bool captured) noexcept {
     if(source>=nodes_.size() || port>=nodes_[source].numeric_outputs.size())return Status::invalid_argument;
-    const bool boundary=packet_boundary(source,port,input.stamp);
+    auto packet=input;
+    packet.stamp.discontinuity|=capture_provenance_changed(source,port,captured);
+    const bool boundary=packet_boundary(source,port,packet.stamp);
     {const auto status=admit_ingress(source,port,boundary);if(status!=Status::ok)return status;}
     auto* task=free_task(source);if(!task)return Status::would_block;
-    const auto captured=capture_packet(*task,port,input,owned,ordinal,std::move(retention),filled);
-    if(captured!=Status::ok)return captured;
-    commit_packet(*task,source,port,input.stamp,delivery);return Status::ok;
+    const auto stored=capture_packet(*task,port,packet,owned,ordinal,std::move(retention),filled);
+    if(stored!=Status::ok)return stored;
+    commit_packet(*task,source,port,packet.stamp,delivery,captured);return Status::ok;
 }
-void GraphTasks::commit_packet(GraphTask& task,std::size_t source,PortId port,const FrameStamp& stamp,DeliveryStamp delivery) noexcept {
+void GraphTasks::commit_packet(GraphTask& task,std::size_t source,PortId port,const FrameStamp& stamp,DeliveryStamp delivery,bool captured) noexcept {
     initialize_packet(task,source,port,task.ingress[port].view(),delivery);
     history_[source][port]=task.history_progress;
-    remember_source(source,port,stamp);dispatch();
+    remember_source(source,port,stamp);
+    observe_owner_source(task,captured);
+    if(source_acceptance_observer_) {
+        auto admitted=task.input.stamp;admitted.stream_id={};
+        source_acceptance_observer_(source_acceptance_user_,{{nodes_[source].node.id,port},task.event,task.delivery,admitted});
+    }
+    dispatch();
+}
+void GraphTasks::observe_owner_source(const GraphTask& task,bool captured) noexcept {
+    if(!work_->streaming_pcm_energy || !work_->streaming_pcm_energy->matches_source(nodes_[task.source].node.id,task.ingress_port))return;
+    if(profile_.streaming_sample_pcm_energy){
+        ingress_roots_[task.root].captured=work_->streaming_pcm_energy->accept_capture(task.input.stamp,task.event,captured);
+        return;
+    }
+    const auto inform=[&](auto* tracker){
+        if(!tracker)return;
+        if(task.mode==GraphTaskMode::Missing)tracker->missing(task.event);
+        else tracker->source(task.input.stamp,task.event);
+    };
+    inform(work_->streaming_alternate_grid.get());
+    inform(work_->streaming_selected_tempo.get());
 }
 std::size_t GraphTasks::free_ingress(std::size_t node) const noexcept {
     const auto begin=ingress_bases_[node];if(begin==absent)return absent;
@@ -1034,6 +1144,8 @@ void GraphTasks::register_ingress(GraphTask& task,const FrameStamp& lineage,bool
     events_->roots.push(task.node,task.slot);
 }
 Status GraphTasks::admit_ingress(std::size_t node,PortId port,bool boundary) noexcept {
+    if(streaming_retired_)return Status::would_block;
+    if(profile_.streaming_rhythm_timing && !streaming_context_generation_)return Status::would_block;
     if(servicing_)return Status::would_block;
     if(read_.held)release_reads();
     if(ingress_state(node,port,boundary)!=SourceRetryState::Ready)return Status::would_block;
@@ -1041,16 +1153,49 @@ Status GraphTasks::admit_ingress(std::size_t node,PortId port,bool boundary) noe
     resume_barrier_=false;return Status::ok;
 }
 SourceRetryState GraphTasks::ingress_state(std::size_t node,PortId port,bool boundary) const noexcept {
+    if(boundary && streaming_boundary_pending(node,port))return SourceRetryState::ResumeBarrier;
     if(admission_fenced(node,port,boundary))return SourceRetryState::HistoryFence;
     if(resume_barrier_ && pending())return SourceRetryState::ResumeBarrier;
     if(free_ingress(node)==absent)return SourceRetryState::TerminalCredit;
     return SourceRetryState::Ready;
 }
+bool GraphTasks::port_reaches_streaming(std::size_t source,PortId port,std::size_t target) const noexcept {
+    if(source==target)return true;
+    if(source>=routes_.size() || port>=routes_[source].size())return false;
+    return std::ranges::any_of(routes_[source][port],[&](const auto& route){return route.node==target || reaches(route.node,target);});
+}
+bool GraphTasks::streaming_boundary_pending(std::size_t source,PortId port) const noexcept {
+    if(const auto& live=profile_.streaming_sample_pcm_energy;live)return capture_boundary_pending(source,port,*live);
+    return timed_boundary_pending(source,port);
+}
+bool GraphTasks::capture_provenance_changed(std::size_t source,PortId port,bool captured) const noexcept {
+    const auto* energy=work_->streaming_pcm_energy.get();
+    return profile_.streaming_sample_pcm_energy && energy && energy->matches_source(nodes_[source].node.id,port) &&
+        energy->has_active_capture()!=captured;
+}
+bool GraphTasks::timed_boundary_pending(std::size_t source,PortId port) const noexcept {
+    if(!profile_.streaming_rhythm_timing)return false;
+    for(std::size_t target=0;target<nodes_.size();++target){
+        if(!corrected_streaming((*work_->states)[target]) || !port_reaches_streaming(source,port,target))continue;
+        for(const auto& root:ingress_roots_)if(root.refs && port_reaches_streaming(root.node,root.ingress_port,target))return true;
+    }
+    return false;
+}
+bool GraphTasks::capture_boundary_pending(std::size_t source,PortId port,const StreamingPcmEnergyBinding& live) const noexcept {
+    if(!work_->streaming_pcm_energy || !work_->streaming_pcm_energy->matches_source(nodes_[source].node.id,port))return false;
+    const auto target=index(nodes_,live.analyzer_node);
+    return target<nodes_.size() && std::ranges::any_of(ingress_roots_,[&](const auto& root){
+        return root.refs && port_reaches_streaming(root.node,root.ingress_port,target);
+    });
+}
 bool GraphTasks::packet_boundary(std::size_t source,PortId port,const FrameStamp& stamp) const noexcept {
     return source_boundary(source,port,stamp) || source_packet_gap(source,port,stamp) || gaps_[source][port];
 }
 SourceRetryState GraphTasks::source_retry_state(std::size_t source,PortId port,const FrameStamp& stamp) const noexcept {
+    if(streaming_retired_)return SourceRetryState::Inactive;
+    if(profile_.streaming_rhythm_timing && !streaming_context_generation_)return SourceRetryState::Inactive;
     if(servicing_)return SourceRetryState::Servicing;
+    if(packet_boundary(source,port,stamp) && streaming_boundary_pending(source,port))return SourceRetryState::ResumeBarrier;
     // Submitting can release a held read and return its ingress credit.
     if(read_.held && !read_.detached)return SourceRetryState::Ready;
     const auto admission=ingress_state(source,port,packet_boundary(source,port,stamp));
@@ -1321,11 +1466,11 @@ Status GraphTasks::missing(std::size_t source,PortId port,const FrameStamp& even
 }
 Status GraphTasks::accept_missing(std::size_t source,PortId port,const FrameStamp& event,DeliveryStamp delivery) noexcept {
     const auto valid=validate_missing(source,port,event);if(valid!=Status::ok)return valid;
-    const bool boundary=resume_barrier_ || event.discontinuity;
+    const bool boundary=resume_barrier_ || event.discontinuity || capture_provenance_changed(source,port,false);
     {const auto status=admit_ingress(source,port,boundary);if(status!=Status::ok)return status;}
     auto* task=free_task(source);if(!task)return Status::would_block;
     const auto initialized=initialize_missing(*task,source,port,event,delivery,boundary);
-    if(initialized==Status::ok){remember_missing_samples(source,port,event);dispatch();}
+    if(initialized==Status::ok){remember_missing_samples(source,port,event);observe_owner_source(*task);dispatch();}
     return initialized;
 }
 Status GraphTasks::validate_missing(std::size_t source,PortId port,const FrameStamp& event) const noexcept {
@@ -1519,7 +1664,7 @@ void GraphTasks::forget_route_waits(GraphTask& task) noexcept {
     }
 }
 TaskInvocation GraphTasks::task_invocation(GraphTask& task) noexcept {
-    ReadyTaskIdentity identity{nodes_[task.node].node.id,0,task.input.stamp,task.delivery.graph_revision,task.delivery.epoch,task.event};
+    ReadyTaskIdentity identity{nodes_[task.node].node.id,0,task.input.stamp,task.delivery.graph_revision,task.delivery.epoch,task.event,0,0,{},0};
     identity.causal_ticket=task.causal_ticket;identity.causal_frame=task.causal_frame;
     identity.ticket=task.execution_ticket;
     identity.workspace=task.working_state?nodes_.size()+task.node*compute_workspaces+task.workspace+1:task.node+1;
@@ -1528,15 +1673,47 @@ TaskInvocation GraphTasks::task_invocation(GraphTask& task) noexcept {
     const auto strand=std::size_t(identity.workspace-1);
     return {identity,strand,GraphTask::compute,&task,work_,strands};
 }
+Status GraphTasks::streaming_dispatch_admission(GraphTask& task) noexcept {
+    if(profile_.streaming_sample_pcm_energy){prepare_capture_phase(task);return Status::ok;}
+    const bool source_unavailable=task.root<ingress_roots_.size() && !ingress_roots_[task.root].lineage.available;
+    const auto native=begin_streaming_task(task,streaming_context_generation_,source_unavailable,streaming_clock_failure_,streaming_clock_fence_,
+        work_->streaming_pcm_energy.get(),work_->streaming_alternate_grid.get(),work_->streaming_selected_tempo.get());
+    if(native!=Status::ok)return native;
+    const auto clock_failure=streaming_clock_failure(task);
+    if(clock_failure!=dsp_kernels::rhythm::StreamingReason::None)streaming_clock_failure_=clock_failure;
+    if(streaming_retired_ && streaming_task_preserves_raw(task)){
+        task.streaming_receipt->header.flags|=std::uint32_t(StreamingOutcomeFlag::ContextRetired);
+        task.streaming_receipt->header.streaming_reason=dsp_kernels::rhythm::StreamingReason::RetiredContext;
+        return Status::unavailable;
+    }
+    return Status::ok;
+}
+void GraphTasks::prepare_capture_phase(GraphTask& task) noexcept {
+    auto& energy=*work_->streaming_pcm_energy;
+    if(!energy.matches_analyzer(nodes_[task.node].node.id) || task.mode!=GraphTaskMode::Node)return;
+    auto& state=task.working_state?*task.working_state:(*work_->states)[task.node];
+    auto* kernel=std::get_if<PreparedOperationKernel>(&state.kernel);
+    if(!kernel)return;
+    const auto* proof=!task.working_state && task.root<ingress_roots_.size()?
+        energy.freeze_capture(task.input.stamp,ingress_roots_[task.root].captured,task.event):nullptr;
+    kernel->bind_sample_phase(proof);
+}
 void GraphTasks::dispatch_task(GraphTask& task) noexcept {
     if(invocation_==UINT64_MAX){reject_dispatch(task);return;}
     task.execution_ticket=++invocation_;
-    const auto submitted=scheduler_->submit(task_invocation(task));
+    const auto native=streaming_dispatch_admission(task);
+    if(native==Status::would_block){release_workspace(task);events_->tasks.push(SchedulerCredit,task.slot);return;}
+    if(native!=Status::ok){reject_dispatch(task,native);return;}
+    accept_dispatched_task(task,scheduler_->submit(task_invocation(task)));
+}
+void GraphTasks::accept_dispatched_task(GraphTask& task,const TaskSubmission& submitted) noexcept {
     if(submitted.admission==TaskAdmission::Rejected){reject_dispatch(task);return;}
     if(submitted.admission==TaskAdmission::NotAccepted) {
+        release_streaming_dispatch(task);
         release_workspace(task);events_->tasks.push(SchedulerCredit,task.slot);return;
     }
     task.ticket=submitted.ticket;transition(task,GraphTask::Phase::Computing);
+    if(task.streaming_receipt)streaming_started_=true;
     if(route_observer_)observe_route(task);
 }
 void GraphTasks::append_writer(GraphTask& task,std::size_t node,PortId port) noexcept {
@@ -1578,9 +1755,10 @@ std::size_t GraphTasks::publication_strand(std::size_t node) const noexcept {
         if(scheduler_->strand_busy(strand) || scheduler_->strand_pinned(strand))return strand;
     return absent;
 }
-void GraphTasks::reject_dispatch(GraphTask& task) noexcept {
+void GraphTasks::reject_dispatch(GraphTask& task,Status status) noexcept {
     release_workspace(task);
-    task.terminal=TaskTerminal::Failed;task.status=Status::exhausted;
+    task.terminal=TaskTerminal::Failed;task.status=status;
+    finish_streaming(task,false);release_streaming_dispatch(task);
     transition(task,GraphTask::Phase::Routing);adapter_->completed();
 }
 
@@ -1594,13 +1772,17 @@ void GraphTasks::finished(const TaskAcknowledgement& acknowledgement) noexcept {
     if(task.phase==GraphTask::Phase::Computing && task.ticket==acknowledgement.ticket)acknowledge_task(task,acknowledgement);
 }
 bool GraphTasks::recover_aborted(GraphTask& task,bool started) noexcept {
+    if(streaming_task_preserves_raw(task))return false;
     if(task.working_state || task.resetting || !started ||
        (task.terminal!=TaskTerminal::Cancelled && task.terminal!=TaskTerminal::Stale && task.terminal!=TaskTerminal::Failed))return false;
     if(task.terminal==TaskTerminal::Failed && task.failure_recovered && task.status==task.recovered_status)return false;
+    prepare_aborted_reset(task);return true;
+}
+void GraphTasks::prepare_aborted_reset(GraphTask& task) noexcept {
     task.resetting=true;task.abort_terminal=task.terminal;task.abort_status=task.status;task.reset_mode=task.mode;task.mode=GraphTaskMode::Reset;
     task.boundary=false;release_reads();
     if(task.terminal!=TaskTerminal::Failed)discard_output_routes(task);
-    task.ticket.reset();transition(task,GraphTask::Phase::Pending);return true;
+    task.ticket.reset();transition(task,GraphTask::Phase::Pending);
 }
 void GraphTasks::record_acknowledgement(GraphTask& task,const TaskAcknowledgement& acknowledgement) noexcept {
     task.status=task.resetting?task.abort_status:acknowledgement.result.status;
@@ -1608,12 +1790,58 @@ void GraphTasks::record_acknowledgement(GraphTask& task,const TaskAcknowledgemen
     task.terminal=task.resetting?task.abort_terminal:stale?TaskTerminal::Stale:acknowledgement.result.terminal;
     if(task.status!=Status::ok && !task.resetting) {if(failed_!=UINT64_MAX)++failed_;last_error_=task.status;}
 }
+namespace {
+void increment_streaming_counter(std::uint64_t& value) noexcept {if(value!=UINT64_MAX)++value;}
+std::uint64_t* streaming_outcome_counter(SchedulerDiagnostics& stats,StreamingOutcomeDisposition disposition) noexcept {
+    switch(disposition){
+    case StreamingOutcomeDisposition::Issued:return &stats.streaming_issued;
+    case StreamingOutcomeDisposition::IssuedUnavailable:return &stats.streaming_unavailable;
+    case StreamingOutcomeDisposition::NoDeliveryMiss:return &stats.streaming_no_delivery;
+    case StreamingOutcomeDisposition::RefusedBeforeUpdate:return &stats.streaming_refused;
+    case StreamingOutcomeDisposition::Pending:return nullptr;
+    }
+    return nullptr;
+}
+}
+void GraphTasks::record_streaming_outcome(GraphTask& task) noexcept {
+    if(task.streaming_control!=StreamingControlDisposition::None){increment_streaming_counter(stats_.streaming_controls);task.streaming_finalized=true;return;}
+    const auto& header=task.streaming_receipt->header;
+    if(auto* counter=streaming_outcome_counter(stats_,header.disposition))increment_streaming_counter(*counter);
+}
+bool GraphTasks::finish_streaming(GraphTask& task,bool current) noexcept {
+    const bool before=task.streaming_finalized;
+    const auto previous=task.status;
+    const auto failure=streaming_clock_failure(task);
+    if(streaming_retired_ && streaming_task_preserves_raw(task))task.streaming_receipt->header.flags|=std::uint32_t(StreamingOutcomeFlag::ContextRetired);
+    if(failure!=dsp_kernels::rhythm::StreamingReason::None)streaming_clock_failure_=failure;
+    const bool issued=finalize_streaming_task(task,current && !streaming_retired_,streaming_output_observer_,failure_observer_!=nullptr,
+        streaming_clock_failure_,streaming_clock_fence_);
+    finish_streaming_statistics(task,before,previous);
+    return issued;
+}
+void GraphTasks::finish_streaming_statistics(GraphTask& task,bool before,Status previous) noexcept {
+    const auto finalized_failure=streaming_clock_failure(task);
+    if(finalized_failure!=dsp_kernels::rhythm::StreamingReason::None)streaming_clock_failure_=finalized_failure;
+    if(task.streaming_receipt && !before && (task.streaming_finalized || task.streaming_control!=StreamingControlDisposition::None))record_streaming_outcome(task);
+    if(task.status!=Status::ok && previous==Status::ok){if(failed_!=UINT64_MAX)++failed_;last_error_=task.status;}
+}
+void GraphTasks::suppress_task_results(GraphTask& task) noexcept {
+    discard_output_routes(task);release_unused_input(task);transition(task,GraphTask::Phase::Routing);note_peak();
+}
+void GraphTasks::retain_finished_outputs(GraphTask& task) noexcept {
+    retain_outputs(task);
+    if(!task.streaming_publications_committed)commit_publications(task);
+    release_unused_input(task);
+}
+
 void GraphTasks::acknowledge_task(GraphTask& task,const TaskAcknowledgement& acknowledgement) noexcept {
     record_acknowledgement(task,acknowledgement);
+    const auto native=finish_streaming(task,delivery_current(task) && lineage_current(task));
+    if(!native){suppress_task_results(task);return;}
     if(recover_aborted(task,acknowledgement.started))return;
     if(task.terminal==TaskTerminal::Cancelled || task.terminal==TaskTerminal::Stale)
         discard_output_routes(task);
-    if(!task.working_state){retain_outputs(task);commit_publications(task);release_unused_input(task);}
+    if(!task.working_state)retain_finished_outputs(task);
     transition(task,task.working_state?GraphTask::Phase::Finished:GraphTask::Phase::Routing);note_peak();
 }
 void GraphTasks::pin_output(GraphTask& task,const HistoryPublication& publication) noexcept {
@@ -1694,11 +1922,38 @@ void GraphTasks::publish_output(GraphTask& task,std::size_t ordinal,NumericRunti
         auto& output=task.outputs[task.output_order[ordinal]];
         const auto& node=nodes_[output.producer];const auto& configured=task.graph->nodes[node.configured];
         NumericPortFrameView event{task.graph->graph_id,{node.node.id,output.port},PortDirection::Output,configured.kind,
-            node.numeric_outputs[output.port],output.frame.view(),output.status,task.delivery,output.causal_ticket,output.causal_frame};
+            node.numeric_outputs[output.port],output.frame.view(),output.status,task.delivery,output.causal_ticket,output.causal_frame,{}};
         restore_inline_source_view(task,event.frame);
+        event.streaming_control=task.streaming_control;
+        observe_owner_rhythm(task,event);
         begin_publication(task,ordinal,graph_core::frames::PublicationKind::Output);event.publication=publication_;
+        if(callbacks.output && task.streaming_finalized)task.streaming_observed=true;
         delivery.output(event,node.internal_conversion);
         end_output_publication(task,output);
+}
+void GraphTasks::observe_owner_rhythm(const GraphTask& task,const NumericPortFrameView& event) noexcept {
+    auto* energy=work_->streaming_pcm_energy.get();
+    if(!energy || task.source>=nodes_.size() ||
+        !energy->matches_source(nodes_[task.source].node.id,task.ingress_port))return;
+    if(profile_.streaming_sample_pcm_energy){
+        if(energy->matches(event.identity.node,event.identity.port) && task.root<ingress_roots_.size())
+            energy->observe_capture(event,ingress_roots_[task.root].captured,task.event,task.execution_ticket);
+        return;
+    }
+    if(!streaming_context_generation_ || streaming_retired_)return;
+    const auto& timing=*profile_.streaming_rhythm_timing;
+    if(energy->matches(event.identity.node,event.identity.port))
+        energy->observe(event,timing,*streaming_context_generation_,task.event,task.execution_ticket);
+    observe_owner_btrack(task,event);
+}
+void GraphTasks::observe_owner_btrack(const GraphTask& task,const NumericPortFrameView& event) noexcept {
+    const auto& timing=*profile_.streaming_rhythm_timing;
+    auto* alternate=work_->streaming_alternate_grid.get();
+    if(alternate && alternate->matches(event.identity))
+        alternate->observe(event,timing,*streaming_context_generation_,task.event,task.execution_ticket);
+    auto* tempo=work_->streaming_selected_tempo.get();
+    if(tempo && tempo->matches(event.identity))
+        tempo->observe(event,timing,*streaming_context_generation_,task.event,task.execution_ticket);
 }
 void GraphTasks::end_output_publication(GraphTask& task,GraphTaskOutput& output) noexcept {
     end_publication();output.publication_done=true;
@@ -1756,15 +2011,40 @@ void GraphTasks::set_route_observer(ReadyTaskRouteTraceCallback callback,void* u
     if(servicing_)return;
     route_observer_=callback;route_user_=user;
 }
+void GraphTasks::set_source_acceptance_observer(NumericSourceAcceptanceCallback callback,void* user) noexcept {
+    if(servicing_)return;
+    source_acceptance_observer_=callback;source_acceptance_user_=user;
+}
 std::uint64_t GraphTasks::publication_invocation(const graph_core::frames::PublicationToken& token) const noexcept {
     return token.generation && token==publication_?token.generation:0;
 }
 std::uint64_t GraphTasks::publication_ingress(const graph_core::frames::PublicationToken& token) const noexcept {
     return publication_invocation(token)?work_->tasks[token.slot].event:0;
 }
-void GraphTasks::publish_failure(const GraphTask& task) const noexcept {
-    if(!failure_observer_ || task.terminal!=TaskTerminal::Failed || !lineage_current(task))return;
-    failure_observer_(failure_user_,{nodes_[task.node].node.id,task.event,task.causal_ticket,task.causal_frame,task.status});
+Status GraphTasks::bind_streaming_context(std::uint64_t generation) noexcept {
+    if(streaming_retired_ || streaming_started_ || pending() || servicing_)return Status::would_block;
+    streaming_context_generation_=generation;return Status::ok;
+}
+std::optional<StreamingPublicationReceipt> GraphTasks::streaming_publication_receipt(const graph_core::frames::PublicationToken& token) const noexcept {
+    if(publication_scope_==PublicationScope::None || token.kind!=graph_core::frames::PublicationKind::Output ||
+        !publication_invocation(token) || token.slot>=work_->tasks.size())return std::nullopt;
+    const auto& task=work_->tasks[token.slot];
+    if(!task.streaming_receipt || !task.streaming_finalized || task.streaming_control!=StreamingControlDisposition::None ||
+        task.phase==GraphTask::Phase::Free || task.slot!=token.slot || task.execution_ticket!=token.generation || !streaming_context_generation_)return std::nullopt;
+    if(publication_scope_==PublicationScope::StreamingOutcome?token.index!=absent:token.index>=task.output_count)return std::nullopt;
+    const auto& receipt=*task.streaming_receipt;
+    if(receipt.header.disposition==StreamingOutcomeDisposition::Pending || !(receipt.header.key_presence_mask&1) ||
+        receipt.header.prepared_context_generation!=*streaming_context_generation_ || receipt.header.producer_invocation!=task.execution_ticket)return std::nullopt;
+    return receipt;
+}
+void GraphTasks::publish_failure(GraphTask& task) noexcept {
+    const bool native=streaming_task_suppresses_routing(task);
+    if(!failure_observer_ || (!native && (task.terminal!=TaskTerminal::Failed || !lineage_current(task))))return;
+    NumericNodeFailure failure{nodes_[task.node].node.id,task.event,task.causal_ticket,task.causal_frame,task.status,{}};
+    if(native){begin_publication(task,absent,graph_core::frames::PublicationKind::Output);publication_scope_=PublicationScope::StreamingOutcome;failure.publication=publication_;}
+    failure_observer_(failure_user_,failure);
+    if(native)task.streaming_observed=true;
+    if(native)end_publication();
 }
 void GraphTasks::publish_pending(NumericRuntimeCallbacks callbacks) noexcept {
     for(std::size_t budget=32;budget;--budget) {
@@ -1783,7 +2063,9 @@ void GraphTasks::publish_candidate(GraphTask& task,NumericRuntimeCallbacks callb
 }
 void GraphTasks::finish_publications(GraphTask& task,bool current) noexcept {
     // Report this task's failure before descendant status aggregation.
-    if(current)publish_failure(task);
+    if(current || streaming_task_suppresses_routing(task))publish_failure(task);
+    if(!task.published && task.streaming_receipt && task.streaming_finalized && task.streaming_control==StreamingControlDisposition::None &&
+        !task.streaming_observed && stats_.streaming_unobserved!=UINT64_MAX)++stats_.streaming_unobserved;
     task.published=true;
     task.callbacks_borrow_input=false;release_unused_input(task);
     schedule(task);wake(task_key(task.slot));
@@ -1898,6 +2180,7 @@ void GraphTasks::observe_route(const GraphTask& child) const noexcept {
 }
 
 bool GraphTasks::route_one(GraphTask& task) noexcept {
+    if(streaming_task_suppresses_routing(task))return true;
     if(!delivery_current(task) || !lineage_current(task)) {
         stale_result(task);return true;
     }
@@ -2030,6 +2313,7 @@ void GraphTasks::route() noexcept {
 
 Status GraphTasks::commit(DeliveryStamp current,NumericRuntimeCallbacks callbacks) noexcept {
     if(servicing_)return Status::would_block;
+    streaming_output_observer_=callbacks.output!=nullptr;
     begin_service(current);
     scheduler_->service(32,[](void* raw,const TaskAcknowledgement& acknowledgement) noexcept {
         static_cast<GraphTasks*>(raw)->finished(acknowledgement);
@@ -2130,7 +2414,12 @@ std::size_t GraphTasks::owned_bytes() const noexcept {
     bytes+=workspace_owned_bytes();
     if(events_)bytes+=events_->owned_bytes();
     for(const auto& task:work_->tasks)bytes+=task_owned_bytes(task);
-    return bytes+history_metadata_owned_bytes();
+    return bytes+history_metadata_owned_bytes()+streaming_owner_bytes();
+}
+std::size_t GraphTasks::streaming_owner_bytes() const noexcept {
+    return (work_->streaming_pcm_energy?work_->streaming_pcm_energy->owned_bytes():0)
+        +(work_->streaming_alternate_grid?sizeof(StreamingAlternateGrid):0)
+        +(work_->streaming_selected_tempo?sizeof(StreamingSelectedTempo):0);
 }
 std::size_t GraphTasks::history_metadata_owned_bytes() const noexcept {
     std::size_t bytes=0;
@@ -2184,6 +2473,7 @@ std::size_t GraphTasks::retired_owned_bytes() const noexcept {
 }
 std::size_t GraphTasks::task_owned_bytes(const GraphTask& task) const noexcept {
         std::size_t bytes=task.outputs.capacity()*sizeof(GraphTaskOutput)+task.output_order.capacity()*sizeof(std::size_t)+task.used_outputs.capacity()+task.route_deliveries.capacity()+source_retention_bytes(task.node);
+        if(task.streaming_receipt)bytes+=sizeof(StreamingPublicationReceipt);
         bytes+=callback_owned_bytes(task);
         bytes+=task.ingress.capacity()*sizeof(TaskFrame)+(task.clock_targets.capacity()+task.boundary_strands.capacity()+task.history_strands.capacity()+task.mutation_strands.capacity())*sizeof(std::size_t)+task.clock_stream.capacity();
         bytes+=task.profile.additional_fourier_backends.capacity()*sizeof(std::shared_ptr<const dsp_kernels::FourierBackendFactory>);

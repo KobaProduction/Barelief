@@ -23,12 +23,16 @@ void bands(examples::Builder& b,Port amplitude,const Ports& ports,const Profile&
         {"boundaries_hz",examples::compact_band_boundaries()},{"first_bin",literal(std::uint64_t{1})},
         {"bin_hz",literal(double(p.sample_rate)/p.fft_size)}}),amplitude.port);
     b.connect(ports.bin_hz.node,id+3,ports.bin_hz.port,frequency_step_input);
-    b.chain(id+4,"NoteSpectrum",amplitude.node,examples::transform({{"first_midi",literal(std::uint64_t{48})},
-        {"last_midi",literal(std::uint64_t{95})},{"first_bin",literal(std::uint64_t{1})},
-        {"input_representation",std::string{"peak_amplitude"}},{"bin_hz",literal(double(p.sample_rate)/p.fft_size)}}),amplitude.port);
-    b.connect(ports.bin_hz.node,id+4,ports.bin_hz.port,frequency_step_input);
+    append_note_spectrum(b,ports,p,amplitude,id+4);
     b.add(id+5,"ArrayConcat");b.connect(id+3,id+5);b.connect(id+4,id+5,0,1);b.derive(id+5);
 }
+}
+Port append_note_spectrum(examples::Builder& b,const Ports& ports,const Profile& p,Port amplitude,NodeId id) {
+    b.chain(id,"NoteSpectrum",amplitude.node,examples::transform({{"first_midi",literal(std::uint64_t{48})},
+        {"last_midi",literal(std::uint64_t{95})},{"first_bin",literal(std::uint64_t{1})},
+        {"input_representation",std::string{"peak_amplitude"}},{"bin_hz",literal(double(p.sample_rate)/p.fft_size)}}),amplitude.port);
+    b.connect(ports.bin_hz.node,id,ports.bin_hz.port,frequency_step_input);b.derive(id);
+    return {id,0};
 }
 ObserverPorts append_compact_observer(examples::Builder& b,const Ports& ports,const Profile& p,bool billboard,NodeId id) {
     if(p.sample_rate!=36000 || p.fft_size!=4096 || !valid_profile(p))

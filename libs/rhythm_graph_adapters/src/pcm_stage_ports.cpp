@@ -25,7 +25,7 @@ bool warm_input(const NumericBufferContract& input,const PcmStagePlan& plan,doma
 bool supported_port(const dataflow_runtime::NumericOperationNodeView& node,const PcmStagePlan& plan,domain::PortId id) noexcept {
     NumericBufferContract input;if(!numeric_port(node,true,id,input))return false;
     if(id==pcm_control_port)return scalar_input(input,DType::UInt8);
-    if(id<(plan.kind==PcmStageKind::Sequence?4:2))return source_input(input,plan,id);
+    if(id<plan.source_ports())return source_input(input,plan,id);
     return warm_input(input,plan,id);
 }
 bool supported_ports(const dataflow_runtime::NumericOperationNodeView& node,const PcmStagePlan& plan) noexcept {
@@ -41,7 +41,7 @@ bool supported_ports(const dataflow_runtime::NumericOperationNodeView& node,cons
 bool pcm_stage_inputs(const dataflow_runtime::NumericOperationNodeView& node,const PcmStagePlan& plan) noexcept {
     if(node.inputs.size()>10)return false;
     if(!supported_ports(node,plan))return false;
-    const domain::PortId required=plan.kind==PcmStageKind::Sequence?4:2;
+    const auto required=plan.source_ports();
     for(domain::PortId port=0;port<required;++port){NumericBufferContract source;if(!numeric_port(node,true,port,source))return false;}
     return true;
 }

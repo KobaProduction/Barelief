@@ -33,10 +33,11 @@ domain::ProcessingSupport assess_pcm_stage(const dataflow_runtime::NumericOperat
     return complete_operation_support(support,plan.kernel_bytes,plan.buffer_bytes);
 }
 namespace {
-void pcm_input_rules(const NumericOperationNodeView& node,NumericOperationPolicy& policy) {
+void pcm_input_rules(const NumericOperationNodeView& node,const PcmStagePlan& plan,NumericOperationPolicy& policy) {
     policy.inputs.reserve(node.inputs.size());
     for(const auto& input:node.inputs){
-        const bool frame=input.id==0 || (input.id==1 && node.kind=="ContextBeatSequence");
+        const bool frame=input.id==0 || (input.id==1 && node.kind=="ContextBeatSequence") ||
+            (input.id==context_sequence_ports::reversed_weighted_history && plan.private_autocorrelation());
         const auto use=frame?NumericInputUse::Frame:input.id==pcm_control_port?NumericInputUse::Control:NumericInputUse::HeldValue;
         policy.inputs.push_back({input.id,use,frame,ValueDomain::FiniteOnly});
         if(use==NumericInputUse::Control)policy.control=input.id;
@@ -47,7 +48,8 @@ NumericOperationPolicy pcm_stage_policy(const NumericOperationNodeView& node) {
     PcmStagePlan plan;const bool planned=plan_pcm_stage(node,plan);
     NumericOperationPolicy policy;policy.mode=NumericOperationMode::ContinuingStream;
     policy.match=NumericInputMatch::SessionSequence;policy.session=NumericInputSession::SharedProvenance;
-    policy.arithmetic_failure=NumericOperationFailure::PreserveState;pcm_input_rules(node,policy);
+    policy.arithmetic_failure=NumericOperationFailure::PreserveState;pcm_input_rules(node,plan,policy);
+    policy.prove_snapshot_overlap=planned && plan.progressive_autocorrelation;
     policy.output_values.reserve(node.outputs.size());
     for(std::size_t i=0;i<node.outputs.size();++i)policy.output_values.push_back(planned?
         pcm_stage_output_spec(plan,domain::PortId(i)).values:ValueDomain::FiniteOnly);

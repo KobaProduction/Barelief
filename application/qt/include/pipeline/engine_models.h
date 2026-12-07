@@ -18,6 +18,8 @@ struct AudioCaptureDevice {
     bool is_default=false;
     std::uint32_t native_sample_rate=0,native_channels=0;
 };
+enum class AudioFrameOrigin { CapturedSamples, ProviderPadding, UnverifiedCapture };
+
 struct AudioFrame {
     // Owning Float32 capture-adapter input, before the declared numeric ingress.
     uint64_t sequence = 0;
@@ -31,6 +33,8 @@ struct AudioFrame {
     size_t frame_count = 0;
     uint64_t sample_position = 0;
     std::vector<float> samples;
+    // Distinguishes device PCM, timeline fill and PCM with uncertain continuity.
+    AudioFrameOrigin origin = AudioFrameOrigin::CapturedSamples;
 };
 
 struct NodePreview {

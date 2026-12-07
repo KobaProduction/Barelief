@@ -7,8 +7,8 @@
 namespace rhythm_graph_adapters::detail {
 using namespace rhythm_reference_ports;
 namespace {
-bool extent_setting(const dataflow_runtime::NumericOperationNodeView& n,bool& value) noexcept {
-    const auto* setting=parameter(n,"preserve_source_extent");if(!setting)return true;
+bool explicit_flag(const dataflow_runtime::NumericOperationNodeView& n,std::string_view key,bool& value) noexcept {
+    const auto* setting=parameter(n,key);if(!setting)return true;
     const auto* flag=std::get_if<bool>(setting);if(!flag)return false;
     value=*flag;return true;
 }
@@ -44,9 +44,12 @@ bool pcm_stage_operation_kind(std::string_view kind) noexcept {
     return kind=="ContextBeatTracker" || kind=="ContextBeatSequence";
 }
 bool pcm_stage_settings(const dataflow_runtime::NumericOperationNodeView& node,PcmStagePlan& plan) noexcept {
-    if(!extent_setting(node,plan.preserve_source_extent))return false;
+    if(!explicit_flag(node,"preserve_source_extent",plan.preserve_source_extent) ||
+       !explicit_flag(node,"due_only_autocorrelation",plan.due_only_autocorrelation) ||
+       !explicit_flag(node,"progressive_autocorrelation",plan.progressive_autocorrelation) ||
+       (plan.due_only_autocorrelation && plan.progressive_autocorrelation))return false;
     if(node.kind=="ContextBeatTracker"){
-        plan.kind=PcmStageKind::Tracker;return tracker_settings(node,plan.tracker,512);
+        plan.kind=PcmStageKind::Tracker;return !plan.private_autocorrelation() && tracker_settings(node,plan.tracker,512);
     }
     if(node.kind=="ContextBeatSequence"){
         plan.kind=PcmStageKind::Sequence;return sequence_settings(node,plan.sequence);

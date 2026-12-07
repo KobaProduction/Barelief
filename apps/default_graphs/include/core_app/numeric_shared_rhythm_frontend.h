@@ -1,6 +1,7 @@
 #pragma once
 #include <core_app/numeric_graph_builder.h>
 #include <core_app/numeric_default_graph.h>
+#include <domain/music/contracts.h>
 #include <string>
 
 namespace rhythm_frontend {
@@ -8,9 +9,11 @@ namespace rhythm_frontend {
 // from another frame's metadata to configure its numerical operation.
 struct Port { domain::NodeId node=-1; domain::PortId port=0; };
 struct Profile {
-    std::uint32_t sample_rate=36000,fft_size=4096,hop_samples=600;
-    std::string window_function="hann";
-    bool periodic=true;
+    std::uint32_t sample_rate=domain::streaming_rhythm_profile::analysis_rate_hz;
+    std::uint32_t fft_size=domain::streaming_rhythm_profile::fft_size;
+    std::uint32_t hop_samples=domain::streaming_rhythm_profile::hop_samples;
+    std::string window_function{domain::streaming_rhythm_profile::window_function};
+    bool periodic=domain::streaming_rhythm_profile::periodic_window;
     double grid_refresh_seconds=.2;
 };
 struct Ports {
@@ -38,6 +41,8 @@ Ports endpoints(domain::NodeId first_id=10000) noexcept;
 // and its Fs control are explicit inputs; the source contract is validated.
 // IDs [first_id,first_id+31] are reserved. Uses the existing graph executor.
 Ports append(examples::Builder&,Port pcm,Port source_sample_rate,const Profile& = {},domain::NodeId first_id=10000);
+// The unquantized MIDI 48–95 lane on the caller's calibrated amplitude port.
+Port append_note_spectrum(examples::Builder&,const Ports&,const Profile&,Port amplitude,domain::NodeId id);
 // The compact 512x96 UInt8 observer is independent of family history lengths.
 // Billboard is applied here only; its fixed fitted curve requires 36k/4096.
 ObserverPorts append_compact_observer(examples::Builder&,const Ports&,const Profile& = {},

@@ -31,6 +31,12 @@ public:
     void reset() noexcept;
     bool process(std::span<const float> reversed_weighted_history,std::span<const float> autocorrelation,
         bool silent,ContextBeatFrame&) noexcept;
+    // A caller which owns ACF admission can advance between tracker updates
+    // after proving the current raw window would yield a valid correlation.
+    bool update_due() const noexcept;
+    std::size_t next_update_slot() const noexcept {return std::size_t(block_position_+1);}
+    bool process_between_updates(std::span<const float> reversed_weighted_history,
+        bool silent,ContextBeatFrame&) noexcept;
     // Source query mutates tatum state only when explicitly polled:
     // 0=no tatum, 1=subdivision, 2=near last beat.
     unsigned poll_tatum() noexcept;
@@ -45,8 +51,9 @@ public:
     std::span<const float> scheduled_offsets() const noexcept {return std::span(offsets_).first(offset_count_);}
 private:
     bool configure(ContextBeatSequenceConfig);
-    bool valid_frame_inputs(std::span<const float>,std::span<const float>) const noexcept;
+    bool valid_weighted_history(std::span<const float>) const noexcept;
     bool advance_block(std::span<const float>,std::span<const float>) noexcept;
+    void finish_frame(bool silent,ContextBeatFrame&) noexcept;
     ContextBeatFrame observe_frame(bool silent) noexcept;
     float scheduled_fraction(bool silent,bool& matched) noexcept;
     ContextBeatSequenceConfig config_;

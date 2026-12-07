@@ -11,6 +11,7 @@
 #include "ingress_acceptance.h"
 #include "port_delivery.h"
 #include "graph_tasks.h"
+#include "streaming_rhythm_publication.h"
 #include <graph_core/detail/frame_bridge.h>
 #include <wled_protocol/wled_packet.h>
 #include <algorithm>
@@ -56,7 +57,7 @@ struct RuntimeDispatch {
         const DataContract* contract=direction==PortDirection::Input?&n.numeric_input:&n.numeric_outputs[port];
         if(direction==PortDirection::Input && n.endpoint_plan)
             for(const auto& input:n.endpoint_plan->inputs)if(input.port==port){contract=&input.contract;break;}
-        return NumericPortFrameView{graph.graph_id,{n.node.id,port},direction,cn.kind,*contract,frame,s,delivery};
+        return NumericPortFrameView{graph.graph_id,{n.node.id,port},direction,cn.kind,*contract,frame,s,delivery,0,{},{}};
     }
     Status gather(const PlanNode& n,State& state,const DataFrameView& frame,NumericGatherOutput& out) const noexcept {
         const auto& plan=n.gather->gather;const auto& source=std::get<NumericView>(frame.payload);
@@ -169,7 +170,7 @@ class NodeRun {
         }else if(auto* value=std::get_if<NumericView>(&delivered.payload))value->contract=&contract;
         if(callbacks.sink_input)port_delivery.sink({runtime.graph.graph_id,{sink.node.id,input.port},PortDirection::Input,
             runtime.graph.nodes[sink.configured].kind,input.contract,delivered,
-            delivered.stamp.available?Status::ok:Status::unavailable,delivery});
+            delivered.stamp.available?Status::ok:Status::unavailable,delivery,0,{},{}});
     }
     Status frame_status(PortId port,const DataFrameView& frame) const noexcept {
         if(state.extension)return state.extension->output_status(port);
@@ -183,7 +184,7 @@ class NodeRun {
         stamp_state(state,frame.stamp);
         const auto captured=runtime.task->capture(i,port,frame,frame_status(port,frame));
         if(captured!=Status::ok){runtime.task->failure_recovered=false;result=captured;}
-        if(measured)profile.execution_sample(profile.execution_sample_user,{n.node.id,frame.stamp,0,now()-began,true});
+        if(measured)profile.execution_sample(profile.execution_sample_user,{n.node.id,frame.stamp,0,now()-began,true,0,{}});
     }
     bool sequence_marker() noexcept {
             if(n.node.kind!=NodeKind::PcmResampler || marker_sequenced)return true;
@@ -252,7 +253,7 @@ class NodeRun {
         if(n.node.id!=runtime.profile.ready_task_trace_fft_node)return {};
         auto stamp=current.stamp;
         stamp.stream_id={};
-        ReadyTaskIdentity identity{n.node.id,0,stamp,delivery.graph_revision,delivery.epoch};
+        ReadyTaskIdentity identity{n.node.id,0,stamp,delivery.graph_revision,delivery.epoch,0,0,0,{},0};
         if(runtime.task){identity.ticket=runtime.task->execution_ticket;identity.causal_ticket=runtime.task->causal_ticket;identity.causal_frame=runtime.task->causal_frame;}
         identity.workspace=i+1;
         identity.causal_frame.stream_id={};
@@ -778,11 +779,21 @@ public:
         deliver_scalar_input(n,n.endpoint_plan->inputs[selector_lane],incoming);
         return runtime.result;
     }
+    Status process_streaming_observation() noexcept {
+        if(downstream_status!=Status::ok){++state.stats.errors;result=downstream_status;return downstream_status;}
+        const auto executed=execute_music(n,state,incoming,limits);
+        if(executed!=Status::ok){++state.stats.errors;result=executed;}
+        return executed;
+    }
     Status process() noexcept {
         // Auxiliary factors cannot change or invalidate an identity bypass.
         if(n.operation==ProcessingOperation::ArrayProduct && !n.node.enabled && selector_lane!=n.product_frame_input)return Status::ok;
         ExecutionMeasurement measurement{state.stats,profile,runtime.graph.execution_interval,child_time,state.pending_self_nanoseconds,n.node.id,incoming.stamp};
         state.pending_self_nanoseconds=0;state.stats.node=n.node.id;++state.stats.calls;
+        if(corrected_streaming(state) && (!runtime.task || runtime.task->streaming_control==StreamingControlDisposition::None)){
+            if(!runtime.task){++state.stats.errors;result=Status::invalid_argument;return result;}
+            return process_streaming_observation();
+        }
         prepare_current();
         return dispatch_prepared();
     }
@@ -811,12 +822,17 @@ SourceRetryState GraphExecutor::source_retry_state(NodeId ingress,PortId port,co
 }
 SourceRetryState GraphExecutor::source_retry_state(NodeId ingress,PortId port,const graph_core::frames::Stamp& stamp,
     SourceResultWitness* witness) const noexcept {
-    if(!running_ || !plan_ || !context_ || !context_->impl_->tasks)return SourceRetryState::Inactive;
-    const auto& nodes=plan_->impl_->nodes;
+    if(!running_ || !plan_ || !context_)return SourceRetryState::Inactive;
+    return plan_->source_retry_state(ingress,port,graph_core::frames::detail::wire_stamp(stamp),*context_,witness);
+}
+SourceRetryState PreparedGraph::source_retry_state(NodeId ingress,PortId port,const FrameStamp& stamp,
+    const RuntimeContext& context,SourceResultWitness* witness) const noexcept {
+    if(!impl_ || !context.impl_ || context.impl_->plan!=this || !context.impl_->tasks)return SourceRetryState::Inactive;
+    const auto& nodes=impl_->nodes;
     const auto source=index(nodes,ingress);
     if(!valid_source_ingress(nodes,source,port))return SourceRetryState::InvalidSource;
-    const auto& tasks=*context_->impl_->tasks;
-    const auto state=tasks.source_retry_state(source,port,graph_core::frames::detail::wire_stamp(stamp));
+    const auto& tasks=*context.impl_->tasks;
+    const auto state=tasks.source_retry_state(source,port,stamp);
     if(witness && state==SourceRetryState::TaskCredit)*witness=tasks.source_result_witness(source);
     return state;
 }

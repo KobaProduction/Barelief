@@ -43,21 +43,34 @@ void set_phase_values(Candidate& value,std::span<const double> salient,std::span
     if(!weak.empty())value.subdivision_t_obs=weak.back();
     if(!value.accent.phase)return;
     value.tactus_phase=value.accent.phase;
-    value.tactus_support=rounded(phase_fit(salient,value.period_s).fit,6);
+    value.tactus_support=rounded(hierarchy_phase_fit(salient,value.period_s).fit,6);
     if(!salient.empty())value.tactus_t_obs=salient.back();
 }
 Hierarchy score_hierarchy(Engine& e,double period,std::uint8_t groups) noexcept {
-    Hierarchy result;result.available=true;result.groups=groups;
-    result.strong_count=unsigned(e.salient.count);result.weak_count=unsigned(e.weak.count);
-    const auto phase=phase_fit(e.salient.span(),period);
-    if(!phase.value)return result;
+    const auto phase=hierarchy_phase_fit(e.salient.span(),period);
+    if(!phase.value)return {};
     const float occupied=coverage(e.salient.span(),*phase.value,period,e.cfg.accent_phase_tolerance*period,e.occupied_ticks);
     if(occupied<0)return {};
+    Hierarchy result;result.available=true;result.groups=groups;
+    result.strong_count=unsigned(e.salient.count);result.weak_count=unsigned(e.weak.count);
     const float weak_fit=offbeats(e.weak.span(),*phase.value,period,e.cfg.accent_phase_tolerance*period);
     result.phase=rounded(*phase.value,8);result.fit=rounded(phase.fit,6);
     result.coverage=rounded(occupied,6);result.weak_offbeat=rounded(weak_fit,6);
     result.score=rounded(std::clamp(.5f*phase.fit+.3f*occupied+.2f*weak_fit,0.f,1.f),6);
     return result;
+}
+
+void append_hierarchy_observation(Engine& e,const Accent& event,std::uint8_t& strong_groups,std::uint8_t& weak_groups) noexcept {
+    if(strong(event.kind) && event.strength>=e.cfg.accent_min_strength){
+        e.salient.push(rounded(event.t_obs,6));strong_groups|=group_bit(e,event.group);
+    }
+    if(event.kind==Kind::Hat && event.strength>=e.cfg.subdivision_min_strength){
+        e.weak.push(rounded(event.t_obs,6));weak_groups|=group_bit(e,event.group);
+    }
+}
+void append_phase_observation(Engine& e,const Accent& event) noexcept {
+    if(strong(event.kind) && event.strength>=e.cfg.accent_min_strength)e.salient.push(rounded(event.t_obs,6));
+    if(event.kind==Kind::Hat)e.weak.push(rounded(event.t_obs,6));
 }
 }
 void Engine::hierarchy_times(double now,std::uint8_t& strong_groups,std::uint8_t& weak_groups) noexcept {
@@ -65,8 +78,8 @@ void Engine::hierarchy_times(double now,std::uint8_t& strong_groups,std::uint8_t
     for(std::size_t i=0;i<typed.count;++i){
         const auto& event=typed[i];
         if(now-event.t_obs<0 || now-event.t_obs>cfg.accent_horizon_s)continue;
-        if(strong(event.kind) && event.strength>=cfg.accent_min_strength){salient.push(rounded(event.t_obs,6));strong_groups|=group_bit(*this,event.group);}
-        if(event.kind==Kind::Hat && event.strength>=cfg.subdivision_min_strength){weak.push(rounded(event.t_obs,6));weak_groups|=group_bit(*this,event.group);}
+        if(temporal)temporal->use_candidate(typed.lineage(i));
+        append_hierarchy_observation(*this,event,strong_groups,weak_groups);
     }
 }
 Hierarchy Engine::hierarchy(double period,double now) noexcept {
@@ -82,8 +95,8 @@ void Engine::candidate_phases(Candidate& value) noexcept {
     for(std::size_t i=0;i<typed.count;++i){
         const auto& event=typed[i];
         if(!(group_bit(*this,event.group)&value.accent.groups))continue;
-        if(strong(event.kind) && event.strength>=cfg.accent_min_strength)salient.push(rounded(event.t_obs,6));
-        if(event.kind==Kind::Hat)weak.push(rounded(event.t_obs,6));
+        if(temporal)temporal->use_candidate(typed.lineage(i));
+        append_phase_observation(*this,event);
     }
     unique_times(salient);unique_times(weak);set_phase_values(value,salient.span(),weak.span());
 }

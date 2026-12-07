@@ -507,13 +507,34 @@
     <message><source>ACF cost units (not time)</source><translation>Стоимость ACF (не время)</translation></message>
     <message><source>Accent strength</source><translation>Сила акцента</translation></message>
     <message><source>Grid status: 0 unknown, 1 ambiguous, 2 determined</source><translation>Статус сетки: 0 неизвестна, 1 неоднозначна, 2 определена</translation></message>
-    <message><source>R4 spectrogram: 512 x 64/96 UInt8</source><translation>Спектрограмма R4: 512 × 64/96 UInt8</translation></message>
+    <message><source>R4 spectrogram: 512 x 64/96 Float32</source><translation>Спектрограмма R4: 512 × 64/96 Float32</translation></message>
+    <message><source>Rhythm estimates</source><translation>Ритмические оценки</translation></message>
+    <message><source>Tempo alternatives</source><translation>Альтернативы темпа</translation></message>
+    <message><source>Accent events</source><translation>События акцентов</translation></message>
+    <message><source>Event sequence numbers</source><translation>Номера событий</translation></message>
+    <message><source>Rhythm state</source><translation>Ритмическое состояние</translation></message>
+    <message><source>Tempo changes</source><translation>Изменения темпа</translation></message>
+    <message><source>Rhythm diagnostics</source><translation>Диагностика ритма</translation></message>
+    <message><source>Octave decision</source><translation>Решение по октаве</translation></message>
     <message><source>Feature cadence, frames/s</source><translation>Частота признаков, кадров/с</translation></message>
-    <message><source>R4 feature bands</source><translation>Полосы признаков R4</translation></message>
-    <message><source>ACF budget, cost units</source><translation>Бюджет ACF, единицы стоимости</translation></message>
-    <message><source>Gated refinement</source><translation>Уточнение по необходимости</translation></message>
-    <message><source>Light only</source><translation>Только лёгкий анализ</translation></message>
-    <message><source>Full refinement</source><translation>Полное уточнение</translation></message>
+    <message><source>Number of feature bands</source><translation>Число полос признаков</translation></message>
+    <message><source>Tempo refinement budget, cost units</source><translation>Бюджет уточнения темпа, условные единицы</translation></message>
+    <message><source>Streaming rhythm analysis</source><translation>Потоковый анализ ритма</translation></message>
+    <message><source>Rhythm metrics</source><translation>Показатели ритма</translation></message>
+    <message><source>Candidate tempo history</source><translation>История кандидата темпа</translation></message>
+    <message><source>Input PCM RMS</source><translation>RMS входного PCM</translation></message>
+    <message><source>Tempo refinement interval, frames</source><translation>Интервал уточнения темпа, кадров</translation></message>
+    <message><source>Beat phase update</source><translation>Обновление фазы долей</translation></message>
+    <message><source>Recalculate on each eligible block</source><translation>Пересчёт на каждом подходящем блоке</translation></message>
+    <message><source>Hold and recalculate</source><translation>Удержание с пересчётом</translation></message>
+    <message><source>With compatible 48 kHz system audio, Automatic reuses confirmed phase and recalculates it when needed. Otherwise it estimates phase from feature frames.</source><translation>При совместимом системном звуке 48 кГц автоматический режим удерживает подтверждённую фазу и пересчитывает её по необходимости. В остальных случаях фаза оценивается по кадрам признаков.</translation></message>
+    <message><source>The selected beat phase update requires compatible system audio or a source with verified PCM timing. Choose Automatic for this source.</source><translation>Для выбранного способа обновления фазы нужен совместимый системный звук либо источник с подтверждённой привязкой отсчётов PCM ко времени. Для этого источника выберите автоматический режим.</translation></message>
+    <message><source>PCM RMS for phase (optional)</source><translation>RMS PCM для фазы (необязательно)</translation></message>
+    <message><source>Rhythm features</source><translation>Ритмические признаки</translation></message>
+    <message><source>Tempo refinement</source><translation>Уточнение темпа</translation></message>
+    <message><source>Refine when needed</source><translation>Уточнение по необходимости</translation></message>
+    <message><source>Preliminary estimate only</source><translation>Только предварительная оценка</translation></message>
+    <message><source>Refine when data is available</source><translation>Уточнение при наличии данных</translation></message>
     <message><source>64 bands</source><translation>64 полосы</translation></message>
     <message><source>96 bands</source><translation>96 полос</translation></message>
     <message><source>30 fps</source><translation>30 кадров/с</translation></message>

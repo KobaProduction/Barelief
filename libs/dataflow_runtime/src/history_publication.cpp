@@ -50,7 +50,9 @@ Status initialize_empty_history(const PlanNode& node,const State& state,PortId p
     const bool known=!clock.domain.empty() && clock.tick_seconds.numerator>0 && clock.tick_seconds.denominator>0;
     const auto stamp=empty_history_stamp(state.numeric_stamp,known);
     if(!known){value.storage={};value.coordinates={};value.planes={};}
-    if(filled)*filled=0;if(ordinal)*ordinal=0;output={stamp,value};return known?Status::ok:Status::unavailable;
+    if(filled)*filled=0;
+    if(ordinal)*ordinal=0;
+    output={stamp,value};return known?Status::ok:Status::unavailable;
 }
 bool history_metadata_bytes(const PlanNode& node,const FrameLimits& limits,std::size_t& bytes) noexcept {
     const auto count=history_port_count(node);std::size_t element=sizeof(HistoryPublication)+2*sizeof(std::uint64_t)+sizeof(std::vector<char>)+sizeof(std::vector<PlaneLayout>)+sizeof(std::size_t);
@@ -206,5 +208,23 @@ Status commit_history_publication(const PlanNode& node,State& state,PortId port,
     if(advance_version) {if(version==UINT64_MAX)return Status::exhausted;++version;}
     resolve_version({node.node.id,port},history_owner_generation(node,state,port),version,publication);
     store_history_publication(state,slot,publication,stream,planes);return Status::ok;
+}
+Status preflight_history_publication(const PlanNode& node,const State& state,PortId port,HistoryPublication publication,
+    std::string_view stream,std::span<const PlaneLayout> planes,HistoryPublicationCommitPlan& plan) noexcept {
+    plan={};const auto slot=history_port_slot(node,port);
+    if(!publication.known && !publication.dense &&
+        (slot>=state.history_sources.size() || (!state.history_sources[slot].known && !state.history_sources[slot].dense)))return Status::ok;
+    if(slot>=state.history_sources.size() || slot>=state.history_versions.size() || slot>=state.history_generations.size() || slot>=state.history_streams.size() ||
+        slot>=state.history_planes.size() || slot>=state.history_stream_sizes.size())return Status::exhausted;
+    if(stream.size()>state.history_streams[slot].size() || planes.size()>state.history_planes[slot].size())return Status::exhausted;
+    if(state.history_versions[slot]==UINT64_MAX)return Status::exhausted;
+    plan={slot,state.history_versions[slot]+1,publication,stream,planes};return Status::ok;
+}
+void apply_history_publication(const PlanNode& node,State& state,PortId port,const HistoryPublicationCommitPlan& plan,
+    HistoryPublication& publication) noexcept {
+    publication=plan.publication;if(plan.slot==absent)return;
+    state.history_versions[plan.slot]=plan.next_version;
+    resolve_version({node.node.id,port},history_owner_generation(node,state,port),plan.next_version,publication);
+    store_history_publication(state,plan.slot,publication,plan.stream,plan.planes);
 }
 } // namespace dataflow_runtime::detail

@@ -11,6 +11,7 @@ specific_include_rules = {
     r'^reference_beat_pipeline_tests\.cpp$': ['+dsp_graph_adapters'],
     r'^numeric_operation_lifecycle_fixture\.h$': ['+rhythm_graph_adapters'],
     r'^rhythm_replay_tests\.cpp$': ['+rhythm_replay'],
+    r'^streaming_rhythm_evidence_tests\.cpp$': ['+rhythm_replay', '+dsp_graph_adapters/profile.h'],
     r'^aubio_btrack_adapted_fixture\.h$': ['+rhythm_graph_adapters/profile.h', '+rhythm_graph_adapters/btrack_composition.h'],
     r'^essentia_adapted_pipeline_tests\.cpp$': ['+rhythm_graph_adapters/profile.h', '+rhythm_graph_adapters/essentia_ports.h'],
     r'^(librosa_adaptation|madmom_unified_pipeline|shared_rhythm_frontend|spectral_novelty_transport)_tests\.cpp$': ['+dsp_graph_adapters/profile.h'],

@@ -8,8 +8,18 @@ add_foundation_test(spectral_novelty_transport_tests desktop_numeric_defaults ru
 target_link_libraries(spectral_novelty_transport_tests PRIVATE dsp_graph_adapters dataflow_runtime)
 set_tests_properties(spectral_novelty_transport_tests PROPERTIES TIMEOUT 30 LABELS "numeric;component;rhythm;madmom")
 add_foundation_test(shared_rhythm_frontend_tests desktop_numeric_defaults runtime/shared_rhythm_frontend_tests.cpp)
-target_link_libraries(shared_rhythm_frontend_tests PRIVATE dsp_graph_adapters desktop_resampling)
+target_link_libraries(shared_rhythm_frontend_tests PRIVATE dsp_graph_adapters desktop_resampling rhythm_replay_support)
+target_include_directories(shared_rhythm_frontend_tests PRIVATE "${PROJECT_SOURCE_DIR}")
 set_tests_properties(shared_rhythm_frontend_tests PROPERTIES TIMEOUT 60 LABELS "numeric;integration;rhythm;frontend")
+add_test(NAME shared_rhythm_frontend_a1_reacquisition COMMAND shared_rhythm_frontend_tests --a1-reacquisition)
+set_tests_properties(shared_rhythm_frontend_a1_reacquisition PROPERTIES TIMEOUT 60
+    LABELS "numeric;integration;rhythm;frontend" BARELIEF_TEST_TARGET shared_rhythm_frontend_tests)
+add_test(NAME shared_rhythm_frontend_streaming_qualification COMMAND shared_rhythm_frontend_tests --c1-streaming-qualification)
+set_tests_properties(shared_rhythm_frontend_streaming_qualification PROPERTIES TIMEOUT 60
+    LABELS "numeric;integration;rhythm;frontend" BARELIEF_TEST_TARGET shared_rhythm_frontend_tests)
+add_test(NAME shared_rhythm_frontend_contextual_gap COMMAND shared_rhythm_frontend_tests --contextual-gap)
+set_tests_properties(shared_rhythm_frontend_contextual_gap PROPERTIES TIMEOUT 60
+    LABELS "numeric;integration;rhythm;frontend" BARELIEF_TEST_TARGET shared_rhythm_frontend_tests)
 add_foundation_test(sequence_clock_tests dsp_graph_adapters runtime/sequence_clock_tests.cpp)
 set_tests_properties(sequence_clock_tests PROPERTIES TIMEOUT 60 LABELS "numeric;clock;regression")
 add_foundation_test(reference_beat_pipeline_tests desktop_numeric_defaults runtime/reference_beat_pipeline_tests.cpp)

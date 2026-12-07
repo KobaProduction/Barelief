@@ -5,6 +5,7 @@
 #include <pipeline/numeric_engine.h>
 #include <desktop/numeric_project_document.h>
 #include <domain/graph/preparation_values.h>
+#include <domain/music/contracts.h>
 #include <QElapsedTimer>
 #include <QCoreApplication>
 #include <QJsonDocument>
@@ -342,6 +343,9 @@ struct Observation {
   const auto configured=node(std::get<0>(key));
   if(s.unavailable&&allows_missing(graph,std::get<0>(key),std::get<1>(key),std::get<2>(key),graph.nodes.size()))return true;
   if(domain::numeric_constant_kind(configured->kind))return s.frames&&s.positive;
+  if(configured->kind=="RhythmAnalyzer"&&std::get<1>(key)==domain::PortDirection::Output&&
+     std::get<2>(key)>=domain::rhythm_scalar_output_count&&std::get<2>(key)<domain::rhythm_output_count)
+   return s.frames>=5&&s.last>s.first;
   const auto& ports=std::get<1>(key)==domain::PortDirection::Output?configured->outputs:configured->inputs;
   const auto port=std::find_if(ports.begin(),ports.end(),[&](const auto& value){return value.id==std::get<2>(key);});
   const auto c=port->contract.view();const auto* numeric=std::get_if<NumericContract>(&c);

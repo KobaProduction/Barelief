@@ -61,6 +61,12 @@ bool NumericOperationBindingAccess::precedes(const NumericOperationOrigin& a,con
     return same_session(a,b) && a.clock_ && b.clock_ && a.clock_->domain==b.clock_->domain &&
         a.clock_->tick==b.clock_->tick && a.identity_.timestamp<b.identity_.timestamp;
 }
+bool NumericOperationBindingAccess::consecutive(const NumericOperationOrigin& a,const NumericOperationOrigin& b) noexcept {
+    const auto& x=a.identity_;const auto& y=b.identity_;
+    return a.authority_ && precedes(a,b) && a.clock_->sample_rate==b.clock_->sample_rate &&
+        !y.discontinuity && y.sequence>x.sequence && y.sequence-x.sequence==1 && x.interval==y.interval &&
+        (!x.interval || (x.sample_count && x.sample_count==y.sample_count && y.sample_begin>x.sample_begin));
+}
 bool NumericOperationBindingAccess::same_observation(const NumericOperationOrigin& a,const NumericOperationOrigin& b) noexcept {
     const auto& x=a.identity_;const auto& y=b.identity_;
     return same_session(a,b) && x.sequence==y.sequence && x.source_sequence==y.source_sequence && x.timestamp==y.timestamp;
@@ -169,6 +175,7 @@ signal_contracts::Status numeric_operation_write_snapshot_start(NumericOperation
 }
 bool numeric_operation_same_session(const NumericOperationOrigin& a,const NumericOperationOrigin& b) noexcept {return detail::NumericOperationBindingAccess::same_session(a,b);}
 bool numeric_operation_precedes(const NumericOperationOrigin& a,const NumericOperationOrigin& b) noexcept {return detail::NumericOperationBindingAccess::precedes(a,b);}
+bool numeric_operation_consecutive(const NumericOperationOrigin& a,const NumericOperationOrigin& b) noexcept {return detail::NumericOperationBindingAccess::consecutive(a,b);}
 bool numeric_operation_same_observation(const NumericOperationOrigin& a,const NumericOperationOrigin& b) noexcept {return detail::NumericOperationBindingAccess::same_observation(a,b);}
 bool numeric_operation_same_step(const NumericOperationOrigin& a,const NumericOperationOrigin& b) noexcept {return detail::NumericOperationBindingAccess::same_step(a,b);}
 bool numeric_operation_same_coordinates(const NumericOperationOrigin& a,const NumericOperationOrigin& b) noexcept {return detail::NumericOperationBindingAccess::same_coordinates(a,b);}

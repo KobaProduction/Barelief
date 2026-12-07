@@ -105,21 +105,50 @@ void correlate(examples::Builder& b,NodeId id,NodeId source,std::size_t size) {
     b.connect(source,id,processing_output,PortId(CorrelationInput::Compared));
     b.derive(id);
 }
-void context(examples::Builder& b,NodeId id,const rhythm_frontend::Profile& p,const Config& c,const Branch& branch) {
+struct ContextGeometry {
+    std::uint32_t size,refresh;
+    bool supports_private_acf() const noexcept {return size==480 && refresh==12;}
+};
+ContextGeometry context_geometry(const rhythm_frontend::Profile& p,const Config& c) noexcept {
     const auto requested=rhythm_frontend::frames_for_seconds(c.context_seconds,p);
-    const auto size=(requested+3u)/4u*4u;const float rate=float(p.sample_rate)/float(p.hop_samples);
-    if(!requested || size<4 || size/4<rhythm_frontend::grid_refresh_frames(p))throw std::invalid_argument("Adapted aubio context geometry");
-    const auto raw=history(b,id+26,branch.peak,size);
-    recency(b,id+28,raw,size,rate,c.preferred_bpm);correlate(b,id+32,raw,size);
-    stage(b,id+9,"ContextBeatSequence",rhythm_graph_adapters::preset::PortStage::Pcm,transform({{"hop_samples",literal(std::uint64_t(p.hop_samples))},
+    return {(requested+3u)/4u*4u,rhythm_frontend::grid_refresh_frames(p)};
+}
+TransformProcessingParameters context_parameters(const rhythm_frontend::Profile& p,const Config& c,ContextGeometry geometry,float rate) {
+    auto params=transform({{"hop_samples",literal(std::uint64_t(p.hop_samples))},
         {"preserve_source_extent",true},
-        {"tracker_window",literal(std::uint64_t(size))},{"refresh_frames",literal(std::uint64_t(rhythm_frontend::grid_refresh_frames(p)))},
+        {"tracker_window",literal(std::uint64_t(geometry.size))},{"refresh_frames",literal(std::uint64_t(geometry.refresh))},
         {"frame_rate",literal(rate)},{"preferred_bpm",literal(c.preferred_bpm)},
         {"context_variance",literal(c.context_variance_seconds*rate)},{"min_period_frames",literal(c.min_period_seconds*rate)},
-        {"tatums_per_beat",literal(std::uint64_t(c.tatums_per_beat))},{"poll_tatum",true}}),{{{raw,0},context_sequence_ports::history_input},
-        {{branch.silence,0},context_sequence_ports::silence},{{id+31,0},context_sequence_ports::reversed_weighted_history},
+        {"tatums_per_beat",literal(std::uint64_t(c.tatums_per_beat))},{"poll_tatum",true}});
+    if(c.due_only_autocorrelation)params.values.push_back({"due_only_autocorrelation",true});
+    if(c.progressive_autocorrelation)params.values.push_back({"progressive_autocorrelation",true});
+    return params;
+}
+void context_sequence(examples::Builder& b,NodeId id,NodeId raw,NodeId silent,
+    std::size_t size,TransformProcessingParameters params,bool due_only) {
+    const Link previous{{raw,0},context_sequence_ports::history_input}, silence{{silent,0},context_sequence_ports::silence};
+    const Link weighted{{id+31,0},context_sequence_ports::reversed_weighted_history};
+    if(due_only){
+        stage(b,id+9,"ContextBeatSequence",PortStage::Pcm,std::move(params),{previous,silence,weighted});
+        return;
+    }
+    correlate(b,id+32,raw,size);
+    stage(b,id+9,"ContextBeatSequence",PortStage::Pcm,std::move(params),{previous,silence,weighted,
         {{id+32,0},context_sequence_ports::autocorrelation_input}});
 }
+void context(examples::Builder& b,NodeId id,const rhythm_frontend::Profile& p,const Config& c,const Branch& branch) {
+    const auto geometry=context_geometry(p,c);
+    const auto size=geometry.size;const float rate=float(p.sample_rate)/float(p.hop_samples);
+    const bool private_acf=c.due_only_autocorrelation || c.progressive_autocorrelation;
+    if(size<4 || size/4<geometry.refresh || (private_acf && !geometry.supports_private_acf()))
+        throw std::invalid_argument("Adapted aubio context geometry");
+    const auto raw=history(b,id+26,branch.peak,size);
+    recency(b,id+28,raw,size,rate,c.preferred_bpm);
+    context_sequence(b,id,raw,branch.silence,size,context_parameters(p,c,geometry,rate),private_acf);
+}
+}
+bool supports_private_autocorrelation(const rhythm_frontend::Profile& p,const Config& c) noexcept {
+    return context_geometry(p,c).supports_private_acf();
 }
 Ports append(examples::Builder& b,const rhythm_frontend::Ports& f,const rhythm_frontend::Profile& p,const Config& c,domain::NodeId id) {
     if(!rhythm_frontend::valid_profile(p) || !rhythm_frontend::matches_profile(b,f,p) || unsigned(c.method)>9 || unsigned(c.tempo_method)>9)throw std::invalid_argument("Adapted aubio profile");

@@ -1,12 +1,24 @@
 #include "runtime_internal.h"
 #include "preparation_support.h"
 #include "history_publication.h"
+#include "streaming_rhythm_publication.h"
 #include <algorithm>
 #include <new>
 #include <stdexcept>
 
 namespace dataflow_runtime {
 using signal_contracts::Status;
+namespace {
+Status reprepare_copy_targets(std::span<detail::State> states) {
+    for(auto& state:states)if(!detail::streaming_copy_target_fresh(state)){
+        const auto status=detail::reprepare_streaming_copy_target(state);if(status!=Status::ok)return status;
+    }
+    return Status::ok;
+}
+bool usable_history_states(std::span<const detail::State> states) noexcept {
+    return std::all_of(states.begin(),states.end(),detail::history_state_usable);
+}
+}
 Status GraphExecutor::retain_prepared_context(const std::shared_ptr<RuntimeContext>& context,graph_core::MemoryRequirements memory) noexcept {
     if(!reserve_context(context,memory)) {
         if(!unregistered_.context.expired() && unregistered_.identity!=context.get())return Status::would_block;
@@ -44,15 +56,30 @@ Status GraphExecutor::refresh_prepared_detached(PreparedRefreshLease& lease) con
     catch(const std::length_error&){return Status::exhausted;}
 #endif
 }
+Status GraphExecutor::refresh_candidate_retained_state(PreparedRefreshLease& lease) const {
+    if(!lease.base_.plan || !lease.base_.context_owner)return Status::ok;
+    if(!retained_streams_fit(*lease.plan_,*lease.context_,*lease.base_.plan,*lease.base_.context_owner))return Status::exhausted;
+    lease.plan_->refresh_state(*lease.context_,*lease.base_.plan,*lease.base_.context_owner);
+    detail::invalidate_corrected_public(lease.context_->impl_->states);
+    return Status::ok;
+}
+
 Status GraphExecutor::refresh_candidate_state(PreparedRefreshLease& lease) const {
-    if(lease.base_.plan && lease.base_.context_owner) {
-        if(!retained_streams_fit(*lease.plan_,*lease.context_,*lease.base_.plan,*lease.base_.context_owner))return Status::exhausted;
-        lease.plan_->refresh_state(*lease.context_,*lease.base_.plan,*lease.base_.context_owner);
-    }
-    for(const auto& state:lease.context_->impl_->states)if(!detail::history_state_usable(state))return Status::exhausted;
+    auto* tasks=lease.context_->impl_->tasks.get();
+    if(lease.context_.get()==context_.get() || (tasks && !tasks->streaming_refresh_eligible()))return Status::would_block;
+    if(tasks)tasks->streaming_refresh_ready(false);
+    const auto prepared=reprepare_copy_targets(lease.context_->impl_->states);if(prepared!=Status::ok)return prepared;
+    const auto retained=refresh_candidate_retained_state(lease);if(retained!=Status::ok)return retained;
+    if(!usable_history_states(lease.context_->impl_->states))return Status::exhausted;
+    finish_refresh_state(lease);
+    return Status::ok;
+}
+void GraphExecutor::finish_refresh_state(PreparedRefreshLease& lease) const noexcept {
+    auto* tasks=lease.context_->impl_->tasks.get();
     lease.context_->impl_->mutation_revision=lease.base_.state_revision;
     if(lease.context_->impl_->tasks)lease.context_->impl_->tasks->synchronize_admission();
-    lease.finished_=true;return Status::ok;
+    if(tasks)tasks->streaming_refresh_ready(true);
+    lease.finished_=true;
 }
 
 Status GraphExecutor::register_prepared_refresh(const PreparedRefreshLease& lease) noexcept {
@@ -114,10 +141,13 @@ bool GraphExecutor::admit_refresh(const PreparedGraph& candidate) const noexcept
 }
 
 bool GraphExecutor::retire_context() noexcept {
-    if(!context_ || context_.use_count()==1)return true;
+    if(!context_)return true;
+    if(context_.use_count()==1){if(context_->impl_->tasks)context_->impl_->tasks->retire_streaming_context();return true;}
     const auto slot=std::find_if(retired_.begin(),retired_.end(),[&](const RetiredContext& retired){return retired.context.expired() || retired.identity==context_.get() || retired.identity==prepared_context_;});
     if(slot==retired_.end())return false;
-    *slot={context_,plan_->memory_requirements(),context_.get()};return true;
+    *slot={context_,plan_->memory_requirements(),context_.get()};
+    if(context_->impl_->tasks)context_->impl_->tasks->retire_streaming_context();
+    return true;
 }
 bool GraphExecutor::reserve_context(const std::shared_ptr<const RuntimeContext>& context,graph_core::MemoryRequirements memory) const noexcept {
     for(const auto& retired:retired_)if(!retired.context.expired() && retired.identity==context.get())return true;

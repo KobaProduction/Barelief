@@ -12,6 +12,15 @@ namespace {
 QString external_status(domain::NodeId node,domain::PortId port) {
     return port?QStringLiteral("input:%1:%2").arg(node).arg(port):QStringLiteral("input:%1").arg(node);
 }
+dataflow_runtime::PcmPacketProvenance capture_provenance(AudioFrameOrigin origin) noexcept {
+    using Provenance=dataflow_runtime::PcmPacketProvenance;
+    switch(origin){
+    case AudioFrameOrigin::CapturedSamples:return Provenance::Samples;
+    case AudioFrameOrigin::ProviderPadding:return Provenance::ProviderPadding;
+    case AudioFrameOrigin::UnverifiedCapture:return Provenance::UnverifiedCapture;
+    }
+    return Provenance::UnverifiedCapture;
+}
 }
 SourceIngress::SourceIngress(ExecutionBoundary& boundary,DeliveryHub& hub,AudioSourceFactory source)
     :execution(boundary),delivery(hub),owner(boundary.owner),mutex(boundary.mutex),state(boundary.state),executor(boundary.executor),factory(std::move(source)) {
@@ -39,7 +48,7 @@ Status SourceIngress::emit_input(CaptureInput& input) {
         const auto started=input.pressure_episode || origin?steady_ns():0;
 #endif
         const auto submitted=executor.submit_frame(input.node,input.port,{stamp,numeric},
-            {state.graph_revision,state.epoch},delivery.callbacks());
+            {state.graph_revision,state.epoch},delivery.callbacks(),input.admission());
 #if BARELIEF_DEV_TELEMETRY
         if(capture_pressure)trace_capture_result(input,stamp,submitted,started);
 #endif
@@ -60,13 +69,14 @@ NumericCapturePressureTrace::OriginKey SourceIngress::capture_origin_key(const C
     std::uint64_t producer,std::uint64_t generation) const noexcept {
     return {input.node,input.port,state.epoch,state.graph_revision,producer,generation};
 }
-Status SourceIngress::push_capture_packet(CaptureInput& input,std::span<const float> samples,const frames::Stamp& stamp) noexcept {
-    if(!capture_pressure || !capture_pressure->origin_enabled())return input.packets.push(samples,stamp);
+Status SourceIngress::push_capture_packet(CaptureInput& input,std::span<const float> samples,const frames::Stamp& stamp,
+    dataflow_runtime::PcmPacketProvenance provenance) noexcept {
+    if(!capture_pressure || !capture_pressure->origin_enabled())return input.packets.push(samples,stamp,provenance);
     const auto key=capture_origin_key(input,stamp.producer_epoch,stamp.generation);
     const auto before=input.packets.stats();
     const auto holds=execution.admission_hold_mask();
     capture_pressure->origin_offer(key,stamp,before,holds);
-    const auto status=input.packets.push(samples,stamp);
+    const auto status=input.packets.push(samples,stamp,provenance);
     if(status==Status::exhausted)trace_capture_overflow(input,key,stamp,before,holds);
     return status;
 }
@@ -279,14 +289,15 @@ frames::Stamp SourceIngress::capture_packet_stamp(CaptureInput& input,const Audi
     return packet;
 }
 void SourceIngress::enqueue_capture_packets(CaptureInput& input,const AudioFrame& frame,const float* samples,bool capture_gap) {
+    const auto provenance=capture_provenance(frame.origin);
     for(std::size_t offset=0;offset<frame.frame_count;) {
         const auto count=std::min(input.block,frame.frame_count-offset);
         if(input.packet_sequence==UINT64_MAX){abandon_unstaged_capture(input);break;}
         const auto packet=capture_packet_stamp(input,frame,offset,count,capture_gap);
 #if BARELIEF_DEV_TELEMETRY
-        const auto pushed=push_capture_packet(input,{samples+offset,count},packet);
+        const auto pushed=push_capture_packet(input,{samples+offset,count},packet,provenance);
 #else
-        const auto pushed=input.packets.push({samples+offset,count},packet);
+        const auto pushed=input.packets.push({samples+offset,count},packet,provenance);
 #endif
         if(pushed!=Status::ok && pushed!=Status::exhausted){
             reject_capture_packet(input,frame.frame_count-offset);
@@ -307,9 +318,13 @@ void SourceIngress::abandon_unstaged_capture(CaptureInput& input) {
     input.gap=true;
     input.filled=0;
 }
-void SourceIngress::append_capture_samples(CaptureInput& input,std::size_t written,const frames::Stamp& accepted) {
+void SourceIngress::append_capture_samples(CaptureInput& input,std::size_t written,const frames::Stamp& accepted,
+    dataflow_runtime::PcmPacketProvenance provenance) {
         if(accepted.discontinuity)input.gap=true;
-        if(!input.filled)input.ticks=accepted.sample_begin;
+        if(!input.filled){
+            if(input.source==AudioSourceKind::SystemOutput && input.provenance!=provenance)input.gap=true;
+            input.ticks=accepted.sample_begin;input.provenance=provenance;
+        }
         std::memcpy(input.bytes.data()+input.filled*sizeof(float),input.packet_scratch.data(),written*sizeof(float));
         input.filled+=written;
 }
@@ -326,9 +341,9 @@ void SourceIngress::drain_capture_packets(CaptureInput& input) {
 }
 void SourceIngress::gather_capture_samples(CaptureInput& input,std::size_t minimum) {
     while(input.filled<input.block && input.packets.stats().queued_samples){
-        if(input.filled && input.packets.front_discontinuity()){
+        if(input.filled && (input.packets.front_discontinuity() || input.packets.front_provenance()!=input.provenance)){
             if(input.filled>=minimum)break;
-            input.dropped_samples+=input.filled;input.filled=0;
+            reject_capture_packet(input,0);
         }
         if(!append_queued_capture(input))break;
     }
@@ -336,9 +351,10 @@ void SourceIngress::gather_capture_samples(CaptureInput& input,std::size_t minim
 bool SourceIngress::append_queued_capture(CaptureInput& input) {
     std::size_t written=0;
     frames::Stamp accepted;
+    const auto provenance=input.packets.front_provenance();
     const auto popped=input.packets.pop(std::span(input.packet_scratch).first(input.block-input.filled),written,accepted);
     if(popped!=Status::ok){abandon_unstaged_capture(input);return false;}
-    append_capture_samples(input,written,accepted);
+    append_capture_samples(input,written,accepted,provenance);
     return true;
 }
 void SourceIngress::note_external(domain::NodeId node,const frames::View& frame,Status status,domain::PortId port) {

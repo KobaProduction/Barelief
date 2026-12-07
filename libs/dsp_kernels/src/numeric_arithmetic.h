@@ -8,7 +8,11 @@
 // Detect the standard-library arithmetic facility, not an OS/SDK/CPU name.
 // A libc without these facilities cannot honor declared native IEEE64 rounding
 // and exception observation. Exact software bit arithmetic below needs none.
-#if defined(FE_TONEAREST) && defined(FE_ALL_EXCEPT) && defined(FE_INEXACT) && defined(FE_UNDERFLOW)
+// C header macros alone do not enable libstdc++'s configured C++ imports.
+#if defined(FE_TONEAREST) && defined(FE_ALL_EXCEPT) && defined(FE_INEXACT) && defined(FE_UNDERFLOW) && \
+    (!defined(__GLIBCXX__) || \
+     (defined(_GLIBCXX_HAVE_FENV_H) && _GLIBCXX_HAVE_FENV_H && \
+      (defined(_GLIBCXX_USE_C99_FENV) || defined(_GLIBCXX_USE_C99_FENV_TR1))))
 #define DSP_KERNELS_HAS_DECLARED_IEEE64_ENVIRONMENT 1
 #else
 #define DSP_KERNELS_HAS_DECLARED_IEEE64_ENVIRONMENT 0
@@ -17,6 +21,13 @@
 // Private exact binary arithmetic; no public numeric registry or graph DTO.
 namespace dsp_kernels::numeric_detail {
 inline constexpr bool declared_ieee64_environment_available=DSP_KERNELS_HAS_DECLARED_IEEE64_ENVIRONMENT;
+inline bool known_nearest_rounding() noexcept {
+#if DSP_KERNELS_HAS_DECLARED_IEEE64_ENVIRONMENT
+    return std::fegetround()==FE_TONEAREST;
+#else
+    return false;
+#endif
+}
 // IEEE64 declared arithmetic uses a scoped thread floating environment. Restores
 // caller rounding and exception flags, including every rejection path.
 #if DSP_KERNELS_HAS_DECLARED_IEEE64_ENVIRONMENT

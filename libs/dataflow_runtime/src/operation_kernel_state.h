@@ -4,6 +4,8 @@
 #include "music_execution.h"
 #include "prepared_node.h"
 #include "tempo_evidence_execution.h"
+#include "streaming_rhythm_publication.h"
+#include "rhythm_accent_source.h"
 #include <dsp_kernels/dsp.h>
 #include <dsp_kernels/musical_features.h>
 #include <dsp_kernels/frequency_profile.h>
@@ -19,6 +21,9 @@ namespace dataflow_runtime::detail {
 
 struct OperationKernelState {
     std::optional<dsp_kernels::rhythm::Analyzer> rhythm;
+    StreamingRhythmSlot streaming_rhythm;
+    const dsp_kernels::rhythm::SampleRelativeEnergyPhaseInput* sample_phase=nullptr;
+    RhythmAccentSourceSlot rhythm_accents;
     std::optional<PreparedTempoEvidenceOperation> tempo;
     std::optional<dsp_kernels::PreparedOnsetStrength> onset_strength;
     bool onset_features=false,rhythm_peak_amplitudes=false;
@@ -29,6 +34,9 @@ struct OperationKernelState {
     std::optional<dsp_kernels::PreparedPowerToDb> db;
     bool db_needs_peak=false;
     double rhythm_sample_rate=0;
+    std::uint32_t rhythm_window_samples=0;
+    std::size_t rhythm_primary_width=0;
+    bool rhythm_note_onset=false;
     std::variant<std::monostate,dsp_kernels::FFT,dsp_kernels::PreparedRfft,dsp_kernels::PreparedSpectrumProjection,
         dsp_kernels::BroadbandFeatures,dsp_kernels::NoteSalience,dsp_kernels::MusicalSpectrogram,dsp_kernels::SpectralQuantizer,dsp_kernels::PreparedFrequencyNormalizer,dsp_kernels::PreparedSpectralDescriptor,dsp_kernels::PreparedFourierBackend,dsp_kernels::detail::PreparedReferenceFourier> operation;
     std::vector<float> fourier_input;
@@ -66,7 +74,8 @@ bool select_fourier_backend(const domain::ResolvedProcessingNode&,const NumericR
 signal_contracts::Status prepare_signal_operation(OperationKernelState&,PlanNode&,const domain::ResolvedProcessingNode&,const NumericRuntimeProfile&);
 signal_contracts::Status prepare_signal_features(OperationKernelState&,PlanNode&,State&,const domain::ResolvedProcessingNode&);
 signal_contracts::Status prepare_music_operation(OperationKernelState&,PlanNode&,State&,const domain::ResolvedProcessingNode&);
-signal_contracts::Status prepare_rhythm(OperationKernelState&,const domain::ResolvedProcessingNode&);
+signal_contracts::Status prepare_rhythm(OperationKernelState&,const domain::ResolvedProcessingNode&,const NumericRuntimeProfile&);
+bool rhythm_resources(const domain::ResolvedProcessingNode&,domain::ProcessingResources&,const NumericRuntimeProfile&) noexcept;
 signal_contracts::Status prepare_rhythm_features(OperationKernelState&,const domain::ResolvedProcessingNode&);
 bool onset_strength_resources(const domain::ResolvedProcessingNode&,domain::ProcessingResources&) noexcept;
 signal_contracts::Status prepare_onset_strength(OperationKernelState&,const domain::ResolvedProcessingNode&);

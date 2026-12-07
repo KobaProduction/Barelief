@@ -1,4 +1,5 @@
 #include <application/editor_contracts.h>
+#include <domain/music/contracts.h>
 #include <pipeline/session_frame_access.h>
 #include <pipeline/graph_value_access.h>
 #include <graph_core/graph_lifecycle.h>
@@ -417,6 +418,7 @@ const ParameterDescriptor* parameter_descriptor(NodeKind kind,std::string_view k
     return found==values.end()?nullptr:&*found;
 }
 bool has_sample_rate_output(std::string_view kind) noexcept {return domain::has_sample_rate_output(kind);}
+static_assert(rhythm_pcm_energy_input==domain::rhythm_pcm_energy_input);
 std::string_view numeric_parameter_key(std::string_view kind,PortId port) noexcept {return domain::numeric_parameter_key(kind,port);}
 bool auxiliary_observer_input(std::string_view kind,PortId port) noexcept {return domain::auxiliary_observer_input(kind,port);}
 std::span<const ProcessingPort> data_inputs(const ConfiguredProcessingNode& node) noexcept {

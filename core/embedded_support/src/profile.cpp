@@ -131,7 +131,9 @@ dataflow_runtime::NumericRuntimeProfile numeric_runtime_profile(const Profile& p
     result.admission={control.nodes,control.edges,4,16,64,budget,frame};
     result.resources={{budget,budget,budget,p.task_stack_bytes},0,budget};
     result.kernels={frame.max_elements,p.channels,32768,32768,budget};
-    result.capabilities={true,true,false};result.history_enabled=false;return result;
+    result.capabilities={true,true,false};result.history_enabled=false;
+    result.rhythm_diagnostic_outputs=false;
+    return result;
 }
 graph_core::control_exchange::Limits numeric_control_limits(const Profile& p) noexcept {
     auto limits=graph_core::control_exchange::device_limits();

@@ -30,7 +30,7 @@ add_executable(rhythm_reference_runner EXCLUDE_FROM_ALL main.cpp export_graphs.c
 target_sources(rhythm_reference_runner PRIVATE comparison_run.cpp comparison_input.cpp
     comparison_export.cpp comparison_capture.cpp comparison_config.cpp comparison_workers.cpp)
 target_link_libraries(rhythm_reference_runner PRIVATE desktop_wire_bridge rhythm_reference_graphs audio_pipeline
-    desktop_numeric_remote desktop_compute_workers desktop_resampling desktop_fourier_backend desktop_pffft_backend desktop_analysis graph_document_adapter rhythm_replay_support Qt6::Core Qt6::Network Threads::Threads)
+    desktop_numeric_remote desktop_compute_workers desktop_resampling desktop_fourier_backend desktop_pffft_backend desktop_analysis graph_document_adapter rhythm_replay_support rhythm_process_resources Qt6::Core Qt6::Network Threads::Threads)
 target_compile_features(rhythm_reference_runner PRIVATE cxx_std_20)
 target_compile_definitions(rhythm_reference_runner PRIVATE BARELIEF_RHYTHM_ADAPTER_VARIANT="integrated")
 if(DEFINED BARELIEF_RHYTHM_SOURCE_ID AND NOT BARELIEF_RHYTHM_SOURCE_ID STREQUAL "")
@@ -51,6 +51,12 @@ target_sources(rhythm_reference_graphs PRIVATE
     ../default_graphs/src/full_comparison_essentia.cpp)
 if(BUILD_TESTING)
     include(${PROJECT_SOURCE_DIR}/tests/runtime/aubio_btrack_adaptation.cmake)
+    add_executable(comparison_process_resources_tests EXCLUDE_FROM_ALL
+        ${PROJECT_SOURCE_DIR}/tests/runtime/comparison_process_resources_tests.cpp)
+    target_link_libraries(comparison_process_resources_tests PRIVATE rhythm_process_resources)
+    set_target_properties(comparison_process_resources_tests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    add_test(NAME comparison_process_resources_tests COMMAND comparison_process_resources_tests)
+    set_tests_properties(comparison_process_resources_tests PROPERTIES TIMEOUT 30 LABELS "research;comparison;resources;regression")
     add_executable(reference_execution_capability_tests ${PROJECT_SOURCE_DIR}/tests/runtime/reference_execution_capability_tests.cpp)
     target_link_libraries(reference_execution_capability_tests PRIVATE rhythm_graph_adapters)
     set_target_properties(reference_execution_capability_tests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF CXX_STANDARD 20)
@@ -75,21 +81,34 @@ if(BUILD_TESTING)
         comparison_config.cpp comparison_export.cpp comparison_input.cpp comparison_workers.cpp research_profile.cpp fourier_profile.cpp wave_input.cpp)
     target_include_directories(comparison_execution_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(comparison_execution_tests PRIVATE rhythm_reference_graphs desktop_analysis desktop_compute_workers
-        desktop_resampling desktop_fourier_backend desktop_pffft_backend graph_document_adapter Qt6::Core Threads::Threads)
+        desktop_resampling desktop_fourier_backend desktop_pffft_backend graph_document_adapter rhythm_process_resources Qt6::Core Threads::Threads)
     set_target_properties(comparison_execution_tests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
     add_test(NAME comparison_execution_tests COMMAND comparison_execution_tests)
     set_tests_properties(comparison_execution_tests PROPERTIES TIMEOUT 120 LABELS "research;comparison;errors;regression")
+    add_test(NAME comparison_aubio_receiver_tests COMMAND comparison_execution_tests --aubio-receiver)
+    set_tests_properties(comparison_aubio_receiver_tests PROPERTIES TIMEOUT 30 LABELS "research;comparison;causal;regression")
+    add_test(NAME comparison_btrack_receiver_tests COMMAND comparison_execution_tests --btrack-receiver)
+    set_tests_properties(comparison_btrack_receiver_tests PROPERTIES TIMEOUT 30 LABELS "research;comparison;causal;regression")
     add_executable(projection_transport_tests EXCLUDE_FROM_ALL ${PROJECT_SOURCE_DIR}/tests/runtime/projection_transport_tests.cpp)
     target_link_libraries(projection_transport_tests PRIVATE rhythm_graph_adapters dataflow_runtime)
     set_target_properties(projection_transport_tests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF CXX_STANDARD 20)
     add_test(NAME projection_transport_tests COMMAND projection_transport_tests)
     set_tests_properties(projection_transport_tests PROPERTIES TIMEOUT 120 LABELS "research;comparison;transport;regression")
     add_executable(full_comparison_pipeline_tests EXCLUDE_FROM_ALL
-        ${PROJECT_SOURCE_DIR}/tests/runtime/full_comparison_pipeline_tests.cpp research_profile.cpp)
+        ${PROJECT_SOURCE_DIR}/tests/runtime/full_comparison_pipeline_tests.cpp comparison_run.cpp
+        comparison_capture.cpp comparison_config.cpp comparison_export.cpp comparison_input.cpp
+        comparison_workers.cpp research_profile.cpp fourier_profile.cpp wave_input.cpp)
     target_include_directories(full_comparison_pipeline_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(full_comparison_pipeline_tests PRIVATE rhythm_reference_graphs desktop_compute_workers desktop_resampling desktop_fourier_backend Qt6::Core)
+    target_link_libraries(full_comparison_pipeline_tests PRIVATE rhythm_reference_graphs desktop_analysis desktop_compute_workers
+        desktop_resampling desktop_fourier_backend desktop_pffft_backend graph_document_adapter rhythm_process_resources Qt6::Core Threads::Threads)
     set_target_properties(full_comparison_pipeline_tests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
     add_test(NAME full_comparison_pipeline_tests COMMAND full_comparison_pipeline_tests)
+    add_test(NAME comparison_frontend_sharing_tests COMMAND full_comparison_pipeline_tests --frontend-sharing-parity)
+    set_tests_properties(comparison_frontend_sharing_tests PROPERTIES TIMEOUT 120 LABELS "research;integration;comparison;regression")
+    add_test(NAME comparison_aubio_pair_acf_parity_tests COMMAND full_comparison_pipeline_tests --aubio-pair-acf-parity)
+    set_tests_properties(comparison_aubio_pair_acf_parity_tests PROPERTIES TIMEOUT 120 LABELS "research;integration;comparison;regression")
+    add_test(NAME comparison_frontend_separated_tests COMMAND full_comparison_pipeline_tests --frontend-separated-parity)
+    set_tests_properties(comparison_frontend_separated_tests PROPERTIES TIMEOUT 120 LABELS "research;integration;comparison;regression")
     # The Windows run took 734 s through the first worker parity check.
     # Allow the remaining two worker modes, lifecycle and isolated-family runs, and host variation.
     set_tests_properties(full_comparison_pipeline_tests PROPERTIES TIMEOUT 3600 RUN_SERIAL TRUE LABELS "research;integration;comparison;regression")

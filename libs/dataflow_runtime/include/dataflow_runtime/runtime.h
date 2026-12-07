@@ -9,8 +9,10 @@
 #include <dataflow_runtime/numeric_operation.h>
 #include <dataflow_runtime/ready_tasks.h>
 #include <dataflow_runtime/execution_capability.h>
+#include <dataflow_runtime/streaming_rhythm_timing.h>
 
 namespace dataflow_runtime {
+namespace detail {struct StreamingRhythmTestAccess;}
 using signal_contracts::Status;
 using graph_core::frames::IngressDelivery;
 enum class NumericAdmission {Accepted,NotAccepted,Rejected};
@@ -69,6 +71,8 @@ struct SchedulerDiagnostics {
     std::size_t active_result_records=0,peak_result_records=0,result_record_capacity=0;
     std::size_t waiting_result_routes=0,peak_waiting_result_routes=0;
     std::uint64_t dispatcher_passes=0,dispatcher_candidates=0;
+    // Owner-finalized native observation/control coverage, also when no observer is registered.
+    std::uint64_t streaming_issued=0,streaming_unavailable=0,streaming_no_delivery=0,streaming_refused=0,streaming_unobserved=0,streaming_controls=0;
 };
 struct DeliveryStamp {std::uint64_t graph_revision=0,epoch=0;};
 using NodeStats=graph_core::frames::NodeStats;
@@ -107,6 +111,11 @@ struct NumericPreparedStage {
 };
 using NumericPreparedStageCallback=void (*)(void*,const NumericPreparedStage&);
 struct OwnedHistoryIngressBudget {std::size_t payload_bytes,metadata_bytes;};
+enum class StreamingNoteOnsetMode : std::uint8_t { Broadband, NoteLegacy, NoteLocalPeak };
+struct StreamingNoteOnsetBinding {
+    domain::NodeId analyzer_node=-1;
+    StreamingNoteOnsetMode mode=StreamingNoteOnsetMode::Broadband;
+};
 struct NumericRuntimeProfile {
     domain::ProcessingAdmissionLimits admission;
     domain::ProcessingResourceProfile resources;
@@ -153,7 +162,32 @@ struct NumericRuntimeProfile {
     // Completion receipts for each Source, retained until all descendants
     // finish. An unset limit follows result_slots_per_node.
     std::optional<std::size_t> source_terminal_slots={};
+    std::shared_ptr<const StreamingRhythmTimingPort> streaming_rhythm_timing;
+    std::optional<StreamingPcmEnergyBinding> streaming_pcm_energy;
+    std::optional<StreamingAlternateGridBinding> streaming_alternate_grid;
+    std::optional<StreamingSelectedTempoBinding> streaming_selected_tempo;
+    StreamingContextualAccentSink streaming_contextual_accent;
+    // On the declared packed route, only the onset detector may use the Note48 suffix.
+    std::optional<StreamingNoteOnsetBinding> streaming_note_onset;
+    // The composition declares calibrated peak96 input on the fixed Native frontend.
+    bool streaming_peak96_spectral_roles=false;
+    // Platform owner provides CapturedLoopback submissions for physical system output.
+    bool captured_loopback_phase=false;
+    std::optional<StreamingPcmEnergyBinding> streaming_sample_pcm_energy;
+    // Targets may admit only the scalar-only Analyzer graph form. Corrected
+    // Replay requires the full diagnostic output contract.
+    bool rhythm_diagnostic_outputs=true;
 };
+// Cold composition of the continuous controller onto an explicit, prepared
+// graph recipe. The selected policy replaces the input route's policy.
+// On refusal the runtime profile is unchanged. Normal graph admission follows.
+StreamingPcmEnergySelection prepare_streaming_pcm_energy(NumericRuntimeProfile&,const domain::NumericProcessingGraph&,
+    BeatPhaseUpdateRequest,StreamingPcmEnergyBinding) noexcept;
+// Auto can run without a phase owner. An explicit editor request must be
+// satisfied by the actual prepared binding for this analyzer.
+bool supports_streaming_pcm_energy_request(const domain::ResolvedProcessingNode&,const NumericRuntimeProfile&) noexcept;
+// Resolves the declared RMS reference for a sample-relative capture profile.
+domain::ProcessingDiagnostic prepare_capture_pcm_energy(NumericRuntimeProfile&,const domain::NumericProcessingGraph&);
 struct NumericPortFrameView {
     std::string_view graph_id;
     domain::PortIdentity identity;
@@ -166,6 +200,7 @@ struct NumericPortFrameView {
     std::uint64_t causal_ticket=0;
     signal_contracts::FrameStamp causal_frame;
     graph_core::frames::PublicationToken publication;
+    StreamingControlDisposition streaming_control=StreamingControlDisposition::None;
 };
 // Borrowed only during the callback. Async adapters acquire bounded owning rows
 // before returning; full History retention is a separate snapshot operation.
@@ -193,6 +228,7 @@ struct NumericNodeFailure {
     std::uint64_t ingress_ticket=0,causal_ticket=0;
     signal_contracts::FrameStamp causal_frame;
     Status status=Status::ok;
+    graph_core::frames::PublicationToken publication;
 };
 using NumericNodeFailureCallback=void (*)(void*,const NumericNodeFailure&) noexcept;
 // A concrete input route from one scheduler invocation to another. Retained
@@ -203,6 +239,15 @@ struct ReadyTaskRouteTrace {
     domain::PortId producer_port=0,consumer_port=0;
 };
 using ReadyTaskRouteTraceCallback=void (*)(void*,const ReadyTaskRouteTrace&) noexcept;
+// Ingress recorded by the owner after it has retained the packet and before
+// it dispatches the source. The stamp contains no borrowed stream identifier.
+struct NumericSourceAcceptance {
+    domain::PortIdentity source;
+    std::uint64_t ingress_ticket=0;
+    DeliveryStamp delivery;
+    signal_contracts::FrameStamp stamp;
+};
+using NumericSourceAcceptanceCallback=void (*)(void*,const NumericSourceAcceptance&) noexcept;
 struct NumericRuntimeCallbacks {
     // Delivered on the serialized owner. Reentrant ingress/commit returns
     // would_block; cancellation is deferred until this delivery turn ends.
@@ -237,14 +282,20 @@ public:
     // ingress. The callback runs on the owner, may follow Start and must not
     // reenter graph operations.
     void set_ready_task_route_observer(ReadyTaskRouteTraceCallback,void* user=nullptr) noexcept;
+    // Same owner, nonreentrancy and lifetime rules as the route observer.
+    // Rejected or unaccepted submissions do not emit an acceptance.
+    void set_numeric_source_acceptance_observer(NumericSourceAcceptanceCallback,void* user=nullptr) noexcept;
     // A token identifies its ingress only during the publication callback.
     std::uint64_t numeric_publication_ingress(const graph_core::frames::PublicationToken&) const noexcept;
     std::uint64_t numeric_publication_invocation(const graph_core::frames::PublicationToken&) const noexcept;
+    std::optional<StreamingPublicationReceipt> streaming_publication_receipt(const graph_core::frames::PublicationToken&) const noexcept;
     // Uses prepared delivery routes and resolves public output aliases.
     bool numeric_output_depends_on(domain::PortIdentity,domain::NodeId) const noexcept;
 private:
     struct Impl;std::unique_ptr<Impl> impl_;
+    static std::unique_ptr<Impl> copy_quiescent(const RuntimeContext&);
     friend class PreparedGraph;friend class GraphExecutor;friend class NumericPreparation;
+    friend struct detail::StreamingRhythmTestAccess;
 };
 class PreparedGraph final:public graph_core::PreparedPlan {
 public:
@@ -310,6 +361,10 @@ public:
     void inspect_numeric_stages(NumericPreparedStageCallback,void*) const;
     NumericSubmission submit_numeric_ports(domain::NodeId,domain::PortId,const signal_contracts::DataFrameView&,
         RuntimeContext&,DeliveryStamp,NumericRuntimeCallbacks={},IngressDelivery=IngressDelivery::Retryable) const noexcept;
+    // Serialized owner observation after refusal; does not reserve, service or
+    // validate payload. Witness is assigned only for a TaskCredit observation.
+    SourceRetryState source_retry_state(domain::NodeId,domain::PortId,const signal_contracts::FrameStamp&,
+        const RuntimeContext&,SourceResultWitness* = nullptr) const noexcept;
     void inspect_numeric_buffers(const RuntimeContext&,NumericBufferAllocationCallback,void*) const;
     std::optional<MixerInputStats> mixer_input_stats(domain::NodeId,domain::PortId,const RuntimeContext&) const noexcept;
 private:
@@ -325,6 +380,7 @@ private:
         NumericRuntimeCallbacks,const signal_contracts::OwnedDataFrame*,std::optional<std::uint64_t>,
         std::shared_ptr<const void>&,std::optional<std::uint64_t>,domain::PortId,bool,IngressDelivery) const noexcept;
     friend class GraphExecutor;friend class NumericPreparation;
+    friend struct detail::StreamingRhythmTestAccess;
 };
 // One executor. All control and processing calls require serialized owner access.
 // Adapters close ingress and drain terminal acknowledgements before destruction;
@@ -485,6 +541,9 @@ private:
     void install_execution(graph_core::PreparedExecution&&) noexcept;
     bool refresh_target_matches(const graph_core::PreparedExecution&,const std::shared_ptr<const PreparedGraph>&) const noexcept;
     Status refresh_candidate_state(PreparedRefreshLease&) const;
+    Status refresh_candidate_retained_state(PreparedRefreshLease&) const;
+    void finish_refresh_state(PreparedRefreshLease&) const noexcept;
+    Status bind_prepared_streaming(const std::shared_ptr<RuntimeContext>&,graph_core::MemoryRequirements) noexcept;
     NumericRuntimeProfile numeric_profile_;
     std::shared_ptr<const PreparedGraph> plan_;
     std::shared_ptr<RuntimeContext> context_;

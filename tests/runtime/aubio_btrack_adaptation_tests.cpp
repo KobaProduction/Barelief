@@ -162,6 +162,48 @@ void long_context_configuration() {
     graph=btrack_adapted::make({},b,36000).finish();
     check(PreparedGraph::prepare_numeric(graph,profile(),plan,context)==Status::ok,"BTrack20s context explicit slower ODF grid");
 }
+bool prepares_btrack_geometry(const btrack_adapted::Config& config,std::uint32_t history) {
+    check(rhythm_frontend::frames_for_seconds(config.context_seconds,{})==history,"geometry test has exact ODF history length");
+    try {
+        const auto graph=btrack_adapted::make({},config,36000).finish();
+        std::shared_ptr<const PreparedGraph> plan;std::unique_ptr<RuntimeContext> context;
+        const auto status=PreparedGraph::prepare_numeric(graph,profile(),plan,context);
+        check(status==Status::ok && plan && context,"admitted BTrack geometry prepares the real graph");
+        return true;
+    } catch (const std::invalid_argument& error) {
+        check(std::string_view(error.what())=="Adapted rhythm stage: AdaptedBTrackOnset",
+            "unsupported tempo geometry is refused by the standard BTrack builder");
+        return false;
+    }
+}
+void btrack_tempo_geometry() {
+    struct Case {double seconds;std::uint32_t history;float minimum,maximum,preferred;bool supported;const char* description;};
+    constexpr Case cases[]{
+        {2,120,120,240,132,false,"comb period 128"},
+        {2,120,121,242,132,true,"comb period 127"},
+        {20,1200,80,513,120,false,"comb period 1"},
+        {20,1200,80,512,120,true,"comb period 2"},
+        {1.06,64,240,9000,240,false,"source period 0"},
+        {1.06,64,240,7200,240,true,"source period 1"},
+    };
+    bool matched=true;
+    for(const auto& item:cases){
+        btrack_adapted::Config config;
+        config.context_seconds=item.seconds;
+        config.minimum_bpm=item.minimum;config.maximum_bpm=item.maximum;config.preferred_bpm=item.preferred;
+        const bool prepared=prepares_btrack_geometry(config,item.history);
+        if(prepared!=item.supported){
+            std::fprintf(stderr,"%s: prepared=%d expected=%d\n",item.description,int(prepared),int(item.supported));
+            matched=false;
+        }
+    }
+    check(matched,"BTrack admits exactly the supported comb and source-period endpoints");
+    r::PreparedCombTempoTransition endpoint;
+    std::array<float,41> evidence{};evidence.back()=1;
+    float period=0;
+    check(endpoint.prepare({60,480,240,7200,240}) && endpoint.advance_observations(evidence,period) &&
+        period==1 && endpoint.bpm()==3600,"the upper supported tempo state yields one real source frame");
+}
 void warm_tempo_controls() {
     ControlOperation f;f.fixed=1;
     check(f.process()==Status::ok && f.next_prediction()==14,"first explicit120BPM seeds predictor even at preferred tempo");
@@ -177,8 +219,10 @@ void warm_tempo_controls() {
     check(f.processor->process({},f.outputs,eof)==Status::ok && allocations==before,"EOF without PCM never invents an event");
     for(const auto& output:f.outputs)check(output.status==Status::unavailable,"EOF has no new prediction result");
 }
-NumericProcessingGraph held_evidence_graph() {
-    const auto source=btrack_adapted::make({}, {},36000).finish();
+NumericProcessingGraph held_evidence_graph(bool receipt) {
+    btrack_adapted::Config settings;
+    settings.tempo_update_receipt=receipt;
+    const auto source=btrack_adapted::make({},settings,36000).finish();
     const auto node=std::find_if(source.nodes.begin(),source.nodes.end(),[](const auto& n){return n.id==13005;});
     check(node!=source.nodes.end(),"adapted decision exists");
     NumericProcessingGraph graph;graph.graph_id="btrack-held-evidence";graph.execution_interval=source.execution_interval;
@@ -192,7 +236,7 @@ NumericProcessingGraph held_evidence_graph() {
     return graph;
 }
 struct HeldEvidenceRuntime {
-    NumericProcessingGraph graph=held_evidence_graph();
+    NumericProcessingGraph graph;
     std::shared_ptr<const PreparedGraph> plan;
     std::unique_ptr<RuntimeContext> state;
     std::array<float,41> evidence{};
@@ -202,15 +246,23 @@ struct HeldEvidenceRuntime {
     bool tempo_available=false;
     std::int64_t tempo_tick=0;
     std::uint64_t tempo_producer_epoch=0;
+    bool beat_due=false,context_ready=false;
+    std::int64_t beat_tick=0;
+    float period=0;
+    std::array<float,41> tempo_state{};
     std::uint64_t sequence=0,epoch=1;
+    std::size_t estimator_updates=0;
+    std::int64_t comb_tick=0;
+    float updated_bpm=0;
 
-    HeldEvidenceRuntime() {
+    explicit HeldEvidenceRuntime(bool receipt=false):graph(held_evidence_graph(receipt)) {
         check(PreparedGraph::prepare_numeric(graph,profile(),plan,state)==Status::ok,"prepare real held-evidence graph");
         evidence[40]=1;
     }
     static void receive(void* context,const NumericPortFrameView& frame) {
-        if(frame.identity.node!=13005 || frame.identity.port!=1 || frame.direction!=PortDirection::Output) return;
+        if(frame.identity.node!=13005 || frame.direction!=PortDirection::Output)return;
         auto& self=*static_cast<HeldEvidenceRuntime*>(context);
+        if(frame.identity.port!=1){self.receive_prediction(frame);return;}
         self.tempo_status=frame.status;
         self.tempo_available=frame.frame.stamp.available;
         self.tempo_tick=frame.frame.stamp.timestamp_ticks;
@@ -218,6 +270,18 @@ struct HeldEvidenceRuntime {
         if(frame.status!=Status::ok || !self.tempo_available)return;
         self.last_bpm=number(std::get<NumericView>(frame.frame.payload));
         ++self.tempo_publications;
+    }
+    void receive_prediction(const NumericPortFrameView& frame) {
+        if(frame.status!=Status::ok || !frame.frame.stamp.available)return;
+        const auto& data=std::get<NumericView>(frame.frame.payload);
+        switch(frame.identity.port){
+        case 0:beat_due=number(data)>0;beat_tick=frame.frame.stamp.timestamp_ticks;break;
+        case 2:period=number(data);break;
+        case 7:for(std::size_t i=0;i<tempo_state.size();++i)tempo_state[i]=number(data,i);break;
+        case 8:context_ready=integer_bits<std::uint8_t>(data)==1;break;
+        case 9:++estimator_updates;comb_tick=frame.frame.stamp.timestamp_ticks;updated_bpm=number(data);break;
+        default:break;
+        }
     }
     Status push(NodeId source,std::span<const float> samples,std::int64_t tick,bool discontinuity=false) {
         const auto contract=std::get<NumericContract>(graph.nodes[std::size_t(source-1)].outputs.front().contract.view());
@@ -259,6 +323,46 @@ void held_snapshot_reset() {
     for(std::int64_t i=61;i<=120;++i)check(f.onset(i*600)==Status::ok,"fresh evidence remains available across held input frames");
     check(f.tempo_publications==before_reset+121 && f.tempo_tick==120*600 && f.last_bpm>150,
         "fresh160BPM observation drives current predictions across its held interval");
+}
+void advance_to_beat(HeldEvidenceRuntime& f,std::int64_t& index) {
+    for(unsigned i=0;i<180;++i){
+        const auto tick=(index++)*600;
+        const auto publications=f.tempo_publications;
+        check(f.onset(tick)==Status::ok && f.tempo_publications==publications+1 &&
+            f.tempo_tick==tick && f.beat_tick==tick && f.tempo_producer_epoch==f.epoch,
+            "each onset publishes one current prediction at its original tick");
+        if(f.beat_due)return;
+    }
+    check(false,"real predictor must reach a due beat");
+}
+void empty_comb_preserves_tempo() {
+    HeldEvidenceRuntime f(true);
+    check(f.onset(0)==Status::ok,"start the decision epoch");
+    f.evidence.fill(0);
+    f.evidence[22]=1;
+    check(f.push(2,f.evidence,600)==Status::ok,"admit current tempo evidence");
+    for(std::int64_t i=1;i<360;++i)check(f.onset(i*600)==Status::ok,"warm real onset history");
+    check(f.context_ready && f.period==29 && f.last_bpm==3600.f/29 && f.tempo_state[22]==1,
+        "nonzero evidence establishes a non-seed state before the zero vector");
+    check(f.estimator_updates==1 && f.comb_tick==600 && f.updated_bpm==f.last_bpm,
+        "true estimator update publishes one p1-equivalent receipt with its original held comb tick");
+    const auto prior=f.tempo_state;
+    std::int64_t index=360;
+    f.evidence.fill(0);
+    f.evidence[1]=-0.f;
+    check(f.push(2,f.evidence,index*600)==Status::ok,"admit the available, exact-zero comb");
+    advance_to_beat(f,index);
+    check(f.context_ready && f.period==29 && f.last_bpm==3600.f/29 && f.tempo_state==prior,
+        "a due beat with zero evidence preserves the last period and tempo probabilities");
+    check(f.estimator_updates==1,"held, repeated, and zero observations never renew the sparse receipt");
+    f.evidence[20]=1;
+    const auto new_comb_tick=index*600;
+    check(f.push(2,f.evidence,new_comb_tick)==Status::ok,"admit a new nonzero observation in the same epoch");
+    advance_to_beat(f,index);
+    check(f.context_ready && f.period==30 && f.last_bpm==120 && f.tempo_state[20]==1,
+        "the next due beat can update from later real evidence in the same epoch");
+    check(f.estimator_updates==2 && f.comb_tick==new_comb_tick && f.updated_bpm==f.last_bpm,
+        "new nonzero comb may publish the old numeric prior value with genuine distinct provenance");
 }
 void empty_compact_history(const DataFrameView& frame) {
     const auto& view=std::get<NumericView>(frame.payload);
@@ -568,14 +672,21 @@ void operator delete(void* p,std::size_t,std::align_val_t a) noexcept {::operato
 void* operator new[](std::size_t n,std::align_val_t a){return ::operator new(n,a);}
 void operator delete[](void* p,std::align_val_t a) noexcept {::operator delete(p,a);}
 void operator delete[](void* p,std::size_t,std::align_val_t a) noexcept {::operator delete(p,a);}
+void run_aubio_partial_acf_proof();
+void run_aubio_due_acf();
+void run_aubio_progressive_acf();
 int main(int argc,char** argv) {
     const std::string_view area=argc>1?argv[1]:"all";
-    check(argc<=2 && (area=="all" || area=="modes" || area=="boundaries" || area=="profiles" || area=="tracking" || area=="lifecycle" || area=="regressions"),"known scenario selection");
+    check(argc<=2 && (area=="all" || area=="modes" || area=="boundaries" || area=="profiles" || area=="tracking" ||
+        area=="lifecycle" || area=="regressions" || area=="acf-plan" || area=="acf-due" || area=="acf-progressive"),"known scenario selection");
+    if(area=="all" || area=="acf-plan")run_aubio_partial_acf_proof();
+    if(area=="all" || area=="acf-due")run_aubio_due_acf();
+    if(area=="all" || area=="acf-progressive")run_aubio_progressive_acf();
     if(area=="all" || area=="modes"){descriptor_oracles();all_modes();}
     if(area=="all" || area=="boundaries")boundaries();
     if(area=="all" || area=="profiles"){standalone_prefixes();legacy_point_metadata();alternate_profile();}
-    if(area=="all" || area=="tracking"){resource_limits();tempo_clock();known_pcm_rhythm();long_context_configuration();}
-    if(area=="all" || area=="lifecycle"){warm_tempo_controls();held_snapshot_reset();observer_producer_boundary();}
+    if(area=="all" || area=="tracking"){btrack_tempo_geometry();resource_limits();tempo_clock();known_pcm_rhythm();long_context_configuration();}
+    if(area=="all" || area=="lifecycle"){warm_tempo_controls();held_snapshot_reset();empty_comb_preserves_tempo();observer_producer_boundary();}
     if(area=="all" || area=="lifecycle" || area=="regressions")review_regressions();
     std::puts("PASS adapted aubio9+alias/BTrack10 selected scenarios");
 }

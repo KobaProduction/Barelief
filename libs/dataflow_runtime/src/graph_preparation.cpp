@@ -1,5 +1,6 @@
 #include "numeric_preparation.h"
 #include "preparation_support.h"
+#include "streaming_rhythm_publication.h"
 #include <algorithm>
 #include <stdexcept>
 #include <new>
@@ -24,6 +25,7 @@ Status NumericPreparation::finish_bundle(std::shared_ptr<const PreparedGraph>& r
     c->impl_->plan=plan.get();
     if(previous && old_context) {
         plan->refresh_state(*c,*previous,*old_context);c->impl_->mutation_revision=old_context->impl_->mutation_revision;
+        invalidate_corrected_public(c->impl_->states);
     }
     {const auto status=validate_committed_versions();if(status!=Status::ok)return status;}
     if(c->impl_->tasks)c->impl_->tasks->synchronize_admission();
@@ -98,15 +100,24 @@ void NumericPreparation::append_parameter_alias(const Edge& edge){
         resolve_parameter_alias_source(aliases,edge,value_alias);
         aliases.push_back(value_alias);
 }
+bool NumericPreparation::prepare_alias_resources() noexcept {
+    alias_bytes=aliases.size()*sizeof(RoutingAlias);
+    return numeric_add(checked_profile.resources.retained_working_bytes,alias_bytes);
+}
+
 Status NumericPreparation::prepare_resource_profile(){
-    if((previous && (!old_context || !old_context->impl_ || old_context->impl_->plan!=previous)) || (!previous && old_context))return Status::invalid_argument;
+    const auto valid=validate_previous_context();if(valid!=Status::ok)return valid;
     if(g.nodes.size()>profile.admission.max_nodes || g.nodes.size()>SIZE_MAX/2)return Status::exhausted;
     order.resize(g.nodes.size()*2);
     {const auto status=prepare_source_ownership();if(status!=Status::ok)return status;}
-    alias_bytes=aliases.size()*sizeof(RoutingAlias);
-    if(!numeric_add(checked_profile.resources.retained_working_bytes,alias_bytes))return Status::overflow;
+    if(!prepare_alias_resources())return Status::overflow;
     {const auto status=prepare_content_resources();if(status!=Status::ok)return status;}
     return retain_previous_resources();
+}
+Status NumericPreparation::validate_previous_context() const noexcept {
+    if((previous && (!old_context || !old_context->impl_ || old_context->impl_->plan!=previous)) || (!previous && old_context))return Status::invalid_argument;
+    if(old_context && (profile.streaming_rhythm_timing || previous->impl_->numeric_profile.streaming_rhythm_timing) && old_context->has_pending_tasks())return Status::would_block;
+    return Status::ok;
 }
 Status NumericPreparation::prepare_source_ownership(){
     const bool parameter_ports=std::any_of(evaluated.nodes.begin(),evaluated.nodes.end(),[](const auto& n){return std::any_of(n.inputs.begin(),n.inputs.end(),[&](const auto& p){return !numeric_parameter_key(n.kind,p.id).empty();});});
@@ -166,10 +177,20 @@ Status NumericPreparation::allocate_bundle(){
 }
 Status PreparedGraph::prepare_numeric(const NumericProcessingGraph& original,const NumericRuntimeProfile& profile,
     std::shared_ptr<const PreparedGraph>& result,std::unique_ptr<RuntimeContext>& context,const PreparedGraph* previous,const RuntimeContext* old_context){
+    if(profile.captured_loopback_phase){
+        auto captured=profile;
+        if(!prepare_capture_pcm_energy(captured,original))return Status::incompatible_contract;
+        return NumericPreparation(original,captured,previous,old_context).build(result,context);
+    }
     return NumericPreparation(original,profile,previous,old_context).build(result,context);
 }
 Status PreparedGraph::prepare_resolved(const graph_core::ProcessingPreparationDefinition& definition,const NumericRuntimeProfile& profile,
     std::shared_ptr<const PreparedGraph>& result,std::unique_ptr<RuntimeContext>& context,const PreparedGraph* previous,const RuntimeContext* old_context){
+    if(profile.captured_loopback_phase){
+        auto captured=profile;
+        if(!prepare_capture_pcm_energy(captured,definition.configured()))return Status::incompatible_contract;
+        return NumericPreparation(definition.configured(),captured,previous,old_context,&definition).build(result,context);
+    }
     return NumericPreparation(definition.configured(),profile,previous,old_context,&definition).build(result,context);
 }
 

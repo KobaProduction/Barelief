@@ -230,6 +230,8 @@ NumericOperationOrigin numeric_operation_trailing_extent(NumericOperationOrigin,
 bool numeric_operation_same_session(const NumericOperationOrigin&,const NumericOperationOrigin&) noexcept;
 // Orders ticks only within the same bound source session and physical clock.
 bool numeric_operation_precedes(const NumericOperationOrigin&,const NumericOperationOrigin&) noexcept;
+// Proves an immediately following bound frame on the same clock/session.
+bool numeric_operation_consecutive(const NumericOperationOrigin&,const NumericOperationOrigin&) noexcept;
 bool numeric_operation_same_observation(const NumericOperationOrigin&,const NumericOperationOrigin&) noexcept;
 bool numeric_operation_same_step(const NumericOperationOrigin&,const NumericOperationOrigin&) noexcept;
 bool numeric_operation_same_coordinates(const NumericOperationOrigin&,const NumericOperationOrigin&) noexcept;

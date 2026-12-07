@@ -4,6 +4,7 @@
 #include <desktop/compute_workers.h>
 #include <graph_core/graph_lifecycle.h>
 #include <atomic>
+#include "comparison_run.h"
 #include "research_profile.h"
 #include <algorithm>
 #include <array>
@@ -17,9 +18,13 @@
 #include <source_location>
 #include <stdexcept>
 #include <new>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QTemporaryDir>
 
 namespace {
 using namespace signal_contracts;using namespace dataflow_runtime;using namespace domain;
@@ -32,11 +37,13 @@ struct PublicationDigest {
     std::uint64_t sequence=0,source_sequence=0,causal_sequence=0,causal_source_sequence=0;
     std::int64_t tick=0,causal_tick=0;
     unsigned status=0;
+    bool operator==(const PublicationDigest&) const = default;
 };
 struct Observed {
     PortIdentity port;
     std::uint64_t hash=1469598103934665603ULL,count=0,available=0,lineage=1469598103934665603ULL,history_hash=1469598103934665603ULL,history_count=0,mature_nonzero=0;
     bool causal=false,trace_history=false;
+    std::uint64_t history_rows=0;
     std::int64_t mature_after=0;
     std::vector<PublicationDigest> publications{},history{};
 };
@@ -128,6 +135,7 @@ void collect_history(void* user,const NumericHistoryRowView& event){
     PublicationDigest scratch;auto& trace=receipt(found->history,found->history_count,scratch);
     record_stamp(trace,event.endpoint);
     ++found->history_count;mix(found->history_hash,unsigned(event.event));mix(found->history_hash,event.capacity);
+    if(event.event==NumericHistoryEventKind::Row && event.compact.frame.stamp.available)++found->history_rows;
     mix(found->history_hash,event.filled_count);mix(found->history_hash,event.accepted_row_ordinal);
     trace.checkpoints[0]=found->history_hash;
     contract_hash(found->history_hash,event.history_contract);
@@ -176,19 +184,11 @@ void collect(void* user,const NumericPortFrameView& event) {
     mix(found->lineage,found->hash);mix(found->lineage,stamp.source_sequence);trace.checkpoints[4]=found->lineage;
     observe_payload(*found,event,trace);
 }
-bool include_ancestors(const NumericProcessingGraph& graph,std::set<NodeId>& retained) {
-    const auto before=retained.size();
-    for(const auto& edge:graph.edges)if(retained.contains(edge.to))retained.insert(edge.from);
-    for(const auto& binding:graph.configuration_bindings)if(retained.contains(binding.to))retained.insert(binding.from);
-    for(const auto& node:graph.nodes)if(retained.contains(node.id) && node.clock_node>=0)retained.insert(node.clock_node);
-    return retained.size()!=before;
-}
 NumericProcessingGraph isolated(NumericProcessingGraph graph,const std::vector<Observed>& outputs) {
-    std::set<NodeId> retained;for(const auto& output:outputs)retained.insert(output.port.node);
-    while(include_ancestors(graph,retained)){}
-    std::erase_if(graph.nodes,[&](const auto& node){return !retained.contains(node.id);});
-    std::erase_if(graph.edges,[&](const auto& edge){return !retained.contains(edge.from) || !retained.contains(edge.to);});
-    std::erase_if(graph.configuration_bindings,[&](const auto& binding){return !retained.contains(binding.from) || !retained.contains(binding.to);});return graph;
+    std::vector<NodeId> roots;roots.reserve(outputs.size());
+    for(const auto& output:outputs)roots.push_back(output.port.node);
+    full_comparison::retain_dependencies(graph,roots);
+    return graph;
 }
 std::vector<float> signal_samples(std::uint32_t rate,std::size_t count) {
     std::vector<float> result(count);
@@ -501,6 +501,428 @@ void source_boundaries() {
     run.feed(std::span(zeros).first(4095),true);check(run.available(fft)==3,"Explicit source gap requires a fresh complete frame");
     run.feed(std::span(zeros).first(1));check(run.available(fft)==4,"Gap recovery4095+1 reaches all families");run.diagnostics(graph);
 }
+
+constexpr NodeId broad_view=11003,note_view=11004,quantized_row=11006,compact_history=11007,btrack_onset=14048;
+constexpr NodeId separate_frontend=30000,frame_marker=10002;
+constexpr std::size_t sharing_max_rows=2048;
+
+void add_sharing_port(std::vector<Observed>& result,rhythm_frontend::Port port) {
+    const PortIdentity identity{port.node,port.port};
+    if(port.node<0 || std::ranges::any_of(result,[&](const auto& item){return item.port==identity;}))return;
+    Observed row{identity};row.causal=true;result.push_back(std::move(row));
+}
+std::vector<Observed> sharing_ports(const full_comparison::Composition& composition) {
+    auto result=endpoints(composition);
+    for(auto& row:result)row.causal=true;
+    for(const auto& method:composition.methods)for(const auto& output:method.outputs){
+        add_sharing_port(result,output.gate);
+        add_sharing_port(result,output.snapshot);
+    }
+    if(composition.observer.history.node>=0)
+        for(const auto port:{rhythm_frontend::Port{broad_view,0},{note_view,0},composition.observer.history})
+            add_sharing_port(result,port);
+    add_sharing_port(result,composition.analysis_frame);
+    return result;
+}
+void redirect_sharing_input(NumericProcessingGraph& graph,NodeId consumer,rhythm_frontend::Port old_port,
+                            rhythm_frontend::Port replacement) {
+    auto edge=std::ranges::find_if(graph.edges,[&](const auto& item){
+        return item.to==consumer && item.from==old_port.node && item.output_port==old_port.port;
+    });
+    check(edge!=graph.edges.end(),"Existing consumer uses the predeclared frontend port");
+    edge->from=replacement.node;edge->output_port=replacement.port;
+}
+void separate_sharing_inputs(full_comparison::Composition& composition) {
+    auto& builder=composition.graph;
+    const auto& profile=composition.configuration.frontend;
+    const auto other=rhythm_frontend::append(builder,{1,0},{1,sample_rate_output},profile,separate_frontend);
+    const auto& first=composition.frontend;
+    // Both spectral heads start from the same materialized Hann window and controls.
+    redirect_sharing_input(builder.graph,other.real.node,other.windowed_pcm,first.windowed_pcm);
+    redirect_sharing_input(builder.graph,other.real.node,other.fft_size,first.fft_size);
+    redirect_sharing_input(builder.graph,other.magnitude.node,other.fft_size,first.fft_size);
+    redirect_sharing_input(builder.graph,other.magnitude.node,other.coefficients,first.coefficients);
+    redirect_sharing_input(builder.graph,other.magnitude.node,other.sample_rate,first.sample_rate);
+    redirect_sharing_input(builder.graph,btrack_onset,first.magnitude,other.magnitude);
+    redirect_sharing_input(builder.graph,btrack_onset,first.phase,other.phase);
+}
+void verify_sharing_topology(const NumericProcessingGraph& graph,bool separate) {
+    std::set<NodeId> added;
+    for(const auto& node:graph.nodes)if(node.id>=separate_frontend)added.insert(node.id);
+    const auto other=rhythm_frontend::endpoints(separate_frontend);
+    check(added==(separate?std::set<NodeId>{other.real.node,other.magnitude.node}:std::set<NodeId>{}),
+        "Only the used RealFourier and AmplitudePhase stages may be duplicated");
+    check(std::ranges::count_if(graph.nodes,[](const auto& node){return node.kind=="PcmResampler";})==1 &&
+        std::ranges::count_if(graph.nodes,[](const auto& node){return node.kind=="FrameBuffer";})==1,
+        "Both arms have one actual resampler and one analysis-window owner");
+}
+full_comparison::Composition sharing_composition(std::uint32_t rate,bool separate,
+    full_comparison::AubioAcfArm acf=full_comparison::AubioAcfArm::EveryWindow) {
+    full_comparison::Config config;config.source_rate=rate;config.aubio_btrack_pair=true;config.aubio_acf=acf;
+    auto result=full_comparison::make(config);
+    check(result.methods.size()==2,"Exactly the two pinned rhythm consumers remain");
+    check(result.graph.node(broad_view).kind=="BroadbandFeatures" && result.graph.node(note_view).kind=="NoteSpectrum" &&
+        result.graph.node(btrack_onset).kind=="AdaptedBTrackOnset","Explicit pre-concat A1 consumers and BTrack input exist");
+    if(separate){
+        const auto outputs=sharing_ports(result);
+        separate_sharing_inputs(result);
+        result.graph.graph=isolated(std::move(result.graph.graph),outputs);
+        result.configuration.aubio_btrack_pair=false;
+    }
+    verify_sharing_topology(result.graph.graph,separate);
+    return result;
+}
+QJsonObject sharing_report(const QString& directory) {
+    QFile file(QDir(directory).filePath("measurements.json"));
+    check(file.open(QIODevice::ReadOnly),"Read the retained comparison result");
+    const auto report=QJsonDocument::fromJson(file.readAll()).object();
+    check(report.value("complete").toBool(),"Finite comparison reaches accepted EOF and drain");
+    return report;
+}
+struct SharingResult {
+    QJsonObject report;
+    std::vector<Observed> ports;
+};
+struct SharingChecks {
+    bool passed=true;
+    void expect(bool condition,const char* scope,const char* message) {
+        if(condition)return;
+        passed=false;
+        std::fprintf(stderr,"Sharing %s: %s\n",scope,message);
+    }
+};
+std::vector<Observed> sharing_capture(const full_comparison::Composition& composition,std::uint32_t rate) {
+    auto outputs=sharing_ports(composition);
+    for(auto& port:outputs){
+        port.mature_after=std::int64_t(rate)*8;
+        port.publications.resize(sharing_max_rows);
+        port.history.resize(sharing_max_rows);
+    }
+    return outputs;
+}
+SharingResult run_sharing_composition(const ComparisonArguments& args,std::uint32_t rate,full_comparison::Composition composition) {
+    auto outputs=sharing_capture(composition,rate);
+    check(run_comparison(args,std::move(composition),{collect,collect_history,&outputs})==0,
+          "Execute and save the complete bounded graph through the comparison entry point");
+    return {sharing_report(args.output),std::move(outputs)};
+}
+SharingResult run_sharing_arm(const ComparisonArguments& args,std::uint32_t rate,bool separate) {
+    return run_sharing_composition(args,rate,sharing_composition(rate,separate));
+}
+void verify_sharing_coverage(const SharingResult& arm,const char* scope,SharingChecks& checks) {
+    for(const auto& port:arm.ports){
+        const auto count=port.port==PortIdentity{compact_history,0}?port.history_count:port.count;
+        const auto complete=count && port.count<=port.publications.size() && port.history_count<=port.history.size();
+        if(!complete)std::fprintf(stderr,"Sharing %s node=%d/%u output=%llu history=%llu\n",
+            scope,port.port.node,port.port.port,static_cast<unsigned long long>(port.count),
+            static_cast<unsigned long long>(port.history_count));
+        checks.expect(complete,scope,"Each declared raw port publishes within its bounded trace");
+    }
+}
+qint64 sharing_calls(const QJsonObject& report,NodeId node) {
+    const auto stages=report.value("telemetry").toObject().value("physical_stage_ledger").toArray();
+    for(const auto item:stages){
+        const auto stage=item.toObject();
+        if(stage.value("node").toInt(-1)==node)return stage.value("measured").toObject().value("calls").toInteger();
+    }
+    return 0;
+}
+qint64 sharing_pcm(const QJsonObject& report,qint64 expected,const char* scope,SharingChecks& checks) {
+    qint64 accepted=0;
+    const auto packets=report.value("packet_timings").toArray();
+    for(const auto item:packets){
+        const auto row=item.toObject();
+        const auto count=row.value("accepted_sample_count").toInteger();
+        checks.expect(row.value("sample_begin").toInteger()==accepted && count>0 && count<=4096 &&
+            row.value("sample_count").toInteger()==count,scope,"Contiguous original PCM without padding or failed input");
+        accepted+=count;
+    }
+    checks.expect(accepted==expected && !packets.isEmpty() &&
+        packets.last().toObject().value("accepted_sample_count").toInteger()==expected%4096,
+        scope,"Accepted PCM includes exactly the declared final partial source packet");
+    return accepted;
+}
+const Observed* sharing_view(const SharingResult& arm,PortIdentity port) {
+    const auto view=std::ranges::find(arm.ports,port,&Observed::port);
+    return view!=arm.ports.end()?&*view:nullptr;
+}
+void verify_sharing_work(const SharingResult& arm,bool separate,const char* scope,SharingChecks& checks) {
+    const auto common=rhythm_frontend::endpoints(),copy=rhythm_frontend::endpoints(separate_frontend);
+    const auto first=sharing_calls(arm.report,common.real.node),second=sharing_calls(arm.report,copy.real.node);
+    const auto broad=sharing_view(arm,{broad_view,0});
+    const auto note=sharing_view(arm,{note_view,0});
+    const auto history=sharing_view(arm,{compact_history,0});
+    checks.expect(first>600 && second==(separate?first:0),scope,"Each active physical RFFT executes once per actual window");
+    checks.expect(sharing_calls(arm.report,common.magnitude.node)==2*first &&
+        sharing_calls(arm.report,copy.magnitude.node)==2*second,
+        scope,"Both real lanes of each active magnitude/phase stage run on the common window");
+    checks.expect(broad && broad->mature_nonzero && qint64(broad->count)==first,scope,"Broadband publishes every actual analysis window and nonzero mature data");
+    checks.expect(note && note->mature_nonzero && qint64(note->count)==first,scope,"NoteSpectrum publishes every actual analysis window and nonzero mature data");
+    checks.expect(history && qint64(history->history_rows)==first,scope,"Dedicated compact History publishes every actual analysis row");
+    checks.expect(sharing_calls(arm.report,quantized_row)==first,scope,"Internal compact quantizer executes once per actual window");
+    checks.expect(broad && note && broad->available==note->available && broad->hash!=note->hash,scope,"Distinct active A1 views retain their own payload and availability");
+    const auto streams=arm.report.value("streams").toArray();
+    checks.expect(streams.size()==2,scope,"Exactly two measured rhythm streams");
+    for(const auto item:streams){
+        const auto frames=item.toObject().value("frames").toArray();
+        checks.expect(frames.size()==first,scope,"Each actual rhythm stream covers every analysis window");
+        checks.expect(std::any_of(frames.begin(),frames.end(),[](const auto frame){return !frame.toObject().value("beats").toArray().isEmpty();}),
+            scope,"Each actual rhythm stream produces a beat event");
+    }
+    for(const auto item:arm.report.value("catalog").toObject().value("methods").toArray())
+        for(const auto output:item.toObject().value("outputs").toArray()){
+            const auto port=output.toObject();
+            if(port.value("semantic")=="bpm")
+                checks.expect(sharing_calls(arm.report,port.value("node").toInt(-1))>0,scope,"Actual rhythm decision stage executes");
+        }
+}
+void verify_sharing_port(const Observed& a,const Observed& b,SharingChecks& checks) {
+    const auto same_reading=a.port==b.port && a.available==b.available && a.mature_nonzero==b.mature_nonzero &&
+        a.count==b.count && a.hash==b.hash && a.lineage==b.lineage && a.publications==b.publications;
+    const auto same_history=a.history_count==b.history_count && a.history_rows==b.history_rows &&
+        a.history_hash==b.history_hash && a.history==b.history;
+    if(!same_reading || !same_history)std::fprintf(stderr,"Sharing difference node=%d/%u: %s\n",a.port.node,a.port.port,
+        QJsonDocument(first_difference(a,b,same_reading)).toJson(QJsonDocument::Compact).constData());
+    checks.expect(same_reading,"pair",
+        "Same raw signed values, full frame contract, status, ordered timestamps and accepted-source lineage per output");
+    checks.expect(same_history,"pair","Same compact History row, readiness, coordinates and order");
+}
+void verify_sharing_rows(const SharingResult& shared,const SharingResult& separate,SharingChecks& checks) {
+    checks.expect(shared.ports.size()==separate.ports.size(),"pair","Identical logical sink inventory");
+    for(std::size_t i=0;i<std::min(shared.ports.size(),separate.ports.size());++i)
+        verify_sharing_port(shared.ports[i],separate.ports[i],checks);
+}
+void frontend_sharing_parity() {
+    QTemporaryDir directory;check(directory.isValid(),"Isolated sharing parity directory");
+    ComparisonArguments args;args.synthetic=true;args.synthetic_seconds=11.125;args.serial_oracle=true;
+    args.output=directory.filePath("shared");
+    const auto shared=run_sharing_arm(args,48000,false);
+    args.output=directory.filePath("separate");
+    const auto separate=run_sharing_arm(args,48000,true);
+    SharingChecks checks;
+    sharing_pcm(shared.report,534000,"shared",checks);sharing_pcm(separate.report,534000,"separate",checks);
+    checks.expect(shared.report.value("input_sha256")==separate.report.value("input_sha256"),"pair","Same accepted generated PCM");
+    verify_sharing_coverage(shared,"shared",checks);verify_sharing_coverage(separate,"separate",checks);
+    verify_sharing_work(shared,false,"shared",checks);verify_sharing_work(separate,true,"separate",checks);
+    verify_sharing_rows(shared,separate,checks);
+    check(checks.passed,"Shared/Separate raw parity and active scope");
+    std::printf("FRONTEND_SHARING_PARITY ports=%zu raw_samples=534000 windows=%lld\n",shared.ports.size(),
+        static_cast<long long>(sharing_calls(shared.report,rhythm_frontend::endpoints().real.node)));
+}
+void aubio_pair_acf_parity() {
+    using Arm=full_comparison::AubioAcfArm;
+    QTemporaryDir directory;check(directory.isValid(),"Isolated autocorrelation parity directory");
+    ComparisonArguments args;args.synthetic=true;args.synthetic_seconds=11.125;args.serial_oracle=true;
+    args.output=directory.filePath("every-window");
+    const auto external=run_sharing_composition(args,48000,sharing_composition(48000,false,Arm::EveryWindow));
+    args.output=directory.filePath("automatic");
+    const auto automatic=run_sharing_composition(args,48000,sharing_composition(48000,false,Arm::Automatic));
+    SharingChecks checks;
+    sharing_pcm(external.report,534000,"every-window",checks);sharing_pcm(automatic.report,534000,"automatic",checks);
+    checks.expect(external.report.value("input_sha256")==automatic.report.value("input_sha256"),"pair","Same accepted PCM");
+    checks.expect(external.ports.size()==60 && automatic.ports.size()==60,"pair","Same sixty required receiver ports");
+    verify_sharing_coverage(external,"every-window",checks);verify_sharing_coverage(automatic,"automatic",checks);
+    verify_sharing_work(external,false,"every-window",checks);verify_sharing_work(automatic,false,"automatic",checks);
+    checks.expect(sharing_calls(external.report,13032)>0 && !sharing_calls(automatic.report,13032),
+        "pair","Automatic Aubio omits the private per-window correlation stage");
+    verify_sharing_rows(external,automatic,checks);
+    check(checks.passed,"Aubio automatic due-only ACF preserves exact raw parity");
+}
+void isolate_family(full_comparison::Composition& composition,std::string_view family,bool observer) {
+    std::erase_if(composition.methods,[&](const auto& method){return method.family!=family;});
+    check(composition.methods.size()==1,"Exact declared single consumer in the private session");
+    composition.configuration.aubio_btrack_pair=false;
+    if(!observer){composition.observer={};composition.configuration.observer=false;}
+    composition.graph.graph=isolated(std::move(composition.graph.graph),sharing_ports(composition));
+    verify_sharing_topology(composition.graph.graph,false);
+    check(composition.analysis_frame.node==frame_marker && composition.analysis_frame.port==0,
+        "Each private graph publishes its actual prepared frame marker");
+}
+constexpr std::array separated_roles{"aubio-observer","btrack"};
+std::array<SharingResult,2> run_separated_arm(const ComparisonArguments& args,std::uint32_t rate,const QDir& directory) {
+    auto primary=sharing_composition(rate,false),secondary=primary;
+    isolate_family(primary,"aubio",true);isolate_family(secondary,"btrack",false);
+    std::array<SharingResult,2> results;
+    results[0].ports=sharing_capture(primary,rate);results[1].ports=sharing_capture(secondary,rate);
+    const auto left=directory.filePath(separated_roles[0]),right=directory.filePath(separated_roles[1]);
+    check(run_split_comparison(args,{{
+        {std::move(primary),left,{collect,collect_history,&results[0].ports}},
+        {std::move(secondary),right,{collect,collect_history,&results[1].ports}}}})==0,
+        "Both separately prepared sessions finish one common decoder input");
+    results[0].report=sharing_report(left);results[1].report=sharing_report(right);
+    return results;
+}
+QJsonObject comparable_stream(QJsonObject stream) {
+    QJsonArray frames;
+    for(const auto value:stream.value("frames").toArray()){
+        auto frame=value.toObject();
+        frame.remove("commit_observed_monotonic_nanoseconds");
+        frames.append(frame);
+    }
+    stream.insert("frames",frames);
+    return stream;
+}
+void verify_separated_role(const SharingResult& shared,const SharingResult& lane,unsigned index,SharingChecks& checks) {
+    const auto scope=index==0?"Aubio/A1":"BTrack";
+    sharing_pcm(lane.report,534000,scope,checks);
+    verify_sharing_coverage(lane,scope,checks);
+    const auto input=lane.report.value("input_feeder").toObject();
+    const auto resources=lane.report.value("process_resources");
+    const auto front=rhythm_frontend::endpoints();
+    const auto windows=sharing_calls(shared.report,front.real.node);
+    const auto w=sharing_view(lane,{frame_marker,0});
+    checks.expect(input.value("session_index").toInt(-1)==int(index) && input.value("session_complete").toBool() &&
+        lane.report.value("input_sha256")==shared.report.value("input_sha256"),scope,"Exact own completed source and session receipt");
+    checks.expect(index==0?(input.value("shared_input_packet_bytes").toInt()==4096*sizeof(float) && resources.isObject()):
+        (input.value("shared_input_packet_bytes").isNull() && resources.isNull()),scope,"One shared input buffer and one process measurement");
+    checks.expect(w && qint64(w->count)==windows && sharing_calls(lane.report,front.real.node)==windows &&
+        sharing_calls(lane.report,front.magnitude.node)==2*windows &&
+        sharing_calls(lane.report,front.pcm.node)==131,scope,"Each private frontend prep consumes the whole source and local W");
+    const auto a1=sharing_calls(lane.report,quantized_row);
+    checks.expect(a1==(index==0?windows:0),scope,"Compact history computation remains with its original Broadband and Note views");
+    const auto own=lane.report.value("streams").toArray(),reference=shared.report.value("streams").toArray();
+    checks.expect(own.size()==1 && reference.size()==2 && comparable_stream(own[0].toObject())==comparable_stream(reference[index].toObject()),
+        scope,"Actual projected publications, availability, timestamps and events equal the shared role");
+}
+void verify_separated_ports(const SharingResult& shared,const std::array<SharingResult,2>& lanes,SharingChecks& checks) {
+    std::set<std::pair<NodeId,PortId>> observed;
+    for(const auto& lane:lanes)for(const auto& port:lane.ports){
+        const auto original=sharing_view(shared,port.port);
+        checks.expect(original,"pair","Every private endpoint has an exact shared logical counterpart");
+        if(original)verify_sharing_port(*original,port,checks);
+        observed.emplace(port.port.node,port.port.port);
+    }
+    checks.expect(observed.size()==shared.ports.size() &&
+        lanes[0].ports.size()+lanes[1].ports.size()==shared.ports.size()+1,
+        "pair","Complete shared endpoint union and two independently published window markers");
+}
+void frontend_separated_parity() {
+    QTemporaryDir directory;check(directory.isValid(),"Isolated full frontend parity directory");
+    ComparisonArguments args;args.synthetic=true;args.synthetic_seconds=11.125;args.serial_oracle=true;
+    args.output=directory.filePath("shared");
+    const auto shared=run_sharing_arm(args,48000,false);
+    const auto lanes=run_separated_arm(args,48000,QDir(directory.path()));
+    SharingChecks checks;
+    sharing_pcm(shared.report,534000,"shared",checks);
+    verify_sharing_coverage(shared,"shared",checks);verify_sharing_work(shared,false,"shared",checks);
+    for(unsigned i=0;i<lanes.size();++i)verify_separated_role(shared,lanes[i],i,checks);
+    verify_separated_ports(shared,lanes,checks);
+    check(checks.passed,"Shared/Separate full canonical frontend parity");
+    std::printf("FRONTEND_SEPARATED_PARITY ports=%zu raw_samples=534000 windows_each=%lld\n",shared.ports.size(),
+        static_cast<long long>(sharing_calls(shared.report,rhythm_frontend::endpoints().real.node)));
+}
+QJsonArray sharing_trace(std::span<const PublicationDigest> rows) {
+    QJsonArray result;
+    for(const auto& row:rows){
+        auto item=digest_json(row,row.checkpoints.back());
+        QJsonArray checkpoints;
+        for(const auto value:row.checkpoints)checkpoints.append(QString::number(qulonglong(value)));
+        item.insert("checkpoints",checkpoints);result.append(item);
+    }
+    return result;
+}
+QJsonObject sharing_port_receipt(const Observed& port) {
+    const auto normal=std::span(port.publications).first(port.count);
+    const auto history=std::span(port.history).first(port.history_count);
+    return {{"node",port.port.node},{"port",port.port.port},{"available",qint64(port.available)},
+        {"mature_nonzero",qint64(port.mature_nonzero)},{"history_rows",qint64(port.history_rows)},
+        {"content_digest",QString::number(qulonglong(port.hash))},{"lineage_digest",QString::number(qulonglong(port.lineage))},
+        {"history_digest",QString::number(qulonglong(port.history_hash))},
+        {"publications",sharing_trace(normal)},{"history",sharing_trace(history)}};
+}
+void write_sharing_receipt(const ComparisonArguments& args,const SharingResult& arm,const char* scope,qint64 accepted) {
+    QJsonArray ports;std::size_t row_capacity_bytes=0;
+    for(const auto& port:arm.ports){
+        ports.append(sharing_port_receipt(port));
+        row_capacity_bytes+=(port.publications.capacity()+port.history.capacity())*sizeof(PublicationDigest);
+    }
+    const auto execution=arm.report.value("telemetry").toObject().value("execution_context").toObject();
+    const QJsonObject receipt{{"schema","comparison-frontend-sharing-proof.v1"},{"arm",scope},
+        {"process_id",execution.value("process_id")},{"input_sha256",arm.report.value("input_sha256")},
+        {"processing_graph_sha256",arm.report.value("processing_graph_sha256")},{"accepted_source_samples",accepted},
+        {"analysis_windows",sharing_calls(arm.report,rhythm_frontend::endpoints().real.node)},
+        {"owned_audit_row_capacity_bytes",qint64(row_capacity_bytes)},{"ports",ports}};
+    const auto bytes=QJsonDocument(receipt).toJson(QJsonDocument::Compact);
+    QFile file(QDir(args.output).filePath("sharing-proof.json"));
+    check(file.open(QIODevice::WriteOnly|QIODevice::NewOnly) && file.write(bytes)==bytes.size() && file.flush(),
+        "Retain the ordered raw endpoint receipt in the same process as the original input");
+}
+ComparisonArguments rock_arguments(const char* wave,const char* output) {
+    ComparisonArguments args;args.input=QString::fromLocal8Bit(wave);args.output=QString::fromLocal8Bit(output);
+    args.track_id="MusicDelta_Rock";args.maximum_seconds=12.;args.serial_oracle=true;
+    return args;
+}
+ComparisonArguments rock_sharing_arguments(int argc,char** argv) {
+    check(argc==5,"Supply shared|separate, original.wav and fresh-output-folder");
+    const std::string_view arm_name{argv[2]};
+    check(arm_name=="shared" || arm_name=="separate","Explicit comparison arm");
+    return rock_arguments(argv[3],argv[4]);
+}
+void aubio_acf_arm(int argc,char** argv) {
+    check(argc==5 || (argc==6 && std::string_view(argv[5])=="--comparison-aubio-context-timing"),
+        "Supply s1|s2|s3, original.wav and fresh-output-folder with optional Aubio context timing");
+    const std::string_view mode{argv[2]};
+    check(mode=="s1" || mode=="s2" || mode=="s3","Explicit Aubio correlation arm");
+    auto args=rock_arguments(argv[3],argv[4]);
+    args.causal_metrics=args.aubio_context_timing=argc==6;
+    check(!QDir(args.output).exists(),"A correlation arm requires a fresh output directory");
+    using Arm=full_comparison::AubioAcfArm;
+    const auto arm=mode=="s1"?Arm::EveryWindow:mode=="s2"?Arm::DueOnly:Arm::Progressive;
+    auto composition=sharing_composition(44100,false,arm);
+    const auto result=run_sharing_composition(args,44100,std::move(composition));
+    SharingChecks checks;
+    const auto accepted=sharing_pcm(result.report,529200,argv[2],checks);
+    verify_sharing_coverage(result,argv[2],checks);verify_sharing_work(result,false,argv[2],checks);
+    check(checks.passed,"Single completed Aubio arm with unchanged raw output scope");
+    write_sharing_receipt(args,result,argv[2],accepted);
+}
+void frontend_sharing_arm(int argc,char** argv) {
+    const auto args=rock_sharing_arguments(argc,argv);
+    const std::string_view arm_name{argv[2]};
+    const auto result=run_sharing_arm(args,44100,arm_name=="separate");
+    SharingChecks checks;
+    const auto accepted=sharing_pcm(result.report,529200,argv[2],checks);
+    verify_sharing_coverage(result,argv[2],checks);verify_sharing_work(result,arm_name=="separate",argv[2],checks);
+    check(checks.passed,"Single-arm exact extent and required-output scope");
+    write_sharing_receipt(args,result,argv[2],accepted);
+}
+void verify_rock_separated_lane(const SharingResult& lane,unsigned index,SharingChecks& checks) {
+    const auto scope=separated_roles[index];
+    verify_sharing_coverage(lane,scope,checks);
+    const auto input=lane.report.value("input_feeder").toObject();
+    const auto front=rhythm_frontend::endpoints();
+    const auto marker=sharing_view(lane,{frame_marker,0});
+    const auto history=sharing_view(lane,{compact_history,0});
+    checks.expect(input.value("session_index").toInt(-1)==int(index) && input.value("session_complete").toBool(),
+        scope,"Private session owns its complete ingress and reports under its declared role");
+    checks.expect(marker && marker->count==714 && sharing_calls(lane.report,front.pcm.node)==130 &&
+        sharing_calls(lane.report,front.real.node)==714 && sharing_calls(lane.report,front.magnitude.node)==1428,
+        scope,"Each complete spectral graph consumes and frames the original RAW prefix");
+    checks.expect(index==0?(history && history->history_rows==714 && sharing_calls(lane.report,quantized_row)==714):!history,
+        scope,"Only the primary actual A1 branch owns the complete compact history");
+    const auto streams=lane.report.value("streams").toArray();
+    const auto frames=streams.isEmpty()?QJsonArray{}:streams[0].toObject().value("frames").toArray();
+    checks.expect(streams.size()==1 && frames.size()==714 &&
+        std::any_of(frames.begin(),frames.end(),[](const auto frame){return !frame.toObject().value("beats").toArray().isEmpty();}),
+        scope,"The declared rhythm method produces real publications and beats");
+}
+void frontend_separated_arm(int argc,char** argv) {
+    auto args=rock_sharing_arguments(argc,argv);
+    if(std::string_view(argv[2])=="shared"){frontend_sharing_arm(argc,argv);return;}
+    const QDir output(args.output);
+    check(!output.exists(),"A fully separate arm requires a fresh output directory");
+    const auto lanes=run_separated_arm(args,44100,output);
+    SharingChecks checks;
+    for(unsigned i=0;i<lanes.size();++i){
+        sharing_pcm(lanes[i].report,529200,separated_roles[i],checks);
+        verify_rock_separated_lane(lanes[i],i,checks);
+    }
+    check(checks.passed,"Both private Sessions reach the exact source extent and scope");
+    for(unsigned i=0;i<lanes.size();++i){
+        args.output=output.filePath(separated_roles[i]);
+        write_sharing_receipt(args,lanes[i],argv[2],529200);
+    }
+}
 }
 void* operator new(std::size_t size) {++allocations;if(auto* memory=std::malloc(size?size:1))return memory;throw std::bad_alloc();}
 void operator delete(void* memory) noexcept {std::free(memory);}
@@ -509,6 +931,24 @@ void* operator new[](std::size_t size) {return ::operator new(size);}
 void operator delete[](void* memory) noexcept {std::free(memory);}
 void operator delete[](void* memory,std::size_t) noexcept {std::free(memory);}
 int main(int argc,char** argv) {
+    if(argc==2 && std::string_view(argv[1])=="--aubio-pair-acf-parity"){
+        QCoreApplication app(argc,argv);aubio_pair_acf_parity();return 0;
+    }
+    if(argc>1 && std::string_view(argv[1])=="--aubio-acf-arm"){
+        QCoreApplication app(argc,argv);aubio_acf_arm(argc,argv);return 0;
+    }
+    if(argc>1 && std::string_view(argv[1])=="--frontend-separated-arm"){
+        QCoreApplication app(argc,argv);frontend_separated_arm(argc,argv);return 0;
+    }
+    if(argc>1 && std::string_view(argv[1])=="--frontend-sharing-arm"){
+        QCoreApplication app(argc,argv);frontend_sharing_arm(argc,argv);return 0;
+    }
+    if(argc==2 && std::string_view(argv[1])=="--frontend-sharing-parity"){
+        QCoreApplication app(argc,argv);frontend_sharing_parity();return 0;
+    }
+    if(argc==2 && std::string_view(argv[1])=="--frontend-separated-parity"){
+        QCoreApplication app(argc,argv);frontend_separated_parity();return 0;
+    }
     check(desktop::ComputeWorkers::initialize_current_thread(),"serial oracle uses the declared worker numerical environment");
     if(argc>1 && std::string_view(argv[1])=="--apply-only") {
         auto composition=full_comparison::make();const auto graph=composition.graph.finish();const auto pcm=signal(48000,4.5);

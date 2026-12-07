@@ -471,11 +471,19 @@ std::optional<bool> derive_signal_metadata(ConfiguredProcessingNode& node,const 
     if(node.kind=="ArrayLength" || node.kind=="SampleRate")return numeric_metadata_output_contract(input,node.kind=="SampleRate",node.outputs[0].contract)==Status::ok;
     return {};
 }
+bool rhythm_output_ids_valid(std::span<const ProcessingPort> outputs) noexcept {
+    if(!valid_rhythm_output_count(outputs.size()))return false;
+    for(PortId port=0;port<outputs.size();++port)
+        if(std::ranges::find(outputs,port,&ProcessingPort::id)==outputs.end())return false;
+    return true;
+}
 bool derive_rhythm(ConfiguredProcessingNode& node,const NumericContract& input) {
+    if(!rhythm_output_ids_valid(node.outputs))return false;
+    const auto count=node.outputs.size();
     std::array<OwnedProcessingContract,rhythm_output_count> outputs;
-    if(rhythm_output_contracts(node,input,outputs)!=Status::ok)return false;
+    if(rhythm_output_contracts(node,input,std::span(outputs).first(count))!=Status::ok)return false;
     node.outputs.clear();
-    for(PortId i=0;i<rhythm_output_count;++i)node.outputs.push_back({i,PortDirection::Output,std::move(outputs[i])});
+    for(PortId i=0;i<count;++i)node.outputs.push_back({i,PortDirection::Output,std::move(outputs[i])});
     return true;
 }
 bool derive_tempo_evidence(ConfiguredProcessingNode& node) {

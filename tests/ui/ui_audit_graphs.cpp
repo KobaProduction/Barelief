@@ -11,6 +11,8 @@
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QJSValue>
+#include <QQmlEngine>
+#include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWidget>
 #include <QThread>
@@ -50,6 +52,16 @@ QList<QQuickItem*> fields(QQuickItem* root) {
     for(const auto children=items(root);auto* item:children)
         if(item->metaObject()->indexOfSignal("editingFinished()")>=0 && item->property("validator").isValid())
             result.append(item);
+    return result;
+}
+QQuickItem* accessible_field(QQuickItem* root,const QString& name) {
+    QQuickItem* result=nullptr;
+    for(const auto editors=fields(root);auto* item:editors) {
+        const auto label=QQmlProperty::read(item,QStringLiteral("Accessible.name"),QQmlEngine::contextForObject(item));
+        if(label.toString()!=name)continue;
+        if(result)return nullptr;
+        result=item;
+    }
     return result;
 }
 QQuickItem* checkBox(QQuickItem* root,const char* label) {
@@ -103,6 +115,16 @@ void open_axis_settings(QQuickWidget* controls) {
         if (!settle(expanded)) throw std::runtime_error("Axis settings remain collapsed");
     }
 }
+bool cartesian_mode(const QString& mode) {
+    return mode!="metrics" && mode!="signedbar" && mode!="surface3d" && mode!="pie" && mode!="piano";
+}
+void refresh_controls(GraphPanel& panel,QQuickWidget*& controls) {
+    if(!settle([&]{
+        controls=panel.findChild<QQuickWidget*>("numericGraphSettings");
+        return controls && controls->status()==QQuickWidget::Ready && controls->rootObject();
+    }))throw std::runtime_error("Current graph settings QML did not become ready");
+    open_axis_settings(controls);
+}
 bool prepare(GraphPanel& panel,Recorder& recorder,const QString& id,QQuickWidget*& controls) {
     panel.setAttribute(Qt::WA_ShowWithoutActivating);
     panel.setWindowFlag(Qt::WindowDoesNotAcceptFocus);
@@ -117,11 +139,13 @@ bool prepare(GraphPanel& panel,Recorder& recorder,const QString& id,QQuickWidget
     if (ready) open_axis_settings(controls);
     return ready;
 }
-void record(Recorder& recorder,const QString& id,GraphPanel& panel,QQuickWidget* controls,
+void record(Recorder& recorder,const QString& id,GraphPanel& panel,QQuickWidget*& controls,
             const QString& intent,const std::function<void()>& action,
             const std::function<QStringList()>& violations,const QString& dispatch="public_api") {
+    controls=panel.findChild<QQuickWidget*>("numericGraphSettings");
     recorder.evidence(id+".before",state(panel,controls));
-    recorder.transition(id,intent,&panel,action,violations,dispatch);
+    recorder.transition(id,intent,&panel,[&]{action();refresh_controls(panel,controls);},violations,dispatch);
+    controls=panel.findChild<QQuickWidget*>("numericGraphSettings");
     recorder.evidence(id+".after",state(panel,controls));
 }
 }
@@ -140,7 +164,7 @@ void audit_one_panel_mode(GraphPanel*& panel,Recorder& recorder,auto& modesVisit
                 if(!settle([&]{return panel->display_mode()==mode;}))failures<<"Requested mode was not selected";
                 auto* selector=named(controls->rootObject(),"numericDisplayMode");
                 if(!selector || selector->property("currentIndex").toInt()!=panel->modes().indexOf(mode))failures<<"Display selector disagrees with active mode";
-                const bool cartesian=mode!="metrics" && mode!="surface3d" && mode!="pie";
+                const bool cartesian=cartesian_mode(mode);
                 if(bool(axis(controls->rootObject(),"minimum_x"))!=cartesian)failures<<"Generic axis editors do not match mode";
                 for(const auto& key:{"minimum","maximum","minimum_x","maximum_x"})
                     if(panel->preferences().value(key)!=before.value(key))failures<<QString("Mode change altered %1").arg(key);
@@ -170,8 +194,11 @@ void audit_axis_toggle(bool automatic,auto& toggle,auto& autoKey,auto& lowKey,Gr
                     if(editors.size()<2)failures<<"Axis bound editors missing";
                     for(int i=0;i<std::min(2,int(editors.size()));++i)
                         if(editors[i]->isEnabled()==automatic)failures<<"Bound editor enablement disagrees with Auto";
-                    if(lowKey=="minimum" && editors.size()>2 && editors[2]->isEnabled()!=automatic)
-                        failures<<"Automatic interval editor enablement disagrees with Auto";
+                    if(lowKey=="minimum") {
+                        auto* interval=accessible_field(axis(controls->rootObject(),lowKey),ui::text("Auto range interval (s)"));
+                        if(!interval)failures<<"Automatic interval editor missing or ambiguous";
+                        else if(interval->isEnabled()!=automatic)failures<<"Automatic interval editor enablement disagrees with Auto";
+                    }
                     return failures;
                 },"qt_local_signal");
             }
@@ -225,17 +252,21 @@ void restored_graph_axis(auto& lowKey,auto& saved,QQuickWidget*& controls,auto& 
                 const QString autoKey=lowKey=="minimum_x"?"auto_range_x":"auto_range";
                 const QString highKey=lowKey=="minimum_x"?"maximum_x":"maximum";
                 const bool automatic=saved.value(autoKey).toBool();
-                auto* editor=axis(controls->rootObject(),lowKey);
-                auto* automaticBox=checkBox(editor,"Auto");
-                if(!automaticBox || !settle([&]{return automaticBox->property("checked").toBool()==automatic;}))
+                if(!settle([&]{
+                    auto* automaticBox=checkBox(axis(controls->rootObject(),lowKey),"Auto");
+                    return automaticBox && automaticBox->property("checked").toBool()==automatic;
+                }))
                     failures<<autoKey+": restored checkbox disagrees with saved preference";
-                const auto bounds=fields(editor);
-                if(bounds.size()<2) {failures<<lowKey+": restored bound editors missing";return;}
+                if(fields(axis(controls->rootObject(),lowKey)).size()<2) {failures<<lowKey+": restored bound editors missing";return;}
                 for(int i=0;i<2;++i) {
                     const QString key=i==0?lowKey:highKey;
-                    if(!settle([&]{return bounds[i]->property("text").toString()==QString::number(saved.value(key).toDouble());}))
+                    if(!settle([&]{
+                        const auto bounds=fields(axis(controls->rootObject(),lowKey));
+                        return bounds.size()>i && bounds[i]->property("text").toString()==QString::number(saved.value(key).toDouble());
+                    }))
                         failures<<key+": restored field text disagrees with saved preference";
-                    if(bounds[i]->isEnabled()==automatic)failures<<key+": restored field enablement disagrees with Auto";
+                    const auto bounds=fields(axis(controls->rootObject(),lowKey));
+                    if(bounds.size()<=i || bounds[i]->isEnabled()==automatic)failures<<key+": restored field enablement disagrees with Auto";
                 }
             }
 
@@ -246,14 +277,17 @@ QStringList restored_graph_settings(GraphPanel& vector,QQuickWidget*& controls,a
             if(vector.preferences()!=saved || writes!=0)failures<<"Restore changed saved settings or emitted a persistence write";
             const QString expectedMode=saved.value("display_mode").toString();
             if(vector.display_mode()!=expectedMode)failures<<"Restore did not reinstate display mode";
-            auto* selector=named(controls->rootObject(),"numericDisplayMode");
-            if(!selector || !settle([&]{return selector->property("currentIndex").toInt()==vector.modes().indexOf(expectedMode);}))
+            if(!settle([&]{
+                auto* selector=named(controls->rootObject(),"numericDisplayMode");
+                return selector && selector->property("currentIndex").toInt()==vector.modes().indexOf(expectedMode);
+            }))
                 failures<<"Restored mode not reflected by QML selector";
             for(const QString& lowKey:{"minimum_x","minimum"}) {restored_graph_axis(lowKey,saved,controls,failures);}
             return failures;
         }
 
 void audit_vector_controls(Recorder& recorder,GraphPanel& vector,QQuickWidget*& controls) {
+    refresh_controls(vector,controls);
 
         for(const QString& lowKey:{"minimum_x","minimum"}) {audit_axis_bounds(lowKey,recorder,vector,controls);}
         const auto saved=vector.preferences();
@@ -459,9 +493,8 @@ void audit_graph_mode_input(GraphPanel& input,Recorder& recorder,QQuickWidget*& 
             && selector && selector->property("currentIndex").toInt()==expectedIndex
             && popup() && !popup()->property("visible").toBool()?QStringList{}:QStringList{"Keyboard mode choice did not commit exact next mode and close popup"};},"qt_input_mouse_keyboard");
         input.set_display_mode("line");QCoreApplication::processEvents();
-        open_axis_settings(inputHost);
-        root=inputHost->rootObject();
-        audit_graph_axis_input(input,recorder,inputHost,root,press);
+        refresh_controls(input,inputHost);root=inputHost->rootObject();
+audit_graph_axis_input(input,recorder,inputHost,root,press);
 }
 
 void audit_graph_input(Recorder& recorder,auto& originalLanguage,auto& originalTheme) {
@@ -485,8 +518,10 @@ void audit_one_appearance(Recorder& recorder,GraphPanel& vector,GraphPanel& matr
             if(vector.preferences()!=vectorPrefs || matrix.preferences()!=matrixPrefs || metrics.preferences()!=metricPrefs)
                 failures<<"Appearance refresh changed graph preferences";
             if(controls && controls->rootObject()) {
-                auto* selector=named(controls->rootObject(),"numericDisplayMode");
-                if(!selector || !settle([&]{return selector->property("displayText").toString()==matrix.modeLabel(matrix.display_mode());}))
+                if(!settle([&]{
+                    auto* selector=named(controls->rootObject(),"numericDisplayMode");
+                    return selector && selector->property("displayText").toString()==matrix.modeLabel(matrix.display_mode());
+                }))
                     failures<<"Mode label did not refresh to current language";
             }
             if(values && (values->exact_value(0)!="-9007199254740993" || values->exact_value(1)!="18446744073709551615"))
@@ -499,10 +534,10 @@ void audit_one_appearance(Recorder& recorder,GraphPanel& vector,GraphPanel& matr
 
 void audit_graph_appearance(Recorder& recorder,GraphPanel& vector,GraphPanel& matrix,GraphPanel& metrics,auto& originalTheme,auto& originalLanguage,auto& modesVisited,QQuickWidget*& controls,auto& values,auto& metricControls) {
     for(const QString& theme:{"light","dark"})for(const QString& language:{"ru","en"}) {audit_one_appearance(recorder,vector,matrix,metrics,controls,values,metricControls,theme,language);}
-    recorder.evidence("graphs.scope",{{"modesWithNoTransitionViolations",modesVisited},{"expectedModes",7},
-        {"dispatch","QML signal dispatch plus presentation public API; no mouse/keyboard, no native hit test"},
+    recorder.evidence("graphs.scope",{{"modesWithNoTransitionViolations",modesVisited},{"expectedModes",8},
+        {"dispatch","Mode/appearance use QML signals and presentation public API; separate owned Qt mouse/key probes follow; no native desktop hit test"},
         {"native3dAccepted",false},{"performanceMeasured",false}});
-    recorder.coverage("graphs.mode_and_conditional_settings","partial","All seven actual modes; QML signal routing, axis enablement, source capabilities, pause, restore, RU/EN and Light/Dark state. Native input/hit targets and visual acceptance excluded.");
+    recorder.coverage("graphs.mode_and_conditional_settings","partial","All eight actual modes; QML signal routing, axis enablement, source capabilities, pause, restore, RU/EN and Light/Dark state. Native input/hit targets and visual acceptance excluded.");
     recorder.coverage("graphs.invalid_input_feedback","partial","Boundary rejection is checked. Native typing, validator intermediate states and usability of rejection feedback need separate acceptance.");
     recorder.coverage("graphs.native_surface_rendering","not_covered","Software/offscreen run establishes QML state only; native GPU rendering and hardware interaction require separate authorized scenario.");
     if(!originalTheme.isEmpty())ui::Theme::instance().set(originalTheme);
@@ -534,6 +569,7 @@ audit_graph_appearance(recorder,vector,matrix,metrics,originalTheme,originalLang
 void audit_matrix_and_metrics(Recorder& recorder,GraphPanel& vector,GraphPanel& matrix,GraphPanel& metrics,auto& originalTheme,auto& originalLanguage,auto& modesVisited,QQuickWidget*& controls) {
     controls=matrix.findChild<QQuickWidget*>("numericGraphSettings");
     matrix.set_display_mode("image2d");
+    refresh_controls(matrix,controls);
     if(controls && controls->rootObject()) {audit_matrix_controls(recorder,matrix,controls);}
 
 audit_metrics_and_inputs(recorder,vector,matrix,metrics,originalTheme,originalLanguage,modesVisited,controls);
@@ -553,8 +589,8 @@ void audit_graphs(Recorder& recorder) {
     matrix.set_axis_permissions({true, true});
     int modesVisited=0;
     for(auto* panel:{&vector,&matrix,&metrics}) {audit_panel_modes(panel,recorder,modesVisited);}
-    // A single scalar mode is inspected, not falsely presented as an enabled mode-selection action.
-    recorder.evidence("graphs.mode.metrics.selection",{{"selectorAction","not_applicable_single_mode"}});
+    // Both scalar modes use the same actual QML selection transitions as the other panels.
+    recorder.evidence("graphs.mode.metrics.selection",{{"selectorAction","qt_local_signal"}});
     vector.set_display_mode("line");
     auto* controls=vector.findChild<QQuickWidget*>("numericGraphSettings");
     if(controls && controls->rootObject()) {audit_vector_controls(recorder,vector,controls);}

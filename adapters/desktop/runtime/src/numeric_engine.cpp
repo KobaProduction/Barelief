@@ -54,12 +54,13 @@ dataflow_runtime::NumericRuntimeProfile desktop_profile() {
     const std::size_t fixed=2*delivery_reservation(DeliveryArena::slot_count,DeliveryArena::payload_bytes,DeliveryArena::metadata_bytes)
         +delivery_reservation(HistorySnapshotArena::slot_count,HistorySnapshotArena::payload_bytes,HistorySnapshotArena::metadata_bytes)
         +(384+48)*1024*1024+remote_numeric::ControlTransportReservationBytes+sizeof(DeliveryHub::ProjectionState);
-    auto profile=dataflow_runtime::NumericRuntimeProfile{{desktop::NumericGraphBudget::nodes,desktop::NumericGraphBudget::edges,16,32,1024*1024,4*1024*1024,{}},
+    auto profile=dataflow_runtime::NumericRuntimeProfile{{desktop::NumericGraphBudget::nodes,desktop::NumericGraphBudget::edges,desktop::NumericGraphBudget::ports_per_node,32,1024*1024,4*1024*1024,{}},
         {{desktop::NumericFrameBudget::payload_bytes,desktop::NumericFrameBudget::payload_bytes,desktop::NumericFrameBudget::payload_bytes,1024*1024},fixed,desktop::NumericFrameBudget::payload_bytes},
         {32768,8,262144,262144,16*1024*1024},{true,true,true},true};
     graph_core::processing_values::set_frame_limits(profile.admission,frame_limits);
     profile.owned_history_ingress_budget=dataflow_runtime::OwnedHistoryIngressBudget{4*1024*1024,64*1024};
     profile.shared_silence_bytes=0;
+    profile.captured_loopback_phase=true;
     profile.monotonic_nanoseconds=[](void*) noexcept -> std::uint64_t {
         return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     };
@@ -1233,7 +1234,25 @@ struct NumericEngine::Impl final : graph_core::PlatformGraphRuntime,graph_core::
             const auto verdict=graph_core::validate_processing_graph(graph,{profile.admission,profile.resources},device_capabilities());
             if(verdict.numeric_validation.error!=domain::ProcessingError::None)reply.numeric_diagnostic=own_diagnostic(verdict.numeric_validation);
         }
+        if(resolved){
+            const auto phase=streaming_phase_diagnostic(candidate);
+            if(!phase){reply.numeric_diagnostic=own_diagnostic(phase);return false;}
+        }
         return resolved;
+    }
+    domain::ProcessingDiagnostic streaming_phase_diagnostic(const domain::NumericProcessingGraph& graph) const {
+        auto capture=profile;
+        if(capture.captured_loopback_phase && !capture.streaming_rhythm_timing)
+            return dataflow_runtime::prepare_capture_pcm_energy(capture,graph);
+        for(const auto& node:graph.nodes){
+            if(node.kind!="RhythmAnalyzer" || !node.enabled)continue;
+            const domain::ResolvedProcessingNode view{node.id,node.kind,domain::NodeRole::Processor,
+                domain::ProcessingOperation::MusicTransform,node.inputs,node.outputs,&node.parameters,node.enabled};
+            const auto request=domain::beat_phase_update_request(view);
+            if(request && !dataflow_runtime::supports_streaming_pcm_energy_request(view,profile))
+                return {domain::ProcessingError::UnsupportedCombination,node.id,0,{},domain::ProcessingReason::None,domain::beat_phase_update_key};
+        }
+        return {};
     }
     void complete_graph_probe(const EngineCommand& request,const graph_core::ProcessingDTO& dto,EngineReply& reply,
         std::map<domain::NodeId,QString> capture_devices) {

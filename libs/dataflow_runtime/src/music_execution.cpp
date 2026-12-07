@@ -4,6 +4,7 @@
 #include "preparation_support.h"
 #include "frame_access.h"
 #include "signal_time.h"
+#include "rhythm_output_projection.h"
 #include <domain/music/contracts.h>
 #include <algorithm>
 #include <charconv>
@@ -15,6 +16,9 @@
 
 namespace dataflow_runtime::detail {
 using namespace domain;using namespace signal_contracts;
+void PreparedOperationKernel::bind_sample_phase(const dsp_kernels::rhythm::SampleRelativeEnergyPhaseInput* input) noexcept {
+    value_->sample_phase=input;
+}
 std::string_view operation_text(const ResolvedProcessingNode& n,std::string_view key) noexcept {
     ProcessingParameterView value;if(resolve_processing_parameter(n,key,value)!=Status::ok)return {};
     const auto* result=std::get_if<std::string_view>(&value);return result?*result:std::string_view{};
@@ -35,7 +39,7 @@ void reset_pairs(OperationKernelState& state) noexcept {
     std::copy(state.factor_initial_ready.begin(),state.factor_initial_ready.end(),state.factor_ready.begin());
 }
 }
-void PreparedOperationKernel::reset() noexcept {reset_pairs(*value_);if(auto* broad=std::get_if<dsp_kernels::BroadbandFeatures>(&value_->operation))broad->reset();if(auto* descriptor=std::get_if<dsp_kernels::PreparedSpectralDescriptor>(&value_->operation))descriptor->reset();if(value_->rhythm)value_->rhythm->reset();if(value_->tempo)value_->tempo->reset();}
+void PreparedOperationKernel::reset() noexcept {if(value_->streaming_rhythm.busy())return;reset_pairs(*value_);if(auto* broad=std::get_if<dsp_kernels::BroadbandFeatures>(&value_->operation))broad->reset();if(auto* descriptor=std::get_if<dsp_kernels::PreparedSpectralDescriptor>(&value_->operation))descriptor->reset();if(value_->rhythm)value_->rhythm->reset();value_->rhythm_accents.reset();if(value_->tempo)value_->tempo->reset();}
 void PreparedOperationKernel::invalidate_product_lane(std::size_t lane) noexcept {
     if(lane>=value_->factor_ready.size())return;
     value_->factor_ready[lane]=false;value_->product_pending=value_->product_triggered=false;
@@ -46,6 +50,12 @@ bool copy_onset_state(OperationKernelState& target,const OperationKernelState& s
     std::copy(source.onset_history.begin(),source.onset_history.end(),target.onset_history.begin());
     target.onset_position=source.onset_position;target.onset_filled=source.onset_filled;return true;
 }
+bool copy_rhythm_kernel_state(OperationKernelState& target,const OperationKernelState& source) noexcept {
+    if(target.streaming_rhythm.get() || source.streaming_rhythm.get())return copy_streaming_rhythm_state(target,source);
+    if(!source.rhythm || !rhythm_accent_copy_compatible(target,source))return false;
+    if(!target.rhythm->copy_state_from(*source.rhythm))return false;
+    copy_rhythm_accent_state(target,source);return true;
+}
 }
 
 bool PreparedOperationKernel::copy_state_from(const PreparedOperationKernel& other) noexcept {
@@ -54,7 +64,7 @@ bool PreparedOperationKernel::copy_state_from(const PreparedOperationKernel& oth
         const auto* before=std::get_if<dsp_kernels::PreparedSpectralDescriptor>(&other.value_->operation);
         return before && current->copy_state_from(*before);
     }
-    if(value_->rhythm)return other.value_->rhythm && value_->rhythm->copy_state_from(*other.value_->rhythm);
+    if(value_->rhythm)return copy_rhythm_kernel_state(*value_,*other.value_);
     auto* current=std::get_if<dsp_kernels::BroadbandFeatures>(&value_->operation);
     const auto* before=std::get_if<dsp_kernels::BroadbandFeatures>(&other.value_->operation);
     return !current || (before && current->copy_state_from(*before));
@@ -221,23 +231,23 @@ bool music_support(const ResolvedProcessingNode& node,ProcessingResources& resou
     if(node.kind=="Mel" || node.kind=="PowerToDb")return spectral_frontend_resources(node,resources);
     if(node.kind=="OnsetStrength")return onset_strength_resources(node,resources);
     if(node.kind=="TempoEvidence")return numeric_add(resources.plan_bytes,sizeof(OperationKernelState)) && PreparedTempoEvidenceOperation::resources(node,resources);
-    if(node.kind=="RhythmAnalyzer")return numeric_add(resources.plan_bytes,sizeof(OperationKernelState)) && numeric_add(resources.scratch_bytes,dsp_kernels::rhythm::Analyzer::workspace_bytes()+96*sizeof(float));
+    if(node.kind=="RhythmAnalyzer")return rhythm_resources(node,resources,profile);
     const auto input=std::get<NumericContract>(node.inputs.front().contract.view());
     const auto output=std::get<NumericContract>(node.outputs.front().contract.view());
     return operation_support(node,resources,profile,input,output);
 }
 namespace {
-std::optional<Status> prepare_temporal_operation(OperationKernelState& kernel,State& state,const ResolvedProcessingNode& node) {
+std::optional<Status> prepare_temporal_operation(OperationKernelState& kernel,State& state,const ResolvedProcessingNode& node,const NumericRuntimeProfile& profile) {
     if(node.kind=="Mel" || node.kind=="PowerToDb")return prepare_spectral_frontend(kernel,state,node);
     if(node.kind=="OnsetStrength")return prepare_onset_strength(kernel,node);
-    if(node.kind=="RhythmAnalyzer")return prepare_rhythm(kernel,node);
+    if(node.kind=="RhythmAnalyzer")return prepare_rhythm(kernel,node,profile);
     if(node.kind!="TempoEvidence")return {};
     kernel.tempo.emplace();return kernel.tempo->prepare(node)?Status::ok:Status::invalid_argument;
 }
 }
 Status prepare_music(PlanNode& node,State& state,const ResolvedProcessingNode& n,const NumericRuntimeProfile& profile){
     state.kernel.emplace<PreparedOperationKernel>();auto& kernel=*std::get<PreparedOperationKernel>(state.kernel).value_;
-    if(const auto temporal=prepare_temporal_operation(kernel,state,n))return *temporal;
+    if(const auto temporal=prepare_temporal_operation(kernel,state,n,profile))return *temporal;
     prepare_operation_buffers(kernel,node);
     const auto numeric=prepare_numeric_operation(kernel,node,n,profile);
     if(numeric!=Status::unavailable)return numeric;

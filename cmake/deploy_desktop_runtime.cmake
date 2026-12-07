@@ -1,3 +1,35 @@
+option(DEPLOY_BUILD_RUNTIME "Deploy Windows compiler and Qt runtimes beside built executables" ON)
+
+# Portable executables need the selected compiler's DLLs even when launched by
+# a packaged Windows host whose standard loader does not search PATH.
+function(deploy_compiler_runtime target)
+    if(NOT WIN32 OR NOT MINGW OR NOT DEPLOY_BUILD_RUNTIME OR NOT TARGET ${target})
+        return()
+    endif()
+    get_filename_component(runtime_compiler_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND "${CMAKE_COMMAND}"
+            "-DDEPLOY_DIRECTORY=$<TARGET_FILE_DIR:${target}>"
+            "-DDEPLOY_COMPILER_DIRECTORY=${runtime_compiler_bin}"
+            -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/DeployDesktopRuntime.cmake"
+        COMMENT "Deploying compiler runtime for ${target}" VERBATIM)
+endfunction()
+
+# The SDK tests share their declared runtime directory. This ALL target also
+# participates in the named test-build targets; it does not compile SDK code.
+function(deploy_compiler_runtime_directory target directory)
+    if(NOT WIN32 OR NOT MINGW OR NOT DEPLOY_BUILD_RUNTIME)
+        return()
+    endif()
+    get_filename_component(runtime_compiler_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    add_custom_target(${target} ALL
+        COMMAND "${CMAKE_COMMAND}"
+            "-DDEPLOY_DIRECTORY=${directory}"
+            "-DDEPLOY_COMPILER_DIRECTORY=${runtime_compiler_bin}"
+            -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/DeployDesktopRuntime.cmake"
+        COMMENT "Deploying portable test compiler runtime" VERBATIM)
+endfunction()
+
 # Match the compiler target, not the machine running CMake. Keep windeployqt's
 # own diagnostics when the target or the installed DXC pair cannot be identified.
 function(find_windows_sdk_dxc_redist output)

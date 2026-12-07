@@ -47,8 +47,11 @@ void PreparedContextBeatSequence::reset() noexcept {
     tracker_.reset();std::fill(offsets_.begin(),offsets_.end(),0.f);
     offset_count_=0;block_position_=0;total_=0;last_beat_=0;last_tatum_=0;
 }
+bool PreparedContextBeatSequence::update_due() const noexcept {
+    return block_position_==std::ptrdiff_t(tracker_.step())-1;
+}
 bool PreparedContextBeatSequence::advance_block(std::span<const float> reversed,std::span<const float> acf) noexcept {
-    if(block_position_!=std::ptrdiff_t(tracker_.step())-1)return true;
+    if(!update_due())return true;
     if(!tracker_.process(reversed,acf,offsets_,offset_count_))return false;
     block_position_=-1;return true;
 }
@@ -72,23 +75,29 @@ std::int64_t PreparedContextBeatSequence::last_beat_sample() const noexcept {
 std::int64_t PreparedContextBeatSequence::last_tatum_sample() const noexcept {
     return std::int64_t(last_tatum_)-config_.delay_samples;
 }
-bool PreparedContextBeatSequence::valid_frame_inputs(std::span<const float> reversed,std::span<const float> acf) const noexcept {
+bool PreparedContextBeatSequence::valid_weighted_history(std::span<const float> reversed) const noexcept {
     constexpr auto reserve=std::uint64_t(UINT32_MAX)+std::uint64_t(INT32_MAX)+1;
-    if(offsets_.empty() || reversed.size()!=config_.tracker.window || acf.size()!=config_.tracker.window ||
+    if(offsets_.empty() || reversed.size()!=config_.tracker.window ||
        total_>std::uint64_t(INT64_MAX)-reserve)return false;
-    const auto finite=[](float value){return std::isfinite(value);};
-    if(!std::all_of(reversed.begin(),reversed.end(),finite) || !std::all_of(acf.begin(),acf.end(),finite))return false;
-    return true;
+    return std::ranges::all_of(reversed,[](float value){return std::isfinite(value);});
 }
 ContextBeatFrame PreparedContextBeatSequence::observe_frame(bool silent) noexcept {
     ContextBeatFrame frame;frame.silent=silent;frame.source_tactus=scheduled_fraction(silent,frame.scheduled);
     frame.period_samples=period_samples();frame.bpm=tracker_.bpm();frame.confidence=tracker_.confidence();
     frame.beat_sample=last_beat_sample();return frame;
 }
-bool PreparedContextBeatSequence::process(std::span<const float> reversed,std::span<const float> acf,bool silent,ContextBeatFrame& output) noexcept {
-    if(!valid_frame_inputs(reversed,acf) || !advance_block(reversed,acf))return false;
+void PreparedContextBeatSequence::finish_frame(bool silent,ContextBeatFrame& output) noexcept {
     ++block_position_;
-    const auto frame=observe_frame(silent);total_+=config_.hop_samples;output=frame;return true;
+    const auto frame=observe_frame(silent);total_+=config_.hop_samples;output=frame;
+}
+bool PreparedContextBeatSequence::process(std::span<const float> reversed,std::span<const float> acf,bool silent,ContextBeatFrame& output) noexcept {
+    if(acf.size()!=config_.tracker.window || !valid_weighted_history(reversed) ||
+       !std::ranges::all_of(acf,[](float value){return std::isfinite(value);}) || !advance_block(reversed,acf))return false;
+    finish_frame(silent,output);return true;
+}
+bool PreparedContextBeatSequence::process_between_updates(std::span<const float> reversed,bool silent,ContextBeatFrame& output) noexcept {
+    if(update_due() || !valid_weighted_history(reversed))return false;
+    finish_frame(silent,output);return true;
 }
 unsigned PreparedContextBeatSequence::poll_tatum() noexcept {
     if(offsets_.empty())return 0;

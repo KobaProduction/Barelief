@@ -3,6 +3,9 @@
 #include <embedded_support/synthetic_pipeline.h>
 #include <graph_core/control_exchange.h>
 #include <graph_core/data_exchange.h>
+#include <domain/graph/node_factory.h>
+#include <domain/music/contracts.h>
+#include <domain/music/rhythm_projection.h>
 #include "../support/test_assertions.h"
 #include <dsp_kernels/dsp.h>
 #include <cmath>
@@ -80,6 +83,151 @@ void run(bool spectral,std::uint32_t fft) {
     if(!spectral)CHECK(capture.frames==frames+1);
     CHECK(pipeline.output_binding().stream=="sdk-helper");
 }
+
+namespace rt=dataflow_runtime;
+constexpr domain::NodeId feature_source=1,rhythm_analyzer=2;
+constexpr unsigned analysis_rate=60,feature_sample_rate=32768,feature_bands=64;
+constexpr std::size_t draft_history_rows=512;
+constexpr auto scalar_count=domain::rhythm_scalar_output_count;
+
+rt::NumericRuntimeProfile rhythm_validation_profile() {
+    es::Profile admission;
+    admission.memory_bytes=8*1024*1024;
+    auto runtime=es::device_profile(admission).runtime;
+    CHECK(!runtime.music_enabled && !runtime.rhythm_diagnostic_outputs);
+    // Enable portable analysis for this host fixture and measure graph reservations.
+    runtime.music_enabled=true;
+    runtime.admission.max_ports_per_node=domain::rhythm_output_count;
+    runtime.admission.frame.max_elements=draft_history_rows*feature_bands;
+    runtime.admission.frame.max_payload_bytes=runtime.admission.frame.max_elements*sizeof(float);
+    return runtime;
+}
+
+bool configure_rhythm_graph(const domain::ProcessingAdmissionLimits& limits,domain::NumericProcessingGraph& graph,bool diagnostics) {
+    domain::ConfiguredProcessingNode analyzer,source;
+    const domain::NodeFactorySettings factory{feature_sample_rate,4096,256,draft_history_rows,diagnostics};
+    const auto created=domain::make_processing_node("RhythmAnalyzer",rhythm_analyzer,limits,analyzer,factory);
+    if(!created){std::fprintf(stderr,"SDK rhythm node factory: error=%u\n",unsigned(created.error));return false;}
+    auto input=std::get<sc::NumericContract>(analyzer.inputs[0].contract.view());
+    input.shape={sc::Rank::Vector,{sc::Axis::Band,sc::Axis::None},
+        {sc::ExtentBounds{feature_bands,feature_bands},sc::ExtentBounds{}}};
+    input.semantic=sc::Semantic::Numeric;
+    domain::OwnedProcessingContract owned;
+    const auto owned_status=domain::own_processing_contract(input,limits.frame,limits.max_owned_metadata_bytes,owned);
+    if(owned_status!=Status::ok){std::fprintf(stderr,"SDK rhythm feature contract: status=%u\n",unsigned(owned_status));return false;}
+    const auto configured=domain::configure_processing_input(analyzer,owned.view(),limits);
+    if(!configured){std::fprintf(stderr,"SDK rhythm feature binding: error=%u\n",unsigned(configured.error));return false;}
+    source.id=feature_source;source.kind="NetworkInput";
+    source.outputs={{0,domain::PortDirection::Output,std::move(owned)}};
+    graph.graph_id="sdk-rhythm-profile";graph.execution_interval={1,analysis_rate};
+    graph.nodes={std::move(source),std::move(analyzer)};graph.edges={{feature_source,rhythm_analyzer,0,0}};
+    return true;
+}
+
+struct RhythmPlan {
+    std::shared_ptr<const rt::PreparedGraph> graph;
+    std::unique_ptr<rt::RuntimeContext> context;
+    Status prepare(const domain::NumericProcessingGraph& definition,const rt::NumericRuntimeProfile& profile) {
+        return rt::PreparedGraph::prepare_numeric(definition,profile,graph,context);
+    }
+};
+
+struct RhythmReceipt {
+    std::array<std::uint64_t,scalar_count> values{};
+    unsigned ports=0,available=0;
+    static void receive(void* raw,const rt::NumericPortFrameView& event) {
+        if(event.identity.node!=rhythm_analyzer || event.direction!=domain::PortDirection::Output)return;
+        const auto port=event.identity.port;
+        CHECK(port<domain::rhythm_output_count);if(port>=domain::rhythm_output_count)return;
+        auto& self=*static_cast<RhythmReceipt*>(raw);
+        const auto bit=1u<<port;
+        CHECK(!(self.ports&bit));self.ports|=bit;
+        if(port>=scalar_count || !event.frame.stamp.available)return;
+        CHECK(event.status==Status::ok);
+        self.available|=bit;
+        const auto& value=std::get<sc::NumericView>(event.frame.payload);
+        CHECK(sc::load_bits(value,{},sc::DType::Float32,self.values[port])==Status::ok);
+    }
+};
+
+RhythmReceipt rhythm_frame(RhythmPlan& plan,const sc::DataFrameView& frame) {
+    RhythmReceipt receipt;
+    const auto status=plan.graph->process_numeric_ports(feature_source,frame,*plan.context,{},
+        {RhythmReceipt::receive,nullptr,nullptr,&receipt});
+    CHECK(status==Status::ok);
+    return receipt;
+}
+
+void compare_rhythm_scalars(RhythmPlan& compact,RhythmPlan& diagnostics,const sc::NumericContract& input) {
+    std::array<float,feature_bands> samples{};
+    const sc::PlaneLayout plane{0,{sizeof(float),0}};
+    const sc::NumericView view{&input,std::as_bytes(std::span(samples)),{&plane,1},{samples.size(),1}};
+    bool has_tempo_candidate=false;
+    for(unsigned index=0;index<620;++index){
+        samples.fill(index%30==0?.8f:0.f);
+        sc::FrameStamp stamp;stamp.sequence=index;stamp.epoch=1;stamp.producer_epoch=1;
+        stamp.timestamp_ticks=std::int64_t(std::llround(double(index)*feature_sample_rate/analysis_rate));
+        const auto reduced=rhythm_frame(compact,{stamp,view});
+        const auto all=rhythm_frame(diagnostics,{stamp,view});
+        CHECK(reduced.ports==(1u<<scalar_count)-1);
+        CHECK(all.ports==(1u<<domain::rhythm_output_count)-1);
+        CHECK(reduced.available==all.available && reduced.values==all.values);
+        has_tempo_candidate|=(reduced.available&1u)!=0 && reduced.values[0]!=0;
+    }
+    CHECK(has_tempo_candidate);
+}
+
+unsigned diagnostic_buffer_ports(const RhythmPlan& plan) {
+    unsigned ports=0;
+    plan.graph->inspect_numeric_buffers(*plan.context,[](void* user,const rt::NumericBufferAllocation& allocation) {
+        if(allocation.node==rhythm_analyzer && allocation.port>=scalar_count &&
+           allocation.port<domain::rhythm_output_count && allocation.owned)
+            *static_cast<unsigned*>(user)|=1u<<(allocation.port-scalar_count);
+    },&ports);
+    return ports;
+}
+
+void check_rhythm_plan_storage(const RhythmPlan& compact,const RhythmPlan& diagnostics) {
+    for(domain::PortId port=0;port<domain::rhythm_output_count;++port){
+        const auto reduced=compact.graph->port_contract(rhythm_analyzer,domain::PortDirection::Output,port);
+        const auto all=diagnostics.graph->port_contract(rhythm_analyzer,domain::PortDirection::Output,port);
+        CHECK(bool(all) && bool(reduced)==(port<scalar_count));
+        if(reduced && all)CHECK(sc::same_contract(*reduced,*all));
+    }
+    CHECK(diagnostic_buffer_ports(compact)==0);
+    CHECK(diagnostic_buffer_ports(diagnostics)==(1u<<domain::rhythm_projection::output_count)-1);
+    const auto compact_bytes=compact.graph->memory_requirements().buffer_bytes;
+    const auto full_bytes=diagnostics.graph->memory_requirements().buffer_bytes;
+    const auto compact_slots=compact.context->scheduler_diagnostics().publication_capacity;
+    const auto full_slots=diagnostics.context->scheduler_diagnostics().publication_capacity;
+    CHECK(full_bytes>=compact_bytes+2*domain::rhythm_projection::maximum_payload_bytes);
+    CHECK(full_slots>=compact_slots+domain::rhythm_projection::output_count);
+    std::printf("SDK rhythm reservations: compact buffers=%zu, full buffers=%zu; compact publication slots=%zu, full slots=%zu\n",
+                compact_bytes,full_bytes,compact_slots,full_slots);
+}
+
+void compact_sdk_rhythm_keeps_scalar_analysis() {
+    auto sdk=rhythm_validation_profile();
+    domain::NumericProcessingGraph full_definition;
+    const bool configured=configure_rhythm_graph(sdk.admission,full_definition,true);
+    CHECK(configured);if(!configured)return;
+    RhythmPlan compact,diagnostics;
+    CHECK(compact.prepare(full_definition,sdk)!=Status::ok);
+    auto desktop=sdk;desktop.rhythm_diagnostic_outputs=true;
+    const auto full_status=diagnostics.prepare(full_definition,desktop);
+    if(full_status!=Status::ok)std::fprintf(stderr,"SDK rhythm full preparation: status=%u\n",unsigned(full_status));
+    CHECK(full_status==Status::ok);if(full_status!=Status::ok)return;
+    sdk.admission.max_ports_per_node=scalar_count;
+    domain::NumericProcessingGraph compact_definition;
+    const bool compact_configured=configure_rhythm_graph(sdk.admission,compact_definition,false);
+    CHECK(compact_configured);if(!compact_configured)return;
+    const auto compact_status=compact.prepare(compact_definition,sdk);
+    if(compact_status!=Status::ok)std::fprintf(stderr,"SDK rhythm compact preparation: status=%u\n",unsigned(compact_status));
+    CHECK(compact_status==Status::ok);if(compact_status!=Status::ok)return;
+    check_rhythm_plan_storage(compact,diagnostics);
+    const auto input=std::get<sc::NumericContract>(compact_definition.nodes.front().outputs[0].contract.view());
+    compare_rhythm_scalars(compact,diagnostics,input);
+}
 }
 int main() {
     es::SyntheticPipeline empty;CHECK(empty.tick(nullptr,nullptr)==Status::unavailable);
@@ -88,5 +236,6 @@ int main() {
         if(fft<=dsp_kernels::max_fft_samples)run(true,fft);
         else {es::Profile p;p.spectral=true;p.fft_size=fft;CHECK(es::admit(p,3).status==Status::invalid_argument);}
     }
+    compact_sdk_rhythm_keeps_scalar_analysis();
     std::printf("embedded canonical SDK helper: %d failures\n",failures);return failures?1:0;
 }

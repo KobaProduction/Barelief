@@ -3,12 +3,14 @@
 #include <dataflow_runtime/ready_tasks.h>
 #include <graph_core/frame_runtime.h>
 #include <dsp_kernels/prepared_resampler.h>
+#include <dsp_kernels/energy_phase.h>
 #include <memory>
 #include <signal_contracts/data_frame.h>
 
 namespace dataflow_runtime { struct NumericRuntimeProfile;using NodeStats=graph_core::frames::NodeStats; }
 namespace dataflow_runtime::detail {
 struct PlanNode;struct State;struct OperationKernelState;
+struct StreamingRhythmAccess;
 struct FourierTrace {
     ReadyTaskExecutor* executor=nullptr;
     ReadyTaskIdentity identity;
@@ -24,8 +26,11 @@ public:
     void invalidate_product_lane(std::size_t lane) noexcept;
     bool copy_state_from(const PreparedOperationKernel&) noexcept;
     void copy_rhythm_clipping_stats(NodeStats&) const noexcept;
+    void bind_sample_phase(const dsp_kernels::rhythm::SampleRelativeEnergyPhaseInput*) noexcept;
 private:
     std::unique_ptr<OperationKernelState> value_;
+    friend struct StreamingRhythmAccess;
+    friend struct StreamingRhythmTestAccess;
     friend bool music_support(const domain::ResolvedProcessingNode&,domain::ProcessingResources&,const NumericRuntimeProfile&) noexcept;
     friend signal_contracts::Status prepare_music(PlanNode&,State&,const domain::ResolvedProcessingNode&,const NumericRuntimeProfile&);
     friend signal_contracts::Status execute_music(const PlanNode&,State&,const signal_contracts::DataFrameView&,const signal_contracts::FrameLimits&) noexcept;

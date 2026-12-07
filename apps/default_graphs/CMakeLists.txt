@@ -8,7 +8,7 @@ add_library(desktop_numeric_defaults STATIC
     src/numeric_music_graph.cpp)
 target_sources(desktop_numeric_defaults PRIVATE src/numeric_compact_spectrogram_graph.cpp)
 target_sources(desktop_numeric_defaults PRIVATE
-    src/numeric_shared_rhythm_frontend.cpp src/numeric_shared_rhythm_observer.cpp)
+    src/numeric_shared_rhythm_frontend.cpp src/numeric_shared_rhythm_observer.cpp src/numeric_streaming_rhythm.cpp)
 set_target_properties(desktop_numeric_defaults PROPERTIES
     AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
 target_compile_features(desktop_numeric_defaults PUBLIC cxx_std_20)

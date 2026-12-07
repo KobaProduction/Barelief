@@ -407,7 +407,7 @@ Status NumericPreparation::prepare_ordinary_parent(NodeFrame& frame){
     const auto& cn=frame.cn;auto& n=frame.n;
     for(const auto& edge:g.edges)if(!n.scalar_view() && !paired_processing(n.operation) && n.operation!=ProcessingOperation::Mixer && n.operation!=ProcessingOperation::ChannelComparison && !(n.operation==ProcessingOperation::Switch&&n.endpoint_plan) && edge.to==cn.id &&
         (n.operation!=ProcessingOperation::InputSelector || edge.input_port==std::size_t(n.selected_input)*cn.outputs.size()) &&
-        (n.operation!=ProcessingOperation::WLEDEncoder || edge.input_port==0) &&
+        ((n.operation!=ProcessingOperation::WLEDEncoder && n.node.kind!=NodeKind::RhythmAnalyzer) || edge.input_port==0) &&
         !auxiliary_observer_input(cn.kind,edge.input_port)){
         n.parent=index(plan->impl_->nodes,edge.from);n.parent_port=edge.output_port;
         if(n.parent==absent)return Status::invalid_argument;

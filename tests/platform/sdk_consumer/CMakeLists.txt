@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.30)
 project(portable_sdk_consumer LANGUAGES CXX)
 enable_testing()
+# Test-harness deployment utility only. All product headers/libraries below
+# continue to come exclusively from the installed find_package targets.
+include("${CMAKE_CURRENT_LIST_DIR}/../../../cmake/deploy_desktop_runtime.cmake")
 option(PORTABLE_SDK_CONSUMER_MIR_REFERENCES "Link the installed numerical MIR component" OFF)
 option(BARELIEF_CORE_INSTALLED_CONSUMER "Exercise the installed Core from an embedded Application" OFF)
 option(BARELIEF_CORE_MIR_CONSUMER "Exercise the installed Core MIR bindings" OFF)
@@ -48,3 +51,9 @@ else()
     add_test(NAME sdk_installed_consumer COMMAND sdk_consumer)
     set_tests_properties(sdk_installed_consumer PROPERTIES LABELS "sdk;integration" TIMEOUT 30)
 endif()
+
+foreach(consumer IN ITEMS core_mir_consumer sdk_mir_consumer core_consumer sdk_consumer)
+    if(TARGET ${consumer})
+        deploy_compiler_runtime(${consumer})
+    endif()
+endforeach()

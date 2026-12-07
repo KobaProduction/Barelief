@@ -14,7 +14,8 @@ class ComparisonCapture {
     std::unique_ptr<Impl> impl_;
 public:
     ComparisonCapture(const full_comparison::Composition&,const dataflow_runtime::PreparedGraph&,
-                      const rhythm_frontend::Profile&,std::size_t maximum_frames,bool delayed_tempogram=false,std::size_t maximum_source_events=0);
+                      const rhythm_frontend::Profile&,std::size_t maximum_frames,bool delayed_tempogram=false,
+                      std::size_t maximum_source_events=0,std::optional<std::size_t> method_index={});
     ~ComparisonCapture();
     void set_frontier(double seconds) noexcept;
     // Actual FrameBuffer publication; asynchronous descendants use lineage.

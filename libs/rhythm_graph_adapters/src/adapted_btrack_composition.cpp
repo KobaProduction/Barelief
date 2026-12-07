@@ -7,11 +7,12 @@
 
 namespace rhythm_graph_adapters::detail {
 using namespace signal_contracts;
-std::size_t adapted_btrack_outputs(AdaptedBTrackKind k) noexcept {
+std::size_t adapted_btrack_outputs(const AdaptedBTrackPlan& plan) noexcept {
+    const auto k=plan.kind;
     if(k==AdaptedBTrackKind::Onset)return 3;
     if(k==AdaptedBTrackKind::History)return 2;
     if(k==AdaptedBTrackKind::Comb)return 4;
-    return k==AdaptedBTrackKind::Decision?9:1;
+    return k==AdaptedBTrackKind::Decision?(plan.tempo_update_receipt?10:9):1;
 }
 namespace {
 std::size_t rows(const AdaptedBTrackPlan& p,domain::PortId port) noexcept {
@@ -35,7 +36,7 @@ void coordinates(NumericContract& c,const AdaptedBTrackPlan& p,domain::PortId po
 Status append_outputs(domain::ConfiguredProcessingNode& n,const AdaptedBTrackPlan& p,const ClockContract& clock,
     const FrameLimits& limits,std::size_t metadata) {
     const std::array<std::uint32_t,1> channels{0};
-    for(std::size_t i=0;i<adapted_btrack_outputs(p.kind);++i){
+    for(std::size_t i=0;i<adapted_btrack_outputs(p);++i){
         domain::OwnedProcessingContract owned;const auto c=adapted_btrack_output(p,domain::PortId(i),clock,channels);
         const auto status=domain::own_processing_contract(c,limits,metadata,owned);if(status!=Status::ok)return status;
         n.outputs.push_back({domain::PortId(i),domain::PortDirection::Output,std::move(owned)});

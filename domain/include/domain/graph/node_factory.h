@@ -6,6 +6,7 @@ struct NodeFactorySettings {
     std::uint32_t fft_size=4096;
     std::uint32_t packet_samples=256;
     std::uint32_t history_capacity=400;
+    bool rhythm_diagnostic_outputs=true;
 };
 // Creates an editable node with registered parameters and reusable contract derivation.
 // No hardware probing, JSON, UI defaults or graph ancestry participates.

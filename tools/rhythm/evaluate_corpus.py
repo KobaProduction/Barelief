@@ -131,7 +131,11 @@ def main() -> None:
     evaluate.add_argument("--measurement", type=Path, action="append", required=True)
     evaluate.add_argument("--reference", type=Path, action="append", required=True)
     evaluate.add_argument("--event-tolerance-s", type=float, default=.070)
-    evaluate.add_argument("--bpm-relative-tolerance", type=float, default=.02)
+    tempo_tolerance = evaluate.add_mutually_exclusive_group()
+    tempo_tolerance.add_argument("--tempo-tolerance-bpm", type=float,
+                                 help="Absolute tempo tolerance in BPM (default: 2)")
+    tempo_tolerance.add_argument("--bpm-relative-tolerance", type=float,
+                                 help="Relative tempo tolerance for reproducing existing evaluations")
     evaluate.add_argument("--warmup-s", type=float, default=0)
     evaluate.add_argument("--lock-hold-s", type=float, default=1)
     evaluate.add_argument("--lock-max-gap-s", type=float, default=.1)
@@ -148,7 +152,8 @@ def main() -> None:
                                 MetricConfig(event_tolerance_s=args.event_tolerance_s,
                                              bpm_relative_tolerance=args.bpm_relative_tolerance,
                                              warmup_s=args.warmup_s, lock_hold_s=args.lock_hold_s,
-                                             lock_max_gap_s=args.lock_max_gap_s))
+                                             lock_max_gap_s=args.lock_max_gap_s,
+                                             tempo_tolerance_bpm=args.tempo_tolerance_bpm))
     write_json(args.out, result)
 
 

@@ -32,6 +32,7 @@ struct SourceIngress {
         std::array<frames::PlaneLayout,1> planes{};
         std::vector<std::byte> bytes;
         dataflow_runtime::PcmPacketQueue packets;
+        dataflow_runtime::PcmPacketProvenance provenance=dataflow_runtime::PcmPacketProvenance::Samples;
         std::vector<float> packet_scratch;
         std::uint64_t packet_sequence=0,dropped_samples=0;
         std::size_t block=0,filled=0;
@@ -46,6 +47,10 @@ struct SourceIngress {
         bool admission_failed=false;
         std::uint64_t next_sample=0,last_frame_ns=0,clock_origin_ns=0,clock_base_sample=0;
         bool synthetic=false;
+        frames::IngressDelivery admission() const noexcept {
+            return source==AudioSourceKind::SystemOutput && provenance==dataflow_runtime::PcmPacketProvenance::Samples?
+                frames::IngressDelivery::CapturedLoopback:frames::IngressDelivery::Retryable;
+        }
     };
     std::vector<CaptureInput> inputs;
     std::map<domain::NodeId,QString> capture_devices;
@@ -99,7 +104,7 @@ struct SourceIngress {
     void trace_capture_result(CaptureInput&,const frames::Stamp&,const frames::Submission&,std::uint64_t started) noexcept;
     NumericCapturePressureTrace::OriginKey capture_origin_key(const CaptureInput&,std::uint64_t producer,
                                                               std::uint64_t generation) const noexcept;
-    Status push_capture_packet(CaptureInput&,std::span<const float>,const frames::Stamp&) noexcept;
+    Status push_capture_packet(CaptureInput&,std::span<const float>,const frames::Stamp&,dataflow_runtime::PcmPacketProvenance) noexcept;
     void trace_capture_overflow(const CaptureInput&,const NumericCapturePressureTrace::OriginKey&,
         const frames::Stamp&,const NumericCapturePressureTrace::QueueStats&,unsigned) noexcept;
     void trace_capture_visit(const CaptureInput&) noexcept;
@@ -172,7 +177,7 @@ struct SourceIngress {
     void restore_capture_admission(CaptureInput&,domain::NodeId,std::uint64_t);
     void process_capture_samples(CaptureInput&,const AudioFrame&,bool);
     frames::Stamp capture_packet_stamp(CaptureInput&,const AudioFrame&,std::size_t,std::size_t,bool);
-    void append_capture_samples(CaptureInput&,std::size_t,const frames::Stamp&);
+    void append_capture_samples(CaptureInput&,std::size_t,const frames::Stamp&,dataflow_runtime::PcmPacketProvenance);
     frames::Stamp clock_frame_stamp(ClockInput&);
     bool emit_clock_frame(domain::NodeId,ClockInput&);
     bool advance_missing_stamp(domain::NodeId,ExternalInput&,std::uint64_t,frames::Stamp&);

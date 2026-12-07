@@ -2,6 +2,7 @@
 from copy import deepcopy
 import csv
 import json
+import math
 from pathlib import Path
 import struct
 import subprocess
@@ -69,6 +70,7 @@ class MeasurementTests(unittest.TestCase):
         changed_reference = reference()
         changed_reference["epochs"][0]["beats_s"] = [1.1, 2]
         cases = [[report(a), report(b, config=MetricConfig(event_tolerance_s=.09))],
+                 [report(a), report(b, config=MetricConfig(bpm_relative_tolerance=.02))],
                  [report(a), report(b, changed_reference)]]
         b["input_sha256"] = "a"*64
         cases.append([report(a), report(b)])
@@ -105,6 +107,27 @@ class MeasurementTests(unittest.TestCase):
         truth["epochs"][0]["beats_s"].append(2.5)
         with self.assertRaises(MeasurementError):
             load_reference(truth)
+    def test_absolute_bpm_boundaries_also_control_sustained_lock(self):
+        truth = reference()
+        truth["epochs"][0]["tempo"][0]["bpm"] = 140
+        cases = ((138, True), (140, True), (142, True), (138.46153259277344, True),
+                 (137.99, False), (142.01, False), (math.nextafter(142, math.inf), False))
+        for bpm, correct in cases:
+            with self.subTest(bpm=bpm):
+                data = measurement()
+                data["streams"][0]["frames"] = [frame(0, 0, bpm), frame(1, .1, bpm)]
+                measured = report(data, truth, MetricConfig(lock_hold_s=.1))["streams"][0]["tempo"]
+                self.assertEqual(measured["strict_correct_frames"], 2 if correct else 0)
+                self.assertEqual(measured["startup_relock"][0]["status"], "available" if correct else "unavailable")
+
+    def test_zero_and_invalid_absolute_tolerances(self):
+        data = measurement()
+        data["streams"][0]["frames"] = [frame(0, 0, 120), frame(1, .1, math.nextafter(120, math.inf))]
+        self.assertEqual(report(data, config=MetricConfig(tempo_tolerance_bpm=0))["streams"][0]["tempo"]["strict_correct_frames"], 1)
+        for tolerance in (-1, float("inf"), float("nan")):
+            with self.subTest(tolerance=tolerance), self.assertRaises(MeasurementError):
+                MetricConfig(tempo_tolerance_bpm=tolerance)
+
     def test_strict_octave_coverage_and_raw_confidence(self):
         data = measurement()
         data["streams"][0]["frames"] = [frame(i, i+1, bpm) for i, bpm in enumerate((120, 60, 240, None))]
@@ -526,6 +549,42 @@ class ClockReferenceTests(unittest.TestCase):
 
 
 class CliTests(unittest.TestCase):
+    def test_tempo_tolerance_modes_keep_beat_tolerance_independent(self):
+        a, truth = measurement(), reference()
+        truth["epochs"][0]["tempo"][0]["bpm"] = 140
+        bpms = (137.99, 138, 140, 142, 142.01, 138.46153259277344, 68, 72, 278, 282)
+        a["streams"][0]["frames"] = [frame(i, .5 + i*.7, bpm) for i, bpm in enumerate(bpms)]
+        a["streams"][0]["frames"][1]["beats"] = [{"event_id": "near-beat", "t_event_s": 1.06}]
+        cases = (
+            ("default", [], {"tempo_tolerance_bpm": 2.0}, (4, 2, 2, 1)),
+            ("custom", ["--tempo-tolerance-bpm", "3", "--event-tolerance-s", ".04"], {"tempo_tolerance_bpm": 3.0}, (6, 2, 2, 0)),
+            ("relative", ["--bpm-relative-tolerance", ".02"], {"bpm_relative_tolerance": .02}, (6, 0, 2, 1)),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, value in (("measurement", a), ("reference", truth)):
+                (root/(name+".json")).write_text(json.dumps(value))
+            command = [sys.executable, str(TOOLS/"evaluate_corpus.py"), "evaluate",
+                       "--measurement", str(root/"measurement.json"), "--reference", str(root/"reference.json")]
+            for name, flags, expected_protocol, expected_counts in cases:
+                with self.subTest(mode=name):
+                    output = root/(name+".json")
+                    subprocess.run([*command, "--out", str(output), *flags], check=True, capture_output=True)
+                    result = json.loads(output.read_text())["reports"][0]
+                    protocol = result["protocol"]
+                    self.assertEqual({key: value for key, value in protocol.items()
+                                      if key in ("tempo_tolerance_bpm", "bpm_relative_tolerance")}, expected_protocol)
+                    self.assertEqual(protocol["event_tolerance_s"], .04 if name == "custom" else .07)
+                    stream = result["streams"][0]
+                    tempo = stream["tempo"]
+                    self.assertEqual((tempo["strict_correct_frames"], tempo["half_errors"], tempo["double_errors"],
+                                      stream["beats"]["matches"]), expected_counts)
+            output = root/"conflict.json"
+            refused = subprocess.run([*command, "--out", str(output), "--tempo-tolerance-bpm", "2",
+                                      "--bpm-relative-tolerance", ".02"], capture_output=True)
+            self.assertEqual(refused.returncode, 2)
+            self.assertFalse(output.exists())
+
     def test_public_cli_rejects_same_ids_with_different_actual_geometry(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

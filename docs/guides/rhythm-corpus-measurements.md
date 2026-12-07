@@ -228,8 +228,11 @@ describe prepared buffers, not peak process RSS or allocator overhead.
 
 `evaluate_corpus.py evaluate` takes repeated `--measurement` and `--reference`
 paths and one fresh `--out`. It records content hashes of the inputs and evaluator
-implementation. `--event-tolerance-s` defaults to 0.070, independently configurable
-from the default strict BPM relative tolerance 0.02. `--warmup-s` excludes an
+implementation. `--event-tolerance-s` defaults to 0.070. The independent
+`--tempo-tolerance-bpm` option defaults to 2 BPM, inclusive, for the nominal
+and each octave target. Set it to 0 for an exact match. Use
+`--bpm-relative-tolerance 0.02` instead to reproduce the earlier 2% protocol.
+`--warmup-s` excludes an
 explicit prefix from scored events/tempo accuracy; startup measurements still
 begin at each segment start. No threshold is tuned from test labels.
 When reference provenance binds an audio hash, an absent or different measured

@@ -2938,7 +2938,7 @@ void SchemeEditorWidget::mark_draft_modified() {
     _save_timer.start();
 }
 void SchemeEditorWidget::notify_draft_change() {
-    if(canvas_presentation_pending())return;
+    if(static_cast<LocalizedDataFlowScene*>(_scene)->building_canvas())return;
     publish_draft_change();
 }
 void SchemeEditorWidget::publish_draft_change() {

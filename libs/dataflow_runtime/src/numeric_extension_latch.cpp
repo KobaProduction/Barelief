@@ -78,6 +78,26 @@ bool same_snapshot_lineage(const FrameStamp& old,const FrameStamp& current) noex
 bool same_bytes(std::span<const std::byte> first,std::span<const std::byte> second) noexcept {
     return first.size()==second.size() && (first.empty() || std::memcmp(first.data(),second.data(),first.size())==0);
 }
+std::span<const std::byte> dense_float_vector(const NumericView& value) noexcept {
+    const auto& contract=*value.contract;
+    const auto& type=contract.representation;
+    if(contract.shape.rank!=Rank::Vector || contract.dtype!=DType::Float32 ||
+       type.encoding!=StorageEncoding::Native || type.valid_bits || type.layout!=ChannelLayout::Planar ||
+       value.planes.size()!=1 || value.semantic_silence || value.ring.capacity ||
+       !value.coordinates.axes[0].empty() || !value.coordinates.axes[1].empty())return {};
+    const auto& plane=value.planes.front();std::size_t bytes=0;
+    if(plane.stride_bytes[0]!=sizeof(float) || plane.offset>value.storage.size() ||
+       !numeric_operation_mul_bytes(value.actual[0],sizeof(float),bytes) || bytes>value.storage.size()-plane.offset)return {};
+    return value.storage.subspan(plane.offset,bytes);
+}
+bool vector_overlap(const NumericView& old,const NumericView& current,const FrameStamp& before,const FrameStamp& after) noexcept {
+    if(after.sequence-before.sequence!=1 || after.timestamp_ticks<=before.timestamp_ticks ||
+       (after.has_sample_interval && (!before.sample_count || before.sample_count!=after.sample_count ||
+        after.sample_begin<=before.sample_begin)))return false;
+    const auto past=dense_float_vector(old),present=dense_float_vector(current);
+    return past.size()>sizeof(float) && past.size()==present.size() &&
+        same_bytes(past.subspan(sizeof(float)),present.first(present.size()-sizeof(float)));
+}
 bool overlapping_axes(const NumericView& old,const NumericView& current,std::size_t start,std::size_t prefix) noexcept {
     const auto timed=old.contract->coordinates[0];
     if(timed.mode!=CoordinateMode::ExplicitFloat64LE || timed.unit!=NumericUnit::Seconds)return false;
@@ -133,6 +153,8 @@ NumericInputOverlap NumericInputLatch::prove_overlap(const NumericView& current,
     const auto previous=buffer.actual[0];
     if(prefix<=2 || prefix>previous)return {};
     const auto old=mutable_view().view();
+    if(current.contract->shape.rank==Rank::Vector)
+        return vector_overlap(old,current,stamp,incoming)?NumericInputOverlap(previous,prefix):NumericInputOverlap{};
     const auto start=previous-prefix;
     return overlapping_axes(old,current,start,prefix) && overlapping_values(old,current,start,prefix)?
         NumericInputOverlap(previous,prefix):NumericInputOverlap{};
@@ -140,7 +162,8 @@ NumericInputOverlap NumericInputLatch::prove_overlap(const NumericView& current,
 Status NumericInputLatch::retain(const DataFrameView& frame,const FrameLimits& limits,const NumericOperationPolicy& policy) noexcept {
     const auto status=validate_source(*this,frame,limits);if(status!=Status::ok)return status;
     const auto& source=std::get<NumericView>(frame.payload);
-    overlap=policy.prove_snapshot_overlap?prove_overlap(source,frame.stamp):NumericInputOverlap{};
+    const bool prove=policy.prove_snapshot_overlap && (contract.shape.rank==Rank::Matrix || rule.port==policy.trigger);
+    overlap=prove?prove_overlap(source,frame.stamp):NumericInputOverlap{};
     overlap_anchor=false;
     return store_frame(frame,source,policy.dense_float_matrix_copy);
 }

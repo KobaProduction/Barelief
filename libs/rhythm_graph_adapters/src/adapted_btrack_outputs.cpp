@@ -15,12 +15,17 @@ Status AdaptedBTrackOperation::publish_comb(NumericOperationOutput& o,const Nume
         return write_vector(o,grid,stamp);
 }
 Status AdaptedBTrackOperation::publish_decision(NumericOperationOutput& o,const NumericOperationOrigin& stamp) noexcept {
+    if(o.port==9)return publish_tempo_update(o);
     if(o.port==4)return write_vector(o,prediction_.cumulative_scores(),stamp);
     if(o.port==7)return write_vector(o,tempo_.state_probabilities(),stamp);
     if(o.port==5 || o.port==6)return write_pcm_scalar(o,std::int64_t(o.port==5?prediction_result_.next_beat:prediction_result_.next_prediction),stamp);
     if(o.port==8)return write_pcm_scalar(o,std::uint8_t(observed_ && frames_>=plan_.history),stamp);
     const std::array<float,4> values{prediction_result_.beat_due?1.f:0.f,tempo_.bpm(),prediction_result_.period_frames,prediction_.latest_cumulative_score()};
     return write_scalar(o,values[o.port],stamp);
+}
+Status AdaptedBTrackOperation::publish_tempo_update(NumericOperationOutput& output) noexcept {
+    if(!tempo_updated_ || !last_tempo_receipt_)return Status::ok;
+    return write_scalar(output,tempo_.bpm(),*last_tempo_receipt_);
 }
 Status AdaptedBTrackOperation::publish_one(NumericOperationOutput& o,const NumericOperationOrigin& stamp) noexcept {
     if(plan_.kind==AdaptedBTrackKind::Onset && o.port)return write_scalar(o,adjusted_,stamp);

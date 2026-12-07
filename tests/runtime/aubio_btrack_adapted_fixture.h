@@ -149,11 +149,11 @@ struct Fixture {
         graph=builder.finish();input=std::get<NumericContract>(graph.nodes.front().outputs[0].contract.view());
         prepare_graph();seen.energy=b<2;seen.positive_energy=b==1;
     }
-    explicit Fixture(NumericProcessingGraph standalone):graph(std::move(standalone)) {
-        input=std::get<NumericContract>(graph.nodes.front().outputs[0].contract.view());prepare_graph();
+    explicit Fixture(NumericProcessingGraph standalone,const NumericRuntimeProfile& runtime=profile()):graph(std::move(standalone)) {
+        input=std::get<NumericContract>(graph.nodes.front().outputs[0].contract.view());prepare_graph(runtime);
     }
-    void prepare_graph() {
-        const auto status=PreparedGraph::prepare_numeric(graph,profile(),plan,context);
+    void prepare_graph(const NumericRuntimeProfile& runtime=profile()) {
+        const auto status=PreparedGraph::prepare_numeric(graph,runtime,plan,context);
         if(status!=Status::ok)std::fprintf(stderr,"prepare adapted status=%u\n",unsigned(status));
         check(status==Status::ok,"prepare shared adapted families");
     }

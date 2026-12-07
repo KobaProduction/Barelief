@@ -1,4 +1,5 @@
 #include "state.h"
+#include "../correlation_internal.h"
 
 namespace dsp_kernels::rhythm::detail {
 namespace {
@@ -15,28 +16,40 @@ bool center_values(Engine& e,unsigned length) noexcept {
     e.centered_count=length;return true;
 }
 Schedule schedule(const Engine& e,const Frame& frame,bool ambiguous,unsigned cost) noexcept {
-    if(e.mode==Mode::Light)return Schedule::Light;
+    if(e.mode==TempoRefinementMode::PreliminaryOnly)return Schedule::PreliminaryOnly;
     if(!cost || frame.saturated)return Schedule::History;
-    if(e.mode==Mode::Full)return Schedule::Full;
+    if(e.mode==TempoRefinementMode::RefineWhenReady)return Schedule::RefineWhenReady;
     if(e.last_heavy_seq && frame.sequence-*e.last_heavy_seq<e.cfg.refinement_gap_frames)return Schedule::Gap;
     if(!ambiguous)return Schedule::Unambiguous;
     if(cost>frame.budget_ops.value_or(e.cfg.default_budget_ops))return Schedule::Budget;
-    return Schedule::Gated;
+    return Schedule::RefineWhenNeeded;
 }
 }
 unsigned Engine::possible_ops() const noexcept {
     const auto length=std::min(cfg.acf_window,unsigned(flux.count));
     if(length<cfg.acf_min_frames)return 0;
     const auto [low,high]=lags(cfg,length);
-    unsigned result=0;
-    for(unsigned lag=low;lag<=high;++lag)result+=length-lag;
-    return result;
+    if(high<low)return 0;
+    // At most 512 lags contribute, and each endpoint overlap is at most 512.
+    const auto count=std::uint32_t(high-low+1);
+    return count*((length-low)+(length-high))/2;
 }
 namespace {
 void append_acf_evidence(Engine& e,std::span<const float> scores,unsigned low) noexcept {
     for(std::size_t i=0;i<scores.size();++i){
         const auto lag=low+i;
         if(scores[i]>=0)e.acf.push({rounded(60.f*float(e.cfg.feature_rate_fps)/float(lag),3),scores[i],lag});
+    }
+}
+
+void record_acf_completion(Engine& e,unsigned length,bool calculated) noexcept {
+    if(!e.temporal)return;
+    auto proof=ring_lineage(e.flux,e.flux.count-length);
+    finish_lineage(proof,e.temporal->complete(StreamingStage::CachedAcf),e.temporal->preparation.policy.mapping);
+    e.temporal->acf()=e.temporal->primitive(proof,Primitive::CachedACF);
+    if(!calculated){
+        e.temporal->acf().reason=std::uint32_t(TemporalReason::DependencyUnavailable);
+        e.temporal->acf().lineage.reason=std::uint16_t(TemporalReason::DependencyUnavailable);e.temporal->acf().expiry={};
     }
 }
 }
@@ -47,17 +60,22 @@ bool Engine::calculate_acf(unsigned length) noexcept {
     if(high<low)return true;
     auto scores=std::span(lag_scores).first(high-low+1);
     constexpr OverlapEnergyPolicy policy{1e-18f,-1.f,0.f,1.f,true};
-    if(!overlap_energy_autocorrelation(std::span(centered).first(length),low,scores,policy))return false;
+    if(!dsp_kernels::detail::overlap_energy_autocorrelation_prefix(std::span(centered).first(length),low,scores,policy))return false;
     lag_count=scores.size();
     append_acf_evidence(*this,scores,low);
     return true;
 }
-void Engine::refine(const Frame& frame,bool ambiguous) noexcept {
-    const auto cost=possible_ops();out.possible_cost_units=cost;
-    out.schedule=schedule(*this,frame,ambiguous,cost);
-    if(out.schedule!=Schedule::Full && out.schedule!=Schedule::Gated)return;
-    if(!calculate_acf(std::min(cfg.acf_window,unsigned(flux.count))))return;
+bool Engine::plan_refinement(const Frame& frame,bool ambiguous) noexcept {
+    out.possible_cost_units=possible_ops();
+    out.schedule=schedule(*this,frame,ambiguous,out.possible_cost_units);
+    return out.schedule==Schedule::RefineWhenReady || out.schedule==Schedule::RefineWhenNeeded;
+}
+void Engine::refine(const Frame& frame) noexcept {
+    const auto length=std::min(cfg.acf_window,unsigned(flux.count));
+    const bool calculated=calculate_acf(length);
+    record_acf_completion(*this,length,calculated);
+    if(!calculated){last_heavy_obs.reset();last_heavy_seq.reset();return;}
     last_heavy_seq=frame.sequence;last_heavy_obs=frame.t_obs;
-    out.heavy_executed=true;out.cost_units=cost;out.schedule=mode==Mode::Full?Schedule::Full:Schedule::Gated;
+    out.heavy_executed=true;out.cost_units=out.possible_cost_units;
 }
 }

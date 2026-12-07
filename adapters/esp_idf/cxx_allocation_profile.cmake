@@ -1,5 +1,10 @@
 include_guard(GLOBAL)
 
+function(barelief_esp_idf_cpp_allocation_options output)
+    set(${output} -faligned-new=4
+        "SHELL:-include \"${CMAKE_CURRENT_FUNCTION_LIST_DIR}/cxx_allocation_profile.h\"" PARENT_SCOPE)
+endfunction()
+
 # ESP-IDF's ordinary allocation guarantees four-byte alignment on this profile.
 # Keep the compiler's new-expression/allocator dispatch consistent in every C++
 # component, including IDF components that share owning C++ objects with Core.
@@ -14,9 +19,18 @@ function(barelief_esp_idf_allocation_profile)
         endif()
         return()
     endif()
-    idf_build_set_property(CXX_COMPILE_OPTIONS
-        "-faligned-new=4;-include;${CMAKE_CURRENT_FUNCTION_LIST_DIR}/cxx_allocation_profile.h" APPEND)
+    barelief_esp_idf_cpp_allocation_options(options)
+    idf_build_set_property(CXX_COMPILE_OPTIONS "${options}" APPEND)
     idf_build_set_property(BARELIEF_CXX_DEFAULT_NEW_ALIGNMENT 4)
+endfunction()
+
+function(barelief_esp_idf_cpp_target_allocation_profile target)
+    if(NOT COMMAND idf_build_set_property)
+        return() # Preserve the fake-IDF fixture's host allocation ABI.
+    endif()
+    barelief_esp_idf_allocation_profile()
+    barelief_esp_idf_cpp_allocation_options(options)
+    target_compile_options(${target} PRIVATE ${options})
 endfunction()
 
 function(barelief_esp_idf_require_allocation_profile prefix)

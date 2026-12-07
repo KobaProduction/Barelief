@@ -23,6 +23,7 @@ target_include_directories(esp_dsp_dispatch_tests PRIVATE
 add_foundation_test(musical_features_tests dsp_kernels dsp/musical_features_tests.cpp)
 add_foundation_test(frequency_curve_tests dsp_kernels dsp/frequency_curve_tests.cpp)
 add_foundation_test(rhythm_kernel_tests dsp_kernels dsp/rhythm_kernel_tests.cpp)
+add_foundation_test(rhythm_timing_tests dsp_kernels dsp/rhythm_timing_tests.cpp)
 add_foundation_test(onset_tests dsp_kernels dsp/onset_tests.cpp)
 
 add_foundation_test(beat_tracker_tests dsp_kernels dsp/beat_tracker_tests.cpp)
@@ -116,7 +117,7 @@ endforeach()
 set_property(TEST signal_contracts_tests allocation_override_tests numeric_contract_tests
     numeric_frame_gather_tests APPEND PROPERTY LABELS unit contracts)
 set_property(TEST correlation_tests tempo_evidence_tests complex_fft_tests fft_table_lifecycle_tests
-    esp_dsp_dispatch_tests frequency_curve_tests rhythm_kernel_tests onset_tests beat_tracker_tests
+    esp_dsp_dispatch_tests frequency_curve_tests rhythm_kernel_tests rhythm_timing_tests onset_tests beat_tracker_tests
     onset_fusion_tests dsp_kernels_characterization_tests dsp_kernels_resource_tests scalar_reduce_tests
     numeric_conversion_tests numeric_reduction_tests pcm_conversion_tests APPEND PROPERTY LABELS unit dsp)
 set_property(TEST numeric_data_codec_tests numeric_control_codec_tests bdsp_protocol_tests

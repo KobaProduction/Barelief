@@ -391,6 +391,7 @@ inline constexpr PortId window_coefficients_input=65523;
 inline constexpr PortId hop_samples_input=65522;
 inline constexpr PortId spectrum_first_bin_input=65524;
 inline constexpr PortId wled_peak_hz_input=1, wled_magnitude_input=2;
+inline constexpr PortId rhythm_pcm_energy_input=1;
 
 struct ProcessingPort;
 struct ConfiguredProcessingNode;

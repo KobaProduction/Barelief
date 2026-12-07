@@ -22,7 +22,7 @@ ReadyTaskIdentity projection_identity(const frames::ProjectionRequest& request,s
     identity.causal_ticket=source.causal_ticket;identity.causal_frame=frames::detail::wire_stamp(source.causal_frame);
     identity.workspace=(UINT64_C(1)<<63)|(slot+1);return identity;
 }
-const DataFrameView& captured_frame(const GraphTask& parent,frames::PublicationToken token) noexcept {
+const DataFrameView& captured_frame(const GraphTask& parent,const frames::PublicationToken& token) noexcept {
     return token.kind==frames::PublicationKind::Sink?parent.sinks[token.index].frame:
         parent.outputs[parent.output_order[token.index]].frame.view();
 }
@@ -60,11 +60,12 @@ TaskResult GraphProjection::compute(void* raw) noexcept {
 }
 void GraphTasks::begin_publication(GraphTask& task,std::size_t index,frames::PublicationKind kind) noexcept {
     publication_={task.slot,index,task.execution_ticket,kind,work_};
+    publication_scope_=PublicationScope::Port;
 }
-void GraphTasks::end_publication() noexcept {publication_={};}
+void GraphTasks::end_publication() noexcept {publication_={};publication_scope_=PublicationScope::None;}
 frames::Status GraphTasks::defer_projection(const frames::ProjectionRequest& request) noexcept {
     const auto& source=endpoint(request);const auto token=source.publication;
-    if(!servicing_ || !token.generation || token!=publication_ || token.slot>=work_->tasks.size() || !valid_projector(request))return frames::Status::invalid_argument;
+    if(!servicing_ || publication_scope_!=PublicationScope::Port || !token.generation || token!=publication_ || token.slot>=work_->tasks.size() || !valid_projector(request))return frames::Status::invalid_argument;
     const auto free=events_->projection_actions.front(FreeProjection);
     if(free==absent)return frames::Status::would_block;
     if(invocation_==UINT64_MAX)return frames::Status::exhausted;
@@ -89,7 +90,7 @@ frames::Status GraphTasks::submit_projection(GraphProjection& projection,const f
     events_->projection_ports.push(projection.endpoint_group,slot);
     const auto identity=projection_identity(request,++invocation_,slot);
     projection.order=identity.ticket;
-    const auto submitted=scheduler_->submit({identity,nodes_.size()*3+writer_count_+slot,GraphProjection::compute,&projection,work_});
+    const auto submitted=scheduler_->submit({identity,nodes_.size()*3+writer_count_+slot,GraphProjection::compute,&projection,work_,{}});
     if(submitted.admission==TaskAdmission::Accepted){projection.ticket=submitted.ticket;stats_.peak_projections=std::max(stats_.peak_projections,active_projections_);return frames::Status::ok;}
     projection.request={};release_projection_parent(projection);recycle_projection(projection);
     return submitted.admission==TaskAdmission::Rejected?frames::Status::exhausted:frames::Status::would_block;

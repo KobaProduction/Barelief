@@ -7,8 +7,8 @@
 #include <dsp_kernels/filter_projection.h>
 #include <dsp_kernels/discrete_triangle.h>
 #include <dsp_kernels/frequency_bins.h>
+#include "numeric_arithmetic.h"
 #include <algorithm>
-#include <cfenv>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -230,7 +230,7 @@ bool MelFilterBank::project_band(std::span<const float> input,std::size_t band,f
 bool MelFilterBank::process(std::span<const float> input,std::span<float> output) const noexcept {
     if(!bins_ || input.size()!=bins_ || output.size()!=staging_.size())return false;
     if(!std::all_of(input.begin(),input.end(),[](float v){return std::isfinite(v);}))return false;
-    const bool sparse=!generated_supports_.empty() && std::fegetround()==FE_TONEAREST;
+    const bool sparse=!generated_supports_.empty() && numeric_detail::known_nearest_rounding();
     for(std::size_t band=0;band<staging_.size();++band)
         if(!project_band(input,band,staging_[band],sparse))return false;
     std::copy(staging_.begin(),staging_.end(),output.begin());return true;

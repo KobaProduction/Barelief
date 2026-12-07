@@ -94,7 +94,8 @@ public:
         :state(states[at]),slot(endpoint_slot),contract(declared),
          publication(state.history_sources[slot]),owners(nodes,states){}
     Status read(DataFrameView& output,std::uint64_t* filled,std::uint64_t* ordinal) const noexcept {
-        if(filled)*filled=publication.filled;if(ordinal)*ordinal=publication.row_ordinal;
+        if(filled)*filled=publication.filled;
+        if(ordinal)*ordinal=publication.row_ordinal;
         auto stamp=publication.stamp;
         NumericView view{&contract,{}, {},publication.actual,{publication.capacity,publication.oldest,{}},{},publication.semantic_silence};
         const bool fresh=metadata(stamp,view) && owners.storage(publication,view) &&
@@ -174,7 +175,9 @@ Status unpublished(const PlanNode& node,const State& state,PortId port,const Num
     DataFrameView& output,std::uint64_t* filled,std::uint64_t* ordinal) noexcept {
     auto stamp=node.operation==ProcessingOperation::Source && port<state.source_stamps.size()?state.source_stamps[port]:state.numeric_stamp;
     stamp.available=false;NumericView view;view.contract=&contract;
-    if(filled)*filled=0;if(ordinal)*ordinal=0;output={stamp,view};return Status::unavailable;
+    if(filled)*filled=0;
+    if(ordinal)*ordinal=0;
+    output={stamp,view};return Status::unavailable;
 }
 Status query_unpublished_history(std::span<const PlanNode> nodes,std::span<const State> states,std::size_t requested,PortId port,
     const NumericContract& contract,DataFrameView& output,std::uint64_t* filled,std::uint64_t* ordinal,

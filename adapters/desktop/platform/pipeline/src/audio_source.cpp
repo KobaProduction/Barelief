@@ -13,6 +13,7 @@
 #include <stdexcept>
 #if defined(_WIN32)
 #include "default_device_watcher_windows.h"
+#include "miniaudio_wasapi_hooks.h"
 #endif
 #if defined(__linux__)
 #include <pulse/pulseaudio.h>
@@ -107,6 +108,9 @@ class MiniaudioAudioSource final : public IAudioSource {
     std::atomic<uint64_t> _callbacks{0}, _callback_frames{0}, _silence_frames{0};
     uint64_t _incarnation = 0;
     uint64_t _base = 0, _sample_clock = 0;
+#if defined(_WIN32)
+    LoopbackPacketClock _loopback_clock;
+#endif
     uint64_t capture_timestamp(ma_device* device,ma_uint32 frames) noexcept {
         auto timestamp = _base + (_sample_clock / device->sampleRate) * 1000000000ULL +
             (_sample_clock % device->sampleRate) * 1000000000ULL / device->sampleRate;
@@ -124,6 +128,15 @@ class MiniaudioAudioSource final : public IAudioSource {
         }
         return timestamp;
     }
+    AudioFrameOrigin capture_origin(const void* input) noexcept {
+#if defined(_WIN32)
+        if(_kind==AudioSourceKind::SystemOutput){
+            if(_loopback_clock.take_discontinuity())_buffer.mark_gap();
+            if(!_loopback_clock.has_contiguous_pcm())return AudioFrameOrigin::UnverifiedCapture;
+        }
+#endif
+        return input?AudioFrameOrigin::CapturedSamples:AudioFrameOrigin::UnverifiedCapture;
+    }
     void record_capture(ma_device* device,const void* input,ma_uint32 frames) noexcept {
         if (_cancel.load(std::memory_order_relaxed)) return;
         _callbacks.fetch_add(1, std::memory_order_relaxed);
@@ -133,7 +146,8 @@ class MiniaudioAudioSource final : public IAudioSource {
         const auto sample_position=_sample_clock;
         _sample_clock+=frames;
         _queued.fetch_add(frames,std::memory_order_relaxed);
-        if (!_buffer.push(static_cast<const float *>(input), frames, timestamp, sample_position)) {
+        const auto origin=capture_origin(input);
+        if (!_buffer.push(static_cast<const float *>(input), frames, timestamp, sample_position,origin)) {
             _queued.fetch_sub(frames, std::memory_order_relaxed);
             _dropped.fetch_add(frames, std::memory_order_relaxed);
         }
@@ -196,6 +210,10 @@ class MiniaudioAudioSource final : public IAudioSource {
         // Native topology and native Fs; numeric Resampler owns rate changes.
         config.capture.channels=0;config.sampleRate=0;
         config.periodSizeInMilliseconds=10;config.periods=2;
+#if defined(_WIN32)
+        // Keep each delivered callback within one WASAPI read's continuity evidence.
+        if(type==ma_device_type_loopback)config.noFixedSizedCallback=MA_TRUE;
+#endif
         config.dataCallback=receive;config.notificationCallback=notification;config.pUserData=this;
         return config;
     }
@@ -287,6 +305,7 @@ class MiniaudioAudioSource final : public IAudioSource {
         begin_silence_frame(device,capture_start,now,frames,timeline,frame);
         frame.channel_count=device.capture.channels;frame.frame_count=frames;
         frame.generation=_incarnation;frame.sample_position=timeline.delivered_position;
+        frame.origin=AudioFrameOrigin::ProviderPadding;
         timeline.delivered_position+=frames;
         frame.samples.assign(size_t(frames)*frame.channel_count,0);
         timeline.audio_end+=frames*1000000000ULL/device.sampleRate;
@@ -374,6 +393,9 @@ class MiniaudioAudioSource final : public IAudioSource {
         ++_incarnation;
         attempt.capture_start=clock_ns();
         _base=attempt.capture_start;_sample_clock=0;
+#if defined(_WIN32)
+        _loopback_clock={};
+#endif
         record_device_diagnostics(attempt.device,attempt.backend,attempt.name,attempt.id,
                                   attempt.native_rate,attempt.native_channels,attempt.native_format);
     }
@@ -436,6 +458,9 @@ class MiniaudioAudioSource final : public IAudioSource {
         }
     }
   public:
+#if defined(_WIN32)
+    LoopbackPacketClock& loopback_clock() noexcept {return _loopback_clock;}
+#endif
     explicit MiniaudioAudioSource(AudioSourceKind kind) : _kind(kind) {}
     ~MiniaudioAudioSource() override { stop(); }
     void configure(const QJsonObject& settings) override {
@@ -466,6 +491,14 @@ class MiniaudioAudioSource final : public IAudioSource {
     void set_lifecycle_handler(LifecycleHandler handler) override { _lifecycle = std::move(handler); }
 };
 }
+#if defined(_WIN32)
+extern "C" void barelief_wasapi_begin_loopback_read(void* source) {
+    static_cast<MiniaudioAudioSource*>(source)->loopback_clock().begin_read();
+}
+extern "C" void barelief_wasapi_loopback_packet(void* source,uint64_t position,uint32_t count,int discontinuity,int position_valid) {
+    static_cast<MiniaudioAudioSource*>(source)->loopback_clock().observe(position,count,discontinuity!=0,position_valid!=0);
+}
+#endif
 AudioSourceFactory default_audio_source_factory() {
     return [](AudioSourceKind kind) -> std::unique_ptr<IAudioSource> {
         if (kind == AudioSourceKind::TestSignal) return make_test_signal_source();

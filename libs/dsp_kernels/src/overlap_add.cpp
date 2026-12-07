@@ -3,9 +3,9 @@
 // Full notice: packaging/licenses/librosa.txt.
 #include <dsp_kernels/prepared_storage.h>
 #include <dsp_kernels/overlap_add.h>
+#include "numeric_arithmetic.h"
 #include <algorithm>
 #include <bit>
-#include <cfenv>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -52,7 +52,7 @@ bool PreparedOverlapAdd::reset_ordered(std::size_t frames) noexcept {
        selection_!=OverlapSampleSelection::All)return false;
     reset_signal();
     ordered_=true;ordered_frames_=frames;next_ordered_frame_=0;
-    reuse_weights_=frames && frames==cached_weight_frames_ && std::fegetround()==FE_TONEAREST;
+    reuse_weights_=frames && frames==cached_weight_frames_ && numeric_detail::known_nearest_rounding();
     if(!reuse_weights_){
         std::fill(weight_.begin(),weight_.end(),0.f);
         cached_weight_frames_=0;
@@ -66,7 +66,7 @@ bool PreparedOverlapAdd::add(std::size_t frame,std::span<const float> values) no
     const auto start=frame*hop_;
     if(!add_samples(start,values))return false;
     if(ordered_ && ++next_ordered_frame_==ordered_frames_ && cacheable_weights_ &&
-       std::fegetround()==FE_TONEAREST)cached_weight_frames_=ordered_frames_;
+       numeric_detail::known_nearest_rounding())cached_weight_frames_=ordered_frames_;
     used_=std::max(used_,start+values.size());return true;
 }
 bool PreparedOverlapAdd::add_samples(std::size_t start,std::span<const float> values) noexcept {

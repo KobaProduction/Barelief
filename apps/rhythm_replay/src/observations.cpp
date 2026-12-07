@@ -1,4 +1,5 @@
 #include "support.h"
+#include <domain/music/contracts.h>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -63,7 +64,8 @@ bool Observations::write_channels(Probe& probe,double observed,double available,
             probe.name,static_cast<unsigned long long>(probe.frames),observed,available,channel,value.flux,value.contrast,value.threshold,value.mean_level,value.above_unit_values,process_us,latency,value.pending_t_obs.value_or(-1))<0)return false;
         if(value.peak){
             const auto& peak=*value.peak;++probe.peaks;
-            if(std::fprintf(events_.get(),"%s,%llu,%u,%.17g,%.17g,%.17g,%.17g\n",probe.name,static_cast<unsigned long long>(probe.frames),channel,peak.t_obs,peak.t_ready,peak.strength,peak.positive_mass)<0)return false;
+            if(!peak.t_ready)return false;
+            if(std::fprintf(events_.get(),"%s,%llu,%u,%.17g,%.17g,%.17g,%.17g\n",probe.name,static_cast<unsigned long long>(probe.frames),channel,peak.t_obs,*peak.t_ready,peak.strength,peak.positive_mass)<0)return false;
         }
         ++channel;
     }
@@ -72,7 +74,8 @@ bool Observations::write_channels(Probe& probe,double observed,double available,
 bool Observations::write_fused(Probe& probe) noexcept {
     for(const auto& value:probe.fusion.output()){
         const auto& peak=value.peak;++probe.fused_peaks;
-        if(std::fprintf(fused_.get(),"%s,%llu,%u,%.17g,%.17g,%.17g,%.17g\n",probe.name,static_cast<unsigned long long>(probe.frames),unsigned(value.channels),peak.t_obs,peak.t_ready,peak.strength,peak.positive_mass)<0)return false;
+        if(!peak.t_ready)return false;
+        if(std::fprintf(fused_.get(),"%s,%llu,%u,%.17g,%.17g,%.17g,%.17g\n",probe.name,static_cast<unsigned long long>(probe.frames),unsigned(value.channels),peak.t_obs,*peak.t_ready,peak.strength,peak.positive_mass)<0)return false;
     }
     return true;
 }
@@ -105,7 +108,10 @@ bool Observations::write_probes(const NumericPortFrameView& event) noexcept {
 }
 void Observations::receive(const NumericPortFrameView& event) noexcept {
     if(error_ || event.direction!=domain::PortDirection::Output || !accept_status(event))return;
-    if(event.identity.node==1102){if(!write_state(event))error_="Cannot record runtime state";return;}
+    if(event.identity.node==1102){
+        if(event.identity.port<domain::rhythm_scalar_output_count && !write_state(event))error_="Cannot record runtime state";
+        return;
+    }
     if(!event.frame.stamp.available)return;
     write_available(event);
 }

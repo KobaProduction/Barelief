@@ -110,6 +110,7 @@ void AdaptedBTrackOperation::copy_numeric_state(AdaptedBTrackOperation& next) co
     next.prediction_=prediction_;next.prediction_result_=prediction_result_;next.resampled_=resampled_;
     next.applied_tempo_=applied_tempo_;next.applied_fixed_=applied_fixed_;next.scalar_=scalar_;next.adjusted_=adjusted_;next.observed_=observed_;next.frames_=frames_;next.silent_frames_=silent_frames_;
     next.session_begin_=session_begin_;next.discarded_observation_=discarded_observation_;next.snapshot_phase_=snapshot_phase_;
+    next.last_tempo_receipt_=last_tempo_receipt_;
     copy_comb_observation_state(next);
 }
 void AdaptedBTrackOperation::copy_comb_observation_state(AdaptedBTrackOperation& next) const {
@@ -122,6 +123,7 @@ void AdaptedBTrackOperation::reset() noexcept {
     if(resampler_)resampler_->reset();
     resampled_.fill(0);scalar_=adjusted_=0;observed_=false;frames_=silent_frames_=0;prediction_result_={};applied_tempo_.reset();applied_fixed_.reset();
     session_begin_.reset();discarded_observation_.reset();snapshot_phase_=0;
+    last_tempo_receipt_.reset();tempo_updated_=false;
 }
 Status AdaptedBTrackOperation::copy_state_from(const PreparedNumericOperation&) noexcept {reset();return Status::incompatible_contract;}
 }

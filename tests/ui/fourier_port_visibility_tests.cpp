@@ -261,7 +261,10 @@ void rhythm_node_ports(){
             check(output.id==port && contract.dtype==DType::Float32 && contract.shape.rank==Rank::Scalar,
                   "Candidate and accepted tempo use distinct stable scalar ports");
         }
-        check(model->parameter_model()->field("feature_rate_fps") && model->parameter_model()->field("mode"),"rhythm settings registered");
+        const auto* parameters=model->parameter_model();
+        check(parameters->field("feature_rate_fps") && parameters->field("tempo_refinement") &&
+              parameters->field("beat_phase_update") && !parameters->field("mode"),
+              "rhythm settings expose their current keys");
         NumericEditorGraphModel example(models);
         check(example.set_numeric_graph(pipeline::editor_graph(numeric_rhythm_graph())),"rhythm example imports in actual GUI model");
         const auto saved=example.save();NumericEditorGraphModel restored(models);restored.load(saved);
@@ -272,7 +275,7 @@ void rhythm_example_labels(){
     const auto examples=numeric_fixture_examples();
     const auto& baseline=rhythm_preset(examples,"rhythm-research");
     check(baseline.scalar_names.size()==1&&baseline.scalar_names[0].view==1103&&
-        baseline.scalar_names[0].labels.size()==domain::rhythm_output_count,"baseline metric view retains all rhythm outputs");
+        baseline.scalar_names[0].labels.size()==domain::rhythm_scalar_output_count,"baseline metric view retains scalar rhythm diagnostics");
     constexpr const char* ids[]{"rhythm-research","rhythm-fourier-short","rhythm-fourier-long","rhythm-acf-short","rhythm-acf-long",
         "rhythm-tempo-evidence","rhythm-onset-strength","rhythm-onset-max-filter","rhythm-spectral-flux",
         "rhythm-complex-difference","rhythm-phase-deviation","rhythm-high-frequency-content"};
