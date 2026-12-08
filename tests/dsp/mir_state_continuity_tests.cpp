@@ -8,7 +8,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <new>
-#include <malloc.h>
+#include "test_aligned_allocation.h"
 #include <string>
 #ifdef MIR_TEST_SOURCE_OOURA
 #include <mir_classical_ports/aubio/fourier.h>
@@ -18,10 +18,10 @@ void* operator new(std::size_t n) {if(no_alloc)std::abort();if(auto p=std::mallo
 void* operator new[](std::size_t n){return ::operator new(n);}
 void operator delete(void* p) noexcept {std::free(p);}void operator delete[](void* p) noexcept {std::free(p);}
 void operator delete(void* p,std::size_t) noexcept {std::free(p);}void operator delete[](void* p,std::size_t) noexcept {std::free(p);}
-void* operator new(std::size_t n,std::align_val_t a){if(no_alloc)std::abort();if(auto p=_aligned_malloc(n?n:1,std::size_t(a)))return p;throw std::bad_alloc();}
+void* operator new(std::size_t n,std::align_val_t a){if(no_alloc)std::abort();if(auto p=test_allocation::allocate_aligned(n,std::size_t(a)))return p;throw std::bad_alloc();}
 void* operator new[](std::size_t n,std::align_val_t a){return ::operator new(n,a);}
-void operator delete(void* p,std::align_val_t) noexcept {_aligned_free(p);}void operator delete[](void* p,std::align_val_t) noexcept {_aligned_free(p);}
-void operator delete(void* p,std::size_t,std::align_val_t) noexcept {_aligned_free(p);}void operator delete[](void* p,std::size_t,std::align_val_t) noexcept {_aligned_free(p);}
+void operator delete(void* p,std::align_val_t) noexcept {test_allocation::deallocate_aligned(p);}void operator delete[](void* p,std::align_val_t) noexcept {test_allocation::deallocate_aligned(p);}
+void operator delete(void* p,std::size_t,std::align_val_t) noexcept {test_allocation::deallocate_aligned(p);}void operator delete[](void* p,std::size_t,std::align_val_t) noexcept {test_allocation::deallocate_aligned(p);}
 namespace {
 using namespace rhythm_reference_ports;
 void check(bool v){if(!v)std::abort();}

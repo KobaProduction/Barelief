@@ -6,8 +6,6 @@ add_foundation_test(numeric_frame_gather_tests signal_contracts runtime/numeric_
 
 add_foundation_test(correlation_tests dsp_kernels dsp/correlation_tests.cpp)
 add_foundation_test(tempo_evidence_tests dsp_kernels dsp/tempo_evidence_tests.cpp)
-add_foundation_test(madmom_precision_tests dsp_kernels dsp/madmom_precision_tests.cpp)
-set_tests_properties(madmom_precision_tests PROPERTIES TIMEOUT 60 LABELS "portable;kernel;reference;regression")
 
 add_foundation_test(rfft_tests dsp_kernels dsp/rfft_tests.cpp)
 add_foundation_test(complex_fft_tests dsp_kernels dsp/complex_fft_tests.cpp)
@@ -22,11 +20,9 @@ target_include_directories(esp_dsp_dispatch_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/dsp/fft_fake_esp_dsp ${CMAKE_SOURCE_DIR}/libs/dsp_kernels/include)
 add_foundation_test(musical_features_tests dsp_kernels dsp/musical_features_tests.cpp)
 add_foundation_test(frequency_curve_tests dsp_kernels dsp/frequency_curve_tests.cpp)
-add_foundation_test(rhythm_kernel_tests dsp_kernels dsp/rhythm_kernel_tests.cpp)
 add_foundation_test(rhythm_timing_tests dsp_kernels dsp/rhythm_timing_tests.cpp)
 add_foundation_test(onset_tests dsp_kernels dsp/onset_tests.cpp)
 
-add_foundation_test(beat_tracker_tests dsp_kernels dsp/beat_tracker_tests.cpp)
 
 add_foundation_test(onset_fusion_tests dsp_kernels dsp/onset_fusion_tests.cpp)
 
@@ -35,7 +31,7 @@ target_link_libraries(rhythm_parity_driver PRIVATE dsp_kernels)
 set_target_properties(rhythm_parity_driver PROPERTIES AUTOMOC OFF CXX_STANDARD 20)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME rhythm_parity COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/dsp/rhythm_parity.py $<TARGET_FILE:rhythm_parity_driver>)
-set_tests_properties(rhythm_parity PROPERTIES LABELS "portable;kernel;rhythm" TIMEOUT 180)
+set_tests_properties(rhythm_parity PROPERTIES LABELS "portable;kernel;rhythm;long" TIMEOUT 180)
 
 if(MSVC)
     target_compile_options(numeric_contract_tests PRIVATE $<$<BOOL:${PORTABLE_DISABLE_EXCEPTIONS_RTTI}>:/GR-> /EHs-c-)

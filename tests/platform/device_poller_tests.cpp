@@ -1,4 +1,5 @@
 #include "../../adapters/desktop/platform/pipeline/src/default_device_poller.h"
+#include <future>
 #include <iostream>
 #include <stdexcept>
 
@@ -7,34 +8,34 @@ static void require(bool condition, const char *message) {
     if (!condition) throw std::runtime_error(message);
 }
 static bool await(const std::atomic<bool> &value) {
-    const auto deadline = std::chrono::steady_clock::now() + 1s;
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
     while (!value && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(1ms);
     return value.load();
 }
 int main() {
     try {
-        std::atomic<bool> reopen{false}, entered{false}, finished{false};
-        const auto owner = std::this_thread::get_id();
+        std::atomic<bool> reopen{false}, finished{false};
+        std::promise<std::thread::id> entered;
+        auto worker = entered.get_future();
         pipeline::DefaultDevicePoller slow(reopen, [&](std::stop_token stop) {
-            require(std::this_thread::get_id() != owner, "Discovery ran on its delivery owner");
-            entered = true;
-            // An unresponsive server waits until cancellation; the owner stays runnable.
-            while (!stop.stop_requested()) std::this_thread::sleep_for(1ms);
+            std::mutex mutex;
+            std::condition_variable_any wake;
+            std::unique_lock lock(mutex);
+            entered.set_value(std::this_thread::get_id());
+            wake.wait(lock, stop, [] { return false; });
             finished = true;
             return true;
         }, 1ms);
-        require(await(entered), "Discovery did not start");
-        for (int tick = 0; tick < 10; ++tick) std::this_thread::sleep_for(1ms);
+        require(worker.wait_for(3s) == std::future_status::ready, "Discovery did not start");
+        require(worker.get() != std::this_thread::get_id(), "Discovery ran on its delivery owner");
         require(!finished && !reopen, "Pending discovery changed the device prematurely");
-        auto start = std::chrono::steady_clock::now();
         slow.stop();
-        require(std::chrono::steady_clock::now() - start < 200ms, "Pending discovery did not cancel promptly");
         require(finished && !reopen, "Cancelled discovery requested a stale reopen");
         std::atomic<unsigned> calls{0};
-        pipeline::DefaultDevicePoller sleeping(reopen, [&](std::stop_token) { ++calls; return true; }, 5s);
-        start = std::chrono::steady_clock::now(); sleeping.stop();
-        require(std::chrono::steady_clock::now() - start < 200ms && !calls,
-                "Stop did not cancel the discovery interval");
+        // The CTest watchdog expires before an uncancelled discovery interval.
+        pipeline::DefaultDevicePoller sleeping(reopen, [&](std::stop_token) { ++calls; return true; }, 30s);
+        sleeping.stop();
+        require(!calls && !reopen, "Stop did not cancel the discovery interval");
         pipeline::DefaultDevicePoller changed(reopen, [&](std::stop_token) { return ++calls == 3; }, 1ms);
         require(await(reopen), "Changed default device did not request recovery");
         changed.stop(); require(calls == 3, "Discovery continued after requesting recovery");

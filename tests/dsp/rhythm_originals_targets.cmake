@@ -32,19 +32,19 @@ add_executable(histogram_onset_source_tests dsp/histogram_onset_source_tests.cpp
 target_link_libraries(histogram_onset_source_tests PRIVATE rhythm_reference_ports)
 set_target_properties(histogram_onset_source_tests PROPERTIES AUTOMOC OFF CXX_STANDARD 20)
 add_test(NAME histogram_onset_source_tests COMMAND histogram_onset_source_tests)
-set_tests_properties(histogram_onset_source_tests PROPERTIES LABELS "numeric;kernel;source" TIMEOUT 15)
+set_tests_properties(histogram_onset_source_tests PROPERTIES LABELS "numeric;kernel;source;unit;quick" TIMEOUT 15)
 
 add_executable(rhythm_context_source_regression dsp/rhythm_originals/context_tracker_source_regression.cpp)
 target_link_libraries(rhythm_context_source_regression PRIVATE rhythm_reference_ports dsp_kernels)
 set_target_properties(rhythm_context_source_regression PROPERTIES AUTOMOC OFF CXX_STANDARD 20)
 add_test(NAME rhythm_context_source_regression COMMAND rhythm_context_source_regression)
-set_tests_properties(rhythm_context_source_regression PROPERTIES LABELS "numeric;kernel;source" TIMEOUT 15)
+set_tests_properties(rhythm_context_source_regression PROPERTIES LABELS "numeric;kernel;source;unit;quick" TIMEOUT 15)
 
 add_executable(rhythm_beat_agreement_source_regression dsp/rhythm_originals/beat_agreement_source_regression.cpp)
 target_link_libraries(rhythm_beat_agreement_source_regression PRIVATE rhythm_probabilistic_reference)
 set_target_properties(rhythm_beat_agreement_source_regression PROPERTIES AUTOMOC OFF CXX_STANDARD 20)
 add_test(NAME rhythm_beat_agreement_source_regression COMMAND rhythm_beat_agreement_source_regression)
-set_tests_properties(rhythm_beat_agreement_source_regression PROPERTIES LABELS "numeric;kernel;source" TIMEOUT 15)
+set_tests_properties(rhythm_beat_agreement_source_regression PROPERTIES LABELS "numeric;kernel;source;unit;quick" TIMEOUT 15)
 
 
 add_executable(rhythm_essentia_family_export EXCLUDE_FROM_ALL
@@ -61,7 +61,7 @@ add_executable(spectral_source_arithmetic_tests dsp/rhythm_originals/spectral_so
 target_link_libraries(spectral_source_arithmetic_tests PRIVATE rhythm_probabilistic_reference rhythm_reference_ports)
 set_target_properties(spectral_source_arithmetic_tests PROPERTIES AUTOMOC OFF CXX_STANDARD 20)
 add_test(NAME spectral_source_arithmetic_tests COMMAND spectral_source_arithmetic_tests)
-set_tests_properties(spectral_source_arithmetic_tests PROPERTIES LABELS "numeric;kernel;source" TIMEOUT 15)
+set_tests_properties(spectral_source_arithmetic_tests PROPERTIES LABELS "numeric;kernel;source;unit;quick" TIMEOUT 15)
 
 add_executable(ooura_provider_tests dsp/rhythm_originals/ooura_provider_tests.cpp)
 target_link_libraries(ooura_provider_tests PRIVATE desktop_fourier_backend rhythm_reference_ports)

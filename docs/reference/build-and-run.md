@@ -19,6 +19,17 @@ GUI дополнительно использует Widgets, Qml, Quick, QuickWi
 | `core-pc` | Переносимый Core Release с установленным PC SDK | `cmake-build-sdk/core` |
 | `dev` | Developer quality context с исходниками Core и SDK | `cmake-build-dev` |
 
+Сборки `dev` и `release` по умолчанию собирают приложения. Тестовые цели
+остаются в том же графе CMake и используют те же библиотеки и объектные файлы.
+Build presets `dev-quick` и `release-quick` за один запуск Ninja обновляют
+приложения и цели для быстрого набора. Пресеты `dev-all` и `release-all`
+собирают приложения и полный набор тестовых целей в тех же каталогах.
+Если приложение уже собрано, `--target barelief-quick-tests` в том же профиле
+достраивает только нужные для тестов цели и изменившиеся зависимости.
+На MinGW профиль `dev` использует `-g1` для строк исходников и имён функций
+в стеке. Для просмотра локальных переменных при отладке задайте
+`-DBARELIEF_DEV_COMPACT_DEBUG_INFO=OFF` при конфигурации dev.
+
 Для чистой Release-сборки используйте один compiler/toolchain для всех трёх шагов.
 
 ```powershell
@@ -33,7 +44,7 @@ ctest --preset core-pc --output-on-failure
 cmake --install cmake-build-sdk/core
 
 cmake --preset release
-cmake --build --preset release
+cmake --build --preset release-quick
 ctest --preset release
 ```
 
@@ -44,12 +55,15 @@ Release импортирует SDK из `cmake-build-sdk/pc-install` и Core и�
 SDK, с которым собран. Desktop install включает исполняемые приложения, их
 runtime и лицензии. Установленные SDK и Core имеют собственные префиксы.
 Для CI тот же порядок с тестами внешнего потребителя выполняет
-`scripts/build-pc-dependencies.py`.
+`scripts/build-pc-dependencies.py`. Для повторных рабочих сборок используйте
+постоянные каталоги `sdk-pc` и `core-pc`. При самостоятельной проверке через
+скрипт без `--output` изолированный каталог проверки удаляется после выхода.
+Параметр `--output` сохраняет пакеты и сборки для CI и воспроизведения проверки.
 Сценарий проверяет отказ с другим ABI при том же компиляторе. Полный MIR
 профиль проверяет регистрацию и линковку реестра Core с Essentia и без неё.
 
-Перед локальным `push` установленные SDK и Core обновляются автоматически,
-если Release ещё не подключает артефакты текущей редакции.
+В режиме Release локальный `pre-push` обновляет SDK и Core, если подключённые
+артефакты относятся к другой редакции или не проходят проверку инвентаря.
 
 Ограниченный SDK устанавливается командой `cmake --install cmake-build-sdk`
 в `cmake-build-sdk/install`.
@@ -117,11 +131,24 @@ cmake --build --preset release --target pipeline_cli
 ctest --preset release-smoke
 ```
 
-Обычные `release`, `debug` и `sdk` CTest presets выбирают `quick`. Этот
+Обычные `dev`, `release`, `debug` и `sdk` CTest presets выбирают `quick`. Этот
 набор включает быстрые unit и интеграционные проверки, например TCP loopback.
 Метки уровня `unit` и `integration`, назначения `smoke` и `regression`,
 и отбора `quick` и `long` описывают разные свойства. Все сценарии остаются
 доступны для адресного запуска по имени после сборки соответствующей цели.
+
+Пресеты CTest `dev`, `dev-extended` и `dev-deep` образуют непересекающиеся
+наборы в одном каталоге `cmake-build-dev`. `dev` запускает `quick`, `dev-deep`
+запускает остальные сценарии с метками `research`, `measurement`, `audit`,
+`native` или `long`. В `dev` входят короткие численные проверки ритма,
+в том числе ядер Madmom, Essentia и Librosa. Полные потоковые графы,
+сверки семейств и PCM через реальный CLI входят в `dev-deep`.
+`dev-extended` включает проверки интерфейсов, доставки, хранения и другие
+интеграционные контракты. Для быстрого прогона достаточно сборки `dev-quick`.
+Для расширенного и глубокого прогонов используйте артефакты одной сборки
+`dev-all` или соберите нужную цель адресно. CTest preset `dev-all` запускает
+все зарегистрированные проверки. Ручные диагностические программы доступны
+как отдельные цели сборки.
 
 В Core `execution_capability_tests` проверяет декларации и отказ неизвестного
 backend; `task_scheduler_tests` — credits, strands, tickets и terminal bookkeeping;
@@ -142,7 +169,7 @@ Busy до третьего owning job, slow destructor на cold thread и по�
 к research composition и проверяет все методы; маленький Core graph его
 не заменяет. Helpers сохраняют строгие20/15, `*_tests.cpp` — scenario60/25.
 Его `ready_tempogram_equivalence` обрабатывает12 секунд actual input для всех73
-методов, public numeric data outputs и Sink inputs в serial/1/2/4. Проверка включает
+методов, public numeric data outputs и Sink inputs в serial/1/4. Проверка включает
 payload, dtype/full contract/layout, coordinates, status/source time/lineage,
 порядок по port, History counters и ring metadata. Machine receipt
 `MATURE_ALL_PORT_PARITY` сообщает actual input samples/rate и ненулевые
@@ -150,6 +177,18 @@ FourierTempogram outputs/calls каждого режима. Короткий sta
 prediction-only сравнение имеют отдельный scope. Для G1 подтверждение natural
 overlap использует реальные интервалы разных workers с положительными CPU cycles
 для Projection/Convolution и FFT(n+1)/previous-heavy, с учётом compute budget.
+Автоматический `full_comparison_cli_tests` проверяет экспорт, повторное
+открытие проекта и трассу исполнителя. Граф для проверки проекта берётся из
+того же короткого запуска, что используется для проверки захвата. Регрессию
+публикации Madmom на окне 396 проверяет `full_comparison_pipeline_tests` на том
+же PCM и в том же четырёхпоточном прогоне, что и численное сравнение. Для этого
+используется адаптер захвата CLI с записью только нужного потока.
+`comparison_frontend_parity_tests` один раз исполняет общий граф с оконной
+автокорреляцией Aubio. С его результатом сравниваются граф с дублированными
+FFT-стадиями, отдельные сессии Aubio и BTrack и автоматический режим
+автокорреляции Aubio. Для адресной диагностики `full_comparison_pipeline_tests`
+поддерживает ключи `--frontend-sharing-parity`, `--frontend-separated-parity` и
+`--aubio-pair-acf-parity`.
 `qt_compute_workers_tests`, `qt_owned_ingress_tests` и `qt_sourcefix_tests`
 подключают `desktop_wire_bridge` как закрытую тестовую зависимость. Общий
 transport fixture через неё получает доступ к внутренним заголовкам Application
@@ -262,19 +301,35 @@ ctest --preset release-integration -R '^numeric_desktop_host_local_history$'
 ctest --preset release-integration -R '^numeric_desktop_host_remote_history$'
 ```
 
-Локальный `pre-push` использует настроенную сборку Release. Через Ninja он
-обновляет цели `barelief-quick-tests` и их зависимости, затем запускает
-`local-push` с точным отбором `quick`. Ошибка сборки, пустой набор или ошибка
-теста блокируют gate. Отдельные clang-tidy, Clazy и checkdeps сохраняются.
+Локальный `pre-push` переиспользует готовое приложение текущей редакции из Dev
+или Release. Если приложение предстоит обновить, hook предпочитает настроенный
+Dev с GUI и тестами. В режиме Release он проверяет установленный SDK через
+внешний CMake-потребитель. Команда
+`python scripts/run_ctest.py --preset release` явно выбирает второй режим.
+Ninja обновляет `barelief-all-tests` в выбранном каталоге. Перед CTest
+скрипт сверяет записанную CMake идентичность с текущим Git и хешем локальных
+изменений. Ошибка сборки, расхождение исходников, пустой набор или ошибка
+теста блокируют push. CTest выполняет быстрые, расширенные и длительные сценарии
+одним прогоном в `dev-all` или `local-push`. Отдельно работают clang-tidy, Clazy и checkdeps.
 
-Обычные branch/PR CI-прогоны используют тот же быстрый отбор. Workflow
+Windows CI запускает полный Release CTest при push и быстрый набор при проверке PR.
+На Linux обычный push и PR запускают быстрый набор. Каждая конфигурация собирает
+приложение и выбранные тесты одной командой Ninja. CTest и упаковка используют её результаты после
+проверки соответствия `build-identity.json` текущему checkout. Между прогонами
+`sccache` переиспользует результаты компиляции при совпадении входов и опций.
+Windows проверяет поставляемую конфигурацию Release. Локальный preset `debug`
+доступен для пошаговой диагностики и проверок без оптимизации.
+На обычном push и PR portable-матрица с санитайзерами собирает цели для `quick`.
+Релизная проверка portable-матрицы включает сборку `all` и полный CTest.
+В Linux одна задача проверяет и публикует SDK и Core для обеих desktop-конфигураций,
+GUI и headless. Workflow
 `Release validation` запускается при продвижении проверенного коммита в ветку
 `release` или вручную и вызывает общий Windows/Linux/portable workflow с
 `release_validation=true`. Версия вычисляется из истории Git, без ручного файла
 и счётчика сборок. Release-конфигурация Windows и обе конфигурации
-Linux выполняют все зарегистрированные тесты, включая длительные интеграционные;
-portable-профили также проходят полный набор. Установщики и release-архивы
-собираются и загружаются в artifacts только после успешных тестов своего job.
+Linux выполняют все зарегистрированные тесты, включая длительные интеграционные.
+Установщики и release-архивы собираются и загружаются в artifacts только после
+успешных тестов своего job.
 После всех jobs отдельная стадия сверяет identities пакетов с исходным SHA и
 публикует GitHub Release с тегом вычисленной версии. При ручном запуске публикация
 включается явно параметром `publish`. Правила — в [релизном процессе](releases.md).

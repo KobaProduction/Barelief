@@ -26,6 +26,8 @@ public:
     std::optional<std::size_t> observation(std::uint64_t causal_ticket) const noexcept;
     void observe(const dataflow_runtime::NumericPortFrameView&,
         std::optional<std::size_t> delayed_observation={}) noexcept;
+    void observe_publication(const dataflow_runtime::NumericPortFrameView&, const domain::PortIdentity& frame_marker,
+        const dataflow_runtime::RuntimeContext&) noexcept;
     void finish_frame(const signal_contracts::FrameStamp&,std::uint64_t elapsed_nanoseconds) noexcept;
     void add_kernel_time(const signal_contracts::FrameStamp&,std::uint64_t self_nanoseconds) noexcept;
     void observe_failure(const dataflow_runtime::NumericNodeFailure&,const dataflow_runtime::RuntimeContext&) noexcept;

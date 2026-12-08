@@ -50,7 +50,7 @@ if(TARGET mir_librosa_ports AND TARGET desktop_soxr_backend AND TARGET mir_nativ
     target_link_libraries(mir_librosa_source_methods_tests PRIVATE mir_librosa_ports desktop_soxr_backend mir_native_pocketfft_service)
     target_compile_features(mir_librosa_source_methods_tests PRIVATE cxx_std_20)
     target_include_directories(mir_librosa_source_methods_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
-    mir_add_cases(mir_librosa_source_methods_tests "numeric;mir;dsp;kernel;source" 45
+    mir_add_cases(mir_librosa_source_methods_tests "numeric;mir;dsp;kernel;source;unit;quick" 45
         yin-pyin-and-admission
         hpss-boundary-and-mask
         stft-and-window
@@ -70,7 +70,7 @@ if(TARGET mir_essentia_reference_ports AND TARGET rhythm_reference_peaks AND TAR
     target_link_libraries(mir_essentia_source_contracts_tests PRIVATE mir_essentia_reference_ports rhythm_reference_peaks mir_native_fourier_backend)
     target_compile_features(mir_essentia_source_contracts_tests PRIVATE cxx_std_20)
     target_include_directories(mir_essentia_source_contracts_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support" "${PROJECT_SOURCE_DIR}/tests/dsp/oracles/mir/essentia" "${PROJECT_SOURCE_DIR}/tests/support/mir" "${PROJECT_SOURCE_DIR}/libs/mir_reference_ports/src/essentia/kernels" "${PROJECT_SOURCE_DIR}/libs/mir_reference_ports/src/essentia/support")
-    mir_add_cases(mir_essentia_source_contracts_tests "numeric;mir;dsp;kernel;source" 45
+    mir_add_cases(mir_essentia_source_contracts_tests "numeric;mir;dsp;kernel;source;unit;quick" 45
         peaks-and-windowing
         klapuri-laid-out-inputs
         decoder-state-and-probability

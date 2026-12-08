@@ -129,7 +129,7 @@ private:
             step.delivery_epoch!=pair_->step.delivery_epoch)){
             reset(step.ticket,SourceStatus::InvalidUpdate);
         }
-        pair_=Pair{step};
+        pair_=Pair{step,{},{},{}};
     }
     static std::optional<float> bpm(const NumericPortFrameView& event) noexcept {
         using namespace signal_contracts;

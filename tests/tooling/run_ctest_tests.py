@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -36,7 +37,7 @@ class CTestGateTests(unittest.TestCase):
             ctest.touch()
             self.prepared_build(root, cmake, ctest)
             with patch("run_ctest.shutil.which") as lookup:
-                self.assertEqual(run_ctest.release_tools(root), (str(cmake), str(ctest)))
+                self.assertEqual(run_ctest.build_tools(root), (str(cmake), str(ctest)))
                 lookup.assert_not_called()
 
     def test_missing_tools_cannot_report_a_successful_push(self):
@@ -51,27 +52,27 @@ class CTestGateTests(unittest.TestCase):
             root = Path(directory)
             self.prepared_build(root, root / "removed" / "cmake", root / "removed" / "ctest")
             with patch("run_ctest.shutil.which", side_effect=["installed-cmake", "installed-ctest"]):
-                self.assertEqual(run_ctest.release_tools(root), ("installed-cmake", "installed-ctest"))
+                self.assertEqual(run_ctest.build_tools(root), ("installed-cmake", "installed-ctest"))
 
     def test_build_failure_stops_the_gate_before_testing(self):
-        with patch("run_ctest.activate"), patch("run_ctest.prepare_release"), \
-                patch("run_ctest.release_tools", return_value=("cmake", "ctest")), \
-                patch("run_ctest.subprocess.run", return_value=SimpleNamespace(returncode=1)) as execute:
+        with patch("run_ctest.activate"), patch("run_ctest.prepare_release"), patch("run_ctest.smoke_installed_sdk"), \
+                patch("run_ctest.build_tools", return_value=("cmake", "ctest")), \
+                patch("run_ctest.subprocess.run", side_effect=subprocess.CalledProcessError(1, "cmake")) as execute:
             self.assertEqual(run_ctest.main(ROOT), 1)
             execute.assert_called_once_with(
-                ["cmake", "--build", "--preset", "release", "--target", "barelief-quick-tests",
-                 "--parallel", "4"], cwd=ROOT, env=run_ctest.git_child_environment())
+                ["cmake", "--build", "--preset", "release", "--target", "barelief-all-tests",
+                 "--parallel", "4"], cwd=ROOT, env=run_ctest.git_child_environment(), check=True)
 
     def test_test_failure_is_returned_to_the_hook(self):
         results = [SimpleNamespace(returncode=0), SimpleNamespace(returncode=8)]
-        with patch("run_ctest.activate"), patch("run_ctest.prepare_release"), \
-                patch("run_ctest.release_tools", return_value=("cmake", "ctest")), \
+        with patch("run_ctest.activate"), patch("run_ctest.prepare_release"), patch("run_ctest.smoke_installed_sdk"), \
+                patch("run_ctest.build_tools", return_value=("cmake", "ctest")), patch("run_ctest.verify_checkout"), \
                 patch("run_ctest.subprocess.run", side_effect=results) as execute:
             self.assertEqual(run_ctest.main(ROOT), 8)
             environment = run_ctest.git_child_environment()
             self.assertEqual(execute.call_args_list, [
-                call(["cmake", "--build", "--preset", "release", "--target", "barelief-quick-tests",
-                      "--parallel", "4"], cwd=ROOT, env=environment),
+                call(["cmake", "--build", "--preset", "release", "--target", "barelief-all-tests",
+                      "--parallel", "4"], cwd=ROOT, env=environment, check=True),
                 call(["ctest", "--preset", "local-push", "--no-tests=error"], cwd=ROOT, env=environment),
             ])
 
@@ -111,7 +112,7 @@ class CTestGateTests(unittest.TestCase):
             script = Path("cmake/CheckArtifactInventory.cmake")
             (root / script.parent).mkdir()
             shutil.copyfile(ROOT / script, root / script)
-            cmake, _ = run_ctest.release_tools(root)
+            cmake, _ = run_ctest.build_tools(root)
             cache = run_ctest.read_cache(root / "cmake-build-release")
             self.assertTrue(run_ctest.release_is_current(root, cmake, cache, identity))
             self.assertFalse(run_ctest.release_is_current(root, cmake, {**cache, "BUILD_TESTING": "OFF"}, identity))
@@ -159,7 +160,7 @@ class CTestGateTests(unittest.TestCase):
                                                "-DBareliefCore_DIR=/installed Core/config", "-DCMAKE_PREFIX_PATH=/qt;/prior-sdk"])
 
     def test_dependency_failure_stops_before_desktop_build_and_tests(self):
-        with patch("run_ctest.activate"), patch("run_ctest.release_tools", return_value=("cmake", "ctest")), \
+        with patch("run_ctest.activate"), patch("run_ctest.build_tools", return_value=("cmake", "ctest")), \
                 patch("run_ctest.release_is_current", return_value=False), \
                 patch("run_ctest.resolve", return_value={"identity": {"build": "current-checkout"}}), \
                 patch("run_ctest.subprocess.run", side_effect=subprocess.CalledProcessError(7, "cmake")) as execute:
@@ -167,9 +168,82 @@ class CTestGateTests(unittest.TestCase):
             self.assertEqual(execute.call_count, 1)
             self.assertEqual(execute.call_args.args[0][:3], ["cmake", "--preset", "sdk-pc"])
 
+    def test_installed_sdk_consumer_failure_blocks_the_desktop_gate(self):
+        failure = subprocess.CalledProcessError(9, "ctest")
+        with (
+            patch("run_ctest.activate"), patch("run_ctest.prepare_release") as prepare,
+            patch("run_ctest.build_tools", return_value=("cmake", "ctest")),
+            patch("run_ctest.smoke_installed_sdk", side_effect=failure) as consumer,
+            patch("run_ctest.subprocess.run") as execute,
+        ):
+            self.assertEqual(run_ctest.main(ROOT), 9)
+            prepare.assert_called_once_with(ROOT, "cmake")
+            consumer.assert_called_once_with(ROOT, "cmake", "ctest")
+            execute.assert_not_called()
+
+    def test_auto_push_updates_only_the_existing_dev_test_targets(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            build = root / "cmake-build-dev"
+            build.mkdir()
+            (build / "CTestTestfile.cmake").touch()
+            (build / "CMakeCache.txt").write_text(
+                f"CMAKE_HOME_DIRECTORY:INTERNAL={root}\nBUILD_GUI:BOOL=ON\nBUILD_TESTING:BOOL=ON\n"
+                "CMAKE_BUILD_TYPE:STRING=RelWithDebInfo\n"
+                "BARELIEF_BUILD_CORE_FROM_SOURCE:BOOL=ON\nBARELIEF_BUILD_SDK_FOR_QUALITY:BOOL=ON\n"
+                "BARELIEF_DEV_TELEMETRY:BOOL=ON\n", encoding="utf-8")
+            environment = run_ctest.git_child_environment()
+            with (
+                patch("run_ctest.activate"), patch("run_ctest.build_tools", return_value=("cmake", "ctest")),
+                patch("run_ctest.prepare_release") as prepare, patch("run_ctest.smoke_installed_sdk") as consumer,
+                patch("run_ctest.verify_checkout") as verify,
+                patch("run_ctest.subprocess.run", return_value=SimpleNamespace(returncode=0)) as run,
+            ):
+                self.assertEqual(run_ctest.main(root, "auto"), 0)
+            prepare.assert_not_called()
+            consumer.assert_not_called()
+            verify.assert_called_once_with(root, "dev")
+            self.assertEqual(run.call_args_list, [
+                call(["cmake", "--build", "--preset", "dev", "--target", "barelief-all-tests", "--parallel", "4"],
+                     cwd=root, env=environment, check=True),
+                call(["ctest", "--preset", "dev-all", "--no-tests=error"], cwd=root, env=environment),
+            ])
+
+    def test_auto_push_prefers_current_release_application_over_configure_only_dev(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            identity = {"build": "current-checkout", "version": "current-version"}
+            for preset, configuration in (("dev", "RelWithDebInfo"), ("release", "Release")):
+                build = root / f"cmake-build-{preset}"
+                build.mkdir()
+                (build / "CTestTestfile.cmake").touch()
+                (build / "CMakeCache.txt").write_text(
+                    f"CMAKE_HOME_DIRECTORY:INTERNAL={root}\nCMAKE_BUILD_TYPE:STRING={configuration}\n"
+                    "BUILD_GUI:BOOL=ON\nBUILD_TESTING:BOOL=ON\nBARELIEF_BUILD_CORE_FROM_SOURCE:BOOL=ON\n"
+                    "BARELIEF_BUILD_SDK_FOR_QUALITY:BOOL=ON\nBARELIEF_DEV_TELEMETRY:BOOL=ON\n", encoding="utf-8")
+                (build / "build-identity.json").write_text(json.dumps(identity), encoding="utf-8")
+            binary = root / "cmake-build-release" / "bin"
+            binary.mkdir()
+            (binary / ("Barelief.exe" if os.name == "nt" else "Barelief")).touch()
+            with patch("run_ctest.resolve", return_value={"identity": identity}):
+                self.assertEqual(run_ctest.select_preset(root), "release")
+            with patch("run_ctest.resolve", return_value={"identity": {**identity, "build": "new-checkout"}}):
+                self.assertEqual(run_ctest.select_preset(root), "dev")
+
+    def test_source_change_after_build_stops_before_ctest(self):
+        with (
+            patch("run_ctest.activate"), patch("run_ctest.build_tools", return_value=("cmake", "ctest")),
+            patch("run_ctest.verify_checkout", side_effect=ValueError("Build identity does not match")),
+            patch("run_ctest.subprocess.run", return_value=SimpleNamespace(returncode=0)) as run,
+        ):
+            self.assertEqual(run_ctest.main(ROOT, "dev"), 1)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0][:4], ["cmake", "--build", "--preset", "dev"])
+
     def test_push_and_release_presets_have_separate_selection(self):
-        presets = {preset["name"]: preset for preset in json.loads((ROOT / "CMakePresets.json").read_text())["testPresets"]}
-        self.assertEqual(presets["local-push"]["inherits"], "release")
+        data = json.loads((ROOT / "CMakePresets.json").read_text())
+        presets = {preset["name"]: preset for preset in data["testPresets"]}
+        self.assertEqual(presets["local-push"]["inherits"], "release-all")
         self.assertEqual(presets["release"]["inherits"], "quick-tests")
         self.assertEqual(presets["quick-tests"]["filter"], {"include": {"label": "^quick$"}})
         self.assertEqual(presets["unit-tests"]["filter"], {"include": {"label": "^unit$"}})
@@ -179,6 +253,77 @@ class CTestGateTests(unittest.TestCase):
         self.assertEqual(presets["release-validation"]["inherits"], "release-all")
         for name in ("release-validation", "release-all", "parallel-tests"):
             self.assertNotIn("filter", presets[name])
+        builds = {preset["name"]: preset for preset in data["buildPresets"]}
+        for profile in ("dev", "release"):
+            for selection in ("quick", "all"):
+                bundle = builds[f"{profile}-{selection}"]
+                self.assertEqual(bundle["configurePreset"], profile)
+                self.assertEqual(bundle["targets"], ["all", f"barelief-{selection}-tests"])
+
+    def test_dev_stages_partition_tests_in_one_build_directory(self):
+        data = json.loads((ROOT / "CMakePresets.json").read_text())
+        presets = {preset["name"]: preset for preset in data["testPresets"]}
+        for name in ("dev", "dev-extended", "dev-deep", "dev-all"):
+            self.assertEqual(presets[name]["configurePreset"], "dev")
+        self.assertEqual(presets["dev"]["inherits"], "quick-tests")
+        self.assertEqual(presets["dev-extended"]["filter"], {
+            "exclude": {"label": "^(quick|research|measurement|audit|native|long)$"},
+        })
+        self.assertEqual(presets["dev-deep"]["inherits"], "deep-tests")
+        self.assertEqual(presets["release-long"]["inherits"], "deep-tests")
+        self.assertEqual(presets["deep-tests"]["filter"], {
+            "include": {"label": "^(research|measurement|audit|native|long)$"},
+            "exclude": {"label": "^quick$"},
+        })
+        self.assertNotIn("filter", presets["dev-all"])
+        self.assertEqual(presets["dev-all"]["inherits"], "parallel-tests")
+
+    def test_desktop_ci_builds_apps_and_selected_tests_together(self):
+        workflow = yaml.load((ROOT / ".github/workflows/windows.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        self.assertEqual(workflow["env"]["CMAKE_CXX_COMPILER_LAUNCHER"], "sccache")
+        self.assertEqual(workflow["env"]["CMAKE_C_COMPILER_LAUNCHER"], "sccache")
+        windows = workflow["jobs"]["build"]
+        self.assertNotIn("strategy", windows)
+        self.assertEqual(windows["name"], "build (Release)")
+        configure = next(step["run"] for step in windows["steps"] if step.get("name") == "Configure")
+        self.assertIn("-DCMAKE_BUILD_TYPE=Release", configure)
+        self.assertIn("'--configuration', 'Release'", configure)
+        self.assertNotIn("matrix.configuration", str(windows))
+        for job in ("build", "linux"):
+            steps = workflow["jobs"][job]["steps"]
+            builds = [step["run"] for step in steps if "cmake --build build" in step.get("run", "")]
+            self.assertEqual(len(builds), 1)
+            self.assertIn("--target all", builds[0])
+            self.assertIn("barelief-quick-tests", builds[0])
+            self.assertIn("barelief-all-tests", builds[0])
+            self.assertIn("--require-clean --verify-build build/build-identity.json", builds[0])
+            self.assertTrue(any(step.get("uses", "").startswith("mozilla-actions/sccache-action@") for step in steps))
+        steps = {step.get("name"): step for step in windows["steps"]}
+        full = "${{ github.event_name == 'push' || inputs.release_validation }}"
+        self.assertEqual(steps["Build"]["env"]["FULL_TESTS"], full)
+        self.assertEqual(steps["Full desktop validation"]["if"], full)
+        self.assertEqual(steps["Quick tests"]["if"], "${{ github.event_name != 'push' && !inputs.release_validation }}")
+        self.assertIn("-L '^quick$'", steps["Quick tests"]["run"])
+        self.assertNotIn(" -L ", steps["Full desktop validation"]["run"])
+
+    def test_portable_ci_builds_only_the_selected_suite(self):
+        workflow = yaml.load((ROOT / ".github/workflows/windows.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        steps = workflow["jobs"]["portable"]["steps"]
+        builds = [step for step in steps if step.get("run", "").startswith("cmake --build build")]
+        self.assertEqual(len(builds), 2)
+        quick_build, full_build = builds
+        quick_test = next(step for step in steps if step.get("name") == "Quick portable tests")
+        full_test = next(step for step in steps if step.get("name") == "Full portable release validation")
+        self.assertEqual(quick_build["if"], quick_test["if"])
+        self.assertEqual(full_build["if"], full_test["if"])
+        self.assertEqual(quick_test["if"], "${{ !inputs.release_validation }}")
+        self.assertEqual(full_test["if"], "${{ inputs.release_validation }}")
+        self.assertLess(steps.index(quick_build), steps.index(quick_test))
+        self.assertLess(steps.index(full_build), steps.index(full_test))
+        self.assertTrue(quick_build["run"].endswith("--target barelief-quick-tests"))
+        self.assertTrue(full_build["run"].endswith("--target all"))
+        self.assertIn("-L '^quick$'", quick_test["run"])
+        self.assertEqual(full_test["run"], "ctest --test-dir build --output-on-failure --no-tests=error")
 
     def test_release_promotion_and_manual_validation_require_full_gate(self):
         workflow = yaml.load((ROOT / ".github/workflows/release-validation.yml").read_text(), Loader=yaml.BaseLoader)
@@ -202,13 +347,43 @@ class CTestGateTests(unittest.TestCase):
         self.assertEqual(workflow["on"]["workflow_dispatch"]["inputs"]["publish"]["default"], "false")
         self.assertEqual(workflow["concurrency"]["cancel-in-progress"], "false")
 
+    def test_linux_desktop_profiles_reuse_the_same_verified_dependencies(self):
+        def workflow(name):
+            path = ROOT / ".github/workflows" / name
+            return yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+
+        jobs = workflow("windows.yml")
+        producer = jobs["linux-dependencies"]
+        linux = jobs["linux"]
+        self.assertEqual(linux["needs"], "linux-dependencies")
+        self.assertEqual(producer["runs-on"], linux["runs-on"])
+        self.assertEqual(linux["strategy"]["matrix"]["gui"], ["ON", "OFF"])
+        steps = {step.get("name"): step for step in producer["steps"]}
+        build = steps["Build and verify Linux PC dependencies"]
+        self.assertIn("scripts/build-pc-dependencies.py", build["run"])
+        self.assertIn('--full-tests', build['run'])
+        self.assertIn("inputs.release_validation", build["env"]["RELEASE_VALIDATION"])
+        published = steps["Upload installed Linux PC dependencies"]["with"]
+        self.assertEqual(published["name"], "pc-dependencies-linux")
+        self.assertEqual({Path(line).name for line in published["path"].splitlines()}, {"sdk", "core"})
+        fetched = next(step for step in linux["steps"]
+                       if step.get("name") == "Download installed Linux PC dependencies")["with"]
+        self.assertEqual(fetched["name"], published["name"])
+        self.assertTrue(fetched["path"].endswith("/pc-dependencies"))
+        configure = next(step for step in linux["steps"] if step.get("name") == "Configure")
+        self.assertIn('$dependencies/sdk;$dependencies/core', configure["run"])
+        self.assertFalse(any("scripts/build-pc-dependencies.py" in step.get("run", "") for step in linux["steps"]))
+        release = workflow("release-validation.yml")
+        self.assertTrue(any(step.get("with", {}).get("name") == published["name"]
+                            for step in release["publish"]["steps"]))
+
     def test_packaging_follows_full_tests_and_is_release_only(self):
         workflow = yaml.load((ROOT / ".github/workflows/windows.yml").read_text(), Loader=yaml.BaseLoader)
         self.assertNotIn("tags", workflow["on"]["push"])
         self.assertIn("release", workflow["on"]["push"]["branches-ignore"])
         self.assertIn("workflow_call", workflow["on"])
         windows = workflow["jobs"]["build"]["steps"]
-        full = next(i for i, step in enumerate(windows) if step.get("name") == "Full release validation")
+        full = next(i for i, step in enumerate(windows) if step.get("name") == "Full desktop validation")
         package = next(i for i, step in enumerate(windows) if step.get("name") == "Package Windows release")
         self.assertLess(full, package)
         self.assertNotIn(" -L", windows[full]["run"])

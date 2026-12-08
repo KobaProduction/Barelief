@@ -57,7 +57,7 @@ def configure_inputs(source: Path, tag: str) -> tuple[list[str], list[str]]:
     return inputs, directories
 
 
-def resolve(source: Path) -> dict:
+def resolve(source: Path, *, include_inputs: bool = True) -> dict:
     source = source.resolve()
     if git(source, "rev-parse", "--is-shallow-repository") != "false":
         raise ValueError("Versioning requires complete Git history and tags (fetch-depth: 0)")
@@ -72,24 +72,34 @@ def resolve(source: Path) -> dict:
     if max(major, minor, patch + distance) > 65535:
         raise ValueError("Git version exceeds the Windows VERSIONINFO component limit")
     build, dirty, suffix = working_identity(source, revision)
-    inputs, directories = configure_inputs(source, tag)
-    return {"identity": {"schemaVersion": 1, "version": version, "displayVersion": version,
-                         "build": build, "commit": revision, "baseTag": tag, "distance": distance,
-                         "dirty": dirty, "channel": "stable", "releaseTag": f"v{version}", "packageSuffix": suffix},
-            "inputs": inputs, "gitDirectories": directories}
+    result = {"identity": {"schemaVersion": 1, "version": version, "displayVersion": version,
+                           "build": build, "commit": revision, "baseTag": tag, "distance": distance,
+                           "dirty": dirty, "channel": "stable", "releaseTag": f"v{version}", "packageSuffix": suffix}}
+    if include_inputs:
+        result["inputs"], result["gitDirectories"] = configure_inputs(source, tag)
+    return result
+
+
+def verify_build_identity(path: Path, identity: dict) -> None:
+    recorded = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(recorded, dict) or any(recorded.get(key) != value for key, value in identity.items()):
+        raise ValueError(f"Build identity does not match the current checkout: {path}")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--require-clean", action="store_true")
+    parser.add_argument("--verify-build", type=Path, help="Verify the checkout identity recorded by CMake")
     parser.add_argument("--github-output", type=Path)
     args = parser.parse_args()
     try:
-        result = resolve(args.source)
+        result = resolve(args.source, include_inputs=args.verify_build is None)
         identity = result["identity"]
         if args.require_clean and identity["dirty"]:
             raise ValueError("Release source must be clean")
+        if args.verify_build is not None:
+            verify_build_identity(args.verify_build, identity)
         if args.github_output:
             with args.github_output.open("a", encoding="utf-8") as output:
                 for key in ("version", "releaseTag", "commit", "build"):

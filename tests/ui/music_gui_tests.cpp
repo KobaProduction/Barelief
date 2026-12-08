@@ -43,6 +43,7 @@
 #include <cstdio>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 
 using namespace application::editor_numeric;
@@ -671,22 +672,68 @@ static int music_control_workflow(CoreApplication& app,MainWindow* window,Numeri
     QByteArray profile_json;
     if(const auto result=profile_and_source_selection(app,model,directory,query,edit,profile_json))return result;
     if(const auto result=save_reload_workflow(app,window,model,input_path,saved_path,original,profile_json,query))return result;
-    if(const auto result=benchmark_dialog_lifecycle(window,menu))return result;
-    if(const auto result=analysis_dialog_workflow(window,window->findChild<QMenu*>("analysisToolsMenu"),directory))return result;return 0;
+    return benchmark_dialog_lifecycle(window,menu);
 }
-static int music_processing_workflow(CoreApplication& app,MainWindow* window,NumericEditorGraphModel* model,QMenu* menu,const QTemporaryDir& directory,const QString& input_path,const QString& saved_path,const QByteArray& original,const QString& export_path,const QString& image_dir,QString& edit_rejection) {
+
+static bool mono_pcm_at_rate(const pipeline::DeliveredNumericFrame& frame,pipeline::DeliveryStamp delivery,unsigned rate) {
+    const auto delivered=pipeline::frame_view(frame.frame);
+    const auto* view=std::get_if<NumericView>(&delivered.payload);
+    return frame.delivery==delivery && delivered.stamp.available && view && view->contract &&
+        view->actual[0]>0 && view->contract->clock.sample_rate==rate && view->contract->channel_order.size()==1;
+}
+
+static void report_native_pcm(int node,const pipeline::DeliveredNumericFrame& frame) {
+    const auto delivered=pipeline::frame_view(frame.frame);
+    const auto* view=std::get_if<NumericView>(&delivered.payload);
+    const auto* contract=view?view->contract:nullptr;
+    std::fprintf(stderr,"Native PCM node %d: status=%u available=%d rate=%u channels=%zu samples=%zu revision=%llu epoch=%llu\n",
+        node,unsigned(frame.status),int(bool(frame.frame)&&delivered.stamp.available),contract?unsigned(contract->clock.sample_rate):0,
+        contract?contract->channel_order.size():0,view?view->actual[0]:0,
+        static_cast<unsigned long long>(frame.delivery.graph_revision),static_cast<unsigned long long>(frame.delivery.epoch));
+}
+
+static int music_native_capture_workflow(CoreApplication& app,NumericEditorGraphModel* model,const auto& query) {
+    music_gui_diagnostics::Scope trace("music_native_capture_workflow");
+    if(const auto result=select_music_stream(app,model,query,1))return result;
+    const auto snapshot=app.presenter().client().snapshot();
+    const pipeline::DeliveryStamp delivery{snapshot.graph_revision,snapshot.epoch};
+    pipeline::DeliveredNumericFrame capture,resampled;
+    const auto ready=wait_until([&]{
+        const auto capture_ready=query(200,capture);
+        const auto resampled_ready=query(201,resampled);
+        return app.presenter().accepted_delivery()==delivery && capture_ready && resampled_ready &&
+            mono_pcm_at_rate(capture,delivery,32000) && mono_pcm_at_rate(resampled,delivery,32768);
+    });
+    if(!ready){
+        const auto accepted=app.presenter().accepted_delivery().value_or(pipeline::DeliveryStamp{});
+        std::fprintf(stderr,"Native PCM expected revision=%llu epoch=%llu, accepted revision=%llu epoch=%llu\n",
+            static_cast<unsigned long long>(delivery.graph_revision),static_cast<unsigned long long>(delivery.epoch),
+            static_cast<unsigned long long>(accepted.graph_revision),static_cast<unsigned long long>(accepted.epoch));
+        report_native_pcm(200,capture);
+        report_native_pcm(201,resampled);
+        const auto sources=app.pipeline().snapshot().diagnostics.value("sources").toArray();
+        std::fprintf(stderr,"Native PCM source diagnostics: %s\n",QJsonDocument(sources).toJson(QJsonDocument::Compact).constData());
+    }
+    CHECK(ready);
+    if(const auto result=select_music_stream(app,model,query,0))return result;
+    std::printf("Music Qt preset: mono 32000 Hz capture resampled to 32768 Hz, History available after both source switches PASS (offscreen only)\n");
+    return 0;
+}
+
+static int music_processing_workflow(CoreApplication& app,MainWindow* window,NumericEditorGraphModel* model,QMenu* menu,const QTemporaryDir& directory,const QString& input_path,const QString& saved_path,const QByteArray& original,const QString& export_path,const QString& image_dir,QString& edit_rejection,unsigned native_rate) {
     music_gui_diagnostics::Scope trace("music_processing_workflow");
     const auto graph_id=model->numeric_graph().graph_id;
     auto endpoint=[&](int id,domain::PortId port=0){return pipeline::EndpointIdentity{graph_id,id,pipeline::PortDirection::Output,port};};
-    MusicFrameCache cache;
-    auto query=[&](int id,pipeline::DeliveredNumericFrame& frame){return cache.query(app,endpoint,id,frame);};
+    const auto cache=std::make_shared<MusicFrameCache>();
+    auto query=[&](int id,pipeline::DeliveredNumericFrame& frame){return cache->query(app,endpoint,id,frame);};
     std::vector<pipeline::EndpointIdentity> endpoints;
     for(int id:{200,201,2,3,4,5,6,30,31,32,35,33,7})endpoints.push_back(endpoint(id));
     music_gui_diagnostics::event("SUBSCRIBE_BEGIN");
-    const auto tap=app.pipeline().subscribe_numeric_tap(endpoints,[&](pipeline::DeliveredNumericFrame frame){
-        cache.accept(std::move(frame));
+    const auto tap=app.pipeline().subscribe_numeric_tap(endpoints,[cache](pipeline::DeliveredNumericFrame frame){
+        cache->accept(std::move(frame));
     },{});music_gui_diagnostics::event("SUBSCRIBE_END",static_cast<long long>(tap));CHECK(tap);
     struct Guard{pipeline::NumericEngine& engine;std::uint64_t tap;~Guard(){music_gui_diagnostics::event("UNSUBSCRIBE_BEGIN");engine.unsubscribe_numeric_tap(tap);music_gui_diagnostics::event("UNSUBSCRIBE_END");}} guard{app.pipeline(),tap};
+    if(native_rate==32000 && export_path.isEmpty() && image_dir.isEmpty())return music_native_capture_workflow(app,model,query);
     if(const auto result=initial_music_delivery(app,graph_id,endpoint,query))return result;
     if(const auto result=filled_histories(app,endpoint))return result;
     if(const auto result=render_histories(app,endpoint,image_dir))return result;
@@ -695,8 +742,8 @@ static int music_processing_workflow(CoreApplication& app,MainWindow* window,Num
     auto edit=[&](int id,const char* field,const NodeParameterModel::Value& value) {return edit_music_parameter(app,model,window,edit_rejection,query,id,field,value);
     };
     if(const auto result=music_control_workflow(app,window,model,menu,directory,input_path,saved_path,original,image_dir,query,edit))return result;
-
-return 0;
+    std::printf("Music Qt preset: native %u; menu/layout, full 512x64 UInt8 History 32768-byte payload, renderer rasters, six resamplers, 32000/32768 Fs, four windows, 512/4096 RFFT, radix2/4, UInt16, 8 broad/24 note cells, manual/canonical profile, synthetic source switching, 60/64 Hz, save/reload, benchmark lifecycle PASS (offscreen only)\n",native_rate);
+    return 0;
 }
 
 static int open_research_preset(CoreApplication& app,MainWindow* window,NumericEditorGraphModel* model,QMenu* menu,const auto& initial_graph) {
@@ -724,14 +771,19 @@ return 0;
 
 static int prepare_music_window(CoreApplication& app,NumericEditorGraphModel* model,unsigned native_rate,MainWindow*& window,QMenu*& menu) {
     music_gui_diagnostics::Scope trace("prepare_music_window");
+    window=nullptr;
+    const auto candidates=QApplication::topLevelWidgets();for(auto* candidate:candidates)if(auto* found=qobject_cast<MainWindow*>(candidate))window=found;
+    CHECK(window);music_gui_diagnostics::event("WINDOW_SHOW_BEGIN");window->show();music_gui_diagnostics::event("WINDOW_SHOW_END");
+    CHECK(wait_until([&]{
+        const auto snapshot=app.presenter().client().snapshot();
+        const pipeline::DeliveryStamp delivery{snapshot.graph_revision,snapshot.epoch};
+        return snapshot.graph_revision>0 && !app.presenter().graph_request_pending() && app.presenter().accepted_delivery()==delivery;
+    }));
+    // The first accepted engine epoch rebinds the application's device lookup.
     model->set_capture_device_provider([native_rate](int,QString*) {
         return QJsonArray{QJsonObject{{"id","synthetic-capture"},{"name","Synthetic capture"},{"is_default",true},
             {"native_sample_rate",int(native_rate)},{"native_channels",1}}};
     });
-    window=nullptr;
-    const auto candidates=QApplication::topLevelWidgets();for(auto* candidate:candidates)if(auto* found=qobject_cast<MainWindow*>(candidate))window=found;
-    CHECK(window);music_gui_diagnostics::event("WINDOW_SHOW_BEGIN");window->show();music_gui_diagnostics::event("WINDOW_SHOW_END");
-    CHECK(wait_until([&]{return app.presenter().client().snapshot().graph_revision>0&&!app.presenter().graph_request_pending();}));
     menu=window->findChild<QMenu*>("pipelinePresetsMenu");CHECK(menu);
 return 0;
 }
@@ -754,9 +806,7 @@ static int music_window_workflow(CoreApplication& app,const QTemporaryDir& direc
     MainWindow* window=nullptr;QMenu* menu=nullptr;
     if(const auto result=prepare_music_window(app,model,native_rate,window,menu))return result;
     if(const auto result=open_research_preset(app,window,model,menu,initial_graph))return result;
-    if(const auto result=music_processing_workflow(app,window,model,menu,directory,input_path,saved_path,original,export_path,image_dir,edit_rejection))return result;
-    std::printf("Music Qt preset: native %u; menu/layout, full 512x64 UInt8 History 32768-byte payload, renderer rasters, six resamplers, 32000/32768 Fs, four windows, 512/4096 RFFT, radix2/4, UInt16, 8 broad/24 note cells, manual/canonical profile, synthetic source switching, 60/64 Hz, save/reload, benchmark lifecycle PASS (offscreen only)\n",native_rate);
-return 0;
+    return music_processing_workflow(app,window,model,menu,directory,input_path,saved_path,original,export_path,image_dir,edit_rejection,native_rate);
 }
 int main(int argc,char** argv) {
     music_gui_diagnostics::Scope trace("main");

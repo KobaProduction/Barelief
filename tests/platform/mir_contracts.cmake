@@ -7,7 +7,8 @@ if(TARGET mir_reference_inspect)
             set(test "mir_reference_cli_${check}")
             add_test(NAME "${test}" COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_LIST_DIR}/mir_reference_cli_tests.py" $<TARGET_FILE:mir_reference_inspect> "${mode}")
-            set_tests_properties("${test}" PROPERTIES LABELS "mir;platform;integration;cli" TIMEOUT 30)
+            set_tests_properties("${test}" PROPERTIES LABELS "mir;platform;integration;cli" TIMEOUT 30
+                BARELIEF_TEST_TARGET mir_reference_inspect)
         endforeach()
     endif()
 endif()

@@ -241,9 +241,10 @@ def capture_selection_cases(runner, directory):
         (directory/f"capture-invalid-{label}.log").write_text(result.stdout+result.stderr, encoding="utf-8")
         check(result.returncode == 2 and expected in result.stderr and not output.exists(),
               f"invalid {label} recording selection must reject before any artifact or processing")
-    return {"schema": "rhythm-comparison-capture-selection-tests.v1", "passed": True, "recorded_method": method,
-            "common_rows": len(actual["frames"]), "catalog_methods": len(selected["catalog"]["methods"]),
-            "unfiltered_reserved_bytes": baseline["resources"][reserved], "selected_reserved_bytes": selected["resources"][reserved]}
+    report = {"schema": "rhythm-comparison-capture-selection-tests.v1", "passed": True, "recorded_method": method,
+              "common_rows": len(actual["frames"]), "catalog_methods": len(selected["catalog"]["methods"]),
+              "unfiltered_reserved_bytes": baseline["resources"][reserved], "selected_reserved_bytes": selected["resources"][reserved]}
+    return report, baseline
 
 
 def capacity_case(runner, directory, milliseconds, instrumented):
@@ -700,7 +701,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runner", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--milliseconds", type=int, default=12000)
+    parser.add_argument("--milliseconds", type=int, default=12000, help="Audio duration for the optional packet or capacity experiment")
     parser.add_argument("--capacity", action="store_true", help="Add a distinct compute-only capacity artifact in the coordinator's isolated execution window")
     parser.add_argument("--process-resources-only", action="store_true", help="Check a matched short measurement/capacity/causal process resource receipt in an isolated window")
     parser.add_argument("--parallel-scheduler", "--ready-pilot", dest="ready_pilot", action="store_true", help="Compare serial oracle and 1, 2, 4 computing workers on all methods")
@@ -723,7 +724,8 @@ def main():
     if args.capture_selection_only:
         check(not (args.ready_pilot or args.project_roundtrip_only or args.packet_equivalence_only or args.capacity or args.process_resources_only),
               "capture-selection-only has its own focused execution scope")
-        print(json.dumps(capture_selection_cases(args.runner, args.out)))
+        report, _ = capture_selection_cases(args.runner, args.out)
+        print(json.dumps(report))
         return
     if args.process_resources_only:
         check(not (args.ready_pilot or args.project_roundtrip_only or args.packet_equivalence_only or args.capacity), "resource-only mode is a separate focused execution scope")
@@ -751,21 +753,26 @@ def main():
         print(evidence, end="")
         return
     discrete_option_cases(args.runner, args.out)
-    capture_selection_cases(args.runner, args.out)
-    wide = run_wide(args.runner, args.out, args.milliseconds)
-    project_case(args.runner, args.out, args.out/"packet4096"/"graph.json", wide["telemetry"]["shared_pcm_rfft_node"])
-    check_packet_equivalence(args.runner, args.out, args.milliseconds, wide)
-    eighty = run_case(args.runner, args.out, "analysis80", ["--analysis-rate", "80"], 2200)
-    fractional = run_case(args.runner, args.out, "hop601", ["--analysis-hop", "601"], 2200)
-    detrended = run_case(args.runner, args.out, "detrended", ["--comparison-config", str(REPOSITORY/"tests"/"fixtures"/"rhythm-comparison-detrend.json")], 2200)
+    selection, baseline = capture_selection_cases(args.runner, args.out)
+    project_case(args.runner, args.out, args.out/"capture-all"/"graph.json", baseline["telemetry"]["shared_pcm_rfft_node"])
+    eighty = run_case(args.runner, args.out, "analysis80", ["--comparison-serial", "--analysis-rate", "80", "--comparison-family", "aubio"], 2200)
+    check(all(row["selected"] == (row["family"] == "aubio") for row in eighty["streams"]),
+          "marking a family retains every stream while selecting only that family")
+    fractional = run_case(args.runner, args.out, "hop601", ["--comparison-serial", "--analysis-hop", "601"], 2200)
+    detrended = run_case(args.runner, args.out, "detrended", ["--comparison-workers", "4", "--comparison-config", str(REPOSITORY/"tests"/"fixtures"/"rhythm-comparison-detrend.json")], 2200)
     check(detrended["configuration"]["librosa"]["detrend"] and detrended["configuration"]["librosa"]["selected_acf_evidence"] == "complex_magnitude", "real CLI control must select accepted detrended evidence")
     check(all(row["configuration"]["detrend"] for row in detrended["catalog"]["methods"] if row["family"] == "librosa"), "every B row must expose its complete actual configuration")
-    check(len({wide["profile"]["id"], eighty["profile"]["id"], fractional["profile"]["id"]}) == 3, "different physical analysis clocks require distinct profile identities")
+    check(len({baseline["profile"]["id"], eighty["profile"]["id"], fractional["profile"]["id"]}) == 3, "different physical analysis clocks require distinct profile identities")
+    check(not baseline["ready_task_trace"], "serial capture uses the synchronous Core path")
+    check(detrended["profile"]["compute_workers"] == 4, "worker-mode export reports the requested computing budget")
+    trace = check_generic_trace(detrended, 4)
     if args.capacity:
+        wide = run_wide(args.runner, args.out, args.milliseconds)
         capacity_case(args.runner, args.out, args.milliseconds, wide)
     report = {"schema": "rhythm-comparison-cli-tests.v1", "passed": True,
-              "cases": ["discrete-options", "packet4096", "project-roundtrip", "packet97", "analysis80", "hop601", "detrended"],
-              "claims": "actual graph execution, export semantics, packet equivalence and controlled-clock synthetic evaluation; no quality pass threshold or MCU performance claim"}
+              "cases": ["discrete-options", "capture-selection", "project-roundtrip", "analysis80", "hop601", "detrended"],
+              "capture_selection": selection, "scheduler_trace": trace,
+              "claims": "actual CLI parsing, recording and project export, scheduler trace and controlled-clock evaluation"}
     (args.out/"test-report.json").write_text(json.dumps(report, indent=2)+"\n", encoding="utf-8")
     print(json.dumps(report))
 

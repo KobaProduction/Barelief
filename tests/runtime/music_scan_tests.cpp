@@ -32,6 +32,19 @@ QString signal_file(const QString& directory,const QString& name,float amplitude
     const auto path=directory+"/"+name;QFile file(path);assert(file.open(QIODevice::WriteOnly));assert(file.write(bytes)==bytes.size());return path;
 }
 AnalysisOptions options(){AnalysisOptions o;o.compatibility.sample_rate=48000;o.compatibility.projection={application::frequency_analysis::SpectrumProjection::PeakAmplitude,true};o.preview_time_bins=16;o.preview_frequency_bins=32;return o;}
+void folder_enumeration_filters(const QString& directory) {
+    const QDir folder(directory);
+    assert(folder.mkpath("nested"));
+    for (const auto* path : {"zulu.mp3", "nested/beat.wav", "notes.txt", "alpha.flac"}) {
+        QFile file(folder.filePath(path));
+        assert(file.open(QIODevice::WriteOnly));
+    }
+    const QStringList direct{folder.filePath("alpha.flac"), folder.filePath("zulu.mp3")};
+    const QStringList recursive{direct.front(), folder.filePath("nested/beat.wav"), direct.back()};
+    assert(scan_audio_files(directory, false) == direct);
+    assert(scan_audio_files(directory, true) == recursive);
+    assert(scan_audio_files(folder.filePath("missing"), true).empty());
+}
 void large_folder_enumeration(const QString& directory) {
     const auto folder=directory+"/many-tracks";
     assert(QDir().mkpath(folder+"/nested"));
@@ -44,9 +57,6 @@ void large_folder_enumeration(const QString& directory) {
     const auto all=scan_audio_files(folder,true);
     assert(all.size()==count);
     assert(std::is_sorted(all.cbegin(),all.cend()));
-    const auto direct=scan_audio_files(folder,false);
-    assert(direct.size()==count/2);
-    assert(scan_audio_files(folder+"/missing",true).empty());
 }
 void retained_quiet_measurements(const QString& path) {
     auto o=options();std::atomic_bool stop=false;o.training.silence_rms=.01;
@@ -544,6 +554,7 @@ void optional_unified_native_brscan_check() {
 }
 
 static void run_analysis_checks(const QString& directory) {
+    folder_enumeration_filters(directory);
     const auto quiet=signal_file(directory,"quiet.wav",1e-8f);
     const auto zero=signal_file(directory,"zero.wav",0);
     retained_quiet_measurements(quiet);

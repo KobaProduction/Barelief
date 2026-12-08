@@ -47,6 +47,8 @@ jobs:
           aqtversion: '==3.3.0'
       - name: Prepare C++ compilation database
         shell: pwsh
+        env:
+          BUILD_TEST_LINT_INPUTS: ${{ github.event_name == 'workflow_dispatch' && inputs.test_lint }}
         run: |
           $toolchain = Join-Path (Split-Path (Split-Path $env:QT_ROOT_DIR)) 'Tools/mingw1310_64/bin'
           $env:PATH = "$toolchain;$env:PATH"
@@ -56,7 +58,8 @@ jobs:
           Add-Content -LiteralPath $env:GITHUB_ENV -Value @("CC=$env:CC", "CXX=$env:CXX", "QT_ROOT=$env:QT_ROOT")
           cmake --preset dev -DBUILD_QUALITY_HEADER_AUDIT=ON -DBARELIEF_RHYTHM_REFERENCE_GUI=ON -DCMAKE_C_COMPILER="$env:CC" -DCMAKE_CXX_COMPILER="$env:CXX"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --build --preset dev --parallel 4
+          $buildPreset = if ($env:BUILD_TEST_LINT_INPUTS -eq 'true') { 'dev-all' } else { 'dev' }
+          cmake --build --preset $buildPreset --parallel 4
       - name: Preserve pinned vendor source bytes
         run: git config --global core.autocrlf false
       - name: Pinned ESP-IDF sources

@@ -13,6 +13,7 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QThread>
+#include <condition_variable>
 #include <map>
 #include <mutex>
 #include <stdexcept>
@@ -112,12 +113,22 @@ inline std::uint64_t value(const DeliveredNumericFrame& frame,std::size_t index=
 // Scalar/vector observation follows the owning event API. query_numeric is
 // specifically a cold History snapshot API, not a scalar latest-value cache.
 struct FrameProbe {
-    struct Shared {std::mutex mutex;DeliveredNumericFrame frame;std::size_t count=0;};
+    struct Shared {
+        std::mutex mutex;
+        std::condition_variable delivered;
+        DeliveredNumericFrame frame;
+        std::size_t count=0;
+    };
     NumericEngine& engine;std::shared_ptr<Shared> shared=std::make_shared<Shared>();std::uint64_t token=0;
     FrameProbe(NumericEngine& e,EndpointIdentity endpoint,bool (*accept)(const DeliveredNumericFrame&)=nullptr):engine(e){
         token=engine.subscribe_numeric_tap({std::move(endpoint)},[state=shared,accept](DeliveredNumericFrame frame){
             if(accept && !accept(frame))return;
-            std::lock_guard lock(state->mutex);state->frame=std::move(frame);++state->count;
+            {
+                std::lock_guard lock(state->mutex);
+                state->frame=std::move(frame);
+                ++state->count;
+            }
+            state->delivered.notify_all();
         },{});
         require(token!=0,"owning numeric probe subscription");
     }
@@ -125,7 +136,15 @@ struct FrameProbe {
     DeliveredNumericFrame latest()const{std::lock_guard lock(shared->mutex);return shared->frame;}
     std::size_t count()const{std::lock_guard lock(shared->mutex);return shared->count;}
     bool available()const{auto f=latest();return f.status==Status::ok&&f.frame&&f.frame.stamp().available;}
-    bool equals(std::uint64_t expected)const{auto f=latest();return f.status==Status::ok&&f.frame&&f.frame.stamp().available&&value(f)==expected;}
+    bool equals(std::uint64_t expected)const{return matches(latest(),expected);}
+    bool wait_for_value(std::uint64_t expected,std::chrono::milliseconds timeout)const {
+        std::unique_lock lock(shared->mutex);
+        return shared->delivered.wait_for(lock,timeout,[&]{return matches(shared->frame,expected);});
+    }
+private:
+    static bool matches(const DeliveredNumericFrame& frame,std::uint64_t expected) {
+        return frame.status==Status::ok && frame.frame && frame.frame.stamp().available && value(frame)==expected;
+    }
 };
 template<class Engine> inline DeliveredNumericFrame query(Engine& engine,const EndpointIdentity& endpoint){DeliveredNumericFrame result;require(desktop_frame_fixture::query_until_ready(engine,endpoint,result)==Status::ok,"cold numeric query");return result;}
 }

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 import hashlib
 import json
@@ -556,38 +557,34 @@ def prefix_wav(source, destination, samples):
         audio.writeframes(payload)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--runner", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True)
-    args = parser.parse_args()
-    runner = args.runner.resolve()
-    args.out.mkdir(parents=True, exist_ok=True)
-    output = Path(tempfile.mkdtemp(prefix="run-", dir=args.out))
+def tempo_cases():
     rng = random.Random(SEED)
     cases = [(tempo, rng.choice((.125, .250, .375))) for tempo in (90, 120, 150)]
     rng.shuffle(cases)
-    results = []
-    baseline = None
-    for target, phase in cases:
-        wav = output/f"streaming-{target}bpm.wav"
-        attacks = synthesize(wav, 12, [(0, target)], initial_phase_s=phase)
-        data, signature, raw = run_case(runner, output, wav, 4096)
-        evaluation = evaluate_positive(data, target, attacks)
-        results.append({"case": wav.stem, "initial_phase_s": phase, "reference_attacks_s": attacks,
-                        "raw_artifact": str(raw.resolve()), "raw_artifact_sha256": sha256(raw),
-                        "evaluation": evaluation})
-        if target == 120:
-            baseline = data, signature, raw, wav, attacks
-    silence = output/"streaming-silence.wav"
-    synthesize(silence, 12, [], initial_phase_s=.25)
-    data, _, raw = run_case(runner, output, silence, 4096)
+    return cases
+
+
+def positive_report(result, target, phase, attacks):
+    data, _, raw = result
+    return {"case": f"{target}bpm", "target_bpm": target,
+            "phase_s": phase, "reference_attacks_s": attacks,
+            "raw_artifact": str(raw.resolve()), "raw_artifact_sha256": sha256(raw),
+            "evaluation": evaluate_positive(data, target, attacks)}
+
+
+def silence_case(runner, output):
+    wav = output/"streaming-silence.wav"
+    synthesize(wav, 12, [], initial_phase_s=.25)
+    data, _, raw = run_case(runner, output, wav, 4096)
     check(data["frames"] and all(row["projection"]["candidate_count"] == 0 and
           row["projection"]["event_count"] == 0 for row in data["frames"]),
           "every actual silence frame has zero candidates and acoustic events")
-    results.append({"case": "silence", "raw_artifact": str(raw.resolve()),
-                    "raw_artifact_sha256": sha256(raw), "all_actual_frames_empty": True})
-    base, signature, base_raw, wav, attacks = baseline
+    return {"case": "silence", "raw_artifact": str(raw.resolve()),
+            "raw_artifact_sha256": sha256(raw), "all_actual_frames_empty": True}
+
+
+def short_cases(runner, output, wav):
+    results = []
     for samples in (1, 4096):
         short = output/f"streaming-short-{samples}.wav"
         prefix_wav(wav, short, samples)
@@ -596,22 +593,75 @@ def main():
               short_data["frames"] == [], "short EOF never pads target PCM to invent a complete analysis window")
         results.append({"case": short.stem, "raw_artifact": str(short_raw.resolve()),
                         "raw_artifact_sha256": sha256(short_raw), "expected_full_frames": 0})
+    return results
+
+
+def compare_packets(baseline, other_runs, attacks):
+    base, signature, base_raw = baseline
+    base_rows = [raw_parity(row) for row in base["frames"]]
+    base_hash = sha256(base_raw)
     parity = []
-    for packet in (1, 97, 600):
-        data, other_signature, raw = run_case(runner, output, wav, packet)
+    for packet, run in other_runs.items():
+        data, other_signature, raw = run.result()
         check(signature == other_signature, "fixed4096-ingress packet partitions retain the complete graph, contracts, clocks and configuration bindings")
         check(all(data["profile"][key] == base["profile"][key] for key in EXPECTED_PROFILE),
               "packet partitions retain the same frozen analytical profile")
         check(data["run"]["emitted_target_samples"] == base["run"]["emitted_target_samples"] and
-              [raw_parity(row) for row in data["frames"]] == [raw_parity(row) for row in base["frames"]],
+              [raw_parity(row) for row in data["frames"]] == base_rows,
                "packet1/97/600/4096 preserve exact windows and the available musical subset, excluding real clock fields")
         evaluation = evaluate_positive(data, 120, attacks)
         parity.append({"packet_samples": packet, "raw_artifact": str(raw.resolve()),
                        "raw_artifact_sha256": sha256(raw),
-                       "baseline_raw_artifact_sha256": sha256(base_raw), "evaluation": evaluation,
-                        "claims": "musical candidates/event IDs/Octave/Events except physical ready plus window/top1 parity; full RAW invariance belongs to kernel tests; actual lineage/clocks checked within each run"})
+                       "baseline_raw_artifact_sha256": base_hash, "evaluation": evaluation,
+                       "claims": "musical candidates/event IDs/Octave/Events except physical ready plus window/top1 parity; full RAW invariance belongs to kernel tests; actual lineage/clocks checked within each run"})
+    return parity
+
+
+def packet_cases(runner, output, wav, phase, attacks):
+    # Independent real-time releases can overlap. CTest reserves three slots.
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        reference = executor.submit(run_case, runner, output, wav, 4096)
+        others = {packet: executor.submit(run_case, runner, output, wav, packet)
+                  for packet in (1, 97, 600)}
+        baseline = reference.result()
+        parity = compare_packets(baseline, others, attacks)
+    return positive_report(baseline, 120, phase, attacks), parity
+
+
+def run_selected(runner, output, case):
+    results, parity, order = [], [], []
+    for target, phase in tempo_cases():
+        if case not in ("all", f"tempo{target}") and not (target == 120 and case in ("packets", "short")):
+            continue
+        wav = output/f"streaming-{target}bpm.wav"
+        attacks = synthesize(wav, 12, [(0, target)], initial_phase_s=phase)
+        if case == "short":
+            results.extend(short_cases(runner, output, wav))
+            continue
+        if target == 120:
+            positive, parity = packet_cases(runner, output, wav, phase, attacks)
+        else:
+            positive = positive_report(run_case(runner, output, wav, 4096), target, phase, attacks)
+        results.append(positive)
+        order.append(target)
+    if case in ("all", "silence"):
+        results.append(silence_case(runner, output))
+    if case == "all":
+        results.extend(short_cases(runner, output, output/"streaming-120bpm.wav"))
+    return results, parity, order
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runner", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--case", choices=("all", "tempo90", "tempo150", "silence", "short", "packets"), default="all")
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    output = Path(tempfile.mkdtemp(prefix="run-", dir=args.out))
+    results, parity, order = run_selected(args.runner.resolve(), output, args.case)
     report = {"schema": "rhythm-streaming-pcm-validation.v2", "seed": SEED, "profile_id": PROFILE_ID,
-              "case_order": [target for target, _ in cases], "positive_and_silence_cases": results,
+              "case_order": order, "positive_and_silence_cases": results,
               "packet_parity": parity, "passed": True, "quality_claim": "bridge_functional_only",
               "payload_parity_scope": "musical subset canonical SHA256 evidence, not full physical payload/hidden RAW equality or a formal no-collision theorem",
               "limitations": "actual offer/owner/callback chronology only; per-role materialization/provider ownership/origin-before-prepare require kernel/runtime/composition proof, not a hash; no Timely/Determined guarantee with Unknown leases, perceived A3/full J, full cost or MCU-memory acceptance"}

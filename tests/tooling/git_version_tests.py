@@ -1,5 +1,6 @@
 """Exercise version identity against isolated real Git histories."""
 
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -45,6 +46,18 @@ class GitVersionTests(unittest.TestCase):
         output.mkdir()
         (output / "binary").write_bytes(b"generated")
         self.assertEqual(before, self.identity())
+
+    def test_build_identity_allows_package_metadata_but_rejects_changed_sources(self):
+        build = self.source / "build"
+        build.mkdir()
+        recorded = build / "build-identity.json"
+        identity = git_version.resolve(self.source, include_inputs=False)
+        self.assertEqual(set(identity), {"identity"})
+        recorded.write_text(json.dumps({**identity["identity"], "sdkArtifactSha256": "test-sdk"}), encoding="utf-8")
+        git_version.verify_build_identity(recorded, identity["identity"])
+        (self.source / "source.txt").write_text("modified\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "does not match the current checkout"):
+            git_version.verify_build_identity(recorded, self.identity())
 
     def test_commit_advances_patch_and_release_tag_preserves_identity(self):
         self.advance()
@@ -110,7 +123,7 @@ class GitVersionTests(unittest.TestCase):
         before_png = self.identity()
         (directory / "source-fixture.png").write_bytes(b"genuine new fixture")
         self.assertNotEqual(before_png["build"], self.identity()["build"])
-        self.assertIn(source.as_posix(), git_version.resolve(self.source)["inputs"])
+        self.assertIn(source.resolve().as_posix(), git_version.resolve(self.source)["inputs"])
 
     def test_capture_basename_outside_evidence_directory_remains_source(self):
         before = self.identity()

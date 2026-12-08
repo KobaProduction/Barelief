@@ -72,15 +72,18 @@ Serena помогает с навигацией/рефакторингом и н
 процессы. Для Python MCP задайте `PYTHONUTF8=1`, `PYTHONIOENCODING=utf-8`
 и `PYTHONUNBUFFERED=1`, чтобы stderr не нарушал UTF-8 транспорт Codex.
 
+Стандартная установка hooks для проекта добавляет только `pre-push`.
+Действия CLion по кнопке Commit управляются настройками IDE отдельно.
 Через pre-commit запускаются clang-tidy, Clazy и Chromium checkdeps.
-На стадии `pre-push` также запускается `ctest-quick`: preset `local-push`
-выбирает точную метку `quick`, включая быстрые интеграционные проверки.
-При устаревшей или отсутствующей конфигурации Release этот шаг устанавливает
-SDK и Core текущей редакции через `sdk-pc` и `core-pc` в `cmake-build-sdk/push`,
-затем обновляет пути CMake. Готовые пакеты текущей редакции используются после
-проверки инвентаря.
-Полный набор обязателен в `Release validation` при продвижении в `release` или при ручном
-запуске этого workflow; его отбор и порядок упаковки защищены регрессиями
+`ctest-push` на стадии `pre-push` запускает весь Desktop CTest одним прогоном.
+Обычные локальные пресеты `dev` и `release` выбирают только `quick`. Hook
+переиспользует готовую Dev- или Release-сборку с GUI и тестами в текущем checkout.
+В режиме Release он проверяет инвентари
+SDK и Core и запускает внешний SDK-потребитель. Если артефакты Release
+устарели, hook обновляет их через `sdk-pc` и `core-pc`.
+Windows CI также выполняет полный набор при push. `Release validation` запускает
+его при продвижении в `release` и при ручном запуске этого workflow.
+Отбор и порядок упаковки защищены регрессиями
 `tests/tooling/run_ctest_tests.py` в проверке `quality-tools`.
 Та же проверка запускает регрессии Git-версий и допуска релизных пакетов:
 `tests/tooling/git_version_tests.py` и `tests/tooling/prepare_release_tests.py`.
@@ -108,7 +111,8 @@ python -m venv .agent-workspace/quality-venv
 затем `cmake --build --preset dev`. Hooks и CI используют
 `cmake-build-dev/compile_commands.json`; clang-tidy
 использует оттуда include paths и defines. Generated Qt headers должны быть
-созданы сборкой. Подготовьте конфигурацию Release командой `cmake --preset release`.
+созданы сборкой. Для отдельного lint-прогона тестов подготовьте их generated
+headers и зависимости через build preset `dev-all`. Подготовьте конфигурацию Release командой `cmake --preset release`.
 
 Dev-only `quality_preserved_history_epoch` компилирует сохранённую копию
 `tests/history_epoch_tests.cpp` с реальными usage requirements зарегистрированного
@@ -124,10 +128,11 @@ Dev-only `quality_preserved_history_epoch` компилирует сохранё
 исключены из `ALL`, а DLL-backed CTest-oracles не регистрируются. Компиляция
 реального профиля не является результатом сравнения с оригинальной DLL.
 
-`scripts/run_ctest.py` берёт CMake и CTest из `cmake-build-release/CMakeCache.txt`
-или PATH. Hook сперва обновляет цель `barelief-quick-tests` и её зависимости
-штатной сборкой, затем запускает быстрый набор. Для широкой Release-проверки
-соберите все цели отдельно, как описано в [профилях тестирования](build-and-run.md#presets).
+`scripts/run_ctest.py` берёт CMake и CTest из `CMakeCache.txt` выбранного профиля
+или PATH. Hook обновляет нужные тестовые цели в каталоге приложения, проверяет
+соответствие сборки текущим исходникам и запускает быстрый набор. Для широкой
+Release-проверки используйте build preset `release-all` и test preset
+`release-validation`. Подробности — в [профилях тестирования](build-and-run.md#presets).
 
 Для C++ headers без собственной записи launcher выбирает доказанный C++ owning
 контекст; произвольная соседняя C-команда больше не используется. Hook явно
@@ -390,11 +395,13 @@ cmake --preset dev -DBUILD_QUALITY_HEADER_AUDIT=ON -DBARELIEF_RHYTHM_REFERENCE_G
 cmake --build --preset dev --target quality-contexts quality_public_headers quality_fourier_headers
 ```
 
-Desktop-сборка с `BUILD_TESTING=ON` создаёт все зарегистрированные CTest exe,
-включая reference-pipeline тесты. Эти длительные сценарии не входят в `local-push`;
-`rhythm_reference_runner` по-прежнему собирается только явно.
-Research GUI включён в Dev для реальных команд компиляции его исходников;
-Release сохраняет отдельный выбор этого профиля.
+`BUILD_TESTING=ON` регистрирует CTest-сценарии, включая reference-pipeline
+тесты. В `dev` тестовые исполняемые файлы собираются по явной цели или через
+build preset `dev-all`. Длительные сценарии не входят в `local-push`.
+Цель `rhythm_reference_runner` собирается явно.
+В контексте Dev для CI включён Research GUI. Пресет `dev` включает нативные
+MIR-модули и Essentia, чтобы clang-tidy и Clazy получили их реальные команды
+компиляции. Профили Release выбирают исследовательские компоненты отдельно.
 
 `cmake/quality-profiles.json` регистрирует SDK, ESP32/ESP32-S3 benchmark variants
 и host-профиль GMF. Цель `quality-contexts` создаёт настоящие compile databases

@@ -9,11 +9,11 @@ set_tests_properties(compact_spectrogram_tests PROPERTIES LABELS "numeric;ui;int
 add_executable(telemetry_probe ui/telemetry_probe.cpp)
 target_link_libraries(telemetry_probe PRIVATE runtime_performance)
 # Opt-in native graph capture. This harness also supports A/B evidence.
-add_executable(graph_visual_compare ui/graph_visual_compare.cpp)
+add_executable(graph_visual_compare EXCLUDE_FROM_ALL ui/graph_visual_compare.cpp)
 target_link_libraries(graph_visual_compare PRIVATE desktop_gui_composition Qt6::Test)
 target_compile_definitions(graph_visual_compare PRIVATE NUMERIC_QML)
 # Opt-in native throughput/trace benchmark; never run as an offscreen CTest.
-add_executable(graph_performance_compare ui/graph_performance_compare.cpp)
+add_executable(graph_performance_compare EXCLUDE_FROM_ALL ui/graph_performance_compare.cpp)
 target_link_libraries(graph_performance_compare PRIVATE desktop_gui_composition)
 if(WIN32)
     target_link_libraries(graph_performance_compare PRIVATE ole32)
@@ -21,15 +21,15 @@ endif()
 target_compile_definitions(graph_performance_compare PRIVATE NUMERIC_QML)
 deploy_desktop_runtime(graph_performance_compare)
 # Separate-process native Quick host A/B; opt-in, no offscreen performance claim.
-add_executable(render_topology_probe ui/render_topology_probe.cpp)
+add_executable(render_topology_probe EXCLUDE_FROM_ALL ui/render_topology_probe.cpp)
 target_link_libraries(render_topology_probe PRIVATE barelief dsp_kernels)
 deploy_desktop_runtime(render_topology_probe)
 # Opt-in native preview clock evidence; functional CTest does not claim120Hz.
-add_executable(numeric_preview_cadence_probe ui/numeric_preview_cadence_probe.cpp)
+add_executable(numeric_preview_cadence_probe EXCLUDE_FROM_ALL ui/numeric_preview_cadence_probe.cpp)
 target_link_libraries(numeric_preview_cadence_probe PRIVATE desktop_numeric_routing desktop_numeric_defaults Qt6::Widgets)
 deploy_desktop_runtime(numeric_preview_cadence_probe)
 # Opt-in bounded full-application startup/delivery/render tracing.
-add_executable(application_startup_trace ui/application_startup_trace.cpp)
+add_executable(application_startup_trace EXCLUDE_FROM_ALL ui/application_startup_trace.cpp)
 target_link_libraries(application_startup_trace PRIVATE desktop_gui_composition)
 deploy_desktop_runtime(application_startup_trace)
 endif()

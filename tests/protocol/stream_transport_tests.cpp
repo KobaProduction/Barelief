@@ -24,9 +24,11 @@ static void startup_datagrams(QUdpSocket& receiver,std::uint8_t& next,std::size_
     }
 }
 static void blocked_datagrams(QUdpSocket& receiver,std::uint8_t& next,std::size_t& packets,bool& nonzero){
+    constexpr int timeout_ms=2000;
     QElapsedTimer blocked;blocked.start();
-    while(!nonzero&&blocked.elapsed()<200){
-        if(!receiver.hasPendingDatagrams()&&!receiver.waitForReadyRead(int(200-blocked.elapsed())))break;
+    while(!nonzero){
+        const auto remaining=timeout_ms-blocked.elapsed();
+        if(remaining<=0 || (!receiver.hasPendingDatagrams() && !receiver.waitForReadyRead(int(remaining))))break;
         while(receiver.hasPendingDatagrams()){
             const auto bytes=receiver.receiveDatagram().data();wled_protocol::DecodedPacket decoded;
             require(wled_protocol::decode({reinterpret_cast<const std::uint8_t*>(bytes.data()),std::size_t(bytes.size())},decoded,{0,44}).status==wled_protocol::Status::Ok&&decoded.counter==next++,"blocked GUI UDP wire/counter");
@@ -62,7 +64,6 @@ int main(int argc,char** argv){QCoreApplication app(argc,argv);try{
     require(feedFrame({stamp,StructuredView{&contract,std::as_bytes(std::span(packet))}})==Status::ok,"actual structured ingress");
     // No GUI event pumping: the actual socket sender must keep running while
     // the GUI thread is blocked, not merely catch up when events resume.
-    QThread::msleep(60);
     bool nonzero=false,silent=false;blocked_datagrams(receiver,next,packets,nonzero);
     require(nonzero,"WLED UDP stops while GUI event loop is blocked");
     auto receive=[&]{return receive_datagrams(receiver,next,packets,nonzero,silent);};

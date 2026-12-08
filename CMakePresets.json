@@ -39,6 +39,7 @@
       "binaryDir": "${sourceDir}/cmake-build-release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
+        "BARELIEF_BUILD_TESTS_BY_DEFAULT": false,
         "BARELIEF_DEV_TELEMETRY": false
       }
     },
@@ -63,6 +64,10 @@
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
         "BARELIEF_BUILD_CORE_FROM_SOURCE": true,
         "BARELIEF_BUILD_SDK_FOR_QUALITY": true,
+        "BARELIEF_BUILD_TESTS_BY_DEFAULT": false,
+        "BARELIEF_DEV_COMPACT_DEBUG_INFO": true,
+        "BARELIEF_MIR_NATIVE_REFERENCES": true,
+        "BARELIEF_MIR_ESSENTIA_REFERENCES": true,
         "BARELIEF_DEV_TELEMETRY": true
       }
     },
@@ -115,6 +120,16 @@
       "configurePreset": "release"
     },
     {
+      "name": "release-quick",
+      "configurePreset": "release",
+      "targets": ["all", "barelief-quick-tests"]
+    },
+    {
+      "name": "release-all",
+      "configurePreset": "release",
+      "targets": ["all", "barelief-all-tests"]
+    },
+    {
       "name": "debug",
       "configurePreset": "debug"
     },
@@ -125,6 +140,17 @@
     {
       "name": "dev",
       "configurePreset": "dev"
+    },
+    {
+      "name": "dev-quick",
+      "configurePreset": "dev",
+      "targets": ["all", "barelief-quick-tests"]
+    },
+    {
+      "name": "dev-all",
+      "displayName": "Desktop Dev with all default test executables",
+      "configurePreset": "dev",
+      "targets": ["all", "barelief-all-tests"]
     },
     {
       "name": "sdk-pc",
@@ -177,8 +203,8 @@
     },
     {
       "name": "local-push",
-      "displayName": "Local push: quick tests",
-      "inherits": "release"
+      "displayName": "Local push: all Release desktop tests",
+      "inherits": "release-all"
     },
     {
       "name": "debug",
@@ -257,7 +283,7 @@
           "label": "^integration$"
         },
         "exclude": {
-          "label": "^(audit|native)$"
+          "label": "^(research|measurement|audit|native|long)$"
         }
       }
     },
@@ -273,7 +299,7 @@
           "label": "^ui$"
         },
         "exclude": {
-          "label": "^(audit|native)$"
+          "label": "^(research|measurement|audit|native|long)$"
         }
       }
     },
@@ -292,17 +318,22 @@
     },
     {
       "name": "release-long",
+      "inherits": "deep-tests",
+      "configurePreset": "release"
+    },
+    {
+      "name": "deep-tests",
       "inherits": "parallel-tests",
-      "configurePreset": "release",
+      "hidden": true,
       "output": {
         "outputOnFailure": true
       },
       "filter": {
         "include": {
-          "label": "^long$"
+          "label": "^(research|measurement|audit|native|long)$"
         },
         "exclude": {
-          "label": "^(audit|native)$"
+          "label": "^quick$"
         }
       }
     },
@@ -339,6 +370,34 @@
       "name": "dev",
       "inherits": "quick-tests",
       "configurePreset": "dev"
+    },
+    {
+      "name": "dev-extended",
+      "displayName": "Desktop Dev: extended tests",
+      "inherits": "parallel-tests",
+      "configurePreset": "dev",
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "exclude": {
+          "label": "^(quick|research|measurement|audit|native|long)$"
+        }
+      }
+    },
+    {
+      "name": "dev-deep",
+      "displayName": "Desktop Dev: long, research and diagnostic tests",
+      "inherits": "deep-tests",
+      "configurePreset": "dev"
+    },
+    {
+      "name": "dev-all",
+      "inherits": "parallel-tests",
+      "configurePreset": "dev",
+      "output": {
+        "outputOnFailure": true
+      }
     },
     {
       "name": "sdk-pc",

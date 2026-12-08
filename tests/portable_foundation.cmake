@@ -45,7 +45,7 @@ target_include_directories(rhythm_output_projection_tests PRIVATE "${PROJECT_SOU
 set_property(TEST rhythm_output_projection_tests APPEND PROPERTY LABELS node component rhythm)
 add_foundation_test(rhythm_preset_integration_tests dataflow_runtime runtime/rhythm_preset_integration_tests.cpp)
 target_link_libraries(rhythm_preset_integration_tests PRIVATE desktop_numeric_defaults)
-add_extended_test_labels(rhythm_preset_integration_tests integration examples rhythm)
+add_extended_test_labels(rhythm_preset_integration_tests integration examples rhythm long)
 add_foundation_test(tempogram_runtime_tests dataflow_runtime runtime/tempogram_runtime_tests.cpp)
 target_link_libraries(tempogram_runtime_tests PRIVATE desktop_numeric_defaults)
 set_tests_properties(tempogram_runtime_tests PROPERTIES TIMEOUT 60 LABELS "portable;node;integration;long")

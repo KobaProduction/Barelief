@@ -8,9 +8,10 @@ import shutil
 import subprocess
 import tempfile
 
+from sdk_consumer import stage_consumer_source
+
 
 ROOT = Path(__file__).resolve().parents[1]
-CONSUMER = ROOT / "tests" / "platform" / "sdk_consumer"
 
 
 def run(*command: str | Path) -> None:
@@ -24,9 +25,7 @@ def build_and_test(build: Path, tests: list[str]) -> None:
 
 
 def check_consumer(work: Path, variant: str, options: list[str], profile: str) -> None:
-    source = work / "consumer-source"
-    if not source.exists():
-        shutil.copytree(CONSUMER, source)
+    source = stage_consumer_source(ROOT, work / "consumer-source")
     build = work / variant
     run("cmake", "-S", source, "-B", build, "-G", "Ninja", f"-DCMAKE_BUILD_TYPE={profile}", *options)
     build_and_test(build, [])
@@ -65,7 +64,8 @@ def opposite_abi_flag(sdk_prefix: Path) -> str:
 
 def require_same_compiler_abi_refusal(work: Path, variant: str, sdk_prefix: Path,
                                       profile: str, options: list[str]) -> None:
-    command = ["cmake", "-S", work / "consumer-source", "-B", work / variant, "-G", "Ninja",
+    source = stage_consumer_source(ROOT, work / "consumer-source")
+    command = ["cmake", "-S", source, "-B", work / variant, "-G", "Ninja",
                f"-DCMAKE_BUILD_TYPE={profile}", f"-DCMAKE_CXX_FLAGS={opposite_abi_flag(sdk_prefix)}", *options]
     require_failed_configure(command, variant, "PortableDSP CXX_ABI mismatch")
 
@@ -153,11 +153,18 @@ def build_dependencies(work: Path, profile: str, full_tests: bool, mir: bool) ->
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--output", type=Path,
+                        help="Keep the validation builds and installed packages here; defaults to a temporary directory")
     parser.add_argument("--configuration", choices=["Release", "Debug"], default="Release")
     parser.add_argument("--full-tests", action="store_true")
     parser.add_argument("--mir", action="store_true")
     args = parser.parse_args()
+    if args.output is None:
+        validation_root = ROOT / "cmake-build-sdk"
+        validation_root.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=validation_root, prefix="pc-check-") as directory:
+            build_dependencies(Path(directory), args.configuration, args.full_tests, args.mir)
+        return
     work = args.output.resolve()
     work.mkdir(parents=True, exist_ok=True)
     if (work / "sdk").exists() or (work / "core").exists():

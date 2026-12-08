@@ -873,6 +873,16 @@ std::optional<std::size_t> ComparisonCapture::observation(std::uint64_t ticket) 
 void ComparisonCapture::observe(const NumericPortFrameView& event,std::optional<std::size_t> delayed_observation) noexcept {
     impl_->observe(event,delayed_observation);
 }
+void ComparisonCapture::observe_publication(const NumericPortFrameView& event,const domain::PortIdentity& frame_marker,
+    const RuntimeContext& context) noexcept {
+    if(event.direction==domain::PortDirection::Output && event.identity==frame_marker &&
+        event.status==Status::ok && event.frame.stamp.available){
+        const auto ingress=context.numeric_publication_ingress(event.publication);
+        begin_frame(event.frame.stamp,ingress,event.causal_ticket);
+        finish_frame(event.frame.stamp,0);
+    }
+    observe(event,observation(event.causal_ticket));
+}
 void ComparisonCapture::finish_frame(const FrameStamp& stamp,std::uint64_t elapsed) noexcept {impl_->finish(stamp,elapsed);}
 void ComparisonCapture::add_kernel_time(const FrameStamp& stamp,std::uint64_t elapsed) noexcept {
     if(const auto index=impl_->observation_index(stamp))impl_->costs[*index]+=double(elapsed)/1000.;

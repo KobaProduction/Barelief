@@ -42,6 +42,12 @@ else()
     add_compile_options(-UNDEBUG)
 endif()
 include(support/foundation_registration.cmake)
+add_foundation_test(madmom_precision_tests dsp_kernels dsp/madmom_precision_tests.cpp)
+set_tests_properties(madmom_precision_tests PROPERTIES TIMEOUT 60 LABELS "portable;kernel;reference;regression;unit;quick")
+add_foundation_test(rhythm_kernel_tests dsp_kernels dsp/rhythm_kernel_tests.cpp)
+set_property(TEST rhythm_kernel_tests APPEND PROPERTY LABELS kernel unit)
+add_foundation_test(beat_tracker_tests dsp_kernels dsp/beat_tracker_tests.cpp)
+set_property(TEST beat_tracker_tests APPEND PROPERTY LABELS kernel unit)
 if(BUILD_DSP_ONLY OR BUILD_PORTABLE_SDK)
     include(sdk_tests.cmake)
     deploy_compiler_runtime_directory(portable_test_runtime "$<TARGET_FILE_DIR:signal_contracts_tests>")
@@ -62,7 +68,7 @@ if(NOT BUILD_BARELIEF_CORE)
         set_tests_properties(dataflow_runtime_tests PROPERTIES TIMEOUT 600)
         add_foundation_test(rhythm_preset_integration_tests dataflow_runtime runtime/rhythm_preset_integration_tests.cpp)
         target_link_libraries(rhythm_preset_integration_tests PRIVATE desktop_numeric_defaults)
-        add_extended_test_labels(rhythm_preset_integration_tests integration examples rhythm)
+        add_extended_test_labels(rhythm_preset_integration_tests integration examples rhythm long)
     endif()
 endif()
 if(TARGET dataflow_runtime_tests)
@@ -119,31 +125,25 @@ add_test(NAME streaming_btrack_grid_cli_tests COMMAND ${Python3_EXECUTABLE}
     --runner $<TARGET_FILE:rhythm_reference_runner>
     --out ${CMAKE_CURRENT_BINARY_DIR}/streaming_btrack_grid_cli_evidence)
 set_tests_properties(streaming_btrack_grid_cli_tests PROPERTIES TIMEOUT 60 BARELIEF_TEST_TARGET rhythm_reference_runner
-    LABELS "numeric;integration;rhythm;resources")
+    LABELS "numeric;integration;rhythm;resources;long")
 add_test(NAME full_comparison_cli_tests COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/platform/rhythm_comparison_cli_tests.py
     --runner $<TARGET_FILE:rhythm_reference_runner>
     --out ${CMAKE_CURRENT_BINARY_DIR}/full_comparison_cli_evidence)
 set_tests_properties(full_comparison_cli_tests PROPERTIES TIMEOUT 1800 RUN_SERIAL TRUE
-    LABELS "research;comparison;integration;measurement")
+    BARELIEF_TEST_TARGET rhythm_reference_runner LABELS "research;comparison;integration;measurement;scheduler")
 add_test(NAME comparison_aubio_btrack_pair_cli_tests COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/platform/rhythm_comparison_cli_tests.py
     --runner $<TARGET_FILE:rhythm_reference_runner> --aubio-btrack-pair-only
     --out ${CMAKE_CURRENT_BINARY_DIR}/comparison_aubio_btrack_pair_evidence)
 set_tests_properties(comparison_aubio_btrack_pair_cli_tests PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE
-    LABELS "research;comparison;integration;measurement")
+    BARELIEF_TEST_TARGET rhythm_reference_runner LABELS "research;comparison;integration;measurement")
 add_test(NAME rhythm_process_resources_cli_tests COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/platform/rhythm_comparison_cli_tests.py
     --runner $<TARGET_FILE:rhythm_reference_runner> --process-resources-only
     --out ${CMAKE_CURRENT_BINARY_DIR}/rhythm_process_resources_evidence)
 set_tests_properties(rhythm_process_resources_cli_tests PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE
-    LABELS "research;comparison;integration;resources")
-add_test(NAME full_comparison_ready_task_cli_tests COMMAND ${Python3_EXECUTABLE}
-    ${CMAKE_CURRENT_SOURCE_DIR}/platform/rhythm_comparison_cli_tests.py
-    --runner $<TARGET_FILE:rhythm_reference_runner> --ready-pilot
-    --out ${CMAKE_CURRENT_BINARY_DIR}/full_comparison_ready_task_evidence)
-set_tests_properties(full_comparison_ready_task_cli_tests PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE
-    LABELS "core;research;comparison;integration;scheduler")
+    BARELIEF_TEST_TARGET rhythm_reference_runner LABELS "research;comparison;integration;resources")
 endif()
 if(TARGET rhythm_graph_adapters)
     include(${CMAKE_CURRENT_SOURCE_DIR}/dsp/rhythm_originals_targets.cmake)
@@ -178,8 +178,10 @@ add_desktop_test_executable(music_scan_tests desktop_analysis runtime/music_scan
 target_link_libraries(music_scan_tests PRIVATE dsp_kernels)
 add_test(NAME music_scan_tests COMMAND music_scan_tests --analysis)
 add_test(NAME music_scan_file_enumeration_tests COMMAND music_scan_tests --file-enumeration)
-set_tests_properties(music_scan_tests music_scan_file_enumeration_tests PROPERTIES
+set_tests_properties(music_scan_tests PROPERTIES
     BARELIEF_TEST_TARGET music_scan_tests LABELS "numeric;quick" TIMEOUT 15 RUN_SERIAL TRUE)
+set_tests_properties(music_scan_file_enumeration_tests PROPERTIES
+    BARELIEF_TEST_TARGET music_scan_tests LABELS "numeric;integration;filesystem" TIMEOUT 30)
 add_desktop_check(music_archive_tests desktop_analysis runtime/music_archive_tests.cpp)
 set_tests_properties(music_archive_tests PROPERTIES TIMEOUT 60)
 add_desktop_check(rhythm_replay_tests rhythm_replay_support runtime/rhythm_replay_tests.cpp)
@@ -189,34 +191,40 @@ add_test(NAME rhythm_replay_tempo_tests COMMAND rhythm_replay_tests --tempo-evid
 add_test(NAME rhythm_replay_contextual_accent_tests COMMAND rhythm_replay_tests --contextual-accent)
 add_test(NAME rhythm_replay_note_onsets_tests COMMAND rhythm_replay_tests --note-onsets)
 set_tests_properties(rhythm_replay_note_onsets_tests PROPERTIES TIMEOUT 60
-    LABELS "numeric;integration;rhythm" BARELIEF_TEST_TARGET rhythm_replay_tests)
-set_tests_properties(rhythm_replay_contextual_accent_tests PROPERTIES TIMEOUT 30 LABELS "numeric;integration;rhythm")
-set_tests_properties(rhythm_replay_tempo_tests PROPERTIES TIMEOUT 60 LABELS "numeric;integration;long")
+    LABELS "numeric;integration;rhythm;long" BARELIEF_TEST_TARGET rhythm_replay_tests)
+set_tests_properties(rhythm_replay_contextual_accent_tests PROPERTIES TIMEOUT 30
+    LABELS "numeric;integration;rhythm;long" BARELIEF_TEST_TARGET rhythm_replay_tests)
+set_tests_properties(rhythm_replay_tempo_tests PROPERTIES TIMEOUT 60
+    LABELS "numeric;integration;long" BARELIEF_TEST_TARGET rhythm_replay_tests)
 add_desktop_check(streaming_rhythm_evidence_tests rhythm_replay_support runtime/streaming_rhythm_evidence_tests.cpp)
 target_link_libraries(streaming_rhythm_evidence_tests PRIVATE desktop_numeric_defaults dataflow_runtime dsp_graph_adapters desktop_resampling)
 target_include_directories(streaming_rhythm_evidence_tests PRIVATE "${PROJECT_SOURCE_DIR}")
 set_target_properties(streaming_rhythm_evidence_tests PROPERTIES AUTOMOC OFF)
-set_tests_properties(streaming_rhythm_evidence_tests PROPERTIES TIMEOUT 60 LABELS "numeric;integration;rhythm;evidence")
+set_tests_properties(streaming_rhythm_evidence_tests PROPERTIES TIMEOUT 60 LABELS "numeric;integration;rhythm;evidence;long")
 add_desktop_check(streaming_rhythm_capacity_tests rhythm_replay_support runtime/streaming_rhythm_capacity_tests.cpp)
 target_include_directories(streaming_rhythm_capacity_tests PRIVATE "${PROJECT_SOURCE_DIR}")
 target_link_libraries(streaming_rhythm_capacity_tests PRIVATE dataflow_runtime desktop_numeric_defaults rhythm_process_resources)
 set_target_properties(streaming_rhythm_capacity_tests PROPERTIES AUTOMOC OFF)
-set_tests_properties(streaming_rhythm_capacity_tests PROPERTIES TIMEOUT 120 LABELS "numeric;integration;rhythm;capacity")
+set_tests_properties(streaming_rhythm_capacity_tests PROPERTIES TIMEOUT 120 LABELS "numeric;integration;rhythm;capacity;long")
 add_test(NAME streaming_rhythm_capacity_cli_tests COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/platform/streaming_rhythm_capacity_tests.py
     --runner $<TARGET_FILE:rhythm_replay> --out ${CMAKE_CURRENT_BINARY_DIR}/streaming_rhythm_capacity_evidence)
 set_tests_properties(streaming_rhythm_capacity_cli_tests PROPERTIES TIMEOUT 180 BARELIEF_TEST_TARGET rhythm_replay
-    RUN_SERIAL TRUE LABELS "numeric;integration;rhythm;capacity;process_resources")
+    RUN_SERIAL TRUE LABELS "numeric;integration;rhythm;capacity;process_resources;long")
 add_test(NAME streaming_rhythm_policy_cli_tests COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/platform/streaming_rhythm_policy_tests.py
     --runner $<TARGET_FILE:rhythm_replay> --out ${CMAKE_CURRENT_BINARY_DIR}/streaming_rhythm_policy_evidence)
 set_tests_properties(streaming_rhythm_policy_cli_tests PROPERTIES TIMEOUT 180 BARELIEF_TEST_TARGET rhythm_replay
-    RUN_SERIAL TRUE LABELS "numeric;integration;rhythm;selection;pcm")
-add_test(NAME streaming_rhythm_pcm_tests COMMAND ${Python3_EXECUTABLE}
-    ${CMAKE_CURRENT_SOURCE_DIR}/platform/streaming_rhythm_pcm_tests.py
-    --runner $<TARGET_FILE:rhythm_replay> --out ${CMAKE_CURRENT_BINARY_DIR}/streaming_rhythm_pcm_evidence)
-set_tests_properties(streaming_rhythm_pcm_tests PROPERTIES TIMEOUT 1200 BARELIEF_TEST_TARGET rhythm_replay
-    LABELS "research;integration;rhythm;pcm;evidence")
+    RUN_SERIAL TRUE LABELS "numeric;integration;rhythm;selection;pcm;long")
+foreach(case IN ITEMS tempo90 tempo150 silence short packets)
+    add_test(NAME streaming_rhythm_pcm_${case} COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/platform/streaming_rhythm_pcm_tests.py
+        --runner $<TARGET_FILE:rhythm_replay> --out ${CMAKE_CURRENT_BINARY_DIR}/streaming_rhythm_pcm_evidence
+        --case ${case})
+    set_tests_properties(streaming_rhythm_pcm_${case} PROPERTIES TIMEOUT 240 BARELIEF_TEST_TARGET rhythm_replay
+        LABELS "research;integration;rhythm;pcm;evidence")
+endforeach()
+set_tests_properties(streaming_rhythm_pcm_packets PROPERTIES PROCESSORS 3)
 set_tests_properties(music_profile_tests PROPERTIES TIMEOUT 60)
 add_desktop_check(music_profile_control_tests desktop_numeric_remote protocol/music_profile_control_tests.cpp)
 set_tests_properties(music_profile_control_tests PROPERTIES TIMEOUT 60)
@@ -359,7 +367,8 @@ if(BUILD_GUI)
         add_extended_test_labels(${test} ui integration)
     endforeach()
     set_property(TEST music_workflow_tests APPEND PROPERTY LABELS ui integration)
-    set_property(TEST music_gui_tests music_gui_native32000 APPEND PROPERTY LABELS ui integration long)
+    set_property(TEST music_gui_tests APPEND PROPERTY LABELS ui integration long)
+    set_property(TEST music_gui_native32000 APPEND PROPERTY LABELS ui integration)
     set_tests_properties(numeric_config_manager_tests PROPERTIES LABELS "quick;component" TIMEOUT 15)
     set_tests_properties(frame_schedule_tests qt_frame_pump_tests latest_preparation_tests
         PROPERTIES LABELS "quick;ui;primitive" TIMEOUT 15)

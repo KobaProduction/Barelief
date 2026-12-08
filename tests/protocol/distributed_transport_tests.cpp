@@ -93,7 +93,7 @@ static void worker_routing(){
     for(std::size_t i=0;i<160;++i){
         const auto expected=9007199254740993ULL+i;
         feed(a,1,++sequence,expected,0,nullptr,false);
-        const bool arrived=wait([&]{return workerObservation.equals(expected);},3000,nullptr,false);
+        const bool arrived=workerObservation.wait_for_value(expected,std::chrono::seconds(3));
         if(!arrived)blocked_gui_diagnostic(i,sequence,expected,a,b,c,workerObservation);
         require(arrived,"TCP DATA4/registry routing stalls or loses pool slots with blocked GUI");
     }
@@ -105,11 +105,13 @@ static void worker_routing(){
     NumericDesktopHost remote({},"127.0.0.1",c.server_port());Replies rr(remote);remote.connect_remote();
     require(wait([&]{return remote.snapshot().graph_revision==before&&remote.snapshot().epoch!=0;}),"worker remote CONTROL2 bootstrap");
     auto changed=gc;auto extra=gc.nodes[0];extra.id=2;extra.enabled=false;changed.nodes.push_back(extra);
-    const auto id=remote.submit(apply(changed));QThread::msleep(150);
-    require(c.snapshot().graph_revision==before+1,"CONTROL2 mutation stalls with blocked GUI");
+    const auto id=remote.submit(apply(changed));
+    require(wait([&]{return c.snapshot().graph_revision==before+1;},3000,nullptr,false),"CONTROL2 mutation stalls with blocked GUI");
     require(wait([&]{return rr.values.contains(id)&&rr.values.at(id).accepted;}),"queued worker CONTROL reply lost");
-    directory.stop();QThread::msleep(150);
-    require(b.routing_diagnostics().value("peer_count").toInt()==0&&c.routing_diagnostics().value("peer_count").toInt()==0,"directory retirement stalls with blocked GUI");
+    directory.stop();
+    require(wait([&]{return b.routing_diagnostics().value("peer_count").toInt()==0 &&
+                            c.routing_diagnostics().value("peer_count").toInt()==0;},3000,nullptr,false),
+            "directory retirement stalls with blocked GUI");
 }
 static void routing_diagnostic(auto& rb, auto& rc, auto& fanout, std::uint64_t observed, FrameProbe& bObservation, FrameProbe& cObservation) {
         std::fprintf(stderr,"routing B=%s C=%s fanout epoch=%llu graphrev=%llu observed=%llu warning=%s\n",

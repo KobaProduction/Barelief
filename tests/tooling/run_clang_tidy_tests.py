@@ -87,7 +87,7 @@ class ScopeDispatchTests(unittest.TestCase):
         self.assertEqual(selector.call_args.kwargs["to_ref"], "head")
 
     def test_default_production_and_explicit_test_category_are_separate(self):
-        root = Path.cwd()
+        root = Path.cwd().resolve()
         production = str(root / "apps" / "sample.cpp")
         test = str(root / "tests" / "sample.cpp")
         scope = ScopeSelection(True, (production, test), "full")
@@ -114,7 +114,7 @@ class ScopeDispatchTests(unittest.TestCase):
                 self.selected(options(files=["tests/sample.cpp"], code_scope="production", full=full))
 
     def test_quality_full_does_not_change_test_category(self):
-        root = Path.cwd()
+        root = Path.cwd().resolve()
         test = str(root / "tests" / "sample.hpp")
         scope = ScopeSelection(True, (str(root / "apps/sample.cpp"), test), "full")
         with patch.dict(os.environ, {"QUALITY_FULL": "1"}), patch.object(

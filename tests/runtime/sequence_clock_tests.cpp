@@ -10,6 +10,10 @@
 namespace {
 using namespace signal_contracts;using namespace domain;using namespace dataflow_runtime;
 void check(bool ok,const char* why){if(!ok){std::fprintf(stderr,"FAIL sequence clock: %s\n",why);std::exit(1);}}
+void check_status(Status actual,Status expected,const char* why) {
+    if(actual!=expected)std::fprintf(stderr,"Sequence clock status %d, expected %d\n",int(actual),int(expected));
+    check(actual==expected,why);
+}
 constexpr std::size_t count=10000;
 NumericRuntimeProfile profile(){return {{128,512,64,128,1048576,16777216,{1,1048576,8388608,1048576,4096,1048576}},
     {{33554432,33554432,33554432,1048576},0,134217728},{1048576,8,8388608,8388608,4194304},{true,true,true}};}
@@ -59,12 +63,17 @@ void explicit_clocks(){
     check(f.prepare()==Status::ok,"prepare fractional Float32 clock");
     for(const double origin:{0.,-3.25,1000000.}){f.grid(step,origin);check(f.run()==Status::ok,"10000 actual fractional rows at signed/large origins");}
     f.grid(step);check(f.run(1)==Status::ok && f.run(0)==Status::ok,"single row and available empty preserve readiness");
-    f.coordinate(37,37*step+1e-6);check(f.run()!=Status::ok,"nonuniform middle coordinate rejected without accumulated Float32 allowance");
-    f.grid(step);f.coordinate(500,std::numeric_limits<double>::quiet_NaN());check(f.run()!=Status::ok,"nonfinite middle rejected");
-    f.grid(step);f.coordinate(500,499*step);check(f.run()!=Status::ok,"duplicate clock coordinate rejected");
-    f.grid(1/double(std::nextafter(float(rate),std::numeric_limits<float>::infinity())));check(f.run()!=Status::ok,"adjacent Float32 rate outside declared rounding cell rejected");
+    f.coordinate(37,37*step+1e-6);
+    check_status(f.run(),Status::incompatible_contract,"nonuniform middle coordinate rejected without accumulated Float32 allowance");
+    f.grid(step);f.coordinate(500,std::numeric_limits<double>::quiet_NaN());
+    check_status(f.run(),Status::invalid_argument,"nonfinite middle rejected");
+    f.grid(step);f.coordinate(500,499*step);
+    check_status(f.run(),Status::incompatible_contract,"duplicate clock coordinate rejected");
+    f.grid(1/double(std::nextafter(float(rate),std::numeric_limits<float>::infinity())));
+    check_status(f.run(),Status::incompatible_contract,"adjacent Float32 rate outside declared rounding cell rejected");
     Fixture exact(NumericLiteral{rate});check(exact.prepare()==Status::ok,"prepare exact Float64 clock");exact.grid(step);check(exact.run()==Status::ok,"Float64 declaration preserves exact rate");
-    exact.grid(1/double(float(rate)));check(exact.run()!=Status::ok,"Float64 declaration does not acquire Float32 uncertainty");
+    exact.grid(1/double(float(rate)));
+    check_status(exact.run(),Status::incompatible_contract,"Float64 declaration does not acquire Float32 uncertainty");
 }
 void regular_clocks(){
     Fixture valid(NumericLiteral{float(36000)/601},CoordinateMode::Regular);check(valid.prepare()==Status::ok && valid.run()==Status::ok,"regular exact rational step matches rounded Float32 rate");

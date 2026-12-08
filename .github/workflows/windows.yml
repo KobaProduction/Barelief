@@ -16,17 +16,18 @@ on:
         default: false
 permissions:
   contents: read
+env:
+  SCCACHE_GHA_ENABLED: 'true'
+  CMAKE_C_COMPILER_LAUNCHER: sccache
+  CMAKE_CXX_COMPILER_LAUNCHER: sccache
 # Keep only the latest desktop/portable CI run per branch or PR.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   build:
+    name: build (Release)
     runs-on: windows-2022
-    strategy:
-      fail-fast: false
-      matrix:
-        configuration: [Debug, Release]
     defaults:
       run:
         shell: pwsh
@@ -37,6 +38,9 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.16.0
       - uses: jurplel/install-qt-action@a9c63c7c123f3069cff414e7e482d95dfa9d8125
         with:
           version: '6.10.2'
@@ -55,41 +59,46 @@ jobs:
           $null = python scripts/git_version.py --source . --require-clean
           if ($LASTEXITCODE) { git status --short; exit 1 }
           $dependencies = Join-Path $env:RUNNER_TEMP 'pc-dependencies'
-          $dependencyArgs = @('--output', $dependencies, '--configuration', '${{ matrix.configuration }}', '--mir')
-          if ('${{ inputs.release_validation }}' -eq 'true' -and '${{ matrix.configuration }}' -eq 'Release') {
+          $dependencyArgs = @('--output', $dependencies, '--configuration', 'Release', '--mir')
+          if ('${{ inputs.release_validation }}' -eq 'true') {
             $dependencyArgs += @('--full-tests')
           }
           python scripts/build-pc-dependencies.py @dependencyArgs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.configuration }} -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR;$dependencies/sdk;$dependencies/core" -DCMAKE_C_COMPILER="$toolchain/gcc.exe" -DCMAKE_CXX_COMPILER="$toolchain/g++.exe" -DPORTABLE_DSP_MAX_FFT_SIZE=16384 -DBUILD_TESTING=ON
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR;$dependencies/sdk;$dependencies/core" -DCMAKE_C_COMPILER="$toolchain/gcc.exe" -DCMAKE_CXX_COMPILER="$toolchain/g++.exe" -DPORTABLE_DSP_MAX_FFT_SIZE=16384 -DBUILD_TESTING=ON -DBARELIEF_BUILD_TESTS_BY_DEFAULT=OFF
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Build
-        run: cmake --build build --parallel 4
+        env:
+          FULL_TESTS: ${{ github.event_name == 'push' || inputs.release_validation }}
+        run: |
+          $tests = if ($env:FULL_TESTS -eq 'true') { 'barelief-all-tests' } else { 'barelief-quick-tests' }
+          cmake --build build --parallel 4 --target all $tests
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/git_version.py --source . --require-clean --verify-build build/build-identity.json
       - name: Upload installed PC dependencies
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: pc-dependencies-windows-${{ matrix.configuration }}
+          name: pc-dependencies-windows-Release
           path: |
             ${{ runner.temp }}/pc-dependencies/sdk/
             ${{ runner.temp }}/pc-dependencies/core/
           if-no-files-found: error
       - name: Quick tests
-        if: ${{ !inputs.release_validation || matrix.configuration != 'Release' }}
-        run: ctest --test-dir build --output-on-failure --no-tests=error -L '^quick$'
-      - name: Full release validation
-        if: ${{ inputs.release_validation && matrix.configuration == 'Release' }}
-        run: ctest --test-dir build --output-on-failure --no-tests=error --output-junit "$env:GITHUB_WORKSPACE/build/Testing/release-validation.xml"
+        if: ${{ github.event_name != 'push' && !inputs.release_validation }}
+        run: ctest --test-dir build --parallel 6 --output-on-failure --no-tests=error -L '^quick$'
+      - name: Full desktop validation
+        if: ${{ github.event_name == 'push' || inputs.release_validation }}
+        run: ctest --test-dir build --parallel 6 --output-on-failure --no-tests=error --output-junit "$env:GITHUB_WORKSPACE/build/Testing/release-validation.xml"
       - name: Verify deployment
-        if: matrix.configuration == 'Release'
         run: cmake --install build --prefix dist
       - name: Install NSIS
-        if: ${{ inputs.release_validation && matrix.configuration == 'Release' }}
+        if: ${{ inputs.release_validation }}
         run: choco install nsis --yes --no-progress
       - name: Package Windows release
-        if: ${{ inputs.release_validation && matrix.configuration == 'Release' }}
+        if: ${{ inputs.release_validation }}
         run: cpack --config build/CPackConfig.cmake -B packages
       - name: Upload Windows release
-        if: ${{ inputs.release_validation && matrix.configuration == 'Release' }}
+        if: ${{ inputs.release_validation }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: barelief-windows-release
@@ -112,10 +121,17 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.16.0
       - name: Configure without Qt
         run: cmake -S . -B build -G Ninja -DBUILD_DSP_ONLY=ON -DPORTABLE_DSP_MAX_FFT_SIZE=${{ matrix.fft_size }} -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
-      - name: Build
-        run: cmake --build build --parallel 2
+      - name: Build quick portable tests
+        if: ${{ !inputs.release_validation }}
+        run: cmake --build build --parallel 2 --target barelief-quick-tests
+      - name: Build full portable suite
+        if: ${{ inputs.release_validation }}
+        run: cmake --build build --parallel 2 --target all
       - name: Quick portable tests
         if: ${{ !inputs.release_validation }}
         run: ctest --test-dir build --output-on-failure --no-tests=error -L '^quick$'
@@ -123,7 +139,52 @@ jobs:
         if: ${{ inputs.release_validation }}
         run: ctest --test-dir build --output-on-failure --no-tests=error
 
+  linux-dependencies:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.16.0
+      - name: System dependencies for the SDK and Core
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zlib1g-dev
+      - name: Build and verify Linux PC dependencies
+        env:
+          RELEASE_VALIDATION: ${{ inputs.release_validation }}
+        run: |
+          set -o pipefail
+          python scripts/git_version.py --source . --require-clean > /dev/null || { git status --short; exit 1; }
+          dependencies="$RUNNER_TEMP/pc-dependencies"
+          dependency_flags=(--mir)
+          if [[ "$RELEASE_VALIDATION" == true ]]; then
+            dependency_flags+=(--full-tests)
+          fi
+          python scripts/build-pc-dependencies.py --output "$dependencies" "${dependency_flags[@]}" 2>&1 | tee linux-dependencies.log
+      - name: Upload installed Linux PC dependencies
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pc-dependencies-linux
+          path: |
+            ${{ runner.temp }}/pc-dependencies/sdk/
+            ${{ runner.temp }}/pc-dependencies/core/
+          if-no-files-found: error
+      - name: Upload Linux dependency diagnostics
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: barelief-linux-dependencies-diagnostics
+          path: linux-dependencies.log
+          if-no-files-found: warn
+
   linux:
+    needs: linux-dependencies
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -141,6 +202,9 @@ jobs:
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.16.0
       - uses: jurplel/install-qt-action@a9c63c7c123f3069cff414e7e482d95dfa9d8125
         with:
           version: '6.10.2'
@@ -154,30 +218,26 @@ jobs:
           pactl load-module module-null-sink sink_name=qa rate=48000 channels=2
           pactl set-default-sink qa
           pactl set-default-source qa.monitor
+      - name: Download installed Linux PC dependencies
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: pc-dependencies-linux
+          path: ${{ runner.temp }}/pc-dependencies
       - name: Configure
         run: |
           set -o pipefail
-          python scripts/git_version.py --source . --require-clean > "$RUNNER_TEMP/barelief-source-identity.json" || { git status --short; exit 1; }
+          python scripts/git_version.py --source . --require-clean > /dev/null || { git status --short; exit 1; }
           dependencies="$RUNNER_TEMP/pc-dependencies"
-          dependency_flags=(--mir)
-          if [[ "${{ inputs.release_validation }}" == true && "${{ matrix.gui }}" == ON ]]; then
-            dependency_flags+=(--full-tests)
-          fi
-          python scripts/build-pc-dependencies.py --output "$dependencies" "${dependency_flags[@]}" 2>&1 | tee linux-dependencies.log
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR;$dependencies/sdk;$dependencies/core" -DBUILD_GUI=${{ matrix.gui }} -DBARELIEF_TEST_QPA_PLATFORM=xcb -DPORTABLE_DSP_MAX_FFT_SIZE=16384 -DBUILD_TESTING=ON 2>&1 | tee linux-configure.log
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR;$dependencies/sdk;$dependencies/core" -DBUILD_GUI=${{ matrix.gui }} -DBARELIEF_TEST_QPA_PLATFORM=xcb -DPORTABLE_DSP_MAX_FFT_SIZE=16384 -DBUILD_TESTING=ON -DBARELIEF_BUILD_TESTS_BY_DEFAULT=OFF 2>&1 | tee linux-configure.log
       - name: Build
+        env:
+          FULL_TESTS: ${{ inputs.release_validation }}
         run: |
           set -o pipefail
-          cmake --build build --parallel 4 2>&1 | tee linux-build.log
-      - name: Upload installed PC dependencies
-        if: matrix.gui == 'ON'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: pc-dependencies-linux
-          path: |
-            ${{ runner.temp }}/pc-dependencies/sdk/
-            ${{ runner.temp }}/pc-dependencies/core/
-          if-no-files-found: error
+          tests=barelief-quick-tests
+          if [[ "$FULL_TESTS" == true ]]; then tests=barelief-all-tests; fi
+          cmake --build build --parallel 4 --target all "$tests" 2>&1 | tee linux-build.log
+          python scripts/git_version.py --source . --require-clean --verify-build build/build-identity.json
       - name: Test headless
         if: matrix.gui == 'OFF'
         env:
@@ -236,7 +296,7 @@ jobs:
       - name: Report Linux CI failure
         if: failure()
         run: |
-          for file in linux-dependencies.log linux-configure.log linux-build.log linux-package.log linux-test.log; do
+          for file in linux-configure.log linux-build.log linux-package.log linux-test.log; do
             if test -f "$file"; then
               diagnostic=$(grep -E 'CMake Error|fatal error:|error:|FAILED:|CPack Error' "$file" | tail -5 | tr '\n' ' ' | cut -c 1-700 || true)
               if test -n "$diagnostic"; then
@@ -264,7 +324,6 @@ jobs:
         with:
           name: barelief-linux-${{ matrix.gui }}-diagnostics
           path: |
-            linux-dependencies.log
             linux-configure.log
             linux-build.log
             linux-package.log

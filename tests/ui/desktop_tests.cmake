@@ -19,10 +19,10 @@ if(BUILD_GUI)
     add_desktop_check(display_mode_application_tests desktop_gui_composition ui/display_mode_application_tests.cpp)
     set_tests_properties(display_mode_application_tests PROPERTIES LABELS "ui;integration" TIMEOUT 30
         ENVIRONMENT "QT_QPA_PLATFORM=${BARELIEF_TEST_QPA_PLATFORM};QT_QPA_PLATFORM_PLUGIN_PATH=${qt_test_platform_path};QT_FORCE_STDERR_LOGGING=1")
-    add_executable(numeric_loopback_probe platform/numeric_loopback_probe.cpp)
+    add_executable(numeric_loopback_probe EXCLUDE_FROM_ALL platform/numeric_loopback_probe.cpp)
     target_link_libraries(numeric_loopback_probe PRIVATE desktop_gui_composition)
     # Explicit native scenario: requires a real OpenGL platform and evidence path.
-    add_executable(numeric_native_axes_tests ui/numeric_native_axes_tests.cpp)
+    add_executable(numeric_native_axes_tests EXCLUDE_FROM_ALL ui/numeric_native_axes_tests.cpp)
     target_link_libraries(numeric_native_axes_tests PRIVATE desktop_gui_composition)
     add_desktop_check(fourier_port_visibility_tests desktop_gui_composition ui/fourier_port_visibility_tests.cpp)
     set_tests_properties(fourier_port_visibility_tests PROPERTIES LABELS "numeric;ui;integration" TIMEOUT 30

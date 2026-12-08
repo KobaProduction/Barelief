@@ -369,12 +369,18 @@ allocation. Exhaustion is
 recorded and makes the run incomplete instead of silently dropping samples.
 
 `tests/platform/rhythm_comparison_cli_tests.py --runner <executable> --out <fresh-path>`
-executes packet 97/4096, 80 Hz and hop 601 scenarios, validates the accepted schema,
-checks per-frame coverage and the physical shared RFFT, and compares actual
-packet-invariant predictions. It also checks real detrended configuration and
-first/last always-on publications. Optional `--capacity` adds the distinct
-capacity scenario in a coordinator-assigned isolated execution window. It does
-not assert corpus recognition quality.
+reuses the short full-capture graph for the project roundtrip. It checks the
+export schema, per-frame coverage, the shared RFFT, 80 Hz and hop 601 clocks,
+and the scheduler trace from the detrended run. One 4096-sample packet run
+in the C++ pipeline suite reuses its four-worker numerical comparison to record
+Madmom Activation Peaks and check the publication previously lost at observation
+396. The fixture uses the same controlled PCM and capture adapter as the CLI.
+The C++ suite owns automatic numerical comparisons across packet sizes and
+worker budgets, including the long snapshot regression.
+
+`--packet-equivalence-only` and `--ready-pilot` select the complete CLI packet
+and worker comparisons for focused diagnosis. Optional `--capacity` adds the
+distinct capacity scenario against a matching instrumented run.
 The headless project's `prepared_stages` lists the applied executable plan for
 `prepared_stage_graph_revision`. Each stage reports its `origin`. For a
 generated metadata literal, `metadata_output` identifies the declared output it
@@ -382,7 +388,7 @@ replaces. Routing aliases have no executable stage. `node_stats` contains actual
 `counters_current` indicates whether the owner could sample a stage on that
 turn. Busy stages retain the last real sample from the applied graph revision.
 `--project-roundtrip-only` runs the same project and inventory checks with a
-short input. The normal CLI suite retains the full packet and clock sweep.
+short input or a supplied export.
 Completed synthetic runs export separate typed `synthetic-reference.json`
 clock/onset references bound to the actual PCM hash. The CLI scenarios score
 the saved predictions against these references after processing and save

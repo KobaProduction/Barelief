@@ -1,5 +1,6 @@
-"""Prepare the current Release dependencies, then run the local-push tests."""
+"""Update and run the complete CTest suite in the existing desktop build for push."""
 
+import argparse
 import hashlib
 import json
 import os
@@ -7,9 +8,11 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 
-from git_version import resolve
+from git_version import resolve, verify_build_identity
 from project_environment import activate, git_child_environment
+from sdk_consumer import stage_consumer_source
 
 
 def read_cache(build: Path) -> dict[str, str]:
@@ -27,8 +30,8 @@ def read_cache(build: Path) -> dict[str, str]:
     return entries
 
 
-def release_tools(root: Path) -> tuple[str, str]:
-    cache = read_cache(root / "cmake-build-release")
+def build_tools(root: Path, preset: str = "release") -> tuple[str, str]:
+    cache = read_cache(root / f"cmake-build-{preset}")
     cmake = executable(cache.get("CMAKE_COMMAND") or os.environ.get("CMAKE_EXE"), "cmake")
     ctest = cache.get("CMAKE_CTEST_COMMAND") or str(Path(cmake).with_name("ctest" + Path(cmake).suffix))
     return cmake, executable(ctest, "ctest")
@@ -41,6 +44,42 @@ def executable(configured: str | None, command: str) -> str:
     if candidate:
         return candidate
     raise ValueError(f"{command} was not found in the local toolchain or PATH")
+
+
+def configured_desktop(root: Path, preset: str) -> bool:
+    build = root / f"cmake-build-{preset}"
+    cache = read_cache(build)
+    if not (build / "CTestTestfile.cmake").is_file():
+        return False
+    home = cache.get("CMAKE_HOME_DIRECTORY")
+    flags = ("BUILD_GUI", "BUILD_TESTING")
+    if preset == "dev":
+        flags += ("BARELIEF_BUILD_CORE_FROM_SOURCE", "BARELIEF_BUILD_SDK_FOR_QUALITY", "BARELIEF_DEV_TELEMETRY")
+    expected_configuration = "RelWithDebInfo" if preset == "dev" else "Release"
+    return bool(home and Path(home).resolve() == root.resolve()
+                and cache.get("CMAKE_BUILD_TYPE") == expected_configuration
+                and all(cache.get(flag, "").upper() in {"1", "ON", "TRUE", "YES", "Y"} for flag in flags))
+
+
+def current_application(root: Path, preset: str, identity: dict) -> bool:
+    build = root / f"cmake-build-{preset}"
+    recorded = build / "build-identity.json"
+    app = build / "bin" / ("Barelief.exe" if os.name == "nt" else "Barelief")
+    try:
+        verify_build_identity(recorded, identity)
+        return app.stat().st_mtime_ns >= recorded.stat().st_mtime_ns
+    except (OSError, ValueError):
+        return False
+
+
+def select_preset(root: Path) -> str:
+    if not configured_desktop(root, "dev"):
+        return "release"
+    if configured_desktop(root, "release"):
+        identity = resolve(root, include_inputs=False)["identity"]
+        if not current_application(root, "dev", identity) and current_application(root, "release", identity):
+            return "release"
+    return "dev"
 
 
 def release_is_current(root: Path, cmake: str, cache: dict[str, str], source: dict) -> bool:
@@ -88,10 +127,10 @@ def package_directory(build: Path, package: str) -> str:
 def prepare_release(root: Path, cmake: str) -> None:
     build = root / "cmake-build-release"
     cache = read_cache(build)
-    if release_is_current(root, cmake, cache, resolve(root)["identity"]):
+    if release_is_current(root, cmake, cache, resolve(root, include_inputs=False)["identity"]):
         return
 
-    print("CTest quick gate: preparing SDK and Core for the current checkout", flush=True)
+    print("CTest push gate: preparing SDK and Core for the current checkout", flush=True)
     tools = producer_options(cache)
     essentia = cache.get("BARELIEF_MIR_ESSENTIA_REFERENCES", "OFF")
     # A CMake build directory cannot be reused with a different compiler.
@@ -119,31 +158,62 @@ def prepare_release(root: Path, cmake: str) -> None:
                    cwd=root, env=environment, check=True)
 
 
-def main(root: Path | None = None) -> int:
+def smoke_installed_sdk(root: Path, cmake: str, ctest: str) -> None:
+    cache = read_cache(root / "cmake-build-release")
+    prefix = cache.get("BARELIEF_LOCAL_SDK_PREFIX")
+    if not prefix or not Path(prefix).is_dir():
+        raise ValueError("Release does not reference an installed SDK")
+    print("CTest push gate: checking an external consumer of the installed SDK", flush=True)
+    sdk_work = root / "cmake-build-sdk"
+    sdk_work.mkdir(exist_ok=True)
+    environment = git_child_environment()
+    options = [option for option in producer_options(cache) if not option.startswith("-DCMAKE_C_")]
+    with tempfile.TemporaryDirectory(dir=sdk_work, prefix="consumer-") as temporary:
+        workspace = Path(temporary)
+        source = stage_consumer_source(root, workspace / "source")
+        build = workspace / "build"
+        subprocess.run([cmake, "-S", str(source), "-B", str(build), "-G", "Ninja",
+                        "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_PREFIX_PATH={prefix}", *options],
+                       cwd=root, env=environment, check=True)
+        subprocess.run([cmake, "--build", str(build), "--parallel", "2"], cwd=root, env=environment, check=True)
+        subprocess.run([ctest, "--test-dir", str(build), "--output-on-failure", "--no-tests=error"],
+                       cwd=root, env=environment, check=True)
+
+
+def verify_checkout(root: Path, preset: str) -> None:
+    identity = resolve(root, include_inputs=False)["identity"]
+    verify_build_identity(root / f"cmake-build-{preset}" / "build-identity.json", identity)
+
+
+def main(root: Path | None = None, preset: str = "release") -> int:
     root = root or Path(__file__).resolve().parent.parent
     try:
         activate(root)
-        cmake, ctest = release_tools(root)
-        prepare_release(root, cmake)
+        if preset == "auto":
+            preset = select_preset(root)
+        cmake, ctest = build_tools(root, preset)
+        if preset == "release":
+            prepare_release(root, cmake)
+            smoke_installed_sdk(root, cmake, ctest)
+        print(f"CTest push gate: updating test targets in cmake-build-{preset}", flush=True)
+        environment = git_child_environment()
+        subprocess.run([cmake, "--build", "--preset", preset, "--target", "barelief-all-tests", "--parallel", "4"],
+                       cwd=root, env=environment, check=True)
+        verify_checkout(root, preset)
     except subprocess.CalledProcessError as error:
         return error.returncode
     except (OSError, ValueError) as error:
-        print(f"CTest quick gate: {error}", file=sys.stderr)
+        print(f"CTest push gate: {error}", file=sys.stderr)
         return 1
-    print("CTest quick gate: updating the Release quick-test binaries", flush=True)
-    environment = git_child_environment()
-    build = subprocess.run([cmake, "--build", "--preset", "release",
-                            "--target", "barelief-quick-tests", "--parallel", "4"],
-                           cwd=root, env=environment)
-    if build.returncode:
-        return build.returncode
-    print("CTest quick gate: local-push preset", flush=True)
-    return subprocess.run([ctest, "--preset", "local-push", "--no-tests=error"],
+    return subprocess.run([ctest, "--preset", "dev-all" if preset == "dev" else "local-push", "--no-tests=error"],
                           cwd=root, env=environment).returncode
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--preset", choices=("auto", "dev", "release"), default="auto")
+    args = parser.parse_args()
     environment = git_child_environment()
     os.environ.clear()
     os.environ.update(environment)
-    sys.exit(main())
+    sys.exit(main(preset=args.preset))

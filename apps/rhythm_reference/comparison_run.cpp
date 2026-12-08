@@ -689,13 +689,7 @@ class Session {
     static void output(void* user,const NumericPortFrameView& event) noexcept {
         auto& self=*static_cast<Session*>(user);const auto marker=self.composition_.analysis_frame;
         if(self.causal_)self.causal_->observe(event,*self.ready_.context);
-        if(event.direction==domain::PortDirection::Output && event.identity.node==marker.node && event.identity.port==marker.port &&
-            event.status==Status::ok && event.frame.stamp.available){
-            const auto ingress=self.ready_.context->numeric_publication_ingress(event.publication);
-            self.capture_->begin_frame(event.frame.stamp,ingress,event.causal_ticket);
-            self.capture_->finish_frame(event.frame.stamp,0);
-        }
-        self.capture_->observe(event,self.capture_->observation(event.causal_ticket));
+        self.capture_->observe_publication(event,{marker.node,marker.port},*self.ready_.context);
         if(self.observer_.output)self.observer_.output(self.observer_.user,event);
     }
     static void history(void* user,const NumericHistoryRowView& event) noexcept {
