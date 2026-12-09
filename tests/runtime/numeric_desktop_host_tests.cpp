@@ -109,10 +109,26 @@ static void verify_selective_vector_history(NumericDesktopHost& observer,const E
  const auto& result=received.at(selected);
  verify_vector_history(result.frame,result.ordinal,result.filled);
 }
+static void subscribe_vector_history(NumericDesktopHost& observer,const EndpointIdentity& first,const EndpointIdentity& second) {
+ std::set<EndpointIdentity> restored;
+ observer.set_numeric_history_snapshot_handler([&](auto frame,std::uint64_t ordinal,std::uint64_t filled){
+     if(frame.context&&frame.frame&&ordinal==6&&filled==4)restored.insert(frame.context->endpoint);
+ });
+ const bool subscribed=observer.subscribe_numeric_frames({first,second});
+ const bool bootstrapped=subscribed&&wait([&]{return restored.contains(first)&&restored.contains(second);});
+ observer.set_numeric_history_snapshot_handler({});
+ require(subscribed,"vector History subscription");
+ require(bootstrapped,"initial vector History snapshots did not reach both ports");
+}
 static void number_accumulator_vector_history_snapshot(bool remote) {
  const auto g=number_accumulator_graph();const auto selected=sink(g);
  const EndpointIdentity other{g.graph_id,3,pipeline::PortDirection::Input,0};
  NumericDesktopHost producer;{Replies replies(producer);replies.accepted(apply(g));}
+ // Seed History before subscribing so the automatic two-port recovery can
+ // finish on observable snapshots before the selective request is measured.
+ auto& engine=*producer.local_engine();
+ for(std::uint64_t i=1;i<=6;++i)feed(engine,1,i,i);
+ await_terminal(engine,6);
  std::unique_ptr<NumericDesktopHost> receiver;
  if(remote){
      require(producer.listen(QHostAddress::LocalHost,0),"vector History server");
@@ -121,10 +137,8 @@ static void number_accumulator_vector_history_snapshot(bool remote) {
      require(wait([&]{return receiver->snapshot().graph_revision==producer.snapshot().graph_revision;}),"vector History handshake");
  }
  auto& observer=receiver?*receiver:producer;
- require(observer.subscribe_numeric_frames({selected,other}),"vector History subscription");
- if(remote){Replies ready(observer);ready.accepted(command(EngineCommand::Snapshot));}
- for(std::uint64_t i=1;i<=6;++i)feed(*producer.local_engine(),1,i,i);
- settle();verify_selective_vector_history(observer,selected);
+ subscribe_vector_history(observer,selected,other);
+ verify_selective_vector_history(observer,selected);
  if(!remote)verify_selective_vector_history(observer,selected,true);
 }
 static domain::NumericProcessingGraph independent_history_graph() {

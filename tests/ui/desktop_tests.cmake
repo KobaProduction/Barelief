@@ -62,6 +62,7 @@ if(BUILD_GUI)
         set_tests_properties(${test} PROPERTIES LABELS "numeric;ui;integration" TIMEOUT 20
             ENVIRONMENT "QT_QPA_PLATFORM=${BARELIEF_TEST_QPA_PLATFORM};QT_QPA_PLATFORM_PLUGIN_PATH=${qt_test_platform_path};QT_FORCE_STDERR_LOGGING=1")
     endforeach()
+    add_dependencies(gui_presenter_tests core_app)
     add_desktop_test_executable(numeric_shutdown_tests desktop_gui_composition platform/numeric_shutdown_tests.cpp)
     target_link_libraries(numeric_shutdown_tests PRIVATE Qt6::Test)
     foreach(mode IN ITEMS enabled disabled protected)
