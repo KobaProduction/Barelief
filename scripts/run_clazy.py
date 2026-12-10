@@ -14,6 +14,7 @@ import subprocess
 import sys
 from collections.abc import Mapping, Sequence
 
+from clazy_toolchain import VERSION, pinned_clazy
 from quality_execution import CommandTask, run_jobs
 from quality_scope import partition_scope, select_scope
 
@@ -21,6 +22,7 @@ from quality_scope import partition_scope, select_scope
 def arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--executable", default=os.environ.get("CLAZY_STANDALONE"))
+    parser.add_argument("--pinned", action="store_true", help="Use the project-pinned Windows Clazy bundle")
     parser.add_argument("-p", "--build-path", default="cmake-build-release")
     parser.add_argument("--checks", default="level1")
     parser.add_argument("--extra-arg", action="append", default=[],
@@ -149,7 +151,9 @@ def run(args: argparse.Namespace) -> int:
         print("Clazy: no affected Qt translation units", flush=True)
         return 0
     files = translation_units(args.build_path, selected)
-    executable = executable_path(args.executable)
+    executable = str(pinned_clazy()) if args.pinned else executable_path(args.executable)
+    if args.pinned:
+        print(f"Clazy uses Qt Creator {VERSION}: {executable}", flush=True)
     environment = sanitized_environment()
     checks = enabled_checks(executable, args.checks, environment)
     # Clazy's own severity promotion avoids promoting unrelated Clang warnings.

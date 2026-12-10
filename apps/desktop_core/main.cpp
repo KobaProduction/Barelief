@@ -92,7 +92,7 @@ struct CliProject {
     domain::NumericProcessingGraph graph=numeric_basic_signal_graph();
     QJsonObject runtime_config,adapter_graph;
     bool select_preset(const QString& selected) {
-        const auto presets=runtime_config["ui"].toObject()["pipeline_presets"].toArray();
+        const auto presets=runtime_config.value("ui").toObject().value("pipeline_presets").toArray();
         int count=0;auto match=matching_preset(presets,"id",selected,count);
         if(!count)match=matching_preset(presets,"name",selected,count);
         if(count!=1){qCritical()<<"Preset identity must resolve once";return false;}

@@ -19,9 +19,13 @@ def run(*command: str | Path) -> None:
     subprocess.run([str(value) for value in command], cwd=ROOT, check=True)
 
 
+def test_build(build: Path, tests: list[str]) -> None:
+    run("ctest", "--test-dir", build, "--output-on-failure", "--no-tests=error", *tests)
+
+
 def build_and_test(build: Path, tests: list[str]) -> None:
     run("cmake", "--build", build, "--parallel", "4")
-    run("ctest", "--test-dir", build, "--output-on-failure", "--no-tests=error", *tests)
+    test_build(build, tests)
 
 
 def check_consumer(work: Path, variant: str, options: list[str], profile: str) -> None:
@@ -105,12 +109,13 @@ def build_dependencies(work: Path, profile: str, full_tests: bool, mir: bool) ->
     run("cmake", "-S", ROOT, "-B", sdk_build, "-G", "Ninja", profile_option,
         "-DBUILD_PORTABLE_SDK=ON", "-DBUILD_GUI=OFF", "-DPORTABLE_DSP_MAX_FFT_SIZE=16384",
         f"-DPORTABLE_SDK_MIR_REFERENCES={'ON' if mir else 'OFF'}")
-    build_and_test(sdk_build, tests)
+    run("cmake", "--build", sdk_build, "--parallel", "4")
     with tempfile.TemporaryDirectory(dir=work, prefix="sdk-install-") as temporary:
         first_prefix = Path(temporary) / "prefix"
         run("cmake", "--install", sdk_build, "--prefix", first_prefix)
         check_consumer(work, "sdk-fresh-consumer", [f"-DCMAKE_PREFIX_PATH={first_prefix}"], profile)
         first_prefix.rename(sdk_prefix)
+    test_build(sdk_build, tests)
     sdk_option = f"-DCMAKE_PREFIX_PATH={sdk_prefix}"
     check_consumer(work, "sdk-relocated-consumer", [sdk_option], profile)
     require_same_compiler_abi_refusal(work, "sdk-same-compiler-wrong-abi", sdk_prefix, profile, [sdk_option])

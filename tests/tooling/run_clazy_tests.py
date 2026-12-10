@@ -14,6 +14,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import run_clazy as clazy
+import clazy_toolchain
 
 
 class ClazyGateTests(unittest.TestCase):
@@ -96,6 +97,26 @@ class ClazyGateTests(unittest.TestCase):
             for name in unsafe:
                 if name != "CLAZY_CHECKS_AS_ERRORS":
                     self.assertNotIn(name, task.env)
+
+    def test_pinned_hook_uses_the_project_tool_instead_of_local_overrides(self):
+        executable = self.root / "pinned.exe"
+        with mock.patch.object(clazy, "pinned_clazy", return_value=executable) as pinned, \
+                mock.patch.object(clazy, "executable_path") as local, \
+                mock.patch.object(clazy, "enabled_checks", return_value=["detaching-temporary"]), \
+                mock.patch.object(clazy, "run_jobs", return_value=0) as dispatch:
+            self.assertEqual(clazy.run(self.args("--pinned", "--executable", "local.exe")), 0)
+        pinned.assert_called_once_with()
+        local.assert_not_called()
+        self.assertEqual(dispatch.call_args.args[0][0].command[0], str(executable))
+
+    def test_installer_rejects_an_archive_with_the_wrong_digest(self):
+        archive = self.root / clazy_toolchain.ARCHIVE
+        archive.write_bytes(b"unexpected archive")
+        with self.assertRaisesRegex(ValueError, "checksum mismatch"), \
+                mock.patch.object(clazy_toolchain.subprocess, "run") as process:
+            clazy_toolchain.install(self.root)
+        process.assert_not_called()
+        self.assertFalse((self.root / clazy_toolchain.VERSION).exists())
 
     def test_git_scope_is_resolved_before_qt_translation_unit_filter(self):
         selection = SimpleNamespace(reason="header consumers", files=(

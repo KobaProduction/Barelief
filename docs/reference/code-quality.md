@@ -216,15 +216,17 @@ Clazy запускается для `.cpp/.cc/.cxx` из presentation/qt, adapte
 Отдельный анализ изменённых заголовков требует owning translation unit;
 полный CI-прогон анализирует translation units, а не заголовки сами по себе.
 
-Укажите путь установленного Clazy через `CLAZY_STANDALONE`; необязательный
-локальный fallback — `.agent-workspace/clazy-executable.txt` с одной строкой пути.
-Qt Creator распространяет clazy-standalone в `bin/clang/bin/`.
-Нужен комплект с builtin headers, совместимый с используемым Qt/toolchain.
+Hook и GitHub Actions используют `--pinned`. При первом запуске
+`scripts/clazy_toolchain.py` загружает официальный Windows-архив Qt Creator
+21.0.0, проверяет SHA-256 и сохраняет Clazy 1.17 с его заголовками в
+`.tools/quality-clazy/`. CI кэширует тот же комплект. Лог проверки указывает
+версию архива и путь к фактически запущенному Clazy.
+Ручной запуск без `--pinned` позволяет выбрать другой Clazy через
+`CLAZY_STANDALONE` или `.agent-workspace/clazy-executable.txt`.
 Для Windows MinGW hook явно передаёт target `x86_64-w64-windows-gnu`;
 при смене toolchain соответствующий аргумент нужно согласованно изменить.
-CI устанавливает Qt Creator официальным Qt installer action.
-Отсутствующая/устаревшая compilation database и отсутствующий инструмент
-останавливают проверку, а не считаются PASS.
+Проверка завершается ошибкой, если отсутствует актуальная compilation database
+или закреплённый комплект Clazy не удалось подготовить.
 
 `scripts/run_clazy.py` передаёт каждый owning translation unit общему
 `scripts/quality_execution.py`. Workers запускаются параллельно; набор `level1`
@@ -378,7 +380,7 @@ meta-hook for changes to quality tooling.
 или окружение процесса. Окружение процесса имеет приоритет. Настройка не выполняет
 shell-команды и не меняет глобальные переменные Windows.
 
-Задайте `QT_ROOT`, `CC`, `CXX`, `CMAKE_EXE`, `NINJA_EXE`, `CLAZY_STANDALONE`,
+Задайте `QT_ROOT`, `CC`, `CXX`, `CMAKE_EXE`, `NINJA_EXE`,
 `IDF_PATH`, `IDF_TOOLS_PATH`, `IDF_PYTHON_ENV_PATH`, `ESP32_TOOLCHAIN_DIR`,
 `ESP_CLANG_TIDY`, `ESP_DSP_SOURCE_DIR`, `GMF_FFT_SOURCE_DIR`, `BDSP_SOURCE_DIR`.
 ESP-IDF должен соответствовать принятому v6.1; версии компиляторов берутся из

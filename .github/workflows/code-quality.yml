@@ -42,7 +42,7 @@ jobs:
           version: '6.10.2'
           arch: win64_mingw
           modules: qtcharts qtdatavis3d qtserialport
-          tools: 'tools_mingw1310,qt.tools.win64_mingw1310 tools_qtcreator_gui,qt.tools.qtcreator_gui'
+          tools: 'tools_mingw1310,qt.tools.win64_mingw1310'
           setup-python: 'false'
           aqtversion: '==3.3.0'
       - name: Prepare C++ compilation database
@@ -116,20 +116,18 @@ jobs:
         run: python scripts/prepare_quality_profiles.py
       - name: clang-tidy
         run: python -m pre_commit run clang-tidy --all-files --hook-stage pre-push
+      - name: Cache pinned Clazy
+        if: ${{ always() && steps.qt.outcome == 'success' }}
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: .tools/quality-clazy
+          key: clazy-${{ runner.os }}-${{ hashFiles('scripts/clazy_toolchain.py') }}
       - name: Clazy
         if: ${{ always() && steps.qt.outcome == 'success' }}
-        shell: pwsh
-        run: |
-          $qtInstall = Split-Path (Split-Path $env:QT_ROOT_DIR)
-          $env:CLAZY_STANDALONE = Join-Path $qtInstall 'Tools/QtCreator/bin/clang/bin/clazy-standalone.exe'
-          python -m pre_commit run clazy --all-files --hook-stage pre-push
+        run: python -m pre_commit run clazy --all-files --hook-stage pre-push
       - name: clang-tidy tests (opt-in separate result)
         if: ${{ always() && steps.qt.outcome == 'success' && github.event_name == 'workflow_dispatch' && inputs.test_lint }}
         run: python -m pre_commit run clang-tidy-tests --all-files --hook-stage manual
       - name: Clazy tests (opt-in separate result)
         if: ${{ always() && steps.qt.outcome == 'success' && github.event_name == 'workflow_dispatch' && inputs.test_lint }}
-        shell: pwsh
-        run: |
-          $qtInstall = Split-Path (Split-Path $env:QT_ROOT_DIR)
-          $env:CLAZY_STANDALONE = Join-Path $qtInstall 'Tools/QtCreator/bin/clang/bin/clazy-standalone.exe'
-          python -m pre_commit run clazy-tests --all-files --hook-stage manual
+        run: python -m pre_commit run clazy-tests --all-files --hook-stage manual

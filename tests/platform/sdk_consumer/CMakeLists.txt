@@ -52,6 +52,12 @@ else()
     set_tests_properties(sdk_installed_consumer PROPERTIES LABELS "sdk;integration" TIMEOUT 30)
 endif()
 
+# Windows can open a config path with the wrong case. Check the spelling
+# recorded by CMake so that the installed consumer also protects Linux lookup.
+if(NOT BDSP_CONFIG MATCHES "/BDSP-config[.]cmake$")
+    message(FATAL_ERROR "Installed BDSP config lookup must preserve filename case: ${BDSP_CONFIG}")
+endif()
+
 foreach(consumer IN ITEMS core_mir_consumer sdk_mir_consumer core_consumer sdk_consumer)
     if(TARGET ${consumer})
         deploy_compiler_runtime(${consumer})

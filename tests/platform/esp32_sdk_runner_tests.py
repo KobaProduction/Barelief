@@ -106,8 +106,9 @@ endif()
 
     def test_installed_smoke_requests_elf_target(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            args = SimpleNamespace(build_dir=root, cmake="cmake", backend="ansi", fft_capacity=512, fresh=False)
+            build_dir = Path(directory)
+            root = build_dir.resolve()
+            args = SimpleNamespace(build_dir=build_dir, cmake="cmake", backend="ansi", fft_capacity=512, fresh=False)
             link = root / "installed-stock-tcp"
             link.mkdir()
             cached = link / "sdkconfig"

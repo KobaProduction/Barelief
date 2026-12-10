@@ -360,7 +360,7 @@ void GuiPresenter::switch_selected_client(const QString& uuid,const QString& hos
     else _client=_provider->create(_remote?host:QString{},port);
 }
 void GuiPresenter::restore_selected_device_document() {
-    const auto saved=_state.file_configs.raw_document["devices"].toObject()[_device_id].toObject();
+    const auto saved=_state.file_configs.raw_document.value("devices").toObject().value(_device_id).toObject();
     _state.file_configs.ui.pipeline_presets=saved.value("presets").toArray();
     if(!saved.isEmpty())emit selected_device_changed(saved["scene_graph"].toObject(),saved["editor_view"].toObject());
 }

@@ -220,7 +220,7 @@ inline QJsonArray removeColorPreset(QJsonArray entries, const QString &id) {
     if (id.isEmpty())
         return entries;
     for (int i = entries.size() - 1; i >= 0; --i)
-        if (entries[i].toObject()["id"].toString() == id)
+        if (entries[i].toObject().value("id").toString() == id)
             entries.removeAt(i);
     return entries;
 }
