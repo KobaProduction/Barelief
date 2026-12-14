@@ -5,6 +5,7 @@
 #include <control/numeric_desktop_host.h>
 #include <aggregator/aggregator_client.h>
 #include <aggregator/aggregator_server.h>
+#include <QDeadlineTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <array>
@@ -73,6 +74,17 @@ static void blocked_gui_diagnostic(std::size_t iteration,std::uint64_t sequence,
         std::fprintf(stderr,"blocked_gui_cached %s\n",QJsonDocument(cached).toJson(QJsonDocument::Compact).constData());std::fflush(stderr);
     }
 }
+static bool subscribed(const QJsonObject& server) {
+    return server.value("data_bindings").toInt()==1;
+}
+static bool relay_once(auto& publisher,std::uint64_t value,const auto& ready,const auto& delivered) {
+    // Repeated discovery frames can fill the bounded DATA queues. The first
+    // matching value would then leave older sends ahead of the blocked-GUI test.
+    QDeadlineTimer deadline(6000);
+    if(!wait(ready,6000))return false;
+    feed(publisher,1,1,value);
+    return wait(delivered,int(deadline.remainingTime()));
+}
 static void worker_routing(){
     WorkerDirectory directory;NumericDesktopHost a,b,c;Replies ar(a),br(b),cr(c);
     auto ga=graph("worker-a"),gb=graph("worker-b"),gc=graph("worker-c");
@@ -84,18 +96,21 @@ static void worker_routing(){
     for(auto* host:{&a,&b,&c})host->configure_registry(QHostAddress::LocalHost,directory.port);
     require(b.configure_network(binding(aid))&&c.configure_network(binding(bid)),"worker provider routes");
     FrameProbe workerObservation(*c.local_engine(),sink(gc));
-    std::uint64_t sequence=0;auto arrives=[&](std::uint64_t expected){feed(a,1,++sequence,expected);return workerObservation.equals(expected);};
-    require(wait([&]{return arrives(31);},6000),"worker registry discovery and two-hop DATA4");
+    const auto ready=[&]{return subscribed(a.control_diagnostics())&&subscribed(b.control_diagnostics());};
+    require(relay_once(a,31,ready,[&]{return workerObservation.equals(31);}),"worker registry discovery and two-hop DATA4");
     const auto baseline=pipeline::frame_view(workerObservation.latest().frame).stamp;
+    require(baseline.source_sequence==1,"worker discovery must deliver the single baseline frame");
     require(c.subscribe_numeric_frames({sink(gc)}),"GUI-facing subscriber");
     // No processEvents or GUI callbacks here. Worker registry, control, stream
     // transports and route input must advance while the GUI thread is blocked.
     for(std::size_t i=0;i<160;++i){
         const auto expected=9007199254740993ULL+i;
-        feed(a,1,++sequence,expected,0,nullptr,false);
+        const auto sequence=baseline.source_sequence+i+1;
+        feed(a,1,sequence,expected,0,nullptr,false);
         const bool arrived=workerObservation.wait_for_value(expected,std::chrono::seconds(3));
         if(!arrived)blocked_gui_diagnostic(i,sequence,expected,a,b,c,workerObservation);
         require(arrived,"TCP DATA4/registry routing stalls or loses pool slots with blocked GUI");
+        require(workerObservation.latest().frame.stamp().source_sequence==sequence,"blocked GUI relay changed source sequence");
     }
     const auto final=pipeline::frame_view(workerObservation.latest().frame).stamp;
     require(final.producer_epoch==baseline.producer_epoch&&final.generation==baseline.generation,"blocked GUI burst changed producer provenance");
@@ -121,23 +136,23 @@ static void routing_diagnostic(auto& rb, auto& rc, auto& fanout, std::uint64_t o
             std::fprintf(stderr,"probe status=%d frame=%d available=%d producer=%llu sequence=%llu\n",int(f.status),bool(f.frame),f.frame&&pipeline::frame_view(f.frame).stamp.available,
                 f.frame?(unsigned long long)pipeline::frame_view(f.frame).stamp.producer_epoch:0,f.frame?(unsigned long long)pipeline::frame_view(f.frame).stamp.sequence:0);}
 }
-static void replace_publisher(auto& ac, auto& ar, auto& a, auto& as, const auto& ga, const QUuid& aid, AggregatorServer& registry, std::uint64_t& sequence, const auto& endToEnd, FrameProbe& cObservation, std::uint64_t firstProducer, FrameProbe& unrelated) {
+static void replace_publisher(auto& ac, auto& ar, auto& a, auto& as, const auto& ga, const QUuid& aid, AggregatorServer& registry, const auto& endToEnd, FrameProbe& cObservation, std::uint64_t firstProducer, FrameProbe& unrelated) {
     // Replace publisher process identity while retaining its persistent directory UUID.
     ac.reset();ar.reset();a.reset();a=std::make_unique<NumericEngine>();ar=std::make_unique<Replies>(*a);
     ar->accepted(apply(ga));as=std::make_unique<NumericControlServer>(*a);
     require(as->listen(QHostAddress::LocalHost,0,true),"replacement publisher server");
     ac=std::make_unique<AggregatorClient>(AggregatorClientConfig{aid,ComponentType::core,as->port(),321});
-    ac->set_capabilities(advertised(*a,as->port(),"a"));ac->connect_to_aggregator_server(QHostAddress::LocalHost,registry.serverPort(),1000);sequence=0;
-    require(wait([&]{return endToEnd(UINT64_MAX);},6000),"same UUID new publisher incarnation with restarted sequence");
+    ac->set_capabilities(advertised(*a,as->port(),"a"));ac->connect_to_aggregator_server(QHostAddress::LocalHost,registry.serverPort(),1000);
+    require(endToEnd(UINT64_MAX),"same UUID new publisher incarnation with restarted sequence");
     require(pipeline::frame_view(cObservation.latest().frame).stamp.producer_epoch!=firstProducer,"publisher provenance was rewritten or stale");
     require(unrelated.equals(73),"publisher restart reset unrelated branch");
 }
-static void selective_retirement(auto& ac,auto& ar,auto& a,auto& as,const auto& ga,const QUuid& aid,AggregatorServer& registry,std::uint64_t& sequence,const auto& endToEnd,FrameProbe& cObservation,FrameProbe& unrelated,NumericEngine& b,AggregatorClient& directoryB,AggregatorClient& directoryC,NumericRoutingAdapter& rb,NumericRoutingAdapter& rc) {
+static void selective_retirement(auto& ac,auto& ar,auto& a,auto& as,const auto& ga,const QUuid& aid,AggregatorServer& registry,const auto& endToEnd,FrameProbe& cObservation,FrameProbe& unrelated,NumericEngine& b,AggregatorClient& directoryB,AggregatorClient& directoryC,NumericRoutingAdapter& rb,NumericRoutingAdapter& rc) {
     const auto firstProducer=pipeline::frame_view(cObservation.latest().frame).stamp.producer_epoch;
     ac->disconnect_from_aggregator_server();as.reset();
     require(wait([&]{return directoryB.resolve_engine(aid).isEmpty()&&!cObservation.available();},6000),"offline provider propagated typed unavailable");
     feed(b,1,1,73,2);require(wait([&]{return unrelated.equals(73);}),"retirement cleared unrelated branch");
-    replace_publisher(ac,ar,a,as,ga,aid,registry,sequence,endToEnd,cObservation,firstProducer,unrelated);
+    replace_publisher(ac,ar,a,as,ga,aid,registry,endToEnd,cObservation,firstProducer,unrelated);
     registry.stop();require(wait([&]{return !directoryB.is_registered()&&!directoryC.is_registered();}),"directory disconnection");
     require(wait([&]{return rb.diagnostics().value("peer_count").toInt()==0&&rc.diagnostics().value("peer_count").toInt()==0;}),"directory loss retained cached/direct fallback peer");
 
@@ -162,12 +177,15 @@ int main(int argc,char** argv){QCoreApplication app(argc,argv);try{
     FrameProbe bObservation(b,sink(gb)),cObservation(c,sink(gc)),unrelated(b,{"b",3,pipeline::PortDirection::Input,0});
     NumericRemoteEndpoint fanout("127.0.0.1",cs.port());connect(fanout);fanout.subscribe_numeric_frames({sink(gc)});std::uint64_t observed=0;
     fanout.set_numeric_frame_handler([&](auto f){if(f.frame&&pipeline::frame_view(f.frame).stamp.available)observed=value(f);});
-    std::uint64_t sequence=0;auto endToEnd=[&](std::uint64_t expected){feed(*a,1,++sequence,expected);return cObservation.equals(expected)&&observed==expected;};
-    const auto relayed=wait([&]{return endToEnd(9007199254740993ULL);},6000);
+    const auto ready=[&]{return subscribed(as->diagnostics())&&subscribed(bs.diagnostics())&&subscribed(cs.diagnostics());};
+    const auto endToEnd=[&](std::uint64_t expected){
+        return relay_once(*a,expected,ready,[&]{return cObservation.equals(expected)&&observed==expected;});
+    };
+    const auto relayed=endToEnd(9007199254740993ULL);
     if(!relayed){
         routing_diagnostic(rb,rc,fanout,observed,bObservation,cObservation);
     }
     require(relayed,"three-engine directory relay and fanout exact64");
-    selective_retirement(ac,ar,a,as,ga,aid,registry,sequence,endToEnd,cObservation,unrelated,b,directoryB,directoryC,rb,rc);
+    selective_retirement(ac,ar,a,as,ga,aid,registry,endToEnd,cObservation,unrelated,b,directoryB,directoryC,rb,rc);
     worker_routing();std::puts("three canonical engines + directory + fanout + selective retirement + same UUID incarnation + blocked GUI worker DATA/CONTROL/directory passed");return 0;
 }catch(const std::exception& e){std::fprintf(stderr,"%s\n",e.what());return 1;}}
