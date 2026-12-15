@@ -334,14 +334,67 @@ def select_scope(root: Path, build_path: Path, *, full: bool = False,
         return _full(root, str(error))
 
 
+def verified_base(root: Path, before: str, branch: str, target: str) -> str | None:
+    """Include intervening failed/cancelled pushes. Never narrow a release or a new branch."""
+    if not branch or not re.fullmatch(r"[a-f0-9]{40}", before) or before == "0" * 40:
+        return None
+    try:
+        result = subprocess.run(
+            ["gh", "run", "list", "--workflow", "ci.yml", "--event", "push",
+             "--branch", branch, "--status", "success", "--limit", "1", "--json", "headSha"],
+            cwd=root, capture_output=True, timeout=20, check=True,
+        )
+        base = json.loads(result.stdout)[0]["headSha"]
+        if not isinstance(base, str) or not re.fullmatch(r"[a-f0-9]{40}", base) or base == target:
+            return None
+        _git(root, "merge-base", "--is-ancestor", base, before)
+        _git(root, "merge-base", "--is-ancestor", before, target)
+        return base
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError, KeyError, TypeError, ScopeError):
+        return None
+
+
+def needs_extra_profiles(root: Path, build: Path, selection: ScopeSelection) -> bool:
+    """Only direct Dev translation units are guaranteed to use the primary tier."""
+    if selection.full:
+        return True
+    files = partition_scope(root, selection.files)
+    if not files:
+        return False
+    primary = {(Path(entry["directory"]) / entry["file"]).resolve()
+               for entry in _compile_commands(root, build)}
+    return any(Path(name).suffix.lower() not in CPP_SUFFIXES or Path(name) not in primary
+               for name in files)
+
+
+def configure_ci(root: Path, build: Path) -> None:
+    target = os.environ["GITHUB_SHA"]
+    base = verified_base(root, os.environ.get("QUALITY_BASE", ""), os.environ.get("QUALITY_BRANCH", ""), target)
+    selection = select_scope(root, build, full=not base, from_ref=base, to_ref=target)
+    profiles = needs_extra_profiles(root, build, selection)
+    print(f"Quality scope: {selection.reason}; {len(selection.files)} files; extra profiles: {profiles}")
+    with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as env:
+        if selection.full:
+            print("QUALITY_FULL=1", file=env)
+        else:
+            print(f"PRE_COMMIT_FROM_REF={base}", file=env)
+            print(f"PRE_COMMIT_TO_REF={target}", file=env)
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+        print(f"profiles={str(profiles).lower()}", file=output)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("-p", "--build-path", type=Path, default=Path("cmake-build-release"))
     parser.add_argument("--full", action="store_true")
+    parser.add_argument("--ci", action="store_true", help="Export the verified Actions scope for both linters")
     parser.add_argument("--from-ref")
     parser.add_argument("--to-ref")
     arguments = parser.parse_args()
+    if arguments.ci:
+        configure_ci(arguments.root.resolve(), (arguments.root / arguments.build_path).resolve())
+        return 0
     scope = select_scope(arguments.root, arguments.build_path, full=arguments.full,
                          from_ref=arguments.from_ref, to_ref=arguments.to_ref)
     print(json.dumps({"full": scope.full, "files": scope.files, "reason": scope.reason}))

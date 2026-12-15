@@ -32,5 +32,5 @@ add_custom_target(esp32_sdk
         "-DBDSP_SOURCE_DIR=${bdsp_SOURCE_DIR}"
         "-DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
         ${esp32_python_arg}
-    COMMAND "${CMAKE_COMMAND}" --build "${ESP32_SDK_BUILD_DIR}" --target esp32_sdk
+    COMMAND "${CMAKE_COMMAND}" --build "${ESP32_SDK_BUILD_DIR}" --target esp32_sdk --parallel "$ENV{CMAKE_BUILD_PARALLEL_LEVEL}"
     USES_TERMINAL VERBATIM)

@@ -63,23 +63,35 @@ def parse_windows_cpu_sets(data):
     return records
 
 
-def _windows_budget():
+def _windows_cpu_sets():
     api, size = _windows_api(), ctypes.c_uint32()
     current = api.GetCurrentProcess()
     api.GetSystemCpuSetInformation(None, 0, ctypes.byref(size), current, 0)
     if not size.value:
-        return None
+        return []
     buffer = ctypes.create_string_buffer(size.value)
     if not api.GetSystemCpuSetInformation(buffer, len(buffer), ctypes.byref(size), current, 0):
         raise ctypes.WinError(ctypes.get_last_error())
-    records = parse_windows_cpu_sets(buffer.raw[:size.value])
+    return parse_windows_cpu_sets(buffer.raw[:size.value])
+
+
+def _allowed_windows_sets(records):
+    if len({row[1] for row in records}) != 1:
+        return records
+    api = _windows_api()
+    allowed, system = ctypes.c_size_t(), ctypes.c_size_t()
+    if api.GetProcessAffinityMask(api.GetCurrentProcess(), ctypes.byref(allowed), ctypes.byref(system)):
+        return [row for row in records if allowed.value & (1 << row[2])]
+    return records
+
+
+def _windows_budget():
+    records = _windows_cpu_sets()
     classes = {row[4] for row in records}
     if len(classes) < 2:
         return None  # A single class does not establish a P/E distinction.
     groups = {row[1] for row in records}
-    allowed, system = ctypes.c_size_t(), ctypes.c_size_t()
-    if len(groups) == 1 and api.GetProcessAffinityMask(current, ctypes.byref(allowed), ctypes.byref(system)):
-        records = [row for row in records if allowed.value & (1 << row[2])]
+    records = _allowed_windows_sets(records)
     performance = [row for row in records if row[4] == max(classes)]
     if not performance:
         return None
@@ -147,6 +159,42 @@ def available_cpu_count():
     return getattr(os, "process_cpu_count", os.cpu_count)() or 1
 
 
+def _windows_core_count():
+    records = _allowed_windows_sets(_windows_cpu_sets())
+    return len({(group, core) for _, group, _, core, _ in records})
+
+
+def _linux_core_count(root=Path("/sys/devices/system/cpu")):
+    allowed = os.sched_getaffinity(0)
+    cores = set()
+    for cpu in allowed:
+        siblings = root / f"cpu{cpu}/topology/thread_siblings_list"
+        cores.add(min(parse_cpu_list(siblings.read_text()) & allowed))
+    return len(cores)
+
+
+def available_core_count():
+    try:
+        if os.name == "nt":
+            return _windows_core_count() or available_cpu_count()
+        if sys.platform.startswith("linux"):
+            return _linux_core_count() or available_cpu_count()
+    except (AttributeError, OSError, ValueError):
+        pass
+    return available_cpu_count()
+
+
+def build_jobs(environment=None):
+    """Use half the available physical cores, independently of the lint policy."""
+    env = os.environ if environment is None else environment
+    override = env.get("CMAKE_BUILD_PARALLEL_LEVEL")
+    if override:
+        if not override.isascii() or not override.isdecimal() or int(override) < 1:
+            raise ValueError("CMAKE_BUILD_PARALLEL_LEVEL must be a positive integer")
+        return str(int(override))
+    return str(max(1, available_core_count() // 2))
+
+
 def detect_budget(cpu_count=None):
     if cpu_count is None:
         try:
@@ -157,3 +205,7 @@ def detect_budget(cpu_count=None):
             pass
         cpu_count = available_cpu_count()
     return CpuBudget(max(1, cpu_count * 3 // 4), "fallback-75-percent")
+
+
+if __name__ == "__main__":
+    print(build_jobs())

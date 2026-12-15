@@ -74,7 +74,11 @@ Serena помогает с навигацией/рефакторингом и н
 
 Стандартная установка hooks для проекта добавляет только `pre-push`.
 Действия CLion по кнопке Commit управляются настройками IDE отдельно.
-Через pre-commit запускаются clang-tidy, Clazy и Chromium checkdeps.
+При изменении инструментов сначала выполняется `quality-tools`, затем
+Chromium checkdeps. Ninja обновляет правила Dev при изменении входов CMake
+через цель `build.ninja`. После этого идут clang-tidy, Clazy и `ctest-push`.
+Ошибка любого hook останавливает цепочку. Сборка приложения и тестов
+начинается только после успешных проверок кода.
 `ctest-push` на стадии `pre-push` запускает весь Desktop CTest одним прогоном.
 Обычные локальные пресеты `dev` и `release` выбирают только `quick`. Hook
 переиспользует готовую Dev- или Release-сборку с GUI и тестами в текущем checkout.
@@ -107,12 +111,14 @@ python -m venv .agent-workspace/quality-venv
 ./.agent-workspace/quality-venv/Scripts/python.exe -m pre_commit install --hook-type pre-push
 ```
 
-Перед проверкой подготовьте dev-сборку: `cmake --preset dev -DBUILD_QUALITY_HEADER_AUDIT=ON`,
-затем `cmake --build --preset dev`. Hooks и CI используют
+Перед проверкой настройте Dev командой `cmake --preset dev -DBUILD_QUALITY_HEADER_AUDIT=ON`.
+Hooks и CI используют
 `cmake-build-dev/compile_commands.json`; clang-tidy
-использует оттуда include paths и defines. Generated Qt headers должны быть
-созданы сборкой. Для отдельного lint-прогона тестов подготовьте их generated
-headers и зависимости через build preset `dev-all`. Подготовьте конфигурацию Release командой `cmake --preset release`.
+использует оттуда include paths и defines. CMake создаёт эту базу при
+конфигурировании. Исходники приложения для анализа не требуется компилировать.
+Если новый исходник включает заголовок, который создаётся только при сборке,
+добавьте генерацию этого заголовка в подготовку lint. Отсутствие обязательного
+заголовка блокирует проверку.
 
 Dev-only `quality_preserved_history_epoch` компилирует сохранённую копию
 `tests/history_epoch_tests.cpp` с реальными usage requirements зарегистрированного
@@ -189,6 +195,16 @@ clang-tidy также пропускал заголовки Boost.Math при п
 Проверяются изменения отправляемого Git-диапазона вместе со staged, unstaged
 и untracked изменениями checkout. HEAD должен соответствовать целевому ref.
 Прежние общие исключения из `.pre-commit-config.yaml` применяются централизованно.
+
+В CI для push и PR `scripts/quality_scope.py --ci` находит последний успешный
+push workflow `ci.yml` в той же ветке (для PR — в целевой). Git проверяет, что
+этот коммит предшествует исходной ревизии события или совпадает с ней, а сама
+ревизия входит в историю проверяемого SHA. Оба линтера получают диапазон от
+успешного коммита до текущего SHA. В него попадают изменения после отменённых
+и упавших прогонов. При недоступной истории, первом push, ручном запуске и
+релизе выполняется полный анализ. Если выбраны только основные файлы C++ с
+прямыми командами Dev, подготовка дополнительных профилей ESP и GMF не нужна.
+Все варианты компиляции выбранных файлов в Dev сохраняются.
 
 Изменённые заголовки сохраняются в scope clang-tidy и добавляют owning translation
 units из compilation database. Обратные зависимости строятся рекурсивно по

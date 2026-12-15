@@ -1,9 +1,10 @@
 name: Strict function quality
 on:
-  push:
-    branches-ignore: [release]
-  pull_request:
   workflow_call:
+    inputs:
+      base_sha:
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       test_lint:
@@ -12,6 +13,9 @@ on:
         default: false
 permissions:
   contents: read
+  actions: read
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: ${{ vars.CMAKE_BUILD_PARALLEL_LEVEL }}
 jobs:
   function-quality:
     runs-on: windows-2022
@@ -36,6 +40,8 @@ jobs:
         run: python scripts/vendor/chromium_checkdeps/checkdeps.py --root .
       - name: Boundary regression checks
         run: python tests/tooling/checkdeps_tests.py
+      - name: Quality-tool regression tests
+        run: python -m pre_commit run quality-tools --all-files --hook-stage pre-push
       - id: qt
         uses: jurplel/install-qt-action@a9c63c7c123f3069cff414e7e482d95dfa9d8125
         with:
@@ -47,8 +53,6 @@ jobs:
           aqtversion: '==3.3.0'
       - name: Prepare C++ compilation database
         shell: pwsh
-        env:
-          BUILD_TEST_LINT_INPUTS: ${{ github.event_name == 'workflow_dispatch' && inputs.test_lint }}
         run: |
           $toolchain = Join-Path (Split-Path (Split-Path $env:QT_ROOT_DIR)) 'Tools/mingw1310_64/bin'
           $env:PATH = "$toolchain;$env:PATH"
@@ -58,11 +62,19 @@ jobs:
           Add-Content -LiteralPath $env:GITHUB_ENV -Value @("CC=$env:CC", "CXX=$env:CXX", "QT_ROOT=$env:QT_ROOT")
           cmake --preset dev -DBUILD_QUALITY_HEADER_AUDIT=ON -DBARELIEF_RHYTHM_REFERENCE_GUI=ON -DCMAKE_C_COMPILER="$env:CC" -DCMAKE_CXX_COMPILER="$env:CXX"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $buildPreset = if ($env:BUILD_TEST_LINT_INPUTS -eq 'true') { 'dev-all' } else { 'dev' }
-          cmake --build --preset $buildPreset --parallel 4
+          if (!(Test-Path cmake-build-dev/compile_commands.json)) { throw 'Missing Dev compilation database' }
+      - name: Select verified Git range and compiler profiles
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUALITY_BASE: ${{ inputs.base_sha }}
+          QUALITY_BRANCH: ${{ github.base_ref || github.ref_name }}
+        run: python scripts/quality_scope.py -p cmake-build-dev --ci
       - name: Preserve pinned vendor source bytes
+        if: steps.scope.outputs.profiles == 'true'
         run: git config --global core.autocrlf false
       - name: Pinned ESP-IDF sources
+        if: steps.scope.outputs.profiles == 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: espressif/esp-idf
@@ -71,6 +83,7 @@ jobs:
           submodules: recursive
           persist-credentials: false
       - name: Pinned ESP-DSP sources
+        if: steps.scope.outputs.profiles == 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: espressif/esp-dsp
@@ -78,19 +91,23 @@ jobs:
           path: .tools/quality-sdk/esp-dsp
           persist-credentials: false
       - name: Locked GMF FFT sources
+        if: steps.scope.outputs.profiles == 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: espressif/esp-gmf
           ref: 255fb531ddc97ff5e1e113dad97c88f70d6297be
           path: .tools/quality-sdk/esp-gmf
           persist-credentials: false
-      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
+      - name: Cache ESP-IDF tools
+        if: steps.scope.outputs.profiles == 'true'
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: |
             .tools/quality-idf-tools
             .tools/quality-idf-python
           key: quality-idf-fff9895c-windows-${{ steps.python.outputs.python-version }}-v1
       - name: Prepare official quality toolchains
+        if: steps.scope.outputs.profiles == 'true'
         shell: pwsh
         run: |
           python "$env:IDF_PATH/tools/idf_tools.py" install esp-clang xtensa-esp-elf esp32ulp-elf esp-rom-elfs
@@ -110,24 +127,21 @@ jobs:
           }
           if (-not (Test-Path -LiteralPath (Join-Path $paths.BDSP_SOURCE_DIR 'CMakeLists.txt'))) { throw 'Configured BDSP sources are missing' }
           foreach ($entry in $paths.GetEnumerator()) { Add-Content -LiteralPath $env:GITHUB_ENV -Value "$($entry.Key)=$($entry.Value)" }
-      - name: Quality-tool regression tests
-        run: python -m pre_commit run quality-tools --all-files --hook-stage pre-push
       - name: Prepare actual SDK and benchmark compile profiles
+        if: steps.scope.outputs.profiles == 'true'
         run: python scripts/prepare_quality_profiles.py
       - name: clang-tidy
         run: python -m pre_commit run clang-tidy --all-files --hook-stage pre-push
       - name: Cache pinned Clazy
-        if: ${{ always() && steps.qt.outcome == 'success' }}
         uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: .tools/quality-clazy
           key: clazy-${{ runner.os }}-${{ hashFiles('scripts/clazy_toolchain.py') }}
       - name: Clazy
-        if: ${{ always() && steps.qt.outcome == 'success' }}
         run: python -m pre_commit run clazy --all-files --hook-stage pre-push
       - name: clang-tidy tests (opt-in separate result)
-        if: ${{ always() && steps.qt.outcome == 'success' && github.event_name == 'workflow_dispatch' && inputs.test_lint }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.test_lint }}
         run: python -m pre_commit run clang-tidy-tests --all-files --hook-stage manual
       - name: Clazy tests (opt-in separate result)
-        if: ${{ always() && steps.qt.outcome == 'success' && github.event_name == 'workflow_dispatch' && inputs.test_lint }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.test_lint }}
         run: python -m pre_commit run clazy-tests --all-files --hook-stage manual

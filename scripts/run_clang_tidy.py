@@ -108,11 +108,18 @@ def run(args: argparse.Namespace) -> int:
     if not executable:
         raise ValueError("Install clang-tidy or set CLANG_TIDY to its executable")
     files = selected_files(args, root)
+    if not files:
+        print("clang-tidy: no affected C++ files", flush=True)
+        return 0
     for name in files:
         if not Path(name).is_file():
             raise ValueError("clang-tidy source is missing: " + name)
-    contexts = load_contexts(root, [build_path, *[Path(path) for path in args.context_build_path]])
-    inventory = select_scope(root, build_path, full=True).files
+    contexts = load_contexts(root, [build_path])
+    direct = all(Path(name).suffix.lower() in {".cpp", ".cc", ".cxx", ".c++"} for name in files)
+    if not direct or not set(files).issubset({str(context.source) for context in contexts}):
+        contexts += load_contexts(root, [Path(path) for path in args.context_build_path])
+    # Exact C++ mains never borrow an owner, so unrelated headers need no inventory.
+    inventory = files if direct else select_scope(root, build_path, full=True).files
     owner_inventory = set(partition_scope(root, inventory, args.code_scope))
     test_sources = frozenset(Path(name) for name in partition_scope(root, inventory, "tests")) if args.code_scope == "production" else frozenset()
     owner_inventory.update(map(str, test_sources))

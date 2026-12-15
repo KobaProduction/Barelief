@@ -1,3 +1,4 @@
+fail_fast: true
 default_install_hook_types: [pre-push]
 default_stages: [pre-push]
 exclude: '^(?:(libs/(dsp_kernels/vendor|bdsp_protocol/(vendor|generated)|mir_librosa_ports/vendor/boost_math)|adapters/desktop/resampling/vendor|tools/control_codegen/toolchain|output)/|libs/mir_silvet_ports/src/model/(bassoon|cello|clarinet|flute|guitar|horn|oboe|piano[123]|pianorwc|templates|tenorsax|viola|violin)\.h$)'
@@ -11,19 +12,27 @@ repos:
         entry: python scripts/verify_quality_tools.py
         pass_filenames: false
         files: '^(\.pre-commit-config\.yaml|\.env\.example|CMakePresets\.json|cmake/(ProjectEnvironment\.cmake|quality-profiles\.json)|(?:tests/)?\.clang-tidy|\.github/workflows/.*\.ya?ml|scripts/(quality_(scope|execution|cpu|compile_context)(_tests)?|run_(clazy|clang_tidy|ctest|project_tool)|clazy_toolchain|git_version|prepare_release|project_environment|prepare_quality_profiles|verify_quality_tools|sdk_consumer|build-pc-dependencies)\.py|tests/tooling/(quality_execution|quality_cpu|quality_compile_context|run_clazy|run_clang_tidy|run_ctest|git_version|prepare_release|project_environment)_tests\.py)$'
-      - id: ctest-push
-        name: CTest (full desktop suite for local push)
-        language: python
-        entry: python scripts/run_ctest.py
-        pass_filenames: false
-        always_run: true
-        require_serial: true
       - id: checkdeps
         name: Chromium checkdeps (module boundaries)
         language: python
         entry: python scripts/vendor/chromium_checkdeps/checkdeps.py --root .
         pass_filenames: false
         always_run: true
+      - id: quality-database
+        name: Refresh Dev compilation database (no application build)
+        language: python
+        entry: python scripts/run_ctest.py --refresh-dev
+        pass_filenames: false
+        always_run: true
+      - id: clang-tidy
+        name: clang-tidy (production C++ function policy)
+        language: python
+        additional_dependencies: [clang-tidy==22.1.8]
+        entry: python scripts/run_clang_tidy.py
+        args: [-p=cmake-build-dev, --extra-arg-before=-xc++, --extra-arg-before=-std=c++23]
+        pass_filenames: false
+        always_run: true
+        require_serial: true
       - id: clazy
         name: Clazy (production Qt C++)
         language: python
@@ -32,12 +41,10 @@ repos:
         pass_filenames: false
         always_run: true
         require_serial: true
-      - id: clang-tidy
-        name: clang-tidy (production C++ function policy)
+      - id: ctest-push
+        name: CTest (full desktop suite for local push)
         language: python
-        additional_dependencies: [clang-tidy==22.1.8]
-        entry: python scripts/run_clang_tidy.py
-        args: [-p=cmake-build-dev, --extra-arg-before=-xc++, --extra-arg-before=-std=c++23]
+        entry: python scripts/run_ctest.py
         pass_filenames: false
         always_run: true
         require_serial: true

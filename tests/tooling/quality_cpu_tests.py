@@ -10,8 +10,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import quality_cpu as cpu
 
 
-def record(identifier, logical, efficiency, *, group=0, flags=0, size=32):
-    fields = struct.pack("<IIIHBBBBBB", size, 0, identifier, group, logical, logical, 0, 0, efficiency, flags)
+def record(identifier, logical, efficiency, *, core=None, group=0, flags=0, size=32):
+    core = logical if core is None else core
+    fields = struct.pack("<IIIHBBBBBB", size, 0, identifier, group, logical, core, 0, 0, efficiency, flags)
     return fields + bytes(size - len(fields))
 
 
@@ -28,6 +29,39 @@ def windows_api(data, mask=0xffff):
     api.GetSystemCpuSetInformation.side_effect = information
     api.GetProcessAffinityMask.side_effect = affinity
     return api
+
+
+class BuildParallelismTests(unittest.TestCase):
+    def test_half_the_cores_rounded_down_with_at_least_one_job(self):
+        for cores, jobs in [(1, "1"), (2, "1"), (7, "3"), (16, "8"), (24, "12")]:
+            with self.subTest(cores=cores), patch.object(cpu, "available_core_count", return_value=cores):
+                self.assertEqual(cpu.build_jobs({}), jobs)
+
+    def test_unknown_topology_uses_half_the_available_logical_processors(self):
+        with patch.object(cpu, "_windows_core_count", side_effect=OSError), \
+             patch.object(cpu, "_linux_core_count", side_effect=OSError), \
+             patch.object(cpu, "available_cpu_count", return_value=10):
+            self.assertEqual(cpu.build_jobs({"CMAKE_BUILD_PARALLEL_LEVEL": ""}), "5")
+
+    def test_only_positive_integer_overrides_are_accepted(self):
+        for value in ("0", "-1", "1.5", "auto"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "CMAKE_BUILD_PARALLEL_LEVEL"):
+                cpu.build_jobs({"CMAKE_BUILD_PARALLEL_LEVEL": value})
+
+    def test_windows_counts_both_core_types_once_within_process_affinity(self):
+        data = record(100, 0, 1) + record(101, 1, 1, core=0) + record(102, 2, 0) + record(103, 3, 0)
+        with patch.object(cpu, "_windows_api", return_value=windows_api(data, mask=7)):
+            self.assertEqual(cpu._windows_core_count(), 2)
+
+    def test_linux_counts_siblings_once_even_with_partial_affinity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for index, siblings in [(0, "0-1"), (1, "0-1"), (3, "2-3")]:
+                path = root / f"cpu{index}/topology/thread_siblings_list"
+                path.parent.mkdir(parents=True)
+                path.write_text(siblings)
+            with patch.object(cpu.os, "sched_getaffinity", return_value={0, 1, 3}, create=True):
+                self.assertEqual(cpu._linux_core_count(root), 2)
 
 
 class WindowsTopologyTests(unittest.TestCase):

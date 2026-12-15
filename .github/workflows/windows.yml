@@ -1,14 +1,5 @@
 name: Desktop and portable builds
 on:
-  push:
-    branches-ignore: [release]
-  pull_request:
-  workflow_dispatch:
-    inputs:
-      release_validation:
-        description: Run all tests before packaging a release
-        type: boolean
-        default: false
   workflow_call:
     inputs:
       release_validation:
@@ -17,17 +8,18 @@ on:
 permissions:
   contents: read
 env:
+  CMAKE_BUILD_PARALLEL_LEVEL: ${{ vars.CMAKE_BUILD_PARALLEL_LEVEL }}
   SCCACHE_GHA_ENABLED: 'true'
   CMAKE_C_COMPILER_LAUNCHER: sccache
   CMAKE_CXX_COMPILER_LAUNCHER: sccache
-# Keep only the latest desktop/portable CI run per branch or PR.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   build:
     name: build (Release)
     runs-on: windows-2022
+    env:
+      SCCACHE_GHA_ENABLED: 'false'
+      SCCACHE_DIR: ${{ github.workspace }}/.tools/sccache-windows
+      SCCACHE_CACHE_SIZE: 512M
     defaults:
       run:
         shell: pwsh
@@ -38,6 +30,13 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
+      - name: Restore Windows compiler cache
+        id: compiler-cache
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: windows-mingw1310-sccache-v1-${{ github.sha }}
+          restore-keys: windows-mingw1310-sccache-v1-
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         with:
           version: v0.16.0
@@ -72,9 +71,15 @@ jobs:
           FULL_TESTS: ${{ github.event_name == 'push' || inputs.release_validation }}
         run: |
           $tests = if ($env:FULL_TESTS -eq 'true') { 'barelief-all-tests' } else { 'barelief-quick-tests' }
-          cmake --build build --parallel 4 --target all $tests
+          cmake --build build --target all $tests
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python scripts/git_version.py --source . --require-clean --verify-build build/build-identity.json
+      - name: Save Windows compiler cache before testing
+        if: steps.compiler-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
       - name: Upload installed PC dependencies
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -128,10 +133,10 @@ jobs:
         run: cmake -S . -B build -G Ninja -DBUILD_DSP_ONLY=ON -DPORTABLE_DSP_MAX_FFT_SIZE=${{ matrix.fft_size }} -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
       - name: Build quick portable tests
         if: ${{ !inputs.release_validation }}
-        run: cmake --build build --parallel 2 --target barelief-quick-tests
+        run: cmake --build build --target barelief-quick-tests
       - name: Build full portable suite
         if: ${{ inputs.release_validation }}
-        run: cmake --build build --parallel 2 --target all
+        run: cmake --build build --target all
       - name: Quick portable tests
         if: ${{ !inputs.release_validation }}
         run: ctest --test-dir build --output-on-failure --no-tests=error -L '^quick$'
@@ -236,7 +241,7 @@ jobs:
           set -o pipefail
           tests=barelief-quick-tests
           if [[ "$FULL_TESTS" == true ]]; then tests=barelief-all-tests; fi
-          cmake --build build --parallel 4 --target all "$tests" 2>&1 | tee linux-build.log
+          cmake --build build --target all "$tests" 2>&1 | tee linux-build.log
           python scripts/git_version.py --source . --require-clean --verify-build build/build-identity.json
       - name: Test headless
         if: matrix.gui == 'OFF'

@@ -12,6 +12,7 @@ import tempfile
 
 from git_version import resolve, verify_build_identity
 from project_environment import activate, git_child_environment
+from quality_cpu import build_jobs
 from sdk_consumer import stage_consumer_source
 
 
@@ -142,14 +143,14 @@ def prepare_release(root: Path, cmake: str) -> None:
     subprocess.run([cmake, "--preset", "sdk-pc", "-B", str(sdk_build),
                     f"-DCMAKE_INSTALL_PREFIX={sdk}", "-DBUILD_TESTING=OFF", *tools],
                    cwd=root, env=environment, check=True)
-    subprocess.run([cmake, "--build", str(sdk_build), "--target", "install", "--parallel", "4"],
+    subprocess.run([cmake, "--build", str(sdk_build), "--target", "install", "--parallel", build_jobs(environment)],
                    cwd=root, env=environment, check=True)
     sdk_config = f"-DPortableDSP_DIR={package_directory(sdk_build, 'PortableDSP')}"
     subprocess.run([cmake, "--preset", "core-pc", "-B", str(core_build), "-U", "BDSP_DIR",
                     f"-DCMAKE_INSTALL_PREFIX={core}", f"-DCMAKE_PREFIX_PATH={sdk}", sdk_config,
                     "-DBUILD_TESTING=OFF", f"-DBARELIEF_MIR_ESSENTIA_REFERENCES={essentia}", *tools],
                    cwd=root, env=environment, check=True)
-    subprocess.run([cmake, "--build", str(core_build), "--target", "install", "--parallel", "4"],
+    subprocess.run([cmake, "--build", str(core_build), "--target", "install", "--parallel", build_jobs(environment)],
                    cwd=root, env=environment, check=True)
     core_config = f"-DBareliefCore_DIR={package_directory(core_build, 'BareliefCore')}"
     prefix = [f"-DCMAKE_PREFIX_PATH={cache['CMAKE_PREFIX_PATH']}"] if cache.get("CMAKE_PREFIX_PATH") else []
@@ -175,7 +176,7 @@ def smoke_installed_sdk(root: Path, cmake: str, ctest: str) -> None:
         subprocess.run([cmake, "-S", str(source), "-B", str(build), "-G", "Ninja",
                         "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_PREFIX_PATH={prefix}", *options],
                        cwd=root, env=environment, check=True)
-        subprocess.run([cmake, "--build", str(build), "--parallel", "2"], cwd=root, env=environment, check=True)
+        subprocess.run([cmake, "--build", str(build), "--parallel", build_jobs(environment)], cwd=root, env=environment, check=True)
         subprocess.run([ctest, "--test-dir", str(build), "--output-on-failure", "--no-tests=error"],
                        cwd=root, env=environment, check=True)
 
@@ -197,7 +198,7 @@ def main(root: Path | None = None, preset: str = "release") -> int:
             smoke_installed_sdk(root, cmake, ctest)
         print(f"CTest push gate: updating test targets in cmake-build-{preset}", flush=True)
         environment = git_child_environment()
-        subprocess.run([cmake, "--build", "--preset", preset, "--target", "barelief-all-tests", "--parallel", "4"],
+        subprocess.run([cmake, "--build", "--preset", preset, "--target", "barelief-all-tests", "--parallel", build_jobs(environment)],
                        cwd=root, env=environment, check=True)
         verify_checkout(root, preset)
     except subprocess.CalledProcessError as error:
@@ -209,11 +210,28 @@ def main(root: Path | None = None, preset: str = "release") -> int:
                           cwd=root, env=environment).returncode
 
 
+def refresh_dev(root: Path) -> int:
+    """Let Ninja regenerate stale CMake rules before lint, without building any binaries."""
+    activate(root)
+    build = root / "cmake-build-dev"
+    cache = read_cache(build)
+    if not cache.get("CMAKE_HOME_DIRECTORY") or Path(cache["CMAKE_HOME_DIRECTORY"]).resolve() != root.resolve():
+        raise ValueError("Configure this checkout with cmake --preset dev -DBUILD_QUALITY_HEADER_AUDIT=ON")
+    ninja = executable(cache.get("CMAKE_MAKE_PROGRAM") or os.environ.get("NINJA_EXE"), "ninja")
+    return subprocess.run([ninja, "-C", str(build), "build.ninja"], cwd=root, env=git_child_environment()).returncode
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--preset", choices=("auto", "dev", "release"), default="auto")
+    parser.add_argument("--refresh-dev", action="store_true", help="Refresh Ninja rules for pre-push lint only")
     args = parser.parse_args()
     environment = git_child_environment()
     os.environ.clear()
     os.environ.update(environment)
+    if args.refresh_dev:
+        try:
+            sys.exit(refresh_dev(Path(__file__).resolve().parents[1]))
+        except (ValueError, OSError) as error:
+            parser.exit(1, f"Dev compilation database: {error}\n")
     sys.exit(main(preset=args.preset))

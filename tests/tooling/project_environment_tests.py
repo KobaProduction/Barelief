@@ -11,6 +11,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from project_environment import resolve
+from quality_cpu import build_jobs
 from prepare_quality_profiles import configure_command, cross_environment, prepare
 from run_project_tool import main as run_project_tool
 
@@ -78,7 +79,8 @@ class ProjectEnvironmentTests(unittest.TestCase):
         ninja = os.environ.get("NINJA_EXE") or shutil.which("ninja")
         self.assertTrue(cmake and ninja, "CMake and Ninja must be available for the configured project")
         (self.root / "scripts").mkdir()
-        shutil.copyfile(ROOT / "scripts/project_environment.py", self.root / "scripts/project_environment.py")
+        for script in ("project_environment.py", "quality_cpu.py"):
+            shutil.copyfile(ROOT / "scripts" / script, self.root / "scripts" / script)
         self.write('QT_ROOT="Qt location"\nIDF_PATH=SDK\n')
         module = (ROOT / "cmake/ProjectEnvironment.cmake").as_posix()
         (self.root / "CMakeLists.txt").write_text(
@@ -88,9 +90,11 @@ class ProjectEnvironmentTests(unittest.TestCase):
         environment = dict(os.environ)
         environment.pop("IDF_PATH", None)
         environment.pop("QT_ROOT", None)
+        environment.pop("CMAKE_BUILD_PARALLEL_LEVEL", None)
         completed = subprocess.run([cmake, "-S", str(self.root), "-B", str(self.root / "build"),
             "-G", "Ninja", "-DCMAKE_MAKE_PROGRAM=" + ninja], env=environment, capture_output=True, text=True)
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        self.assertIn("Barelief parallel build jobs: " + build_jobs({}), completed.stdout)
         observed = (self.root / "build/observed.txt").read_text().replace("\\", "/").splitlines()
         self.assertEqual(observed, [(self.root / "SDK").as_posix(), (self.root / "Qt location").as_posix()])
 
@@ -124,7 +128,8 @@ class ProjectEnvironmentTests(unittest.TestCase):
         self.assertTrue(cmake and ninja and compiler, "Native build tools must be configured")
         compiler = shutil.which(compiler) or compiler
         (self.root / "scripts").mkdir()
-        shutil.copyfile(ROOT / "scripts/project_environment.py", self.root / "scripts/project_environment.py")
+        for script in ("project_environment.py", "quality_cpu.py"):
+            shutil.copyfile(ROOT / "scripts" / script, self.root / "scripts" / script)
         self.write('CXX=' + compiler + '\nCMAKE_EXE=' + cmake + '\nNINJA_EXE=' + ninja + '\n')
         module = (ROOT / "cmake/ProjectEnvironment.cmake").as_posix()
         (self.root / "CMakeLists.txt").write_text('cmake_minimum_required(VERSION 3.30)\n'
@@ -133,12 +138,16 @@ class ProjectEnvironmentTests(unittest.TestCase):
             'add_custom_target(nested_tools ALL COMMAND cmake -E true)\n')
         (self.root / "main.cpp").write_text('int main() { return 0; }\n')
         environment = dict(os.environ)
+        environment["CMAKE_BUILD_PARALLEL_LEVEL"] = "3"
         if os.name == "nt":
             environment["PATH"] = os.pathsep.join(map(str, (Path(os.environ["SystemRoot"]) / "System32",
                 Path(sys.executable).parent)))
         configure = subprocess.run([cmake, "-S", str(self.root), "-B", str(self.root / "build"),
             "-G", "Ninja", "-DCMAKE_MAKE_PROGRAM=" + ninja], env=environment, capture_output=True, text=True)
         self.assertEqual(configure.returncode, 0, configure.stdout + configure.stderr)
+        rules = (self.root / "build/CMakeFiles/rules.ninja").read_text()
+        self.assertRegex(rules, r"pool barelief_build\s+depth = 3\b")
+        self.assertGreaterEqual((self.root / "build/build.ninja").read_text().count("pool = barelief_build"), 2)
         build = subprocess.run([cmake, "--build", str(self.root / "build")], env=environment, capture_output=True, text=True)
         self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
         database = json.loads((self.root / "build/compile_commands.json").read_text())

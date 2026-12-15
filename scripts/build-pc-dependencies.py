@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 
+from quality_cpu import build_jobs
 from sdk_consumer import stage_consumer_source
 
 
@@ -24,7 +25,7 @@ def test_build(build: Path, tests: list[str]) -> None:
 
 
 def build_and_test(build: Path, tests: list[str]) -> None:
-    run("cmake", "--build", build, "--parallel", "4")
+    run("cmake", "--build", build, "--parallel", build_jobs())
     test_build(build, tests)
 
 
@@ -90,7 +91,7 @@ def check_opt_in_essentia(work: Path, profile: str, sdk_prefix: Path) -> None:
         "-DBUILD_BARELIEF_CORE=ON", "-DBUILD_GUI=OFF", "-DBARELIEF_MIR_NATIVE_REFERENCES=ON",
         "-DBARELIEF_MIR_ESSENTIA_REFERENCES=ON", f"-DCMAKE_PREFIX_PATH={sdk_prefix}")
     verify_core_mir_cases(build, essentia=True)
-    run("cmake", "--build", build, "--parallel", "4")
+    run("cmake", "--build", build, "--parallel", build_jobs())
     run("ctest", "--test-dir", build, "--output-on-failure", "--no-tests=error",
         "-R", "^mir_source_component_essentia_tool_admission$")
     run("cmake", "--install", build, "--prefix", prefix)
@@ -109,7 +110,7 @@ def build_dependencies(work: Path, profile: str, full_tests: bool, mir: bool) ->
     run("cmake", "-S", ROOT, "-B", sdk_build, "-G", "Ninja", profile_option,
         "-DBUILD_PORTABLE_SDK=ON", "-DBUILD_GUI=OFF", "-DPORTABLE_DSP_MAX_FFT_SIZE=16384",
         f"-DPORTABLE_SDK_MIR_REFERENCES={'ON' if mir else 'OFF'}")
-    run("cmake", "--build", sdk_build, "--parallel", "4")
+    run("cmake", "--build", sdk_build, "--parallel", build_jobs())
     with tempfile.TemporaryDirectory(dir=work, prefix="sdk-install-") as temporary:
         first_prefix = Path(temporary) / "prefix"
         run("cmake", "--install", sdk_build, "--prefix", first_prefix)

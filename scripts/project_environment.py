@@ -65,11 +65,13 @@ def activate(root: Path) -> dict[str, str]:
 
 
 def main() -> None:
+    from quality_cpu import build_jobs
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
     args = parser.parse_args()
     try:
-        print(json.dumps(resolve(args.source.resolve())))
+        print(json.dumps({**resolve(args.source.resolve()), "CMAKE_BUILD_PARALLEL_LEVEL": build_jobs()}))
     except (ValueError, OSError) as error:
         parser.exit(1, f"Project environment: {error}\n")
 

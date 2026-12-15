@@ -117,11 +117,12 @@ endif()
             def build(command, env):
                 if command[1] == "--build":
                     self.assertEqual(command[3:5], ["--target", "barelief_installed_link.elf"])
+                    self.assertEqual(command[-2:], ["--parallel", "5"])
                     (link / command[4]).touch()
 
             with patch.object(runner, "run", side_effect=build) as run, \
                     patch.object(runner, "validate_allocation_profile") as validate:
-                runner.link_installed_firmware(args, {}, "python", root / "prefix", root / "source",
+                runner.link_installed_firmware(args, {"CMAKE_BUILD_PARALLEL_LEVEL": "5"}, "python", root / "prefix", root / "source",
                                                link.name, "TCP")
             self.assertEqual(run.call_count, 2)
             validate.assert_called_once_with(link)

@@ -9,6 +9,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from quality_cpu import build_jobs
 from quality_compile_context import command_arguments, expand_responses
 
 
@@ -83,7 +84,7 @@ def link_installed_firmware(args, env, python, prefix, source, name, transport=N
         command.append("--fresh")
     run(command, env)
     validate_allocation_profile(link_dir)
-    run([args.cmake, "--build", link_dir, "--target", elf, "--parallel", "4"], env)
+    run([args.cmake, "--build", link_dir, "--target", elf, "--parallel", build_jobs(env)], env)
     if not (link_dir / elf).is_file():
         raise RuntimeError(f"The installed ESP32 libraries did not produce the {name} ELF")
 
@@ -132,7 +133,7 @@ def main():
         command.append("--fresh")
     run(command, env)
     validate_allocation_profile(args.build_dir)
-    run([args.cmake, "--build", args.build_dir.resolve(), "--target", "esp32_sdk", "--parallel", "4"], env)
+    run([args.cmake, "--build", args.build_dir.resolve(), "--target", "esp32_sdk", "--parallel", build_jobs(env)], env)
     prefix = args.build_dir.resolve() / "prefix"
     run([args.cmake, "--install", args.build_dir.resolve(), "--prefix", prefix], env)
     if args.link_smoke:

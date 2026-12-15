@@ -1,12 +1,10 @@
 name: ESP32 library SDK
 on:
-  push:
-    branches-ignore: [release]
-  pull_request:
-  workflow_dispatch:
   workflow_call:
 permissions:
   contents: read
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: ${{ vars.CMAKE_BUILD_PARALLEL_LEVEL }}
 jobs:
   cross-library:
     runs-on: ubuntu-24.04

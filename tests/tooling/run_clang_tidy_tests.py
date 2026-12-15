@@ -145,6 +145,22 @@ class CommandDispatchTests(unittest.TestCase):
         self.environment.start()
         self.addCleanup(self.environment.stop)
 
+    def test_direct_desktop_check_preserves_all_variants_without_external_profiles(self):
+        database = self.root / "compile_commands.json"
+        entry = json.loads(database.read_text())[0]
+        variant = dict(entry, arguments=entry["arguments"] + ["-DFEATURE"])
+        database.write_text(json.dumps([entry, variant]))
+        args = options(build_path=str(self.root), files=[str(self.owner)], code_scope="production",
+                       context_build_path=["missing-external-profile"])
+        with patch.object(run_clang_tidy, "__file__", str(self.root / "scripts/run_clang_tidy.py")), patch.object(
+            run_clang_tidy.shutil, "which", return_value="clang-tidy"
+        ), patch.object(run_clang_tidy, "run_jobs", return_value=0) as scheduler:
+            self.assertEqual(run_clang_tidy.run(args), 0)
+            self.assertEqual(len(scheduler.call_args.args[0]), 2)
+            args.files = [str(self.header)]
+            with self.assertRaisesRegex(ValueError, "profile is missing"):
+                run_clang_tidy.run(args)
+
     def test_keeps_header_main_file_and_existing_policy_arguments(self):
         args = options(build_path=str(self.root), files=[str(self.header)], jobs=3)
         with patch.object(run_clang_tidy.shutil, "which", return_value="clang-tidy"), patch.object(

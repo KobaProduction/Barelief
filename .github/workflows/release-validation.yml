@@ -10,6 +10,7 @@ on:
         default: false
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: barelief-release
   cancel-in-progress: false
@@ -30,13 +31,14 @@ jobs:
         id: identity
         run: python scripts/git_version.py --source . --require-clean --github-output "$GITHUB_OUTPUT"
   validate-and-package:
-    needs: version
+    needs: [version, quality]
     uses: ./.github/workflows/windows.yml
     with:
       release_validation: true
   quality:
     uses: ./.github/workflows/code-quality.yml
   esp32-sdk:
+    needs: quality
     uses: ./.github/workflows/esp32-sdk.yml
   publish:
     needs: [version, validate-and-package, quality, esp32-sdk]

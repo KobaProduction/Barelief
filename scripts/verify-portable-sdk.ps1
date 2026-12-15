@@ -4,6 +4,8 @@ param(
     [string]$BdspSourceDirectory = ''
 )
 $ErrorActionPreference = 'Stop'
+$taskBuildJobs = & python (Join-Path $PSScriptRoot 'quality_cpu.py')
+if ($LASTEXITCODE -ne 0) { throw 'Could not determine build parallelism' }
 $taskRoot = Split-Path -Parent $PSScriptRoot
 $taskBuild = Join-Path $taskRoot 'cmake-build-sdk'
 $taskPrefix = Join-Path $taskBuild 'install'
@@ -37,12 +39,12 @@ try {
         "-DCMAKE_MAKE_PROGRAM=$(Get-SdkCacheValue 'CMAKE_MAKE_PROGRAM')"
     )
     $env:PATH = (Split-Path -Parent $taskSelectedCxxCompiler) + ';' + $env:PATH
-    Invoke-Checked cmake @('--build', '--preset', 'sdk', '--parallel', '3')
+    Invoke-Checked cmake @('--build', '--preset', 'sdk', '--parallel', $taskBuildJobs)
     Invoke-Checked ctest @('--preset', 'sdk', '--no-tests=error')
     Invoke-Checked cmake @('--install', $taskBuild, '--prefix', $taskPrefix)
     Invoke-Checked cmake (@('-S', (Join-Path $taskRoot 'tests/platform/sdk_consumer'), '-B', $taskConsumer,
         '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', "-DCMAKE_PREFIX_PATH=$taskPrefix") + $taskCompilerOptions)
-    Invoke-Checked cmake @('--build', $taskConsumer, '--parallel', '2')
+    Invoke-Checked cmake @('--build', $taskConsumer, '--parallel', $taskBuildJobs)
     Invoke-Checked ctest @('--test-dir', $taskConsumer, '--output-on-failure', '--no-tests=error')
 
     $taskCoreBuild = Join-Path $taskBuild 'constrained-core'
@@ -51,13 +53,13 @@ try {
         '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_BARELIEF_CORE=ON', '-DBUILD_GUI=OFF', '-DBUILD_TESTING=OFF',
         '-DPORTABLE_DISABLE_EXCEPTIONS_RTTI=ON', '-DPORTABLE_DSP_MAX_FFT_SIZE=4096',
         "-DCMAKE_PREFIX_PATH=$taskPrefix") + $taskCompilerOptions)
-    Invoke-Checked cmake @('--build', $taskCoreBuild, '--parallel', '3')
+    Invoke-Checked cmake @('--build', $taskCoreBuild, '--parallel', $taskBuildJobs)
     Invoke-Checked cmake @('--install', $taskCoreBuild, '--prefix', $taskCorePrefix)
     $taskHostBuild = Join-Path $taskBuild 'installed-host'
     Invoke-Checked cmake (@('-S', (Join-Path $taskRoot 'tests/platform/embedded_sdk_host'), '-B', $taskHostBuild,
         '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
         "-DCMAKE_PREFIX_PATH=$taskCorePrefix;$taskPrefix") + $taskCompilerOptions)
-    Invoke-Checked cmake @('--build', $taskHostBuild, '--parallel', '3')
+    Invoke-Checked cmake @('--build', $taskHostBuild, '--parallel', $taskBuildJobs)
     Invoke-Checked ctest @('--test-dir', $taskHostBuild, '--output-on-failure', '--no-tests=error')
 
     # The component smoke independently compiles installed firmware sources against API stubs.
@@ -68,7 +70,7 @@ try {
         "-DSDK_ROOT=$(Join-Path $taskPrefix 'share/PortableDSP/embedded')",
         "-DCORE_ROOT=$(Join-Path $taskCorePrefix 'share/BareliefCore/embedded')",
         "-DBDSP_SOURCE_DIR=$taskBdspSources") + $taskCompilerOptions)
-    Invoke-Checked cmake @('--build', $taskComponentBuild, '--parallel', '3')
+    Invoke-Checked cmake @('--build', $taskComponentBuild, '--parallel', $taskBuildJobs)
     Invoke-Checked ctest @('--test-dir', $taskComponentBuild, '--output-on-failure', '--no-tests=error')
     Write-Output 'Installed SDK/Core host links and source-component smoke verified. Native ESP-IDF, optimized backend and hardware remain separate checks.'
 } finally {

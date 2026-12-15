@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import quality_scope as scope
@@ -351,6 +351,50 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(self.select().files, ())
         self.committed = b"M\0README.md\0"
         self.assertEqual(self.select().files, ())
+
+    def test_only_direct_desktop_mains_can_omit_external_profiles(self):
+        self.add("examples/board.cpp", "int main(){}")
+        self.add("tests/example.cpp", "int main(){}")
+        for name, needed in (("src/a.cpp", False), ("tests/example.cpp", False), ("README.md", False),
+                             ("include/common.h", True), ("examples/board.cpp", True), ("CMakeLists.txt", True)):
+            with self.subTest(file=name):
+                self.committed = b"M\0" + name.encode() + b"\0"
+                self.assertEqual(scope.needs_extra_profiles(self.root, self.build, self.select()), needed)
+
+    def test_ci_exports_one_verified_range_to_both_hooks_or_forces_full(self):
+        env, output = self.root / "env", self.root / "output"
+        self.committed = b"M\0src/a.cpp\0"
+        for base in ("base", None):
+            with self.subTest(base=base), patch.dict(os.environ, {
+                "GITHUB_ENV": str(env), "GITHUB_OUTPUT": str(output), "GITHUB_SHA": "target",
+            }), patch.object(scope, "verified_base", return_value=base):
+                env.write_text("")
+                output.write_text("")
+                scope.configure_ci(self.root, self.build)
+                self.assertEqual(env.read_text().splitlines(), [
+                    "PRE_COMMIT_FROM_REF=base", "PRE_COMMIT_TO_REF=target"
+                ] if base else ["QUALITY_FULL=1"])
+                self.assertEqual(output.read_text().strip(), "profiles=false" if base else "profiles=true")
+
+    def test_ci_range_includes_unverified_intermediate_pushes(self):
+        base, before, head = "a"*40, "b"*40, "c"*40
+        with patch.object(scope.subprocess, "run") as query, patch.object(scope, "_git") as git:
+            query.return_value.stdout = json.dumps([{"headSha": base}])
+            self.assertEqual(scope.verified_base(self.root, before, "master", head), base)
+            self.assertEqual(git.call_args_list, [
+                call(self.root, "merge-base", "--is-ancestor", base, before),
+                call(self.root, "merge-base", "--is-ancestor", before, head),
+            ])
+            git.side_effect = scope.ScopeError("unrelated history")
+            self.assertIsNone(scope.verified_base(self.root, before, "master", head))
+            query.return_value.stdout = "[]"
+            self.assertIsNone(scope.verified_base(self.root, before, "master", head))
+            query.side_effect = OSError("no GitHub CLI")
+            self.assertIsNone(scope.verified_base(self.root, before, "master", head))
+            query.reset_mock()
+            for value in ("", "0"*40):
+                self.assertIsNone(scope.verified_base(self.root, value, "master", head))
+            query.assert_not_called()
 
     def test_invalid_status_and_path_escape_fall_back(self):
         for diff in (b"R100\0old.h\0", b"M\0../escape.cpp\0", b"?\0x.cpp\0"):

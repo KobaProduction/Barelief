@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 from project_environment import activate
+from quality_cpu import build_jobs
 
 
 def required_path(environment: dict, key: str, child: str) -> Path:
@@ -92,7 +93,7 @@ def prepare(root: Path, build_root: Path, selected_names: set[str] | None = None
         selected = cross if profile.get("target") else environment
         commands = [configure_command(root, build, profile, environment, cmake, ninja)]
         if profile.get("buildTargets"):
-            commands.append([cmake, "--build", str(build), "--target", *profile["buildTargets"], "--parallel", "4"])
+            commands.append([cmake, "--build", str(build), "--target", *profile["buildTargets"], "--parallel", build_jobs(selected)])
         print("Preparing quality profile: " + profile["name"], flush=True)
         with (build / "quality-configure.log").open("w", encoding="utf-8") as output:
             for command in commands:
