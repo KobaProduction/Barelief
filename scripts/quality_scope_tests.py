@@ -361,20 +361,37 @@ class ScopeTests(unittest.TestCase):
                 self.committed = b"M\0" + name.encode() + b"\0"
                 self.assertEqual(scope.needs_extra_profiles(self.root, self.build, self.select()), needed)
 
+    def test_ci_plans_one_verified_base_and_only_splits_broad_checks(self):
+        output = self.root / "plan"
+        for base, name, count in (("base", "src/a.cpp", 1), ("base", "README.md", 1),
+                                  ("base", "include/common.h", 4), ("base", "scripts/check.py", 4),
+                                  (None, "src/a.cpp", 4)):
+            self.committed = b"M\0" + name.encode() + b"\0"
+            with self.subTest(base=base, name=name), patch.dict(os.environ, {
+                "GITHUB_OUTPUT": str(output), "GITHUB_SHA": "target",
+            }), patch.object(scope, "verified_base", return_value=base) as verify:
+                output.write_text("")
+                scope.plan_ci(self.root)
+                verify.assert_called_once()
+                plan = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                self.assertEqual(plan["base"], base or "")
+                self.assertEqual(json.loads(plan["shards"]), list(range(count)))
+
     def test_ci_exports_one_verified_range_to_both_hooks_or_forces_full(self):
         env, output = self.root / "env", self.root / "output"
         self.committed = b"M\0src/a.cpp\0"
-        for base in ("base", None):
-            with self.subTest(base=base), patch.dict(os.environ, {
+        for base, index in (("base", "0"), ("", "0"), ("", "1")):
+            with self.subTest(base=base, index=index), patch.dict(os.environ, {
                 "GITHUB_ENV": str(env), "GITHUB_OUTPUT": str(output), "GITHUB_SHA": "target",
-            }), patch.object(scope, "verified_base", return_value=base):
+                "QUALITY_VERIFIED_BASE": base, "QUALITY_SHARD_INDEX": index,
+            }):
                 env.write_text("")
                 output.write_text("")
                 scope.configure_ci(self.root, self.build)
                 self.assertEqual(env.read_text().splitlines(), [
                     "PRE_COMMIT_FROM_REF=base", "PRE_COMMIT_TO_REF=target"
                 ] if base else ["QUALITY_FULL=1"])
-                self.assertEqual(output.read_text().strip(), "profiles=false" if base else "profiles=true")
+                self.assertEqual(output.read_text().strip(), "profiles=true" if not base and index == "0" else "profiles=false")
 
     def test_ci_range_includes_unverified_intermediate_pushes(self):
         base, before, head = "a"*40, "b"*40, "c"*40

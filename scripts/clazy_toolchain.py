@@ -58,9 +58,13 @@ def install(cache: Path) -> Path:
         verify_archive(archive)
         extracted = work / "toolchain"
         extracted.mkdir()
-        tar = Path(os.environ["SystemRoot"]) / "System32" / "tar.exe"
-        subprocess.run([tar, "-xf", archive, "-C", extracted, EXECUTABLE.as_posix(), HEADERS.as_posix()],
-                       check=True)
+        # Windows Server's system tar can lack LZMA. Use the project's CMake
+        # distribution and extract only the pinned executable and resource dir.
+        cmake = os.environ.get("CMAKE_EXE") or shutil.which("cmake")
+        if not cmake:
+            raise ValueError("Clazy extraction requires CMake on PATH or CMAKE_EXE")
+        subprocess.run([cmake, "-E", "tar", "xf", archive.resolve(), "--",
+                        EXECUTABLE.as_posix(), HEADERS.as_posix()], cwd=extracted, check=True)
         if not installed(extracted):
             raise ValueError("Qt Creator archive does not contain Clazy and its compiler headers")
         try:

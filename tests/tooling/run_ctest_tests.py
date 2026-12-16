@@ -328,8 +328,21 @@ class CTestGateTests(unittest.TestCase):
             self.assertIn("workflow_call", events)
             self.assertNotIn("push", events)
             self.assertNotIn("pull_request", events)
-        steps = workflow("code-quality.yml")["jobs"]["function-quality"]["steps"]
+        quality = workflow("code-quality.yml")["jobs"]
+        analysis = quality["function-quality"]
+        self.assertEqual(analysis["needs"], "plan")
+        self.assertEqual(analysis["strategy"]["matrix"]["shard"], "${{ fromJSON(needs.plan.outputs.shards) }}")
+        self.assertIn("Quality-tool regression tests", [s.get("name") for s in quality["plan"]["steps"]])
+        steps = analysis["steps"]
         by_name = {s["name"]: s for s in steps if "name" in s}
+        self.assertNotIn("Quality-tool regression tests", by_name)
+        self.assertEqual(by_name["Select verified Git range and compiler profiles"]["env"]["QUALITY_VERIFIED_BASE"],
+                         "${{ needs.plan.outputs.base }}")
+        self.assertEqual(by_name["clang-tidy"]["env"], {
+            "QUALITY_SHARD_INDEX": "${{ matrix.shard }}", "QUALITY_SHARD_COUNT": "${{ strategy.job-total }}"})
+        self.assertLess(steps.index(by_name["Prepare pinned Clazy"]), steps.index(by_name["clang-tidy"]))
+        for name in ("Cache pinned Clazy", "Prepare pinned Clazy", "Clazy"):
+            self.assertEqual(by_name[name]["if"], "strategy.job-total == 1 || matrix.shard == 1")
         self.assertNotIn("cmake --build", by_name["Prepare C++ compilation database"]["run"])
         self.assertLess(steps.index(by_name["clang-tidy"]), steps.index(by_name["Clazy"]))
         self.assertNotIn("always()", by_name["Clazy"].get("if", ""))

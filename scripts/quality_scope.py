@@ -367,11 +367,35 @@ def needs_extra_profiles(root: Path, build: Path, selection: ScopeSelection) -> 
                for name in files)
 
 
-def configure_ci(root: Path, build: Path) -> None:
+def ci_shards(root: Path, base: str | None, target: str) -> int:
+    """Estimate work before creating runners. Actual scope still uses the Dev database."""
+    if not base:
+        return 4
+    try:
+        names, removed = _changed_names(_git(root, "diff", "--name-status", "-z", "--find-renames",
+                                             base, target, "--"))
+    except ScopeError:
+        return 4
+    if removed or any(_shared_change(name) or Path(name).suffix.lower() in HEADER_SUFFIXES for name in names):
+        return 4
+    return 1
+
+
+def plan_ci(root: Path) -> None:
     target = os.environ["GITHUB_SHA"]
     base = verified_base(root, os.environ.get("QUALITY_BASE", ""), os.environ.get("QUALITY_BRANCH", ""), target)
+    count = ci_shards(root, base, target)
+    print(f"Quality plan: {base or 'no verified base'} -> {target}, {count} runner(s)")
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+        print(f"base={base or ''}", file=output)
+        print("shards=" + json.dumps(list(range(count))), file=output)
+
+
+def configure_ci(root: Path, build: Path) -> None:
+    target = os.environ["GITHUB_SHA"]
+    base = os.environ.get("QUALITY_VERIFIED_BASE")
     selection = select_scope(root, build, full=not base, from_ref=base, to_ref=target)
-    profiles = needs_extra_profiles(root, build, selection)
+    profiles = os.environ.get("QUALITY_SHARD_INDEX", "0") == "0" and needs_extra_profiles(root, build, selection)
     print(f"Quality scope: {selection.reason}; {len(selection.files)} files; extra profiles: {profiles}")
     with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as env:
         if selection.full:
@@ -388,10 +412,14 @@ def main() -> int:
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("-p", "--build-path", type=Path, default=Path("cmake-build-release"))
     parser.add_argument("--full", action="store_true")
+    parser.add_argument("--ci-plan", action="store_true", help="Resolve one verified base for all CI runners")
     parser.add_argument("--ci", action="store_true", help="Export the verified Actions scope for both linters")
     parser.add_argument("--from-ref")
     parser.add_argument("--to-ref")
     arguments = parser.parse_args()
+    if arguments.ci_plan:
+        plan_ci(arguments.root.resolve())
+        return 0
     if arguments.ci:
         configure_ci(arguments.root.resolve(), (arguments.root / arguments.build_path).resolve())
         return 0

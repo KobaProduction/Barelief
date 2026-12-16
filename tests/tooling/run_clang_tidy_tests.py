@@ -161,6 +161,48 @@ class CommandDispatchTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "profile is missing"):
                 run_clang_tidy.run(args)
 
+    def test_ci_partitions_keep_every_profile_once_with_fallback_only_on_runner_zero(self):
+        primary = self.root / "compile_commands.json"
+        entries = json.loads(primary.read_text())
+        entries.append(dict(entries[0], arguments=entries[0]["arguments"] + ["-DFEATURE"]))
+        files = [self.owner, self.header]
+        for index in range(12):
+            source = self.root / f"unit{index}.cpp"
+            source.write_text("int value;")
+            files.append(source)
+            entries.append(dict(entries[0], file=str(source), arguments=["clang++", "-c", str(source)]))
+        primary.write_text(json.dumps(entries))
+        fallback = self.root / "extra"
+        fallback.mkdir()
+        board = self.root / "board.cpp"
+        header = self.root / "board.h"
+        board.write_text('#include "board.h"')
+        header.write_text("int board;")
+        files.extend([board, header])
+        (fallback / "compile_commands.json").write_text(json.dumps([
+            dict(entries[0], file=str(board), arguments=["clang++", "-c", str(board)])]))
+        selection = ScopeSelection(True, tuple(map(str, files)), "full")
+        args = options(build_path=str(self.root), context_build_path=[str(fallback)], code_scope="production")
+        with patch.object(run_clang_tidy, "__file__", str(self.root / "scripts/run_clang_tidy.py")), \
+                patch.object(run_clang_tidy, "select_scope", return_value=selection), \
+                patch.object(run_clang_tidy.shutil, "which", return_value="clang-tidy"), \
+                patch.object(run_clang_tidy, "run_jobs", return_value=0) as scheduler:
+            self.assertEqual(run_clang_tidy.run(args), 0)
+            expected = [task.command for task in scheduler.call_args.args[0]]
+            self.assertEqual(len(expected), len(files) + 2)
+            combined = []
+            for index in range(4):
+                args.context_build_path = [str(fallback)] if index == 0 else []
+                with patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "QUALITY_SHARD_INDEX": str(index),
+                        "QUALITY_SHARD_COUNT": "4", "GITHUB_STEP_SUMMARY": str(self.root / "summary")}):
+                    scheduler.reset_mock()
+                    self.assertEqual(run_clang_tidy.run(args), 0)
+                    if scheduler.called:
+                        combined.extend(task.command for task in scheduler.call_args.args[0])
+            self.assertCountEqual(combined, expected)
+        with self.assertRaisesRegex(ValueError, "partition"):
+            run_clang_tidy.ci_partition((), self.root, (), 4, 4)
+
     def test_keeps_header_main_file_and_existing_policy_arguments(self):
         args = options(build_path=str(self.root), files=[str(self.header)], jobs=3)
         with patch.object(run_clang_tidy.shutil, "which", return_value="clang-tidy"), patch.object(

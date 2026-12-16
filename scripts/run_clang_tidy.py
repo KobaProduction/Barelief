@@ -1,6 +1,7 @@
 """Run the established clang-tidy function policy with bounded parallelism."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,7 +10,8 @@ import sys
 
 from quality_execution import CommandTask, run_jobs
 from project_environment import activate
-from quality_compile_context import exact_header_filter, contexts_for, embedded_target, include_roots, is_fragment, load_contexts, materialize
+from quality_compile_context import (contexts_for, embedded_target, exact_header_filter, include_roots,
+                                     is_fragment, load_contexts, materialize, production_inputs)
 from quality_scope import partition_scope, select_scope
 
 
@@ -99,6 +101,24 @@ def test_policy(source: Path, root: Path) -> tuple[list[str], str]:
     return ["--config-file=" + str(config)], category
 
 
+def ci_partition(files, root, contexts, index: int, count: int):
+    """Keep all configurations of a main together. Only runner zero has fallback profiles."""
+    if not 0 <= index < count:
+        raise ValueError("Invalid clang-tidy CI partition")
+    if count == 1:
+        return files
+    primary = production_inputs(contexts, root)
+    selected = []
+    for name in files:
+        path = Path(name)
+        relative = path.relative_to(root).as_posix().encode()
+        owner = int.from_bytes(hashlib.sha256(relative).digest(), "big") % count if path in primary else 0
+        if owner == index:
+            selected.append(name)
+    print(f"clang-tidy runner {index + 1}/{count}: {len(selected)} of {len(files)} files", flush=True)
+    return tuple(selected)
+
+
 def run(args: argparse.Namespace) -> int:
     root = Path(__file__).resolve().parent.parent
     build_path = Path(args.build_path).resolve()
@@ -116,14 +136,22 @@ def run(args: argparse.Namespace) -> int:
             raise ValueError("clang-tidy source is missing: " + name)
     contexts = load_contexts(root, [build_path])
     direct = all(Path(name).suffix.lower() in {".cpp", ".cc", ".cxx", ".c++"} for name in files)
-    if not direct or not set(files).issubset({str(context.source) for context in contexts}):
-        contexts += load_contexts(root, [Path(path) for path in args.context_build_path])
     # Exact C++ mains never borrow an owner, so unrelated headers need no inventory.
     inventory = files if direct else select_scope(root, build_path, full=True).files
     owner_inventory = set(partition_scope(root, inventory, args.code_scope))
     test_sources = frozenset(Path(name) for name in partition_scope(root, inventory, "tests")) if args.code_scope == "production" else frozenset()
     owner_inventory.update(map(str, test_sources))
     owner_inventory.update(files)
+    if "QUALITY_SHARD_COUNT" in os.environ:
+        if os.environ.get("GITHUB_ACTIONS") != "true" or args.code_scope != "production" or args.files:
+            raise ValueError("Partitioning is only supported for the production GitHub Actions gate")
+        primary = tuple(c for c in contexts if str(c.source) in owner_inventory and c.source not in test_sources)
+        files = ci_partition(files, root, primary, int(os.environ["QUALITY_SHARD_INDEX"]),
+                             int(os.environ["QUALITY_SHARD_COUNT"]))
+        if not files:
+            return 0
+    if not direct or not set(files).issubset({str(context.source) for context in contexts}):
+        contexts += load_contexts(root, [Path(path) for path in args.context_build_path])
     if args.code_scope in {"tests", "all"}:
         # Platform fixture headers can be included by production sources compiled
         # in a real test target. This adds owner candidates, never selected jobs.
@@ -156,6 +184,9 @@ def run(args: argparse.Namespace) -> int:
             tasks.append(CommandTask(name + " [owner " + str(context.source) + "] [policy " + policy_category + "]",
                                      [tool, *command[1:], *policy_options, *header_options,
                                       "-p=" + str(profile), analysis_main], cwd=str(root)))
+    if "QUALITY_SHARD_COUNT" in os.environ:
+        with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
+            print(f"clang-tidy: {len(files)} files, {len(tasks)} compilation contexts.", file=summary)
     return run_jobs(tasks, jobs=args.jobs)
 
 

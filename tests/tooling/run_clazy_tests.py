@@ -118,6 +118,28 @@ class ClazyGateTests(unittest.TestCase):
         process.assert_not_called()
         self.assertFalse((self.root / clazy_toolchain.VERSION).exists())
 
+    def test_cold_install_extracts_only_clazy_and_headers_without_system_tar(self):
+        source = self.root / "archive source"
+        binary = source / clazy_toolchain.EXECUTABLE
+        header = source / clazy_toolchain.HEADERS / "stddef.h"
+        for path in (binary, header, source / "bin/extra.txt"):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"fixture")
+        archive = self.root / clazy_toolchain.ARCHIVE
+        subprocess.run([os.environ.get("CMAKE_EXE") or "cmake", "-E", "tar", "cf", archive,
+                        "--format=7zip", "bin"], cwd=source, check=True)
+        with mock.patch.object(clazy_toolchain, "SHA256", clazy_toolchain.sha256(archive)), \
+                mock.patch.object(clazy_toolchain, "BINARY_SHA256", clazy_toolchain.sha256(binary)), \
+                mock.patch.object(clazy_toolchain.subprocess, "run", wraps=subprocess.run) as extract:
+            installed = clazy_toolchain.install(self.root)
+            self.assertEqual(extract.call_args.args[0][1:4], ["-E", "tar", "xf"])
+            self.assertEqual(installed.read_bytes(), b"fixture")
+            directory = self.root / clazy_toolchain.VERSION
+            self.assertTrue((directory / clazy_toolchain.HEADERS / "stddef.h").is_file())
+            self.assertFalse((directory / "bin/extra.txt").exists())
+            self.assertEqual(clazy_toolchain.install(self.root), installed)
+            extract.assert_called_once()
+
     def test_git_scope_is_resolved_before_qt_translation_unit_filter(self):
         selection = SimpleNamespace(reason="header consumers", files=(
             str(ROOT / "presentation/qt/include/barelief/ui_text.h"),

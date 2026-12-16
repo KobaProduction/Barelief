@@ -216,6 +216,16 @@ def owns_header(context: CompileContext, header: Path, root: Path) -> bool:
     return header in _owner_dependencies(context, root)
 
 
+def production_inputs(contexts: tuple[CompileContext, ...], root: Path) -> set[Path]:
+    """Files with an exact Dev command or a production C++ owner in that database."""
+    mains = {".cpp", ".cc", ".cxx", ".c++"}
+    inputs = {context.source for context in contexts}
+    for context in contexts:
+        if context.source.suffix.lower() in mains:
+            inputs.update(path for path in _owner_dependencies(context, root) if path.suffix.lower() not in mains)
+    return inputs
+
+
 FRAGMENT_HEADERS = frozenset({
     "tests/support/numeric_dsp_stage_oracle.h",
     "tests/support/aligned_numerical_acceptance.h",

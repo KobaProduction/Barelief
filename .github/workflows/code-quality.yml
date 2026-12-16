@@ -17,7 +17,39 @@ permissions:
 env:
   CMAKE_BUILD_PARALLEL_LEVEL: ${{ vars.CMAKE_BUILD_PARALLEL_LEVEL }}
 jobs:
+  plan:
+    runs-on: windows-2022
+    outputs:
+      base: ${{ steps.range.outputs.base }}
+      shards: ${{ steps.range.outputs.shards }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14'
+      - name: Plan quality checks
+        id: range
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUALITY_BASE: ${{ inputs.base_sha }}
+          QUALITY_BRANCH: ${{ github.base_ref || github.ref_name }}
+        run: python scripts/quality_scope.py --ci-plan
+      - name: Install standard linters
+        run: python -m pip install -r scripts/requirements-quality.txt
+      - name: Module boundaries
+        run: python scripts/vendor/chromium_checkdeps/checkdeps.py --root .
+      - name: Boundary regression checks
+        run: python tests/tooling/checkdeps_tests.py
+      - name: Quality-tool regression tests
+        run: python -m pre_commit run quality-tools --all-files --hook-stage pre-push
   function-quality:
+    needs: plan
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     runs-on: windows-2022
     env:
       QUALITY_JOBS: '4'
@@ -36,12 +68,15 @@ jobs:
           python-version: '3.14'
       - name: Install standard linters
         run: python -m pip install -r scripts/requirements-quality.txt
-      - name: Module boundaries
-        run: python scripts/vendor/chromium_checkdeps/checkdeps.py --root .
-      - name: Boundary regression checks
-        run: python tests/tooling/checkdeps_tests.py
-      - name: Quality-tool regression tests
-        run: python -m pre_commit run quality-tools --all-files --hook-stage pre-push
+      - name: Cache pinned Clazy
+        if: strategy.job-total == 1 || matrix.shard == 1
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: .tools/quality-clazy
+          key: clazy-${{ runner.os }}-${{ hashFiles('scripts/clazy_toolchain.py') }}
+      - name: Prepare pinned Clazy
+        if: strategy.job-total == 1 || matrix.shard == 1
+        run: python scripts/clazy_toolchain.py
       - id: qt
         uses: jurplel/install-qt-action@a9c63c7c123f3069cff414e7e482d95dfa9d8125
         with:
@@ -66,9 +101,8 @@ jobs:
       - name: Select verified Git range and compiler profiles
         id: scope
         env:
-          GH_TOKEN: ${{ github.token }}
-          QUALITY_BASE: ${{ inputs.base_sha }}
-          QUALITY_BRANCH: ${{ github.base_ref || github.ref_name }}
+          QUALITY_VERIFIED_BASE: ${{ needs.plan.outputs.base }}
+          QUALITY_SHARD_INDEX: ${{ matrix.shard }}
         run: python scripts/quality_scope.py -p cmake-build-dev --ci
       - name: Preserve pinned vendor source bytes
         if: steps.scope.outputs.profiles == 'true'
@@ -131,17 +165,16 @@ jobs:
         if: steps.scope.outputs.profiles == 'true'
         run: python scripts/prepare_quality_profiles.py
       - name: clang-tidy
+        env:
+          QUALITY_SHARD_INDEX: ${{ matrix.shard }}
+          QUALITY_SHARD_COUNT: ${{ strategy.job-total }}
         run: python -m pre_commit run clang-tidy --all-files --hook-stage pre-push
-      - name: Cache pinned Clazy
-        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
-        with:
-          path: .tools/quality-clazy
-          key: clazy-${{ runner.os }}-${{ hashFiles('scripts/clazy_toolchain.py') }}
       - name: Clazy
+        if: strategy.job-total == 1 || matrix.shard == 1
         run: python -m pre_commit run clazy --all-files --hook-stage pre-push
       - name: clang-tidy tests (opt-in separate result)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.test_lint }}
+        if: ${{ matrix.shard == 0 && github.event_name == 'workflow_dispatch' && inputs.test_lint }}
         run: python -m pre_commit run clang-tidy-tests --all-files --hook-stage manual
       - name: Clazy tests (opt-in separate result)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.test_lint }}
+        if: ${{ (strategy.job-total == 1 || matrix.shard == 1) && github.event_name == 'workflow_dispatch' && inputs.test_lint }}
         run: python -m pre_commit run clazy-tests --all-files --hook-stage manual
